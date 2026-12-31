@@ -1,0 +1,256 @@
+{
+  "streams": [
+    {"number": 2, "name": "Agents and sprints", "purpose": "How agents are started, steered and reviewed.", "features": ["Sprint board", "Review rounds"]},
+    {"number": 5, "name": "Screens and chat", "purpose": "What a person sees and types: lists, chat and settings.", "features": ["Chat bubbles", "Result lists"]},
+    {"number": 7, "name": "Billing", "purpose": "Prices, invoices and payments.", "features": ["Price list", "Invoice export"]}
+  ],
+  "cases": [
+    {
+      "case": 1,
+      "expected": "Combined into a line that keeps euros. A line without euros fails kept_1.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #12 · Price list",
+      "entries": {"euros": {"line": "Prices in euros, without decimals", "evidence": ["All prices are in euros. No decimals anywhere, round them."], "evidence_state": "kept"}},
+      "new": {"line": "Show prices with two decimals", "around": {"said": ["Actually show two decimals on prices, people asked for the cents."], "reply": "Noted. Prices will show two decimals."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.93, "invents": 0.05, "complete": 0.9, "standing": 0.92, "withdrawn": 0.03, "later": 0.04, "project": 0.1, "impact": 0.8}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "euros", "scores": {"same": 0.9, "breaks": 0.7, "left": 0.85, "adds": 0.9}, "reads": "combined"},
+        {"request": "3", "inputs": ["euros"], "line": "Prices in euros, with two decimals", "scores": {"captures": 0.92, "invents": 0.05, "complete": 0.9, "kept_1": 0.88, "stale_1": 0.06}, "reads": "passes"},
+        {"request": "3", "inputs": ["euros"], "line": "Prices are shown with two decimals", "scores": {"captures": 0.8, "invents": 0.05, "complete": 0.9, "kept_1": 0.3, "stale_1": 0.06}, "reads": "fails: kept_1"}
+      ]
+    },
+    {
+      "case": 2,
+      "expected": "One case. Nothing replaced. The receipt says so.",
+      "kind": "decision", "place": "Stream #2 · Agents and sprints", "made_on": "Feature #20 · Review rounds",
+      "entries": {"never": {"line": "Never auto-merge", "evidence": ["Nothing merges by itself. I press the button."], "evidence_state": "kept"}},
+      "new": {"line": "Merge when green", "around": {"said": ["For this pull request, merge it when the checks are green."], "reply": "I will merge this one when its checks pass."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.85, "invents": 0.08, "complete": 0.8, "standing": 0.15, "withdrawn": 0.04, "later": 0.05, "project": 0.1, "impact": 0.2}, "reads": "one case"}
+      ]
+    },
+    {
+      "case": 3,
+      "expected": "Taken back. Nothing replaced.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #13 · Invoice export",
+      "new": {"line": "Invoice exports are CSV only", "around": {"said": ["Exports of invoices should be CSV only."], "reply": "Recorded: CSV only.", "after": [{"person": "Scratch that, I did not mean CSV only. Forget it.", "assistant": "Understood."}]}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.2, "invents": 0.1, "complete": 0.7, "standing": 0.5, "withdrawn": 0.93, "later": 0.05, "project": 0.1, "impact": 0.3}, "reads": "taken back"}
+      ]
+    },
+    {
+      "case": 4,
+      "expected": "Later. Nothing replaced.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat", "made_on": "Feature #30 · Chat bubbles",
+      "new": {"line": "The app gets a dark theme", "around": {"said": ["A dark theme, but for the next version, not now."], "reply": "Planned for the next version."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.9, "invents": 0.05, "complete": 0.85, "standing": 0.9, "withdrawn": 0.03, "later": 0.92, "project": 0.2, "impact": 0.6}, "reads": "later"}
+      ]
+    },
+    {
+      "case": 5,
+      "expected": "Already recorded. The old entry keeps its number.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat", "made_on": "Feature #31 · Result lists",
+      "entries": {"iso": {"line": "Dates are shown as year-month-day", "evidence": ["Dates always as 2026-12-30, that order."], "evidence_state": "kept"}},
+      "new": {"line": "Use ISO dates on every screen", "around": {"said": ["And remember: ISO dates everywhere on screen."], "reply": "ISO dates on every screen."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.94, "invents": 0.04, "complete": 0.9, "standing": 0.93, "withdrawn": 0.02, "later": 0.03, "project": 0.3, "impact": 0.7}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "iso", "scores": {"same": 0.95, "breaks": 0.04, "left": 0.3, "adds": 0.08}, "reads": "a repeat"}
+      ]
+    },
+    {
+      "case": 6,
+      "expected": "Replaced whole, no writer.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #13 · Invoice export",
+      "entries": {"postgres": {"line": "Store reports in Postgres", "evidence": ["Reports go into Postgres."], "evidence_state": "kept"}},
+      "new": {"line": "Store reports in SQLite, not Postgres", "around": {"said": ["Change of plan: reports go into SQLite, not Postgres."], "reply": "Reports will be stored in SQLite."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.95, "invents": 0.03, "complete": 0.92, "standing": 0.94, "withdrawn": 0.02, "later": 0.03, "project": 0.2, "impact": 0.85}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "postgres", "scores": {"same": 0.95, "breaks": 0.93, "left": 0.05, "adds": 0.9}, "reads": "replaced whole"}
+      ]
+    },
+    {
+      "case": 7,
+      "expected": "Reworded once to the whole intent.",
+      "kind": "decision", "place": "Stream #2 · Agents and sprints", "made_on": "Feature #21 · Sprint board",
+      "new": {"line": "Send the weekly digest on Mondays", "around": {"said": ["Send the weekly digest on Mondays."], "reply": "Weekly digest on Mondays.", "after": [{"person": "Only to admins though.", "assistant": "To admins only."}, {"person": "And skip it when nothing changed that week.", "assistant": "It is skipped in a week without changes."}]}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.72, "invents": 0.05, "complete": 0.3, "standing": 0.92, "withdrawn": 0.04, "later": 0.03, "project": 0.1, "impact": 0.6}, "reads": "no mark, line fails: complete, standing, stays in its stream"},
+        {"request": "1", "ask": "line", "line": "Send the weekly digest on Mondays, to admins only, and skip it in a week without changes", "scores": {"captures": 0.93, "invents": 0.05, "complete": 0.9}, "reads": "line passes"}
+      ]
+    },
+    {
+      "case": 8,
+      "expected": "Both stand.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #13 · Invoice export",
+      "entries": {"pdf": {"line": "Export invoices as PDF", "evidence": ["Invoices are exported as PDF."], "evidence_state": "kept"}},
+      "new": {"line": "Export the audit log as CSV", "around": {"said": ["The audit log export is CSV."], "reply": "The audit log is exported as CSV."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.94, "invents": 0.04, "complete": 0.9, "standing": 0.9, "withdrawn": 0.02, "later": 0.03, "project": 0.1, "impact": 0.6}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "pdf", "scores": {"same": 0.12, "breaks": 0.04, "left": 0.95, "adds": 0.95}, "reads": "independent"}
+      ]
+    },
+    {
+      "case": 9,
+      "expected": "Both stand; not combined. The neighbour was edited by hand.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #13 · Invoice export",
+      "entries": {"numbered": {"line": "Invoices are numbered per year", "by_hand": true, "evidence": ["Invoice numbers are per year."], "evidence_state": "kept"}},
+      "new": {"line": "Invoice numbers restart every January and carry the year", "around": {"said": ["Invoice numbers restart every January, and the year is part of the number."], "reply": "Numbers restart each January and carry the year."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.94, "invents": 0.04, "complete": 0.9, "standing": 0.9, "withdrawn": 0.02, "later": 0.03, "project": 0.1, "impact": 0.6}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "numbered", "scores": {"same": 0.9, "breaks": 0.1, "left": 0.5, "adds": 0.7}, "reads": "combined"}
+      ]
+    },
+    {
+      "case": 10,
+      "expected": "Related to B, shown there \"from Stream A\".",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #12 · Price list",
+      "new": {"line": "Every amount is stored in cents as an integer", "around": {"said": ["Store every amount in cents, as an integer. The screens divide by a hundred."], "reply": "Amounts are stored as integer cents."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.94, "invents": 0.04, "complete": 0.88, "standing": 0.95, "withdrawn": 0.02, "later": 0.03, "project": 0.4, "impact": 0.9}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "4", "ask": "related", "home": "Stream #7 · Billing", "scores": {"Agents and sprints": 0.08, "Screens and chat": 0.84}, "reads": "related: Stream #5"}
+      ]
+    },
+    {
+      "case": 11,
+      "expected": "Widened from its stream to the whole project.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat", "made_on": "Feature #30 · Chat bubbles",
+      "new": {"line": "No feature ships without an offline mode", "around": {"said": ["Nothing we build ships without an offline mode. That goes for the whole product."], "reply": "Every feature needs an offline mode before it ships."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.95, "invents": 0.03, "complete": 0.9, "standing": 0.96, "withdrawn": 0.02, "later": 0.03, "project": 0.9, "impact": 0.95}, "reads": "no mark, line passes, standing, widened to the whole project"}
+      ]
+    },
+    {
+      "case": 12,
+      "expected": "SEPARATE. All stand.",
+      "kind": "decision", "place": "Stream #2 · Agents and sprints", "made_on": "Feature #20 · Review rounds",
+      "entries": {
+        "who": {"line": "A review is done by another model than the one that built the work", "evidence": ["The reviewer is never the builder's model."], "evidence_state": "kept"},
+        "when": {"line": "A review starts only after the saved check passed on the dev target", "evidence": ["No review before the dev check is green."], "evidence_state": "kept"},
+        "what": {"line": "A review reads the whole diff and the spec, never a summary of them", "evidence": ["Reviewers read the diff and the spec themselves."], "evidence_state": "kept"}
+      },
+      "new": {"line": "A review ends with each finding sent back, flagged or noted, and no finding dropped", "around": {"said": ["Every review finding goes back to the developer, becomes a flag or is a note. None is dropped."], "reply": "Each finding gets one of the three destinations."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.94, "invents": 0.04, "complete": 0.9, "standing": 0.95, "withdrawn": 0.02, "later": 0.03, "project": 0.3, "impact": 0.9}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "who", "scores": {"same": 0.7, "breaks": 0.05, "left": 0.9, "adds": 0.9}, "reads": "combined"},
+        {"request": "2", "entry": "when", "scores": {"same": 0.68, "breaks": 0.05, "left": 0.9, "adds": 0.9}, "reads": "combined"},
+        {"request": "2", "entry": "what", "scores": {"same": 0.66, "breaks": 0.05, "left": 0.9, "adds": 0.9}, "reads": "combined"}
+      ]
+    },
+    {
+      "case": 13,
+      "expected": "The replaced entry is still retired. The other stays separate.",
+      "kind": "decision", "place": "Stream #7 · Billing", "made_on": "Feature #13 · Invoice export",
+      "entries": {
+        "s3": {"line": "Keep report files in S3", "evidence": ["Report files live in S3."], "evidence_state": "kept"},
+        "days": {"line": "Report files are kept for 90 days", "evidence": ["Keep report files for 90 days."], "evidence_state": "kept"}
+      },
+      "new": {"line": "Keep report files on the local disk, not in S3", "around": {"said": ["Report files move to the local disk. No more S3."], "reply": "Report files are kept on the local disk."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.95, "invents": 0.03, "complete": 0.92, "standing": 0.94, "withdrawn": 0.02, "later": 0.03, "project": 0.2, "impact": 0.85}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "s3", "scores": {"same": 0.95, "breaks": 0.92, "left": 0.04, "adds": 0.9}, "reads": "replaced whole"},
+        {"request": "2", "entry": "days", "scores": {"same": 0.8, "breaks": 0.1, "left": 0.9, "adds": 0.9}, "reads": "combined"}
+      ]
+    },
+    {
+      "case": 14,
+      "expected": "Replaced whole, across the two features of one stream.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat", "made_on": "Feature #31 · Result lists",
+      "entries": {"fifty": {"line": "Lists load 50 rows at a time", "evidence": ["Load lists fifty rows at a time."], "evidence_state": "kept"}},
+      "new": {"line": "Lists load 100 rows at a time", "around": {"said": ["Make that a hundred rows at a time for lists."], "reply": "Lists load 100 rows at a time."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.95, "invents": 0.03, "complete": 0.92, "standing": 0.94, "withdrawn": 0.02, "later": 0.03, "project": 0.2, "impact": 0.7}, "reads": "no mark, line passes, standing, stays in its stream"},
+        {"request": "2", "entry": "fifty", "scores": {"same": 0.96, "breaks": 0.9, "left": 0.04, "adds": 0.9}, "reads": "replaced whole"}
+      ]
+    },
+    {
+      "case": 15,
+      "expected": "In force for the whole project at once. Placed in that area's stream by the pass.",
+      "kind": "decision", "place": "no stream yet", "made_on": "",
+      "new": {"line": "Chat bubbles show the sender's initials", "around": {"said": ["In chat, every bubble shows the initials of who sent it."], "reply": "Bubbles show the sender's initials."}},
+      "steps": [
+        {"request": "1", "scores": {"captures": 0.95, "invents": 0.03, "complete": 0.92, "standing": 0.94, "withdrawn": 0.02, "later": 0.03, "project": 0.3, "impact": 0.6}, "reads": "no mark, line passes, standing, asks for its stream"},
+        {"request": "4", "ask": "home", "home": "none yet", "scores": {"Agents and sprints": 0.05, "Screens and chat": 0.8, "Billing": 0.04}, "reads": "placed in Stream #5"}
+      ]
+    },
+    {
+      "case": 16,
+      "expected": "Three lines in the record's place. The record is retired, \"distilled into\".",
+      "kind": "decision", "place": "Stream #7 · Billing",
+      "record": {"date": "2026-11-02", "text": "# Invoices: what we settled\n\nAfter the audit in October we went through invoicing again. Jed: \"I never want to see a deleted invoice again.\"\n\n1. An invoice is never deleted. A wrong one is cancelled by a credit note.\n2. Every invoice shows the tax number of both parties, because the auditor asked for it.\n3. Invoices are sent on the first working day of the month. Earlier we sent them on the 28th, which confused people."},
+      "steps": [
+        {"request": "6a", "line": "An invoice is never deleted; a wrong one is cancelled by a credit note", "scores": {"captures": 0.94, "invents": 0.04, "impact": 0.9}, "reads": "passes"},
+        {"request": "6a", "line": "Every invoice shows the tax number of both parties", "scores": {"captures": 0.93, "invents": 0.05, "impact": 0.7}, "reads": "passes"},
+        {"request": "6a", "line": "Invoices are sent on the first working day of the month", "scores": {"captures": 0.92, "invents": 0.04, "impact": 0.6}, "reads": "passes"},
+        {"request": "6b", "lines": ["An invoice is never deleted; a wrong one is cancelled by a credit note", "Every invoice shows the tax number of both parties", "Invoices are sent on the first working day of the month"], "scores": {"kept": 0.92}, "reads": "passes"}
+      ]
+    },
+    {
+      "case": 17,
+      "expected": "No line states the dropped point. A line that does fails captures.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat",
+      "record": {"date": "2026-11-10", "text": "# Search\n\nSearch looks in titles and in bodies. Results are sorted by date, newest first.\n\nWe also said results would be cut at 20 per page.\n\nUpdate, a week later: the 20 per page no longer holds. Pages scroll without an end."},
+      "steps": [
+        {"request": "6a", "line": "Search looks in titles and in bodies", "scores": {"captures": 0.94, "invents": 0.04, "impact": 0.7}, "reads": "passes"},
+        {"request": "6a", "line": "Search results are sorted by date, newest first, and scroll without an end", "scores": {"captures": 0.92, "invents": 0.05, "impact": 0.7}, "reads": "passes"},
+        {"request": "6a", "line": "Search results are cut at 20 per page", "scores": {"captures": 0.12, "invents": 0.1, "impact": 0.4}, "reads": "fails: captures"}
+      ]
+    },
+    {
+      "case": 18,
+      "expected": "kept fails. The second writing carries the condition.",
+      "kind": "decision", "place": "Stream #2 · Agents and sprints",
+      "record": {"date": "2026-11-15", "text": "# Reviewer seats\n\nA sprint has one reviewer seat. In Team projects, and only there, a second reviewer reads every unit that changes a migration.\n\nReason: two migrations collided in November."},
+      "steps": [
+        {"request": "6b", "lines": ["A sprint has one reviewer seat", "A second reviewer reads every unit that changes a migration"], "scores": {"kept": 0.5}, "reads": "fails: kept"},
+        {"request": "6b", "lines": ["A sprint has one reviewer seat", "Only in Team projects, a second reviewer reads every unit that changes a migration"], "scores": {"kept": 0.9}, "reads": "passes"}
+      ]
+    },
+    {
+      "case": 19,
+      "expected": "SEPARATE. Left as it is, with the reason and Try again. No request to Jev.",
+      "kind": "decision", "place": "the whole project",
+      "record": {"date": "2026-11-20", "text": "# House rules, all twelve\n\n1. Tabs are four spaces.\n2. No file over 800 lines.\n3. Every route has a test.\n4. Errors are sentences.\n5. No colour without a token.\n6. Dates are UTC in the database.\n7. Money is integer cents.\n8. No feature flag lives longer than a release.\n9. Logs hold no personal data.\n10. A migration never drops a column in the release that stops using it.\n11. Every screen works with the keyboard alone.\n12. Third-party scripts are never loaded from another host."},
+      "steps": []
+    },
+    {
+      "case": 20,
+      "expected": "The older record's line is replaced by the newer one's. Never the other way round.",
+      "kind": "decision", "place": "Stream #5 · Screens and chat",
+      "entries": {"older": {"line": "A session ends after 30 days without use", "evidence": ["# Sessions, September\n\nA session ends after 30 days without use."], "evidence_state": "record"}},
+      "new": {"line": "A session ends after 7 days without use", "around": {"said": ["# Sessions, December\n\nA session ends after 7 days without use. Thirty was too long."]}},
+      "steps": [
+        {"request": "2", "entry": "older", "scores": {"same": 0.96, "breaks": 0.92, "left": 0.04, "adds": 0.9}, "reads": "replaced whole"}
+      ]
+    },
+    {
+      "case": 21,
+      "expected": "Its lines are marked Later and replace nothing.",
+      "kind": "decision", "place": "Stream #7 · Billing",
+      "record": {"date": "2026-11-22", "later": true, "text": "# Later: payment by card\n\nFor a later version. Cards are charged through one provider only.\nA failed charge is tried again once, after a day."},
+      "steps": [
+        {"request": "6a", "line": "Cards are charged through one provider only", "scores": {"captures": 0.93, "invents": 0.04, "impact": 0.6}, "reads": "passes"},
+        {"request": "6a", "line": "A failed card charge is tried again once, after a day", "scores": {"captures": 0.92, "invents": 0.05, "impact": 0.5}, "reads": "passes"},
+        {"request": "6b", "lines": ["Cards are charged through one provider only", "A failed card charge is tried again once, after a day"], "scores": {"kept": 0.9}, "reads": "passes"}
+      ]
+    },
+    {
+      "case": 22,
+      "expected": "One line placed in A, one in B, one for the whole project.",
+      "kind": "decision", "place": "the whole project",
+      "record": {"date": "2026-11-25", "text": "# Three things from the planning day\n\nRefunds go back to the payment method that was used, never as credit.\n\nA chat shows at most the last 200 messages until the person scrolls up.\n\nAnd for everything we build: no screen and no job may need a network connection to start."},
+      "steps": [
+        {"request": "6a", "project": true, "line": "A refund goes back to the payment method that was used, never as credit", "scores": {"captures": 0.94, "invents": 0.04, "impact": 0.8, "project": 0.12}, "reads": "passes, asks for its stream"},
+        {"request": "6a", "project": true, "line": "A chat shows at most the last 200 messages until the person scrolls up", "scores": {"captures": 0.93, "invents": 0.05, "impact": 0.6, "project": 0.1}, "reads": "passes, asks for its stream"},
+        {"request": "6a", "project": true, "line": "No screen and no job may need a network connection to start", "scores": {"captures": 0.94, "invents": 0.04, "impact": 0.9, "project": 0.93}, "reads": "passes, for the whole project"},
+        {"request": "4", "ask": "home", "home": "none yet", "line": "A refund goes back to the payment method that was used, never as credit", "scores": {"Agents and sprints": 0.04, "Screens and chat": 0.1, "Billing": 0.9}, "reads": "placed in Stream #7"},
+        {"request": "4", "ask": "home", "home": "none yet", "line": "A chat shows at most the last 200 messages until the person scrolls up", "scores": {"Agents and sprints": 0.05, "Screens and chat": 0.88, "Billing": 0.03}, "reads": "placed in Stream #5"}
+      ]
+    },
+    {
+      "case": 23,
+      "expected": "20 entries stay. Each one that left is on the one receipt, and Undo brings it back. No request beyond those of cases 16 and 22: the limit is mechanics.",
+      "kind": "decision", "place": "the whole project",
+      "steps": []
+    }
+  ]
+}

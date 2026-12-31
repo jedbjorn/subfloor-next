@@ -105,28 +105,35 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await shot(page, 'phone-grouped-flags')
   await page.setViewportSize({ width: 1366, height: 850 })
 
-  // A decision sits with the stream of the features that link it. Across streams it is listed once.
+  // A decision sits with its own stream, or with the whole project. The cards that link a longer
+  // record do not place it. What an import proposed is listed with the import only.
+  const first = (await (await page.request.get(origin + '/api/state?project=' + grouped)).json()).decisions.find(d => d.number === 1)
+  const stream = (await plan()).streams.find(s => s.name === 'Billing')
+  assert((await page.request.post(origin + '/api/entries/' + first.id,
+    { data: { revision: first.revision, place: 'stream', stream: stream.id } })).ok())
   await page.goto(origin + '/?tab=decisions&project=' + grouped)
   await list.locator('article').first().waitFor()
-  assert.deepEqual(await labels(list, 2), ['Project rules', billing, 'Several streams', 'Unassigned'])
-  assert.equal(await list.locator('article').count(), 5)
-  assert.deepEqual(await labels(group(list, billing), 3), ['Decision #1 · Invoices are numbered per customer'])
-  const shared = group(list, 'Several streams').locator('article')
-  assert.deepEqual(await labels(shared, 3), ['Decision #2 · Exports are CSV first'])
-  await shared.getByText(billing + ', ' + search, { exact: true }).waitFor()
-  // Review member submissions individually. Only v1 imports support bulk acceptance.
-  assert.deepEqual(await labels(group(list, 'Unassigned'), 3), ['Decision #5 · Round to two places',
-    'Decision #4 · Charge tax by delivery address', 'Decision #3 · Keep one currency per account'])
+  assert.deepEqual(await labels(list, 2), ['Project rules', 'My decisions', 'Recent changes', 'How it is going'])
+  assert.deepEqual(await labels(list, 3), [billing, 'Whole project'])
+  assert.equal(await list.locator('article').count(), 3)
+  assert.deepEqual(await labels(group(list, billing), 4), ['Decision #1 · Invoices are numbered per customer'])
+  assert.deepEqual(await labels(group(list, 'Whole project'), 4), ['Decision #3 · Keep one currency per account',
+    'Decision #2 · Exports are CSV first'])
+  await group(list, 'Whole project').getByText('Feature #1 · Export invoices, Feature #2 · Saved views', { exact: true }).waitFor()
   assert.equal(await list.locator('article input[type=checkbox]').count(), 0)
-  assert.equal(await list.getByRole('button', { name: 'Approve', exact: true }).count(), 2)
+  assert.equal(await list.getByRole('button', { name: 'Approve', exact: true }).count(), 0)
   await shot(page, 'grouped-decisions')
-  await page.getByLabel('Decision status').selectOption('proposed')
+  await page.getByLabel('Decision status').selectOption('imported')
   await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 2)
-  assert.deepEqual(await labels(list, 2), ['Project rules'])
+  assert.deepEqual(await labels(list, 2), ['Project rules', 'Imported from v1'])
+  assert.deepEqual(await labels(list, 4), ['Decision #5 · Round to two places', 'Decision #4 · Charge tax by delivery address'])
+  // Only what an import proposed is accepted, in one pass.
+  assert.equal(await list.locator('article input[type=checkbox]').count(), 2)
   await page.getByLabel('Decision status').selectOption('')
   await page.getByLabel('Search decisions', { exact: true }).fill('CSV')
   await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 1)
-  assert.deepEqual(await labels(list, 2), ['Project rules', 'Several streams'])
+  assert.deepEqual(await labels(list, 2), ['Project rules', 'My decisions'])
+  assert.deepEqual(await labels(list, 3), [])
   await page.setViewportSize({ width: 390, height: 780 })
   await shot(page, 'phone-grouped-decisions')
   await page.setViewportSize({ width: 1366, height: 850 })
@@ -261,7 +268,8 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await page.goto(origin + '/?tab=decisions&project=' + plain)
   await list.locator('article').first().waitFor()
   assert.equal(await list.locator('article').count(), 2)
-  assert.deepEqual(await labels(list, 2), ['Project rules'])
+  assert.deepEqual(await labels(list, 2), ['Project rules', 'My decisions', 'Recent changes', 'How it is going'])
+  assert.deepEqual(await labels(list, 3), [])
   // Without streams the documents still read by feature, then those of no feature.
   await page.goto(origin + '/?tab=docs&project=' + plain)
   await row('Doc #3').waitFor()

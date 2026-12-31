@@ -8,7 +8,7 @@ On the loopback port the server owner sends `Authorization: Bearer` with the tok
 
 Use the UUID for identity and authorization. Show the type, human number and display name together. For example, **Spec #1 · Count sessions per project · revision 1** belongs to **Feature #1 · Subfloor Manager · Token analytics**. Numbers are positive and stable within their scope. Treat unknown historical values as unavailable.
 
-- Each project has separate sequences for streams, features, documents, flags and decisions. Specs and docs share one sequence. The short decision title comes from the first line of the ruling. A decision lists every decision it `replaces` and the `features` it is linked to, or would be once it is accepted, and has `later` when it was put off or is meant for a later version. A feature includes `decision_refs` for its linked decisions.
+- Each project has separate sequences for streams, features, documents, flags and decisions. Specs and docs share one sequence. The short decision title comes from the first line of the ruling. A decision names its `stream` (null for the whole project), the feature it was `made_on`, its `related` streams, every decision it `replaces` and the `features` a longer record is linked to. Its `mark` is `later`, `one_case`, `taken_back` or null. A feature includes `decision_refs` for its linked decisions.
 - A saved document’s `feature_ref` identifies its current parent. Prior document versions and saved spec reviews use the reference captured with that version. A split proposal identifies its stream at launch. A reference is `{id,number,title}`. Stream records use `name`. Render all text as data.
 - Builds and sprints use one sequence per project and operator. Their private `work_ref` identifies the root run, including on a job continuation. Its `label` is the name it was launched with: `Quick fix`, `Mini-sprint` or `Sprint`. An ordinary Ask has no work number. Scoped runs can carry `feature_ref` from launch, including Ask. Both references can also appear on conversation summaries, Check in, the sprint board and private timing records. They do not authorize a lookup across operators.
 - Detailed delivery turns can include `delivery_documents` with `spec` and `doc`, and `delivery_flags`. Use the original published titles, plus the frozen spec revision. Migrated rows may lack an original title or a historical parent. The private HTML report pairs the sprint number with the frozen spec title so the export can omit private prompt text.
@@ -57,7 +57,7 @@ type State = {
   server_ms:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
   conversations:Thread[], conversation_id:string|null, runs:Run[], linked_run:Run|null,
-  sprints:Run[], mini_sprints:Run[], decisions:object[], personal_preferences:{id:string,body:string,positive:boolean}[],
+  sprints:Run[], mini_sprints:Run[], decisions:Decision[], personal_preferences:Preference[], entry_receipts:EntryReceipt[],
   team_work:TeamWork[], preferences:Preferences
 }
 // Other members' open Builds and Sprints in the selected project, newest first, at most 100. Nothing from their chats.
@@ -373,7 +373,7 @@ type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,inte
 
 ## Shared project records and environment
 
-The following paths are relative to `/api/projects/{id}`. Project members can read and edit planning records according to role, and shared decisions require an admin to publish or accept them. Create a record without an ID or revision. For updates submit both and the edited record. Source types in the checkout are `web/src/planning.ts` and `web/src/environments.ts`. Frozen specs stay read-only, with editable successor drafts created as new records.
+The following paths are relative to `/api/projects/{id}`. Project members can read and edit planning records according to role. A decision belongs to the member who made it, and only an imported proposal is accepted by an admin. Create a record without an ID or revision. For updates submit both and the edited record. Source types in the checkout are `web/src/planning.ts` and `web/src/environments.ts`. Frozen specs stay read-only, with editable successor drafts created as new records.
 
 A Team member can start a fresh read-only consultation with `POST /runs` under this project. Send `kind:"ask"`, `role:"REV"`, an empty `prompt`, a `request_id`, the usual REV `selection` and `spec_review:{document_id, revision}`. Omit conversation and feature IDs. The server reads the exact saved, editable active spec. A very long one reaches REV as a file. Changed or inactive records are rejected. The original turn's `spec_review` marker points at the private review snapshot. Its source revision and reply stay readable after ordinary history pruning. Later replies use ordinary chat. This consultation has no effect on a delivery verdict.
 
@@ -386,7 +386,7 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | GET `/docs/{doc_id}/history/{revision}` | Shared prior revision with body. Restore through an ordinary new save using the latest revision. |
 | GET `/docs/{doc_id}/reviews` | Current revision and up to 50 spec review attempts by the current operator, newest first. |
 | GET `/spec-reviews/{run_id}` | The operator’s exact reviewed version and answer, with the current revision when available. |
-| POST `/features` | Save a card including blockers and decision links. The server rejects cycles and changes to the feature scope of a chat decision. |
+| POST `/features` | Save a card including blockers and decision links. The server rejects cycles. A decision recorded from chat belongs to a stream, not to cards, and is refused here. |
 | POST `/flags` | Create, update, resolve or reopen an issue. `priority` is `high`, `medium` or `low`, `next_up` is `you`, `agent` or `outside`, and `stream_id` files a flag without a feature. Each one left out stays as it is (`medium`, `agent` and no stream for a new flag). `/plan` adds `reported`: `fixed`, `duplicate` or null. |
 | POST `/streams` | Save a stream with name and purpose. |
 | POST `/split` | Parent ID and children with name, purpose and feature ID array under `features`. Transaction moves every card once. |
@@ -396,8 +396,9 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | POST `/rules/{rule_id}/remove` | Admin: `{}` removes a rule or dismisses a proposal. |
 | GET `/instruction-files` | Admin: `{files:[name]}`, the repository's own instruction files nobody has gone through yet. |
 | POST `/instruction-files/sorted` | Admin: `{}` says the instruction files need no more reading. |
-| POST `/decisions` | Direct API and CLI writes take `{body,supersedes?}`. An admin publishes, a member proposes. These writes and v1 imports are separate from automatic chat capture. A direct write cannot supersede chat memory. |
-| POST `/decisions/accept` | Admin only. `{ids}` accepts 1–500 proposals, each in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A stale proposal or one from another project is skipped. |
+| POST `/decisions` | A direct write by API or CLI (`sf decide`): `{body,supersedes?}`, up to 4 KiB. It is the caller's own decision, in force at once, for any member. `supersedes` names one of the caller's own decisions in force, which it replaces in the same place; another member's returns 403. A body over 280 characters or one line is a [long record](workspace.md#long-records). Returns `{ok,id,number,title}`. |
+| POST `/decisions/accept` | Admin only, for proposals from a v1 import. `{ids}` accepts 1–500, each in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A stale proposal or one from another project is skipped. |
+| GET `/entries/retired` | The caller's own decisions and preferences that are no longer in force, newest first, up to 500 of each: `{decisions,preferences}`. Each says `retired_why` and `replaced_by`. |
 | GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger, audience and `roles` (PLN, DEV, REV, ADM; empty is every role; left out, an edit keeps them). Built-ins are read-only. |
 | GET `/admin/overview` | Admin-only [local inventory](admin.md). |
 | GET `/environments` | Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog. |
@@ -408,18 +409,6 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 To request a split suggestion in Team, send `POST /runs` under the project with `kind:"ask"`, `role:"PLN"`, empty `prompt`, a UUID `request_id`, PLN `selection`, `expected_plan_revision` and `stream_split:{stream_id}`. Check the original run’s `stream_split.proposed` before opening the draft. Confirm the edited proposal through `POST /split` with `proposal_run_id` set to the original run UUID. A changed stream or changed card can invalidate the draft. A manual split requires no prior model call.
 
 Environment mutations use `{action:'register',machine:Registration}`, `{action:'attach',id}`, `{action:'detach',id,revision}` or `{action:'configure',id,revision,verify,named_checks?,live_drive?,packs,activate,revit_year?,update_pack?}`. Machine registration includes `name`, `platform`, `address` (the device's Tailscale name or tailnet IP; any other address is refused) and `runner` (SSH alias). Every machine is a tailnet device: `kind` may be omitted and only accepts `tailscale`. Active settings change the project's environment revision. Omitted `live_drive` preserves existing settings. Saved check and scenario each have an 8 KiB text limit. `GET /api/machines` lists the owner-only fleet and bindings. `POST /api/machines/{id}` changes it with `{registration,revision,remove}`. `POST /api/machines/{id}/check {}` probes it. See [Admin](admin.md).
-
-`GET /api/state` returns the project’s active and proposed `decisions`. They carry `author` (null for a project's sole member), `accepted_by` when someone else approved, `stream_id`, `imported` for v1 imports, `memory` for chat capture, `deferred` and `positive`. Source messages stay private. The caller’s active `personal_preferences` follow their login across projects. The separate `preferences` object controls the app’s appearance and rendering. Plan docs use `task_list` for checklists made from v1 tasks.
-
-With Jev configured, the agent can submit `record_decision` with `{body,words,feature?}` or `record_preference` with `{body,words}` through `update_project_record`. Use a feature number for one feature, omit it for the project. Quote the user exactly in `words` and limit `body` to 280 characters. The receipt has kind `decision` and action `proposed` for a shared proposal, or kind `preference` and action `noted` for a personal preference. See [capture and consolidation](workspace.md#review-and-combine-decisions).
-
-| Route | Request and effect |
-|---|---|
-| POST `/api/decisions/{id}/accept` | `{}` as project admin. Approves a pending proposal and retires the decisions it replaces atomically. A stale replacement returns 409. |
-| POST `/api/decisions/{id}/defer` | `{}` as project admin on the caller’s own pending chat proposal. Leaves it available in Decisions. |
-| POST `/api/decisions/{id}/feedback` | `{positive:boolean}` as project admin. True marks a current decision useful. False rejects a proposal or retires a current decision. |
-| POST `/api/preferences/{id}/feedback` | `{positive:boolean}` on the caller’s current preference. True marks it useful, false retires it. |
-| GET or POST `/api/server/decisions` | Server owner only. GET returns `{jev,key,key_page}` with `key` set to `present`, `missing` or `rejected`. POST `{jev:boolean}` turns capture on or off. |
 
 Token vault endpoints work on the caller's own entries: the server owner's, or a project member's own. Another person's entry is a 404, for the owner and admins too, and a login in no project gets 403. Members can create `openai`, `anthropic`, `deepseek`, `ollama-cloud`, `openai-compatible`, `brave` and `tavily` entries, also in a project they are in, and create, edit, rotate, test and delete them over Serve; their `openai-compatible` `base_url` must be HTTPS at a public address, checked again at every connection, and cannot be changed later. Reset, import and reveal are the owner's. The loopback rules below are for the owner's entries. `GET /api/vault[?project=ID]` returns `{state:"empty"|"ready"|"locked",lock,message,local,manage,entries,kinds}`; `manage` is whether the caller may delete entries and add `openai-compatible` ones from here, `kinds` lists what they may add; each kind and entry has `key_page` (`{at,url}`, the provider's page for its keys, or null); `lock` is null or `missing`, `not_private` or `different_key`, and `message` is the fixed remedy for it for global entries or one project's entries. Entries carry metadata only (`id,name,kind,project_id,alias,base_url,models,hint,fingerprint,note,expires_at,rotate_days,rotate_due,version,revision,locked,integrated,revealable,previous_hint,check_status,checked_at` and timestamps), never a value. `POST /api/vault/entries {name,kind,value,project_id?,note?,expires_at?,rotate_days?,models?,alias?,base_url?}` creates an entry (`openai-compatible` with `alias` and `base_url` is loopback-only). `POST /api/vault/entries/{id}/rotate {value,version,rotate_days?}` replaces the value and returns 409 for a stale `version`. `POST /api/vault/entries/{id} {revision,name?,note?,expires_at?,rotate_days?,models?,base_url?}` edits metadata, returns `{revision}` and answers 409 for a stale `revision` (any edit, rotate or reset moves it; `version` changes only on rotate); `expires_at` is a `YYYY-MM-DD` date and `""` clears it. `rotate_days` (1–3650, 0 for none) reminds that many days after the last rotation: `rotate_due` is then true. A `base_url` change (loopback only) re-seals the stored values and clears the check result. `POST /api/vault/entries/{id}/test {}` (also over Serve) checks the stored key with one GET from the daemon (8 s, no redirects: `/models` on the AI provider's base, GitHub `/user`, Cloudflare `/user/tokens/verify`, TypeSafe `/v1/models`, Tavily `/usage`, Brave one `web/search?q=subfloor&count=1`) and returns only `{check_status:"ok"|"rejected"|"unreachable"|"unsupported",checked_at}`; 2xx is `ok`, 401/403 (and Brave's 422) `rejected`, anything else `unreachable`, `custom` `unsupported`. `brave`, `tavily` and `typesafe` entries are global only (a project-scoped create returns 400). It is stored on the entry, recorded as a `test` audit event, cleared by a rotate, and answers 409 if the entry was rotated meanwhile. Loopback only: `POST /api/vault/entries/{id}/reveal {}` returns `{value}` for `custom` and `cloudflare` entries, `POST /api/vault/entries/{id}/delete {version}` and `POST /api/vault/reset {confirm:"reset"}`, which returns `{state,kept}` with the file name the previous key file was kept under (`vault.key.<time>.old`), or null. A locked vault, or an entry whose value a key reset dropped, returns 409 with a fixed message. `GET /api/vault/import` returns `{found}`: whether the owner's legacy plaintext OpenCode key file exists. `POST /api/vault/import {}` (loopback only, audited as `import`) moves that file into the vault and deletes it: a built-in kind when its provider is that kind's id at its canonical base URL, otherwise `openai-compatible` with the file's provider as `alias`, keeping `models`. It returns `{id,kind,provider,deleted,message}` with a fixed reminder to rotate the key; 404 without a file, 409 when the vault already has that kind and alias (the file is kept), and fixed 400/409 messages for a file it cannot use. The key is never returned or logged. Members' files are never read. See [token vault](workspace.md#token-vault).
 
@@ -434,6 +423,69 @@ Codex, Claude Code and OpenCode leads of every role, in Asks, Builds and every s
 The OpenCode key proxy is not part of this API. OpenCode reaches it only through its forwarder (`subfloord opencode-forward`), its parent process, which listens on a free loopback port for this run. It listens on the owner-only unix socket `$SF_STATE/vault-proxy.sock` without app authentication and accepts only requests whose `Host` is `127.0.0.1` with a port, no `Origin`, and a live run token (`sfp_…`, as `Authorization: Bearer` or, for Anthropic, `x-api-key`) for that provider. A token opens only the keys of the person whose run it is, looked up per request while they are a member. Allowed: `POST /openai/responses`, `POST /anthropic/messages` (query string kept, forwarded to `/v1/messages`), `POST /deepseek/chat/completions`, `POST /ollama-cloud/chat/completions` and `POST /<alias>/chat/completions` for an OpenAI-compatible entry; `GET /openai/responses` (the WebSocket probe) gets a fixed 404 and is never forwarded. Errors are fixed JSON `{type:"error",error:{type:"subfloor_vault",message}}`: 401 bad token, 403 Host or Origin, 404 path, 405 OPTIONS, 413 over 32 MiB, 423 vault locked, 424 no usable key (none stored, value dropped by a key reset, unreadable, or an unusable base URL), 429 over 16 in flight, 502/504 provider unreachable or slow, 503 vault unavailable; a provider 401/403 keeps its status with the fixed "rotate it" message. Request headers forwarded: `content-type`, `accept`, and for Anthropic `anthropic-version` and `anthropic-beta`; response headers kept: `content-type`, `content-encoding`, `cache-control`, `retry-after`, `x-ratelimit-*`, `anthropic-ratelimit-*`, `request-id`, `x-request-id`.
 
 Connection endpoints include `GET /api/connections` (redacted status; `claude_expires` is the Claude Code sign-in end time in unix seconds, or null when unknown; `key_pages`, the pages where the AI providers’ keys are made), local `POST /api/connections/open {service}` (`tailscale`, `codex`, `claude` or `github`; it opens the provider’s own sign-in in a terminal on the host), local `POST /api/connections/serve {enable,host,login}`, local `POST /api/connections/profile {login}` for accepted member CLI homes, and owner `GET /api/connections/devices` for visible `tag:sf-test` devices (`role:'test'`) and production devices (`role:'prod'`, never selectable). See [account setup](tailscale.md#2-connect-people-to-the-server).
+
+### Decisions and preferences
+
+An entry is a decision or a preference. It belongs to one person, is in force when it is saved and waits for no approval. See [what people see](workspace.md#decisions-and-documents). Nothing in the API proposes, scores or approves what was said in chat. The routes of earlier releases that put off a chat proposal or took feedback on a decision or a preference are gone and answer 404.
+
+`GET /api/state` returns, by the read rule:
+
+- `decisions`: the caller's own decisions of the selected project and, by name, their teammates', in force or proposed by a v1 import.
+- `personal_preferences`: the caller's own preferences in force, this project's first, then the global ones. Nobody else's, ever.
+- `entry_receipts`: the caller's receipts of the last 30 days, newest first.
+
+The separate `preferences` object controls the app’s appearance and rendering. Plan docs use `task_list` for checklists made from v1 tasks.
+
+```ts
+type Ref = { id:string, number:number, name:string }          // a stream
+type Decision = {
+  id:string, kind:'decision', number:number, title:string, body:string, project_id:string,
+  status:'active'|'proposed'|'superseded'|'obsolete', revision:number, created_at:string,
+  mine:boolean, author:string|null,              // the owner; null for a project's sole member
+  stream_id:string|null, stream:Ref|null,        // null: the whole project
+  made_on:{id:string,number:number,title:string}|null,   // the feature it was said on; decides nothing
+  related:(Ref & {by:'engine'|'person'})[],      // other streams it holds for
+  mark:'later'|'one_case'|'taken_back'|null, later:boolean,
+  by_hand:boolean, memory:boolean, imported:boolean,
+  supersedes:string|null, replaces:object[], features:object[],
+  retired_why:Why|null, retired_at:string|null, replaced_by:string|null,
+  distil:'waits'|'rests'|null, distil_why:string|null,   // a long record in force
+  distilled_from:{id:string,number:number}|null, distilled_into:{id:string,number:number}[]
+}
+type Preference = {
+  id:string, kind:'preference', body:string, project_id:string|null, global:boolean,
+  status:'active'|'retired', mark:'later'|'one_case'|'taken_back'|null, by_hand:boolean,
+  revision:number, created_at:string, mine:true,
+  retired_why:Why|null, retired_at:string|null, replaced_by:string|null
+}
+type Why = 'edited'|'retired'|'reworded'|'combined'|'replaced'|'repeat'|'distilled'|'limit'|'now_global'|'undone'
+type Brief = { id:string, kind:'decision'|'preference', body:string, current:boolean, revision:number,
+  number:number|null, stream:Ref|null }
+type EntryReceipt = {
+  id:string, at:string, undone:boolean, project_id:string|null,
+  action:'reworded'|'combined'|'replaced'|'repeat'|'widened'|'placed'|'related'|'distilled'|'left'|'mark',
+  entry:Brief, others:Brief[], streams:Ref[], mark:string|null, limit:number|null,
+  conversation_id:string|null, held:boolean, run_id:string|null   // the reply it shows under
+}
+```
+
+A decision's `distil` is `waits` for a long record that has not been distilled and `rests` when a pass left it as it is, with a reason code in `distil_why`, such as `separate`, `too_long`, `no_fit`, `secret`, `failed_twice`, `changed`, `timeout` or `undone`. A receipt with `held` belongs under the reply of the person's next own turn in that project; `run_id` is null until that turn exists. A teammate's decision carries no evidence and no receipt.
+
+An agent files with `record_decision` `{body,project?}` or `record_preference` `{body,global?}` through `update_project_record`. `body` is one line of at most 280 characters. `project:true` is for the whole project; otherwise the decision takes the stream of the chat's card. `global:true` is for all of the person's projects. The host attaches the person's own messages of the turn as evidence: the tool takes no words of theirs, and an earlier client's `words` or `feature` is ignored. With nothing said by the person in that chat the call is refused and saves nothing. The receipt under the turn has kind `decision` or `preference`, action `noted` and the title **Decision recorded**, **Project preference recorded** or **Global preference recorded**. No model and no Jev is asked during the call.
+
+| Route | Request and effect |
+|---|---|
+| GET `/api/entries/{id}` | An entry the caller may read: `{entry,from,now?,evidence?}`. `entry` is as recorded, `now` the entry that stands for it after a rewording, combining or edit, `from` what the current one was made from as `{id,kind,body,why,number}`. `evidence` is what the person said, for the owner only. 404 for another person's preference. |
+| POST `/api/entries/{id}` | The owner's edit: `{revision,body?,kind?,place?,stream?,project?,lift_mark?,relate?,unrelate?}`. `kind` is `decision` or `preference`. `place` is `stream` or `project` for a decision, `project` or `global` for a preference. `stream` is a stream UUID, `project` the project a global preference goes to, `relate` and `unrelate` stream UUIDs for a stream decision. Saved as made and in force at once. A new `body` or `kind` makes a new entry (a decision gets a new number) and retires the earlier one. Returns the entry as it is now, as in GET. 403 for someone else's entry, 409 when `revision` is not the current one or the entry is no longer in force, 400 for a global decision. |
+| POST `/api/entries/{id}/retire` | `{revision}` as owner. Out of force at once and still readable. Returns the entry as in GET. |
+| POST `/api/entries/{id}/again` | `{revision}` as owner, on a long record with `distil:'rests'`. Starts one more pass. 409 otherwise. |
+| POST `/api/entries/receipts/{id}/undo` | `{}` as the receipt's owner. Takes that one engine action back; what it restores counts as written by hand. Returns `{ok:true}`. 404 for someone else's receipt, 409 when it is undone already or an entry it names has changed since. |
+| GET `/api/entries/log?project=UUID` | The caller's own log of the last 30 days: `{counts,rows,long_waiting}`. `counts` are `{event,action,reason,within,count}` with `within` `day`, `week` or null for how soon a person's change followed the engine's. `rows` are up to 500 log rows with their `scores` by question. `long_waiting` is `{count,since}`. Numbers and codes only: no line and no message. |
+| POST `/api/decisions/{id}/accept` | `{}` as project admin, for a proposal from a v1 import only. It is in force and the accepter's, and retires the decision it replaces atomically. A stale replacement returns 409. |
+| GET or POST `/api/server/decisions` | Server owner only. GET returns `{jev,limit,key,key_page}` with `key` set to `present`, `missing` or `rejected`. POST `{jev?:boolean,limit?:number}` turns Jev's work on entries on or off and sets how many entries each list holds, 5 to 50. With `jev` off entries are still recorded and in force. Lowering `limit` retires nothing in this call. |
+| GET `/api/server/decisions/log` | Server owner only. `{totals:[{event,action,reason,count}]}` for the whole server over 30 days: numbers only, no entry and no name. |
+
+Log `event` is `judged`, `action`, `refused`, `undone`, `edited`, `moved`, `retired`, `mark_lifted`, `related_added`, `related_removed` or `again`. A change to an entry sends `refresh` over `WS /api/events`: for a preference to its owner's clients, for a decision to every connected client, which then reads what the rule lets it read.
 
 ### Additional dev checks
 

@@ -406,13 +406,13 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/report", get(report::open))
         .route("/api/projects/{id}/decisions", post(api::decide))
         .route("/api/decisions/{id}/accept", post(api::accept))
-        .route("/api/decisions/{id}/defer", post(api::defer_decision))
         .route(
             "/api/projects/{id}/decisions/accept",
             post(api::accept_many),
         )
         .route("/api/preferences", post(api::preferences))
-        .route("/api/{*rest}", get(|| async { missing() }))
+        // An address that is not there is not found, whatever the method.
+        .route("/api/{*rest}", axum::routing::any(|| async { missing() }))
         .fallback_service(files)
         .layer(axum::extract::DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(
@@ -652,6 +652,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
     tokio::spawn(messages::worker(app.clone(), stop.clone()));
     tokio::spawn(questions::worker(app.clone(), stop.clone()));
+    tokio::spawn(decisions::worker::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

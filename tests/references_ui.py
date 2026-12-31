@@ -48,9 +48,12 @@ def exercise(h, project, fresh):
               SELECT '{pid}','local','Archived comparison '||i,'active' FROM generate_series(1,500) i""")
     active = add("decisions", body="# Offline use\n\nKeep the last filter locally.")
     h.sql(f"INSERT INTO feature_decisions(feature_id,decision_id) VALUES('{second['id']}','{active['id']}')")
-    proposal = api(path + "/decisions", dict(body="# Offline use\n\nAsk before sharing.",
-                                               supersedes=active["id"]), remote=h.USER)
+    # A proposal to replace it, as a v1 import leaves one. Nothing else waits for an approval.
+    seeded = h.sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
+                       VALUES('{pid}','{h.USER}',E'# Offline use\\n\\nAsk before sharing.','proposed','{active['id']}')
+                       RETURNING id""").split()[0]
     decisions = api("state?project=" + pid)["decisions"]
+    proposal = next(dict(id=d["id"], number=d["number"], title=d["title"]) for d in decisions if d["id"] == seeded)
     assert len(decisions) == 503 and any(d["id"] == ruling["id"] for d in decisions)
     data = dict(pid=pid, other=fresh["id"], duplicate=duplicate, first=first, second=second,
                 longCard=long_card, longName=long_name, stream=stream, studio=studio,

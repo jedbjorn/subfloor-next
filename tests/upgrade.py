@@ -4,6 +4,7 @@ Usage: python3 tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]
 Uses no model login and never opens an operator's state directory.
 """
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,18 @@ import urllib.request
 
 import launcher
 import scratch
+
+# A long decision in force before the upgrade, which rules six matters.
+SIX_MATTERS = """# Six matters
+
+Decided after the review, with the reasons kept in the report.
+
+1. Prices are in euros, without decimals.
+2. Reports are stored in Postgres.
+3. Lists load 50 rows at a time.
+4. Nothing merges by itself.
+5. Exports are CSV first.
+6. Logs stay for a year."""
 
 
 def check(previous, candidate, base):
@@ -88,6 +101,43 @@ def check(previous, candidate, base):
         call("preferences",{"profile":"Compact","style":"Sepia"})
         reset_memory = not migration(166)
         previous_decision = call(f"projects/{p}/decisions",{"body":"Previous decision"})["id"]
+        # From a release where a decision waited for approval: one a person
+        # wrote and another accepted, a chat proposal that waits on its card,
+        # a proposal from a v1 import, two preferences, a short line captured
+        # on a feature, and three long decisions in force, one of which rules
+        # six matters. They belong to a project of their own, so the checks
+        # on the others hold.
+        owned = bool(migration(166)) and value("SELECT to_regclass('entry_jobs') IS NULL") == "t"
+        seeded = {p, second}
+        if owned:
+            third = call("projects",{"path":str(base/"third"),"create":True})["id"]
+            seeded.add(third)
+            sql(f"""INSERT INTO operators(login) VALUES('other@example.test');
+                    INSERT INTO members(project_id,login,role) VALUES('{third}','other@example.test','user');
+                    INSERT INTO streams(id,project_id,name) VALUES('00000000-0000-0000-0000-000000000051','{third}','Area');
+                    INSERT INTO features(id,project_id,title,status,stream_id) VALUES
+                        ('00000000-0000-0000-0000-0000000000f1','{third}','Card','next','00000000-0000-0000-0000-000000000051');
+                    INSERT INTO decisions(id,project_id,author,accepted_by,body,status) VALUES
+                        ('00000000-0000-0000-0000-0000000000d1','{third}','other@example.test','local','Written by one, accepted by another.','active');
+                    INSERT INTO decisions(id,project_id,author,body,status,memory,memory_feature,impact,deferred) VALUES
+                        ('00000000-0000-0000-0000-0000000000d2','{third}','other@example.test','Totals in euros.','proposed',true,
+                         '00000000-0000-0000-0000-0000000000f1',0.9,true);
+                    INSERT INTO decisions(id,project_id,author,body,status) VALUES
+                        ('00000000-0000-0000-0000-0000000000d4','{third}','local','From v1.','proposed');
+                    INSERT INTO legacy_imports(id,project_id,token,summary,project_stamp,fingerprint) VALUES
+                        ('00000000-0000-0000-0000-0000000000e1','{third}','t','{{}}','','');
+                    INSERT INTO legacy_items(import_id,kind,source_id,id,details) VALUES
+                        ('00000000-0000-0000-0000-0000000000e1','decision',1,'00000000-0000-0000-0000-0000000000d4','{{}}');
+                    INSERT INTO decisions(id,project_id,author,accepted_by,body,status,memory,memory_feature,impact) VALUES
+                        ('00000000-0000-0000-0000-0000000000d6','{third}','local','local','Lists load 50 rows at a time.','active',true,
+                         '00000000-0000-0000-0000-0000000000f1',0.7);
+                    INSERT INTO decisions(id,project_id,author,body,status,created_at) VALUES
+                        ('00000000-0000-0000-0000-0000000000d7','{third}','local',$long${SIX_MATTERS}$long$,'active',now()-interval '3 days'),
+                        ('00000000-0000-0000-0000-0000000000d8','{third}','local',repeat('One long line. ',20),'active',now()-interval '2 days'),
+                        ('00000000-0000-0000-0000-0000000000d9','{third}','local',$long$# Two lines
+
+With its reasons.$long$,'active',now()-interval '1 day');
+                    INSERT INTO preferences(login,body,impact) VALUES('local','Short replies.',0.9),('other@example.test','Tables first.',0.7)""")
         has_rules = bool(migration(116))
         if has_rules:
             sql(f"""INSERT INTO project_rules(project_id,body,changed_by)
@@ -182,10 +232,41 @@ def check(previous, candidate, base):
             # starts. A saved version number alone cannot prove which of
             # two migrations originally written with that number ran.
             assert value("""SELECT result_read FROM background_jobs LIMIT 0;
-                            SELECT proposal_id FROM decision_consolidations LIMIT 0;
+                            SELECT unplaced FROM entry_jobs LIMIT 0;
                             SELECT checkout FROM box_leases LIMIT 0;
                             SELECT peer_id FROM test_boxes LIMIT 0;
                             SELECT revision FROM box_first_login LIMIT 0;""") == ""
+            if owned:
+                # Every entry is its person's: the accepter's, the author's in
+                # force in the stream of its card and queued, the import's
+                # still a proposal, both preferences global, the limit 20.
+                # The short line holds for its feature's stream, with that
+                # feature as where it was made.
+                assert value(f"""SELECT string_agg(concat_ws(' ',right(id::text,2),owner,status,right(stream_id::text,2),right(made_on::text,2)),
+                                     ',' ORDER BY id) FROM entries WHERE project_id='{third}'""") == \
+                    ("d1 local active,d2 other@example.test active 51 f1,d4 local proposed,d6 local active 51 f1,"
+                     "d7 local active,d8 local active,d9 local active")
+                # All three long decisions are in force and unchanged, and
+                # each has not had its pass, the oldest first. No other
+                # decision is in that state, and none of them has a job.
+                assert value("""SELECT string_agg(concat_ws(' ',right(id::text,2),status,distil,by_hand,distil_from<=now()),','
+                                    ORDER BY created_at,id) FROM decisions WHERE distil IS NOT NULL""") == \
+                    "d7 active waits f t,d8 active waits f t,d9 active waits f t"
+                assert value("SELECT md5(body) FROM decisions WHERE id='00000000-0000-0000-0000-0000000000d7'") == \
+                    hashlib.md5(SIX_MATTERS.encode()).hexdigest()
+                assert value("SELECT string_agg(concat_ws(' ',right(entry_id::text,2),owner,why,unplaced),',') FROM entry_jobs WHERE finished_at IS NULL") \
+                    == "d2 other@example.test upgrade f"
+                assert value("SELECT string_agg(concat_ws(' ',owner,current,project_id IS NULL),',' ORDER BY owner) FROM entries WHERE kind='preference'") \
+                    == "local t t,other@example.test t t"
+                assert value("SELECT entry_limit FROM decision_settings") == "20"
+                shown = {d["id"][-2:]: (d["status"], d["mine"], d["distil"]) for d in call("state?project="+third)["decisions"]}
+                assert shown == {"d1": ("active", True, None), "d2": ("active", False, None), "d4": ("proposed", True, None),
+                                 "d6": ("active", True, None), "d7": ("active", True, "waits"), "d8": ("active", True, "waits"),
+                                 "d9": ("active", True, "waits")}, shown
+                if i:
+                    print("✓ Each decision and preference is its person's: the accepter's, a waiting chat proposal in force "
+                          "and queued, the import's still a proposal, both preferences global, the limit 20. A short line "
+                          "holds for its feature's stream. Three long decisions are in force, unchanged and wait for their pass.")
             if backfill:
                 assert migration(146) == review
                 assert value("SELECT job_follow_up FROM runs WHERE prompt='Original request'") == "t"
@@ -253,7 +334,7 @@ def check(previous, candidate, base):
     subprocess.run(["cp", "-a", "--", backup, state], check=True, timeout=60)
     proc = start(previous)
     try:
-        assert {item["id"] for item in call("state")["projects"]} == {p, second}
+        assert {item["id"] for item in call("state")["projects"]} == seeded
         assert fingerprint() == previous_data, "The old state changed after restore"
     finally:
         stop(previous,proc)
@@ -263,7 +344,7 @@ def check(previous, candidate, base):
     newer.rename(state)
     proc = start(candidate)
     try:
-        assert {item["id"] for item in call("state")["projects"]} == {p, second, fresh}
+        assert {item["id"] for item in call("state")["projects"]} == seeded | {fresh}
         assert call("state?project="+p)["preferences"] == {**appearance, **converter}
         assert call(f"projects/{p}/plan")["features"][0]["title"] == "New feature"
     finally:

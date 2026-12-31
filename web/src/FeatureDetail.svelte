@@ -10,7 +10,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { destinations, featureFor, openDoc, openFeature, scopeIds, stages, statuses } from './planView'
   import { activeDocument, type Feature, type FeatureStatus } from './planning'
-  import { message, timestamp } from './api'
+  import { message, timestamp, type Decision } from './api'
   import Dialog from './Dialog.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
   import Markdown from './Markdown.svelte'
@@ -19,6 +19,7 @@
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
   import Evidence from './Evidence.svelte'
+  import { decisionLabel, markNames, streamLists } from './entries'
 
   let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))
@@ -40,6 +41,9 @@
   let history = $derived(ws.plan.docs.filter(d => d.feature_id === feature?.id && d.frozen))
   let unlinked = $derived(ws.plan.docs.filter(d => !d.feature_id && activeDocument(d)))
   let flags = $derived(ws.plan.flags.filter(f => f.feature_id === feature?.id && !f.resolved))
+  // What holds for work on this card: the decisions of its stream and those of other streams
+  // related to it, the reader's own and by the read rule their teammates'.
+  let lists = $derived(feature?.stream_id ? streamLists(ws.data!.decisions, ws.plan.streams, feature.stream_id) : undefined)
   let linked = $state('')
   let selected = $derived(unlinked.find(d => d.id === linked))
 
@@ -97,6 +101,20 @@
     finally { busy = false }
   }
 </script>
+
+{#snippet held(name: string, list: Decision[], related: boolean)}
+  <section aria-label={name}>
+    <h3>{name} · {list.length}</h3>
+    {#each list as decision (decision.id)}
+      <div class="row wrap held">
+        <button class="link item" onclick={() => ws.navigate({ tab: 'Decisions', decision: decision.id })}>{decisionLabel(decision)}</button>
+        {#if related && decision.stream}<span class="dim">from {streamLabel(decision.stream)}</span>{/if}
+        {#if !decision.mine && decision.author}<span class="dim">{decision.author}</span>{/if}
+        {#if decision.mark}<span class="dim">{markNames[decision.mark]}</span>{/if}
+      </div>
+    {/each}
+  </section>
+{/snippet}
 
 <div class="feature">
   <Dialog title={editing ? feature ? 'Edit feature' : 'Add feature' : 'Feature'} {close}>
@@ -223,6 +241,10 @@
             <button class="link item" onclick={() => ws.navigate({ tab: 'Flags', flag: flag.id })}><Flag size={14} class="warn"/>{reference(flag, 'Flag')}</button>
           {/each}
         </section>
+        {#if lists}
+          {@render held('Stream decisions', lists.own, false)}
+          {@render held('Related decisions', lists.related, true)}
+        {/if}
         {#if feature.decisions.length}
           <section>
             <button class="link" onclick={() => ws.navigate({ tab: 'Decisions', feature: feature?.id })}>
@@ -250,6 +272,7 @@
   section { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px }
   section > h3 { margin-bottom: 7px }
   .item { display: flex; max-width: 100%; margin-top: 9px; white-space: normal; text-align: left }
+  .held { gap: 0 12px; align-items: baseline }
   .attach, .history { margin-top: 12px }
   .fields-row { align-items: flex-start }
   .accent { flex: none }

@@ -390,12 +390,19 @@ def continuity(url, pid):
     assert single["context_stats"]["switched"] and "to codex (other)" in single["answer"]
     assert "New rule on a warm session" in single["answer"]
     # Neither a changed Later mark nor replacement replays this conversation.
+    # It is told each difference in one line at the end, once.
     sql(f"UPDATE decisions SET later=true,later_changed=clock_timestamp() WHERE id='{next_decision['id']}'")
     extra=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
-    assert "New rule on a warm session" not in extra["answer"] and "Subfloor. Role" not in extra["answer"]
-    request(url+"/decisions",{"body":"Replacement rule","supersedes":next_decision["id"]})
+    rule=f"Decision #{next_decision['number']} · New rule on a warm session"
+    assert f"- Changed, whole-project decision: {rule} · Later: plan for it, do not build it now" in extra["answer"]
+    assert extra["answer"].count("New rule on a warm session")==1 and "Subfloor. Role" not in extra["answer"]
+    replacement=request(url+"/decisions",{"body":"Replacement rule","supersedes":next_decision["id"]})
     warm=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
-    assert warm["context_stats"]["resumed"] and "Replacement rule" not in warm["answer"]
+    assert warm["context_stats"]["resumed"] and "Subfloor. Role" not in warm["answer"]
+    assert (f"- In place of Decision #{next_decision['number']}, whole-project decision: "
+            f"Decision #{replacement['number']} · Replacement rule") in warm["answer"], warm["answer"]
+    quiet=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
+    assert quiet["context_stats"]["resumed"] and "Replacement rule" not in quiet["answer"]
     print("✓ 122 prior exchanges, exact resume, clean Codex ↔ Claude handoffs, same-provider switch, history paging and automatic compaction",flush=True)
 
 
@@ -1742,7 +1749,7 @@ def exercise(root):
     # guard and the input to its saved check in its own committed tree.
     second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
     fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
-    if second_borrower or "--helpers" in sys.argv or "--decision-learning" in sys.argv:
+    if second_borrower or {"--helpers", "--decision-learning", "--joined-pass"} & set(sys.argv):
         for name in (".test-repository", "calculator.py"):
             (new_path / name).write_bytes((root / name).read_bytes())
         commit_fixture(new_path)
@@ -2140,10 +2147,10 @@ def exercise(root):
         import exposure
         exposure.check(sys.modules[__name__], project, fresh)
         return
-    if {"--decision-learning", "--decision-review", "--review-advice"} & set(sys.argv):
+    if {"--decision-learning", "--decision-review", "--review-advice", "--joined-pass"} & set(sys.argv):
         import decision_learning
         decision_learning.check(sys.modules[__name__], project, fresh, review="--decision-review" in sys.argv,
-                                advice="--review-advice" in sys.argv)
+                                advice="--review-advice" in sys.argv, joined="--joined-pass" in sys.argv)
         return
     if "--vault-ui" in sys.argv:
         import vault_ui
@@ -2385,11 +2392,12 @@ def exercise(root):
     other=request("state?project="+fresh["id"],remote=USER)
     assert len(other["projects"])==1 and other["project_id"]==pid
     decision=request(url+"/decisions",{"body":"Original ruling"})
-    proposal=request(url+"/decisions",{"body":"Approved numeric results","supersedes":decision["id"]},remote=USER)
+    # A decision is its owner's: a teammate cannot replace it, and nothing waits for an approval.
+    request(url+"/decisions",{"body":"Not mine to replace","supersedes":decision["id"]},remote=USER,status=403)
     first=turn("ask","repeat context")
     answer=wait_for(first,"complete")["answer"]
-    assert "Original ruling" in answer and "Approved numeric results" not in answer
-    request("decisions/"+proposal["id"]+"/accept",{})
+    assert "Original ruling" in answer and "Not mine to replace" not in answer
+    request(url+"/decisions",{"body":"Approved numeric results","supersedes":decision["id"]})
     request(url+"/decisions",{"body":"stale update","supersedes":decision["id"]},status=409)
     answer=wait_for(turn("ask","repeat context"),"complete")["answer"]
     assert "Approved numeric results" in answer and "Original ruling" not in answer
@@ -2559,7 +2567,7 @@ if __name__=="__main__":
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
     vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views",
-                                       "--exposure", "--decision-learning", "--decision-review", "--review-advice"})
+                                       "--exposure", "--decision-learning", "--decision-review", "--review-advice", "--joined-pass"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     teammates_test = "--teammates" in sys.argv or "--teammates-ui" in sys.argv

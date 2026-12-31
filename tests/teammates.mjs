@@ -63,7 +63,15 @@ try {
     await shot('history-' + name)
 
     await page.goto(at('&tab=decisions'))
-    await page.getByText('accepted by ' + ids.owner).waitFor()
+    // A teammate's decision carries their name and is read-only: nothing opens, edits or retires it,
+    // and nobody accepted it. The reader's own opens.
+    const theirs = page.getByRole('region', { name: 'Teammates’ decisions', exact: true }).locator('article').filter({ hasText: 'Sessions last a week' })
+    await theirs.getByText(ids.user, { exact: true }).waitFor()
+    assert.equal(await theirs.getByRole('button').count(), 0)
+    assert.equal(await page.getByText('What you said').count(), 0)
+    await page.getByRole('region', { name: 'My decisions', exact: true }).getByRole('button', { name: 'Open', exact: true }).first().waitFor()
+    assert.equal(await page.getByText('accepted by').count(), 0)
+    assert.equal(await page.getByRole('button', { name: /^(Approve|Reject|Defer|Useful)$/ }).count(), 0)
     await shot('decisions-' + name)
   }
   // A row opens its feature.

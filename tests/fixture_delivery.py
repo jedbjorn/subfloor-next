@@ -388,6 +388,8 @@ def review(prompt):
         assert "New rule while queued" not in current and "Receipt policy 1." not in current
     if "REV_GUEST" in prompt:
         assert Path.home().parent.name == "profiles"
+        # The reviewer of a member's work reads that member's decisions only.
+        assert "New rule while queued" not in scope.get("project_decisions", "")
     if "REV_WAIT" in prompt:
         time.sleep(120)
     if "REV_SLOW" in prompt:

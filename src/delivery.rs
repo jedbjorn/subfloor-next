@@ -214,9 +214,11 @@ pub(crate) fn repair_limit(repairs: Option<u8>) -> Api<u8> {
     }
 }
 
-/// Keep the launch receipt, but give fresh sessions the current decisions.
+/// Keep the launch receipt, but give fresh sessions the current decisions:
+/// those of the person the work runs for, in the lists of its feature's
+/// stream, with the order they hold in. A long record on the feature's card
+/// that does not fit is named, and `planning::scope` keeps it as a file.
 pub(crate) async fn decisions(
-    app: &App,
     db: &mut sqlx::PgConnection,
     project: Uuid,
     login: &str,
@@ -224,34 +226,10 @@ pub(crate) async fn decisions(
     prompt: &str,
     heading: &str,
 ) -> sqlx::Result<(String, Vec<Uuid>)> {
-    let rows = sqlx::query_as::<_, jobs::Decision>(jobs::DECISIONS)
-        .bind(project)
-        .bind(prompt)
-        .bind(feature)
-        .fetch_all(&mut *db)
-        .await?;
-    let mut ids = Vec::new();
-    let mut decisions = jobs::add_decisions(app, login, rows, &mut ids);
-    let more = sqlx::query_as::<_, (Uuid, i32, String, bool)>(
-        "SELECT d.id,n.number,decision_title(d.body),d.later FROM feature_decisions f
-         JOIN decisions d ON d.id=f.decision_id JOIN decision_numbers n ON n.decision_id=d.id
-         WHERE f.feature_id=$1 AND d.project_id=$2 AND d.status='active' AND NOT d.id=ANY($3)
-         ORDER BY n.number",
-    )
-    .bind(feature)
-    .bind(project)
-    .bind(&ids)
-    .fetch_all(&mut *db)
-    .await?;
-    for (id, number, mut title, later) in more {
-        if later {
-            title.push_str(&format!(" ({})", jobs::LATER));
-        }
-        decisions.push_str(&crate::planning::scope::pointer("decision", number, &title));
-        ids.push(id);
-    }
+    let given = crate::decisions::given::read(db, login, project, feature, prompt).await?;
+    let (mut decisions, ids) = given.decisions(heading);
     if !decisions.is_empty() {
-        decisions.insert_str(0, &format!("\n{heading}:\n"));
+        decisions += crate::decisions::given::ORDER;
     }
     Ok((decisions, ids))
 }
@@ -315,7 +293,6 @@ pub(crate) async fn plan(
         }
     }
     let (decisions, ids) = decisions(
-        app,
         tx,
         project,
         login,

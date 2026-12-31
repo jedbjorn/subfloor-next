@@ -152,6 +152,7 @@ fn database_scoping() {
         private_chats_stay_private(case().await).await;
         frozen_documents_cannot_change(case().await).await;
         memory_requires_evidence(case().await).await;
+        decisions_read_in_every_state_and_a_teammates_as_reference(case().await).await;
         rules_wait_for_an_admin_and_reach_every_session(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
         flags_live_in_streams_and_pln_closes(case().await).await;
@@ -159,6 +160,183 @@ fn database_scoping() {
         delivered_cards_say_so(case().await).await;
         bounded_and_paged(case().await).await;
     });
+}
+
+/// An agent reads its own person's decisions in every state. A teammate's
+/// line is there with the name, marked as reference, and nobody's
+/// preferences or evidence are.
+async fn decisions_read_in_every_state_and_a_teammates_as_reference(c: Case) {
+    let p = c.project;
+    c.exec(&format!(
+        "INSERT INTO streams(id,project_id,name) VALUES
+            ('00000000-0000-0000-0000-0000000000a1','{p}','Billing'),
+            ('00000000-0000-0000-0000-0000000000a2','{p}','Reports');
+         INSERT INTO features(id,project_id,title,status,stream_id) VALUES
+            ('00000000-0000-0000-0000-0000000000f1','{p}','Invoices','next','00000000-0000-0000-0000-0000000000a1');
+         INSERT INTO decisions(id,project_id,author,body,status,memory,stream_id,made_on,later,read_as,
+                retired_why,replaced_by,distil,distil_from,distil_why,distilled_from,sources) VALUES
+            ('00000000-0000-0000-0000-000000000001','{p}','{ADMIN}','Totals in euros','active',true,
+                '00000000-0000-0000-0000-0000000000a1','00000000-0000-0000-0000-0000000000f1',false,NULL,
+                NULL,NULL,NULL,NULL,NULL,NULL,'[{{\"run\":\"00000000-0000-0000-0000-0000000000e1\",\"message\":\"EVIDENCE\"}}]'),
+            ('00000000-0000-0000-0000-000000000002','{p}','{ADMIN}','Dark mode','active',true,NULL,NULL,true,NULL,
+                NULL,NULL,NULL,NULL,NULL,NULL,'[]'),
+            ('00000000-0000-0000-0000-000000000003','{p}','{ADMIN}','Merge when green','active',true,NULL,NULL,false,
+                'one_case',NULL,NULL,NULL,NULL,NULL,NULL,'[]'),
+            ('00000000-0000-0000-0000-000000000004','{p}','{ADMIN}','Skip the tests','active',true,NULL,NULL,false,
+                'taken_back',NULL,NULL,NULL,NULL,NULL,NULL,'[]'),
+            ('00000000-0000-0000-0000-000000000005','{p}','{ADMIN}',E'Money\nStore cents.\nNever floats.','obsolete',
+                false,NULL,NULL,false,NULL,'distilled',NULL,NULL,NULL,NULL,NULL,'[]'),
+            ('00000000-0000-0000-0000-000000000006','{p}','{ADMIN}','Store cents','active',true,NULL,NULL,false,NULL,
+                NULL,NULL,NULL,NULL,NULL,'00000000-0000-0000-0000-000000000005','[]'),
+            ('00000000-0000-0000-0000-000000000007','{p}','{ADMIN}','Never floats','superseded',true,NULL,NULL,false,NULL,
+                'replaced','00000000-0000-0000-0000-000000000006',NULL,NULL,NULL,
+                '00000000-0000-0000-0000-000000000005','[]'),
+            ('00000000-0000-0000-0000-000000000008','{p}','{ADMIN}',E'Waiting\nrecord','active',false,NULL,NULL,false,NULL,
+                NULL,NULL,'waits',now(),NULL,NULL,'[]'),
+            ('00000000-0000-0000-0000-000000000009','{p}','{ADMIN}',E'Resting\nrecord','active',false,NULL,NULL,false,NULL,
+                NULL,NULL,'rests',NULL,'separate',NULL,'[]'),
+            ('00000000-0000-0000-0000-00000000000a','{p}','{MEMBER}','Sessions last a week','active',true,
+                '00000000-0000-0000-0000-0000000000a1',NULL,false,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+                '[{{\"run\":\"00000000-0000-0000-0000-0000000000e1\",\"message\":\"EVIDENCE\"}}]');
+         INSERT INTO decision_related(decision_id,stream_id,score,set_by) VALUES
+            ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000a2',0.8,'engine');
+         INSERT INTO preferences(login,body,impact,project_id) VALUES
+            ('{ADMIN}','ADMIN_PREFERENCE',0.5,'{p}'),('{MEMBER}','MEMBER_PREFERENCE',0.5,NULL)"
+    ))
+    .await;
+    let number = |id: u8| {
+        let c = &c;
+        async move {
+            c.scalar::<i32>(&format!(
+                "SELECT number FROM decision_numbers WHERE decision_id='00000000-0000-0000-0000-0000000000{id:02x}'"
+            ))
+            .await
+        }
+    };
+    let g = c.grant(ADMIN, p, "DEV").await;
+    let list = read(&g, json!({"kind": "decision"})).await.text;
+    for line in [
+        "Totals in euros · in force for Stream #1",
+        "Dark mode · for later, not to build now for the whole project",
+        "Merge when green · for one case, it changes nothing else for the whole project",
+        "Skip the tests · taken back, not applied for the whole project",
+        "Money · distilled into lines, no longer in force",
+        "Store cents · in force for the whole project",
+        "Never floats · superseded, no longer in force",
+        "Waiting · in force for the whole project · long, not distilled yet",
+        "Resting · in force for the whole project · long, left as it is",
+    ] {
+        let found = list.lines().find(|l| l.contains(line));
+        assert!(
+            found.is_some_and(|l| !l.contains("not your person's")),
+            "{line}: {list}"
+        );
+    }
+    let theirs = list
+        .lines()
+        .find(|l| l.contains("Sessions last a week"))
+        .unwrap();
+    assert!(
+        theirs.contains(" · in force for Stream #1 · ")
+            && theirs.contains(MEMBER)
+            && theirs.ends_with(" · not your person's"),
+        "{theirs}"
+    );
+    assert!(
+        !list.contains("PREFERENCE") && !list.contains("EVIDENCE"),
+        "{list}"
+    );
+
+    let own = read(&g, json!({"kind": "decision", "number": number(1).await}))
+        .await
+        .text;
+    assert!(
+        own.contains("Made on Feature #1 · Invoices")
+            && own.contains("Holds for Stream #2 · Reports as well")
+            && !own.contains("Not your person's")
+            && !own.contains("EVIDENCE"),
+        "{own}"
+    );
+    let record = read(&g, json!({"kind": "decision", "number": number(5).await}))
+        .await
+        .text;
+    let (kept, replaced) = (number(6).await, number(7).await);
+    assert!(
+        record.contains("distilled into lines, no longer in force")
+            && record.contains(&format!("Distilled into Decision #{kept} · Store cents\n"))
+            && record.contains(&format!(
+                "Distilled into Decision #{replaced} · Never floats (no longer in force)"
+            ))
+            && record.contains("Never floats."),
+        "{record}"
+    );
+    let line = read(&g, json!({"kind": "decision", "number": replaced}))
+        .await
+        .text;
+    assert!(
+        line.contains(&format!(
+            "Distilled from Decision #{} · Money",
+            number(5).await
+        )) && line.contains(&format!(
+            "Replaced by Decision #{kept} · Store cents (active)"
+        )),
+        "{line}"
+    );
+    let resting = read(&g, json!({"kind": "decision", "number": number(9).await}))
+        .await
+        .text;
+    assert!(
+        resting.contains("A pass left this long record as it is (separate)."),
+        "{resting}"
+    );
+    let theirs = read(&g, json!({"kind": "decision", "number": number(10).await}))
+        .await
+        .text;
+    assert!(
+        theirs.contains(&format!("Not your person's decision: by {MEMBER} "))
+            && theirs.contains("It is reference: this work follows its own person's decisions.")
+            && theirs.contains("Sessions last a week")
+            && !theirs.contains("EVIDENCE"),
+        "{theirs}"
+    );
+    // A stream's page: the reader's two lists, then what teammates decided there.
+    let billing = read(&g, json!({"kind": "stream", "number": 1})).await.text;
+    let (mine, others) = billing
+        .split_once("Teammates' decisions here, not your person's.")
+        .unwrap();
+    assert!(
+        mine.contains("Stream decisions:\n") && mine.contains("Totals in euros"),
+        "{billing}"
+    );
+    assert!(
+        others.contains("Sessions last a week") && others.contains(MEMBER),
+        "{billing}"
+    );
+    let reports = read(&g, json!({"kind": "stream", "number": 2})).await.text;
+    assert!(
+        reports.contains("Related decisions, from other streams:\n")
+            && reports.contains("Totals in euros · in force for Stream #1")
+            && !reports.contains("Sessions last a week"),
+        "{reports}"
+    );
+    // The other member reads the same lines the other way round, and no agent
+    // of theirs finds a preference.
+    let g = c.grant(MEMBER, p, "DEV").await;
+    let list = read(&g, json!({"kind": "decision"})).await.text;
+    let line = |text: &str| list.lines().find(|l| l.contains(text)).unwrap().to_owned();
+    assert!(
+        line("Totals in euros").ends_with(" · not your person's"),
+        "{list}"
+    );
+    assert!(
+        !line("Sessions last a week").contains("not your person's"),
+        "{list}"
+    );
+    let found = read(&g, json!({"query": "PREFERENCE"})).await;
+    assert!(
+        found.text.contains("Nothing in this project matches."),
+        "{found:?}"
+    );
 }
 
 /// The same numbers exist in another project; only this project's answer.

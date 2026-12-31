@@ -121,7 +121,7 @@
             <option value="user">User</option>
             <option value="admin">Admin</option>
           </select>
-          <small>{role === 'admin' ? 'Manage settings, decisions and members.' : 'Run tasks and propose decisions.'}</small>
+          <small>{role === 'admin' ? 'Manage settings, project rules and members.' : 'Run tasks and record their own decisions.'}</small>
         </Field>
         {#if !editing}
           <p class="dim small">Invite trusted people to run tools here. They join in Subfloor. No email is sent.
