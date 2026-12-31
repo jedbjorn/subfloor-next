@@ -16,7 +16,13 @@ const scope = board + '&stream=' + core
 const ask = 'Ask PLN to suggest a split'
 const title = 'Fallback at 90% usage'
 const advice = 'Separate verification from invitations so new checks have a clear home.'
-const answer = (text, proposal) => writeFileSync(reply, text + '\n\n```json\n' + JSON.stringify({children:proposal}) + '\n```')
+// PLN names cards by number.
+const answer = async (text, split) => {
+  const { features } = await read()
+  const number = id => features.find(f => f.id === id).number
+  const proposal = split.map(child => ({ ...child, features: child.features.map(number) }))
+  writeFileSync(reply, text + '\n\n```json\n' + JSON.stringify({children:proposal}) + '\n```')
+}
 const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
 const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
 const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
@@ -165,7 +171,7 @@ try {
 
   // Two missing receipts for an accepted request must still charge one
   // turn. Keep the previous chat selected so its transcript has no receipt.
-  answer('This split leaves cards unassigned.', [children[1]])
+  await answer('This split leaves cards unassigned.', [children[1]])
   await page.goto(origin + scope + '&conversation=' + previous)
   await click(ask)
   await page.route(endpoint + '/runs', async route => {
@@ -176,7 +182,8 @@ try {
   await submit('Send')
   await modal(page).getByText('Original request · Stream #1 · Core Platform', {exact:true}).waitFor()
   await submit('Retry original request')
-  await page.getByText('This split leaves cards unassigned.', {exact:true}).waitFor()
+  // An incomplete split is asked for once more, and the stand-in says the same again.
+  await page.getByText('This split leaves cards unassigned.', {exact:true}).first().waitFor()
   await page.getByText('No split draft').waitFor()
   assert.equal(await button(page,'Preview split').count(), 0)
   assert.equal(requests.length, 4)
@@ -184,7 +191,7 @@ try {
   assert.deepEqual(requests[1].postDataJSON(), requests[3].postDataJSON())
   console.log('✓ Private PLN draft, overrides, lost receipts, exact retries and no moves on invalid or keep replies')
 
-  answer(advice, children)
+  await answer(advice, children)
   await send()
   await button(page, 'Preview split').waitFor()
   assert.equal(requests.length, 5)

@@ -65,7 +65,8 @@ def concluded(prompt, scope, tree):
     left = [u["title"] for u in scope["units"] if u.get("left_out")]
     text = (f"Merged: {'#' + number[1] if number else 'nowhere'}. Verified: {'Verified on a running copy: ' in prompt}. "
             f"Left out: {', '.join(left) or 'nothing'}. Files: {' '.join(names)}.")
-    return json.dumps({"tree": tree, "summary": text, "docs": "# Notes\n\nThe notes are text files next to the calculator."})
+    return json.dumps({**({"left": ""} if "sc conclude built" in prompt else {}), "summary": text,
+                       "docs": "# Notes\n\nThe notes are text files next to the calculator."})
 
 
 def note(prompt):
@@ -157,5 +158,5 @@ def conclude(prompt, tree):
     assert built and all(u["verdict"] == "approved" for u in built), units
     names = sorted(p.name for p in Path("candidate").iterdir() if p.suffix == ".txt")
     numbers = " ".join("#%d" % u["pull_request"] for u in built if "pull_request" in u)
-    return json.dumps({"tree": tree, "summary": f"All units are merged: {numbers}. Files: {' '.join(names)}.",
+    return json.dumps({**({"left": ""} if "sc conclude built" in prompt else {}), "summary": f"All units are merged: {numbers}. Files: {' '.join(names)}.",
                        "docs": "# Notes\n\nThe notes are text files next to the calculator."})

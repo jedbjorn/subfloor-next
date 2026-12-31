@@ -132,7 +132,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         driving: 'Live drive', review: 'REV reviewing · round ' + delivery.rounds.length, repair: 'DEV repair ' + delivery.rounds.length,
         concluding: 'PLN concluding', approved: 'Finishing', changes_requested: 'Finishing',
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
-        escalated: 'Finishing', resuming: 'Preparing the repair', correcting: 'PLN correcting the spec', limited: 'Paused · usage limit',
+        escalated: 'Finishing', resuming: 'Continuing', correcting: 'PLN correcting the spec', limited: 'Paused · usage limit',
         continuing: 'Continuing on another model', liberties: 'Checking liberties',
         verifying: 'Verifying', merging: 'Merging',
       }[delivery.stage] }
@@ -141,7 +141,8 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         ? 'Continuing after the reset' : 'Continuing on another model' }
       return { status }
     case 'blocked':
-      if (delivery.stage === 'escalated') return { status, label: 'Waiting for you · round ' + delivery.rounds.length }
+      if (delivery.stage === 'escalated') return { status, label: 'Waiting for you' +
+        (delivery.escalations?.at(-1)?.step ? '' : ' · round ' + delivery.rounds.length) }
       if (delivery.stage === 'limited') return { status, label: 'Paused · usage limit' }
       if (delivery.stage === 'stalled' && latest?.verdict === 'stalled') return { status, label: 'REV stalled' }
       if (delivery.plan?.feasible === false) return { status, label: 'PLN found a blocker' }

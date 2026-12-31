@@ -111,12 +111,11 @@ def respond(handler, body, home, command, api):
             return finish(ADVICE)
         if "call_local" not in results:
             return reply(handler, command(body, "cat changes.patch"))
-        prompt = next(s for s in api["user_text"](body["input"]) if "Subfloor. Role REV." in s)
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        if "assert add(-5, 2)" in str(results):
-            return finish(json.dumps(dict(tree=tree,verdict="approved",evidence="The refund case passes.")))
-        return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
-            findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
+        tested = "assert add(-5, 2)" in str(results)
+        steps = [["review","approve"]] if tested else [["review","finding","medium","Test a refund","Cover a negative operand."],["review","changes"]]
+        if api["marked"](handler, body, False, command, *steps):
+            return
+        return finish("The refund case passes." if tested else "Missing refund case.")
     assert model == "local-build"
     repair = "One authorized repair." in inputs
     if "format" not in results:
@@ -239,7 +238,7 @@ def exercise(h, root):
     assert ADVICE in str(outputs(asked)["consult"]), outputs(asked)
     helper, denied = calls("local-helper")
     assert CHANGE not in str(helper) and EXTRA not in str(helper)
-    review, rejected, inspected, recheck, refused, verified = calls("local-review")
+    review, rejected, inspected, _, recheck, refused, verified, _ = calls("local-review")
     assert CHANGE in str(review) and CHANGE in str(repair) and EXTRA in str(recheck)
     for call in (denied,rejected,refused):
         # Isolated runs are offered no question tool, and a forced call is refused.

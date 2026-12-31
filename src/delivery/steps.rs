@@ -278,6 +278,8 @@ impl Plan {
                     sync::KEPT
                 } else if self.rounds[attempt].unrelated().is_some() {
                     "REV approved this candidate. The failed check is not from this change."
+                } else if self.accepted() {
+                    "Dev verification passed and you accepted this candidate."
                 } else {
                     "Dev verification passed and REV approved this candidate."
                 },
@@ -880,7 +882,9 @@ impl Sprint<'_> {
             // input (both inline and on disk) to paths and text changes.
             candidate.diff = runner::review_diff(job, &candidate.base, &candidate.tree).await?;
         }
-        let assessment = self.review(job, &candidate, attempt, stop).await?;
+        let Some(assessment) = self.review(job, &candidate, attempt, stop).await? else {
+            return Ok(());
+        };
         let verdict = assessment.verdict;
         self.weigh_checks(attempt, verdict).await;
         self.assess(job, &candidate, attempt, assessment).await?;

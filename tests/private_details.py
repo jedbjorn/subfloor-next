@@ -205,7 +205,7 @@ def exercise(h, project, fresh):
                     {"write": {"src/later.py": "MAIL = 'you@example.com'\n"}, "answer": "Out now."})
     assert [(entry["told"], entry["resumed"]) for entry in log] == [(False, False), (True, True), (True, True)], log
     assert "- src/later.py:1: email address, use you@example.com\n" in log[2]["prompt"] and not held(log[2]["prompt"])
-    assert "answer why, in a sentence or two" in log[2]["prompt"], log[2]["prompt"]
+    assert "say why with sc work keep" in log[2]["prompt"], log[2]["prompt"]
     state = opened(run)
     assert state["pull_request"] and len(run["delivery"]["rounds"]) == 1 and not held(on_github())
     print("✓ Public: a detail DEV leaves goes back to it once more, in the same turn", flush=True)
@@ -213,7 +213,7 @@ def exercise(h, project, fresh):
     # ---- What it leaves then is refused, waits with its reason, and a person allows one value
     before = git("for-each-ref")
     run, log = work({"write": {"src/mail.py": code}, "answer": "Added it."}, {"answer": "Looks fine."},
-                    {"answer": f"People write to {MAIL}, so it has to stay."})
+                    {"keep": f"People write to {MAIL}, so it has to stay."})
     state = opened(run)
     refused = state["refused"]
     assert len(log) == 3 and state["pull_request"] is None and git("for-each-ref") == before
@@ -255,7 +255,7 @@ def exercise(h, project, fresh):
 
     # ---- A key is refused in a public repository as before
     key = github_key()
-    run, log = work({"write": {"docs/key.md": f"{key} and {TAILNET}\n"}, "answer": "Added a key."}, {"answer": "Kept."})
+    run, log = work({"write": {"docs/key.md": f"{key} and {TAILNET}\n"}, "answer": "Added a key."}, {"keep": "Kept."})
     refused = opened(run)["refused"]
     assert [(f["place"], f["kind"], f["stand_in"]) for f in refused["findings"]] == [("docs/key.md", "GitHub token", None)], refused
     assert "GitHub token" in log[1]["prompt"] and key not in log[1]["prompt"] and key not in on_github()
@@ -277,7 +277,7 @@ def exercise(h, project, fresh):
                 {"write": {"docs/s2.md": f"On {TAILNET}, for {MAIL}.\n", "src/s2.py": kept}})}]
     (home / "boundary.json").write_text(json.dumps({
         "told": {"write": {"src/s2.py": f"HOME = '/home/you/.config'\nMAIL = '{MAIL}'\n"}, "answer": "The folder is out."},
-        "again": {"answer": f"{MAIL} is where the program writes to."}}))
+        "again": {"keep": f"{MAIL} is where the program writes to."}}))
     (home / "boundary.log").unlink(missing_ok=True)
     codex = {"provider": "codex", "workload": "medium"}
     run = h.request(path + "/runs", {"kind": "sprint", "selection": codex, "planner": codex, "max_units": 5, "merge_approved": None,

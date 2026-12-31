@@ -135,7 +135,17 @@ impl Others {
         for lead in leads {
             if self.ready(&lead).await {
                 let (prompt, pictures) = (prompt.clone(), pictures.to_vec());
-                match run::small(&self.app, &self.login, &lead, prompt, pictures, PATIENCE).await {
+                match run::small(
+                    &self.app,
+                    &self.login,
+                    &lead,
+                    prompt,
+                    pictures,
+                    None,
+                    PATIENCE,
+                )
+                .await
+                {
                     Some((model, text)) if !text.trim().is_empty() => return Ok((model, text)),
                     _ => why = FAILED,
                 }

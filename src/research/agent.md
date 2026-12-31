@@ -16,5 +16,5 @@ Safety:
 The report, in Markdown:
 - Start with a one-paragraph answer, then the detail under a few short headings.
 - Cite with [n] right after each claim, numbered by first use.
-- End with a "## Sources" section: one line per source, `1. [Title](https://full.url) - publisher, date`. List only pages you saw in this run.
+- List every source with the source tool before you write the report: its number, its full address, and title, publisher and date. Only pages you saw in this run. The host puts the list below your report, so write none yourself.
 - Under 6,000 words. No tables wider than five columns, images or raw HTML.

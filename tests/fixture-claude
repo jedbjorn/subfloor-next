@@ -75,7 +75,7 @@ def research_turn():
     if native:
         # Every web call must raise a permission request, pre-approved hosts too.
         assert settings["permissions"] == {"ask": ["WebSearch", "WebFetch"]}, settings
-        assert str(Path.cwd()) == "/workspace" and "--mcp-config" not in args
+        assert str(Path.cwd()) == "/workspace"
         assert proxy and re.fullmatch(r"http://sf:sfe_[A-Za-z0-9_-]{43}@127\.0\.0\.1:4320", proxy), proxy
         assert os.environ["HTTP_PROXY"] == proxy and "NO_PROXY" not in os.environ
         # Only this file of the checkout is in the sandbox, and nothing is writable here.
@@ -88,8 +88,8 @@ def research_turn():
     else:
         assert "permissions" not in settings
         assert proxy is None and option("--tools") == ""
-        assert json.loads(option("--mcp-config")) == {"mcpServers": {"research": {"type": "sdk", "name": "research"}}}
         assert Path.cwd().parent.name == "runner-scratch"
+    assert json.loads(option("--mcp-config")) == {"mcpServers": {"research": {"type": "sdk", "name": "research"}}}
     waiting = []
 
     def read():
@@ -132,19 +132,14 @@ def research_turn():
         assert answer["subtype"] == "success", answer
         return answer["response"]["mcp_response"]
 
-    if native:
-        assert "sdkMcpServers" not in first["request"]
-        refused = ask({"subtype": "mcp_message", "server_name": "research",
-                       "message": {"jsonrpc": "2.0", "id": 0, "method": "tools/list"}})
-        assert refused["subtype"] == "error", refused
-    else:
-        assert first["request"]["sdkMcpServers"] == ["research"]
-        hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                   "clientInfo": {"name": "claude-code", "version": "2.1.353"}})
-        assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
-        mcp("notifications/initialized", notify=True)
-        listed = mcp("tools/list")
-        assert [t["name"] for t in listed["result"]["tools"]] == ["web_search", "web_fetch"], listed
+    offered = [*([] if native else ["web_search", "web_fetch"]), "source"]
+    assert first["request"]["sdkMcpServers"] == ["research"]
+    hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                               "clientInfo": {"name": "claude-code", "version": "2.1.353"}})
+    assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
+    mcp("notifications/initialized", notify=True)
+    listed = mcp("tools/list")
+    assert [t["name"] for t in listed["result"]["tools"]] == offered, listed
     send({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
           "response": {"commands": [], "agents": [], "models": []}}})
     user = read()
@@ -161,8 +156,8 @@ def research_turn():
         # A tool request before the posture is confirmed stops the run.
         ask({"subtype": "can_use_tool", "tool_name": "WebSearch", "input": {"query": "early"}})
         sys.exit(0)
-    tools = ["WebFetch", "WebSearch"] if native else ["mcp__research__web_fetch", "mcp__research__web_search"]
-    servers = [] if native else [{"name": "research", "status": "connected", "source": "sdk"}]
+    tools = [*(["WebFetch", "WebSearch"] if native else []), *("mcp__research__" + name for name in offered)]
+    servers = [{"name": "research", "status": "connected", "source": "sdk"}]
     emit("system", subtype="init", cwd=str(Path.cwd()), tools=tools, mcp_servers=servers,
          permissionMode="default", additional_directories=[], model="claude-fixture-medium",
          agents=["claude", "Explore", "general-purpose", "Plan"])
@@ -327,10 +322,16 @@ def research_turn():
         body += " A third site says so too [3]."
     if "ECHO_KEY" in question:
         body += " Key " + (config / "vault-echo").read_text().strip()
-    sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
+    for n, (url, title) in enumerate(cited, 1):
+        source = {"number": n, "url": url, "title": title}
+        tid, decision = use("mcp__research__source", source)
+        assert decision["behavior"] == "allow", decision
+        listed = mcp("tools/call", {"name": "source", "arguments": source})
+        assert not listed["result"].get("isError"), listed
+        result(tid, listed["result"]["content"], listed["result"]["content"])
     emit("assistant", message={"role": "assistant", "model": "claude-fixture-medium",
          "content": [{"type": "text", "text": body}]}, parent_tool_use_id=None)
-    emit("result", subtype="success", is_error=False, num_turns=3, result=f"{body}\n\n## Sources\n{sources}\n",
+    emit("result", subtype="success", is_error=False, num_turns=3, result=body,
          usage={"input_tokens": 900, "cache_read_input_tokens": 100, "output_tokens": 80,
                 "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}},
          modelUsage={"claude-fixture-medium": {}})
@@ -380,7 +381,10 @@ readonly = closing or investigating or (not shell and mode != "acceptEdits")
 judging = reviewing and shell
 assert not investigating or not os.access("candidate" if judging else ".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
-builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
+# What a turn marks is the host's own command: it runs without a reviewer.
+mark_rules = [r for r in allow_rules if r.startswith("Bash(sc ")]
+assert all(r.endswith(" *)") for r in mark_rules), allow_rules
+builtin_allow = [r for r in allow_rules if not r.startswith("mcp__") and r not in mark_rules]
 # Only the old side of an upgrade allowed native sub-agents alongside the web.
 native = Path(__file__).name == "upgrade-native-claude"
 BESIDE = ["WebSearch", "WebFetch"]
@@ -388,7 +392,7 @@ if native:
     BESIDE.append("Agent")
 assert (os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1") is shell
 if closing:
-    assert mode == "dontAsk" and option("--max-turns") == "4" and not builtin_allow, args
+    assert mode == "dontAsk" and option("--max-turns") == "6" and not builtin_allow and mark_rules == ["Bash(sc position *)"], args
     files = ("Read,Glob,Grep" + ("" if investigating or "Edit" not in tools else ",Edit,Write")
              + (",Bash,WebSearch,WebFetch" if shell else ""))
 elif investigating:
@@ -512,7 +516,7 @@ if lead_server:
     assert daemon_tools, "a server without tools"
     settings = json.loads(option("--settings"))
     assert settings["permissions"] == {
-        "allow": builtin_allow + [f"mcp__{LEAD}__{t}" for t in daemon_tools], **rules}, settings
+        "allow": builtin_allow + mark_rules + [f"mcp__{LEAD}__{t}" for t in daemon_tools], **rules}, settings
     print(json.dumps({"type": "control_response", "response": {"subtype": "success",
           "request_id": hello["request_id"], "response": {"commands": [], "agents": [], "models": []}}}),
           flush=True)
@@ -633,22 +637,16 @@ def cut_turn(prompt, home, resumed, say, edit):
     return ""
 
 
-def route_directive(prompt, request):
-    """PLN sets a sprint seat's model on the operator's word, as the host asked."""
-    marker = "reply with exactly this one JSON object and nothing else:\n"
-    if marker not in prompt:
-        return "No sprint seats were offered in this turn."
-    reply = json.loads(prompt.split(marker, 1)[1].split("\n", 1)[0])
+def route_directive(request):
+    """PLN sets a sprint seat's model on the operator's word."""
     words = dict(w.split("=", 1) for w in request.split("\nSprint seats.")[0].split() if "=" in w)
-    for k in ("sprint", "unit"):
-        if k in words:
-            reply["route"][k] = int(words[k])
-    for k in ("role", "provider", "model", "effort"):
-        if k in words:
-            reply["route"][k] = words[k]
-    if "turn" in words:
-        reply["turn"] = words["turn"]
-    return json.dumps(reply)
+    named = [words[k] for k in ("sprint", "role", "provider", "model", "effort") if k in words]
+    return managed([fixture_marks.act("sprint", "route", *named, *(["--unit", words["unit"]] if "unit" in words else []))])
+
+
+def managed(done):
+    """What the host refused, for the reply. The rest the person reads above it."""
+    return "\n".join(said for ok, said in done if not ok) or "Done."
 
 
 key,prompt = receive_user()
@@ -687,8 +685,11 @@ def without_machines(names):
 every_tool = daemon_tools
 sys.dont_write_bytecode = True
 import fixture_questions
+# Only a turn without a shell marks with a tool, the very last.
+assert daemon_tools[-1:] != ["sc"] or not shell
+daemon_tools = daemon_tools[:-1] if daemon_tools[-1:] == ["sc"] else daemon_tools
 daemon_tools = fixture_questions.without(daemon_tools, prompt, "--resume" not in args)
-can_ask = daemon_tools != every_tool
+can_ask = daemon_tools != [t for t in every_tool if t != "sc"]
 # The owner's browser is the very last, in any chat of theirs.
 daemon_tools = daemon_tools[:-1] if daemon_tools[-1:] == [BROWSER] else daemon_tools
 mixed = daemon_tools[-1:] == [HELPER]
@@ -712,7 +713,7 @@ else:
     assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []) + records, \
         (daemon_tools, prompt[:80])
 lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
-lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
+lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if every_tool else []
 advice = prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:"))
 small = prompt.startswith(("Subfloor. Summarize the output of ", "Subfloor. Describe "))
 assert ("--no-session-persistence" in args) is (closing or snapshot and (guides or small))
@@ -754,6 +755,7 @@ if "PROBE_HARNESS" in request:
 repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
 if reviewing or repairing:
     import fixture_delivery
+    import fixture_marks
     request = ""
 assigned=None
 if "\nAssigned unit: " in prompt:
@@ -1050,16 +1052,17 @@ elif readonly:
             emit("user", message={"role":"user","content":[
                 {"type":"tool_result","tool_use_id":"toolu_read","content":excerpt}]},
                 tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
+        if not shell:
+            fixture_marks.through(lead_call)
         answer = fixture_delivery.review(prompt)
     elif "MANAGE_DIRECTIVE" in request:
         # PLN acts on a sprint on the operator's word.
-        marker = "reply with exactly this one JSON object and nothing else:\n"
-        assert '"manage"' in prompt and '"do":"tell"' in prompt, prompt
-        reply = json.loads(prompt.split(marker, 1)[1].split("\n", 1)[0])
+        import fixture_marks
         acts = request.split("MANAGE_DIRECTIVE ", 1)[1].split("\n", 1)[0]
-        answer = json.dumps({"version": 1, "turn": reply["turn"], "manage": json.loads(acts)})
+        answer = managed([fixture_marks.sprint(act) for act in json.loads(acts)])
     elif "ROUTE_DIRECTIVE" in request:
-        answer = route_directive(prompt, request)
+        import fixture_marks
+        answer = route_directive(request)
     else:
         if "TOOL_LEAK" in request:
             # A helper reads a file with the made-up value the test wrote.
@@ -1130,14 +1133,18 @@ if "CHECK_IN_QUESTION" in request:
 if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
-    answer = fixture_launch.final(whole, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed)
+    answer = fixture_launch.final(whole, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed,
+                                  lambda text: fixture_questions.put(text, prompt, can_ask, lead_call))
 if "SHOW FILES" in prompt or "show-files" in prompt or any("SHOW FILES" in u or "show-files" in u for u in updates):
     sys.dont_write_bytecode = True
     import fixture_files
     answer = fixture_files.final(prompt, request, blocks, updates, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
+    import fixture_marks
     import fixture_messages
+    if whole.startswith("Subfloor. Role OPS."):
+        fixture_marks.through(lead_call)
     answer = fixture_messages.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
 answer = fixture_questions.put(answer, prompt, can_ask, lead_call)
 if "BOARD_ANSWER" in request:
@@ -1149,18 +1156,27 @@ reports = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) /
 if reports.is_file():
     with reports.open("a") as log:
         log.write(json.dumps(spent) + "\n")
-print(json.dumps({
-    "type": "result", "subtype": "success", "is_error": False, "result": answer,
-    "session_id": session, "num_turns": 1,
-    "user_message_uuids": [key],
-    "usage": spent,
-    "modelUsage": {"claude-fixture": {
-        "inputTokens": spent["input_tokens"], "outputTokens": spent["output_tokens"],
-        "cacheReadInputTokens": spent["cache_read_input_tokens"],
-        "cacheCreationInputTokens": spent.get("cache_creation_input_tokens", 0), **context_window}},
-    "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
-}))
-sys.stdout.flush()
+def ended():
+    print(json.dumps({
+        "type": "result", "subtype": "success", "is_error": False, "result": answer,
+        "session_id": session, "num_turns": 1,
+        "user_message_uuids": [key],
+        "usage": spent,
+        "modelUsage": {"claude-fixture": {
+            "inputTokens": spent["input_tokens"], "outputTokens": spent["output_tokens"],
+            "cacheReadInputTokens": spent["cache_read_input_tokens"],
+            "cacheCreationInputTokens": spent.get("cache_creation_input_tokens", 0), **context_window}},
+        "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
+    }), flush=True)
+
+
+ended()
+if reviewing and not assigned and fixture_marks.unmarked:
+    # The host asks once in the same session, and hears the same words.
+    key, message = receive_user()
+    assert fixture_marks.ASKED in str(message), message
+    emit("system", subtype="init", user_message_uuids=[key], **permissions)
+    ended()
 if "close badly" in request:
     sys.exit(3)
 if "never close" in request:

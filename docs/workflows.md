@@ -281,8 +281,8 @@ Checks W26 W24
 ## Let a role open the launch form
 
 1. In a chat, say what you want done. For example, tell DEV **the invoice total comes out one short, fix it**. Settle the details in a message or two.
-2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
-3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **YOLO** is on only if you asked for it in your own message; the form quotes your words. **Merge when verified** is on unless [merging deploys to a server](delivery.md#merge-a-pull-request-subfloor-opened); untick it to merge the pull request yourself.
+2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen.
+3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **YOLO** is on only if you told the role so; the form says who set it. **Merge when verified** is on unless [merging deploys to a server](delivery.md#merge-a-pull-request-subfloor-opened); untick it to merge the pull request yourself.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
 A form from a Build or a turn you did not watch waits in **Check in**. A [mini-sprint](#start-a-role-on-a-task) has no form.

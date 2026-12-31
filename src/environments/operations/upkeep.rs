@@ -1,7 +1,7 @@
 //! Receipts for server and CLI updates. The update logic and its limits stay
 //! in `server_update` and `harness_updates`; DevOps only starts what the
 //! owner could start there.
-use super::reply::{CliVerb, UpdateVerb};
+use super::command::{CliVerb, UpdateVerb};
 use serde_json::Value;
 
 pub(super) fn server_receipt(verb: UpdateVerb, state: &Value) -> String {

@@ -2,8 +2,8 @@
 //!
 //! - *On the way out* (`closing`): when the person presses New chat, or a
 //!   quiet chat's prompt cache is about to expire, the last chat gets one
-//!   hidden turn in its own session with one task: write the current state,
-//!   a position with record numbers. The harness keeps nothing of that turn,
+//!   hidden turn in its own session with one task: mark the current state
+//!   with `sc position`, a position and its record numbers. The harness keeps nothing of that turn,
 //!   it is no turn of the chat, and nothing waits on it for long.
 //! - *On the way in* (`opening`): the new chat's first turn starts with that
 //!   note, what each number it names is now, and live facts from the
@@ -16,92 +16,87 @@ mod closing;
 mod look;
 mod opening;
 
+use crate::marks::{Args, Mark};
+use serde::{Deserialize, Serialize};
+
 pub(crate) use api::routes;
 pub(crate) use closing::{pass, recover};
 pub(crate) use opening::{Late, Opening, late, start};
 
 /// The answer to any tool call of a closing turn.
-pub(crate) const REFUSED: &str = "No tools in this turn. Answer with the note alone.";
+pub(crate) const REFUSED: &str =
+    "No tools in this turn. Run sc position in the shell, and nothing else.";
 
 /// The closing turn's one task.
-const TASK: &str = "The person opened a new chat, which starts without this conversation. Do one thing: write where the work stands right now, for the agent that picks it up. At most 500 characters.\nWrite pointers: the records in hand by kind and number (Feature #12, Spec #4, Flag #31, Decision #7, Sprint #9 unit 2), one line on what was in hand and one on what comes next. The app adds each record's title and status, so leave those out.\nPosition only: no findings, conclusions, advice, lessons or habits, and nothing to the person. Use no tools. If nothing is in hand, answer: Nothing.";
+const TASK: &str = "The person opened a new chat, which starts without this conversation. Do one thing: mark where the work stands right now, for the agent that picks it up, with one command in the shell:\nsc position save \"NOTE\" [--feature N] [--spec N] [--decision N] [--flag N] [--stream N] [--work N]\nThe note has at most 500 characters: one line on what was in hand and one on what comes next. Name the records in hand by number, each option as often as you need; work is a sprint, mini-sprint or quick fix. The app adds each record's title and status, so leave those out.\nPosition only: no findings, conclusions, advice, lessons or habits, and nothing to the person. If nothing is in hand, run sc position nothing. Run nothing else, then end with one word.";
 
 /// The longest note kept, in characters. The task asks for 500.
 const LONGEST: usize = 800;
 
-/// The note as it is stored. Empty when nothing was in hand.
-fn note(answer: &str) -> String {
-    let text: String = answer
-        .trim()
-        .chars()
-        .filter(|c| *c == '\n' || !c.is_control())
-        .collect();
-    if text
-        .trim_end_matches(['.', '!'])
-        .eq_ignore_ascii_case("nothing")
-    {
-        return String::new();
-    }
-    if text.chars().count() <= LONGEST {
-        return text;
-    }
-    const MARK: &str = " [shortened]";
-    text.chars()
-        .take(LONGEST - MARK.len())
-        .chain(MARK.chars())
-        .collect()
-}
-
-/// A record a note names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Pointer {
-    /// As `project_records` calls it.
-    kind: &'static str,
-    number: i32,
-}
-
 /// Records looked up for one note at most.
 const POINTERS: usize = 12;
 
-/// The records a note names, in its order: "Feature #4", "Flags #9 and #12",
-/// "Quick fix #7".
-fn pointers(note: &str) -> Vec<Pointer> {
-    let mut found: Vec<Pointer> = Vec::new();
-    let (mut kind, mut before) = (None, "");
-    for word in note.split(|c: char| c.is_whitespace() || matches!(c, ',' | '/' | '(' | ')')) {
-        let word = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '#');
-        if word.is_empty() || matches!(word, "and" | "to") {
-            continue;
-        }
-        match word.strip_prefix('#').and_then(|n| n.parse().ok()) {
-            Some(number) => {
-                if let Some(kind) = kind {
-                    let pointer = Pointer { kind, number };
-                    if !found.contains(&pointer) {
-                        found.push(pointer);
-                    }
-                }
-            }
-            None => kind = named(before, word),
-        }
-        before = word;
-    }
-    found.truncate(POINTERS);
-    found
+/// The options that name a record, and what `project_records` calls it.
+const RECORDS: [(&str, &str); 6] = [
+    ("feature", "feature"),
+    ("spec", "document"),
+    ("decision", "decision"),
+    ("flag", "flag"),
+    ("stream", "stream"),
+    ("work", "work"),
+];
+
+/// Where a chat stopped, as its agent marks it.
+#[derive(Default, Serialize, Deserialize)]
+struct Position {
+    /// Empty when nothing was in hand; None while it is not marked.
+    note: Option<String>,
+    records: Vec<Pointer>,
 }
 
-fn named(before: &str, word: &str) -> Option<&'static str> {
-    let word = word.to_lowercase();
-    Some(match word.strip_suffix('s').unwrap_or(&word) {
-        "feature" => "feature",
-        "spec" | "doc" | "document" => "document",
-        "decision" => "decision",
-        "flag" => "flag",
-        "stream" => "stream",
-        "sprint" | "mini-sprint" => "work",
-        "fix" | "fixe" if before.eq_ignore_ascii_case("quick") => "work",
-        _ => return None,
-    })
+/// A record in hand: its kind and number.
+type Pointer = (String, i32);
+
+impl Mark for Position {
+    const WORD: &'static str = "position";
+    const HELP: &'static str = "\
+sc position save \"NOTE\" [--feature N] [--spec N] [--decision N] [--flag N] [--stream N] [--work N]
+  Where the work stands, in up to 500 characters, and the records in hand. A second one replaces it.
+sc position nothing
+  Nothing was in hand.";
+
+    fn take(&mut self, args: &mut Args) -> Result<String, String> {
+        let mut records = Vec::new();
+        for (option, kind) in RECORDS {
+            while let Some(number) = args.count(option)? {
+                records.push((kind.to_owned(), number));
+            }
+        }
+        *self = match args.text("save or nothing")?.as_str() {
+            "save" => {
+                let note = args.text("the note")?;
+                if note.chars().count() > LONGEST {
+                    return Err("Keep the note to 500 characters.".into());
+                }
+                records.truncate(POINTERS);
+                Self {
+                    note: Some(note),
+                    records,
+                }
+            }
+            "nothing" if records.is_empty() => Self {
+                note: Some(String::new()),
+                records,
+            },
+            word => return Err(format!("sc position has no “{word}” like this.")),
+        };
+        Ok("Saved.".into())
+    }
+
+    fn missing(&self) -> Option<String> {
+        let ask = "Mark where the work stands with sc position save, or sc position nothing.";
+        self.note.is_none().then(|| ask.into())
+    }
 }
 
 #[cfg(test)]
@@ -109,48 +104,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_note_is_kept_short_and_nothing_is_nothing() {
-        for empty in ["Nothing", "nothing.", " Nothing. \n"] {
-            assert_eq!(note(empty), "");
-        }
-        assert_eq!(
-            note("  Feature #4\nNext: Flag #9 \u{7}"),
-            "Feature #4\nNext: Flag #9 "
-        );
-        let long = note(&"é".repeat(2000));
-        assert!(long.chars().count() == LONGEST && long.ends_with("[shortened]"));
-    }
-
-    #[test]
-    fn a_note_points_at_its_records() {
-        let of = |text: &str| -> Vec<(&str, i32)> {
-            pointers(text).iter().map(|p| (p.kind, p.number)).collect()
+    fn a_position_is_a_note_and_its_records() {
+        let mut p = Position::default();
+        let mut take = |words: &[&str]| {
+            let mut args = Args::new(words.iter().map(|w| w.to_string()));
+            let said = p.take(&mut args).and_then(|_| args.end());
+            (said.is_ok(), p.note.clone(), p.records.clone())
         };
+        let (ok, note, records) = take(&[
+            "save",
+            "Tax by region.\nNext: rounding.",
+            "--work",
+            "9",
+            "--feature",
+            "#4",
+            "--feature",
+            "5",
+        ]);
+        assert!(ok && note.as_deref() == Some("Tax by region.\nNext: rounding."));
+        let expected = [("feature", 4), ("feature", 5), ("work", 9)];
         assert_eq!(
-            of(
-                "In hand: Feature #4 (Spec #12), Sprint #7 unit 2. Next: Flags #9, #11 and #9; Decision #3."
-            ),
-            [
-                ("feature", 4),
-                ("document", 12),
-                ("work", 7),
-                ("flag", 9),
-                ("flag", 11),
-                ("decision", 3)
-            ]
+            records,
+            expected.map(|(kind, number)| (kind.to_owned(), number))
         );
-        assert_eq!(
-            of("**Quick fix #5** then Doc #2/#3"),
-            [("work", 5), ("document", 2), ("document", 3)]
-        );
-        // A number of something else, and a kind without one.
-        assert!(
-            of("PR #45 has 3 failing tests, fix #3 of the feature waits, at 500 characters")
-                .is_empty()
-        );
-        assert_eq!(
-            of(&(1..40).map(|n| format!("Flag #{n} ")).collect::<String>()).len(),
-            POINTERS
-        );
+        let long = "é".repeat(LONGEST + 1);
+        for bad in [
+            &["save"][..],
+            &["save", &long],
+            &["save", "x", "--flag", "a"],
+            &["nothing", "--flag", "1"],
+        ] {
+            assert!(!take(bad).0, "{bad:?}");
+        }
+        let (ok, note, records) = take(&["nothing"]);
+        assert!(ok && note.as_deref() == Some("") && records.is_empty());
     }
 }

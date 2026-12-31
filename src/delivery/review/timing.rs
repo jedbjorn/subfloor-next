@@ -17,7 +17,7 @@ impl Advice {
                 assessment
                     .findings
                     .iter()
-                    .find(|f| f.title == item["title"])
+                    .find(|f| f.id > 0 && item["id"] == f.id)
                     .map(|f| &f.severity)
             );
         }
@@ -113,7 +113,7 @@ impl Sprint<'_> {
                 .unwrap_or(draft);
             let earlier = r.assessment.iter().flat_map(|a| &a.findings);
             let follow_up: Vec<_> = earlier.map(|f| {
-                let again = next.findings.iter().find(|other| other.title == f.title);
+                let again = next.findings.iter().find(|other| f.id > 0 && other.id == f.id);
                 json!({"title":f.title,"flagged":f.severity==Severity::Low && !r.flags.is_empty(),
                     "next_review_severity":again.map(|item|&item.severity)})
             }).collect();
@@ -220,37 +220,18 @@ impl Advice {
             reasons.join(", ")
         ));
         self.findings
-            .push(json!({"title":finding.title,"before":finding.severity,"answers":answers}));
+            .push(json!({"id":finding.id,"title":finding.title,"before":finding.severity,"answers":answers}));
     }
 }
 
-/// Recognize paths in prose and quoted names with spaces. A bare name
-/// shared with a changed file is ambiguous, so do not mark it outside.
-fn untouched<'a>(finding: &Finding, paths: &'a [String], touched: &[String]) -> Vec<&'a str> {
-    use std::collections::HashSet;
-    let text = format!("{} {}", finding.title, finding.body);
-    let words: HashSet<_> = text
-        .split(|c: char| c.is_whitespace() || "`\"'()[]{}:,;".contains(c))
-        .chain(text.split(['`', '"', '\'']))
-        .map(|w| {
-            w.trim_matches('.')
-                .trim_start_matches('/')
-                .trim_start_matches("candidate/")
-        })
-        .collect();
-    let mut changed = HashSet::new();
-    for path in touched {
-        changed.insert(path.as_str());
-        changed.insert(path.rsplit('/').next().unwrap());
-    }
-    paths
+/// The project files REV named for this finding that the change leaves alone.
+fn untouched<'a>(finding: &'a Finding, paths: &[String], touched: &[String]) -> Vec<&'a str> {
+    let named = finding
+        .paths
         .iter()
-        .map(String::as_str)
-        .filter(|path| {
-            let name = path.rsplit('/').next().unwrap();
-            !changed.contains(path)
-                && (words.contains(path) || (words.contains(name) && !changed.contains(name)))
-        })
+        .map(|p| p.trim_start_matches("./").trim_start_matches("candidate/"));
+    named
+        .filter(|path| paths.iter().any(|p| p == path) && !touched.iter().any(|p| p == path))
         .collect()
 }
 

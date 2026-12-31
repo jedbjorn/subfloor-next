@@ -338,7 +338,7 @@
   let granted = $state('')
   // The operator's own permission for ADM to write to DEV once: the button
   // after ADM was refused, or `allow adm dev` typed here. Never a model's.
-  let refusedDev = $derived(ws.role === 'ADM' && !!latest?.answer?.includes('to DEV only after you allow it'))
+  let refusedDev = $derived(ws.role === 'ADM' && !!latest?.context_stats?.asks_dev)
   async function allowDev(text?: string) {
     draft.busy = true
     draft.error = ''

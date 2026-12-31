@@ -123,12 +123,12 @@ def respond(handler, body, home, api):
                 return tool(NATIVE, "forbidden", questions=[SCOPE])
             if "toolu_read0" not in results:
                 return api["claude_reply"](handler, model, paths=[Path.cwd()/"changes.patch"])
-        prompt = next(s for s in api["user_text"](body["messages"]) if "Subfloor. Role REV." in s)
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        if WORKED in inputs or "assert add(-5, 2)" in str(results):
-            return finish(json.dumps(dict(tree=tree,verdict="approved",evidence="The refund case passes.")))
-        return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
-            findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
+        tested = WORKED in inputs or "assert add(-5, 2)" in str(results)
+        steps = [["review","approve"]] if tested else [["review","finding","medium","Test a refund","Cover a negative operand."],["review","changes"]]
+        # What it marks runs without that check.
+        if api["marked"](handler, body, True, None, *steps):
+            return
+        return finish("The refund case passes." if tested else "Missing refund case.")
     if WORKED in inputs:
         # Full access: a question reaches the person all the same.
         if not results:
@@ -254,8 +254,8 @@ def exercise(h, root):
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "+assert add(-5, 2) == -3" in done["diff"] and not (root/"test_add.py").exists()
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
-    build, asked, read, edited, picked, review, unchecked, denied, inspected, \
-        repair, asked_again, tested, picked_again, recheck, unchecked_again, refused, verified = calls(BUILD)
+    build, asked, read, edited, picked, review, unchecked, denied, inspected, _, \
+        repair, asked_again, tested, picked_again, recheck, unchecked_again, refused, verified, _ = calls(BUILD)
     for call in (build, repair):
         assert tools(call) == READ | LEAD | WORK | {"Edit","Write"}, tools(call)
     for call, key in ((asked,"toolu_scope"),(asked_again,"toolu_scope2")):

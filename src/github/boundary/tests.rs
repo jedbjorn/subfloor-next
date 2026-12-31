@@ -519,7 +519,7 @@ fn a_reminder_names_no_value_and_asks_why() {
         reminder(&found),
         "GitHub check: not sent, these private details are still there.\n\
          - src/a.py:1: home folder, use /home/you\n\
-         Put the stand-ins in. If one has to stay, leave it and answer why, in a sentence or two: \
+         Put the stand-ins in. If one has to stay, leave it and say why with sc work keep \"WHY\", in a sentence or two: \
          a person reads that and decides. Never print the detail.\n"
     );
 }

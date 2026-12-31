@@ -57,7 +57,7 @@ def exercise(h, project, fresh):
         ))
         assert text.count("Be proactive. Investigate first") == posture
         # When to write to a teammate is said once, and only where a turn can.
-        sends = "```subfloor-message" in text or "- message(to, kind, body)" in text
+        sends = "sc message send " in text
         assert text.count("Send a message only when it moves work forward") == sends
         assert text.count("Never relay a shared test VM request") == sends
         assert text.count("Never confirm, thank or acknowledge") == sends
@@ -103,9 +103,9 @@ def exercise(h, project, fresh):
         assert header.endswith(f"{feature_link} ?tab=docs&doc={sibling} {spec_link}")
         assert cards[0] not in text and detached not in text
         # An Ask may send a role message along the chain, and says to whom.
-        assert text.count("```subfloor-message") == 1 and "The host checks who may receive it." in text
-        assert ("You can write to DevOps, and DEV only after the operator allows it." in text) == (role == "ADM")
-        assert ("You can write to ADM in this project." in text) == (role != "ADM")
+        assert text.count("sc message send ") == 1
+        assert ("You can write to DevOps, and DEV only after the operator allows it: " in text) == (role == "ADM")
+        assert ("You can write to ADM in this project: " in text) == (role != "ADM")
         assert not first["worktree"] and not first.get("question") and not first["delivery"]
         follow = turn("What should pass?", conversation_id=first["conversation_id"])
         assert follow["context_stats"]["resumed"]
@@ -135,7 +135,7 @@ def exercise(h, project, fresh):
     review(document, 2)
     text = prompts()[-1]
     fresh_prompt(text, "REV", chat=True)
-    assert "subfloor-message" not in text
+    assert "sc message" not in text
     assert all(term in text for term in (label, feature_link, spec_link, "Include negative amounts.",
                f"Spec #{saved['number']} · Sum both inputs (revision 2)"))
     assert text.count(spec_link) == 1 and sibling not in text and "This is an Ask." in text
@@ -156,8 +156,8 @@ def exercise(h, project, fresh):
     assert json.loads(snapshot)["number"] == group["number"] and json.loads(snapshot)["name"] == group["name"]
     labels = {f["number"]: f["title"] for f in json.loads(snapshot)["features"]}
     assert labels == {numbers[uid]: title for uid in cards} and cards[0] not in snapshot
-    assert not split["skills"] and spec_link not in text and "Do not use tools" in text
-    assert "subfloor-message" not in text
+    assert not split["skills"] and spec_link not in text and "Do not use any tool but sc" in text
+    assert "sc message" not in text
     print("✓ Private and detached specs, Markdown procedure and numbered read-only stream snapshot", flush=True)
 
     # Keep one assignment intact through planning, investigation, two edits,
@@ -188,12 +188,12 @@ def exercise(h, project, fresh):
     assert "Subfloor. Role" not in delta and "lead with the answer" not in delta
     assert "Read-only report" in report and "One authorized repair" in repair
     # Sprint steps, spec reviews and stream splits answer the host, not another role.
-    assert not any("subfloor-message" in text for text in (plan, report, edit, delta, review1, repair, review2,
+    assert not any("sc message" in text for text in (plan, report, edit, delta, review1, repair, review2,
                                                            conclusion))
-    assert "plain text in summary" in conclusion
+    assert "sc conclude guide --file PATH" in conclusion
     for text in (plan, review1, review2, conclusion):
-        assert "Question for you:" not in text and "Return one JSON object" in text
-        assert json.loads(text.splitlines()[-1])["tree"]
+        assert "sc work" not in text and "JSON object" not in text
+        assert "with sc: sc " in text or "with sc conclude" in text
     receipt = full["delivery"]
     assert receipt["stage"] == "concluded" and len(receipt["rounds"]) == 2
     assert receipt["rounds"][-1]["verdict"] == "approved"
@@ -216,7 +216,7 @@ def exercise(h, project, fresh):
     print("✓ Structured PLN and REV handoffs, report, resumed DEV edits, repair and frozen spec", flush=True)
 
     # Advice is distinct from a host operation, even with a guide link. The
-    # fixture sends a decoy operation during commentary on each setup turn.
+    # fixture says a command during commentary on each setup turn.
     guide = docs_url("help/admin.html#give-adm-a-setup-goal")
     message = "What does ADM need to get started?\n$subfloor-docs admin#give-adm-a-setup-goal"
     answer = f"Give ADM the test goal. [Set up a dev check]({guide})"
@@ -246,11 +246,9 @@ def exercise(h, project, fresh):
         text = prompts()[-1]
         fresh_prompt(text, role, chat=role == "ADM")
         assert guide in text
-        assert ("Begin advice with a plain sentence" in text) == ("one whole JSON object" in text) == (role == "OPS")
-        assert ("whole final reply exactly one JSON object" in text) == (role == "ADM")
-        # Owner DevOps writes to admins with a typed operation, ADM with a block.
-        assert ("subfloor-message" in text) == (role == "ADM")
-        assert ("- message(to, kind, body): write to the ADM of project to." in text) == (role == "OPS")
+        assert ("Run operations with sc ops" in text) == (role == "OPS")
+        assert ("Setup operations: change this project's dev setup yourself" in text) == (role == "ADM")
+        assert "sc message send " in text and "JSON object" not in text
         assert advice["answer"] == answer and advice["context_stats"].get("receipt", 0) == 0
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{advice['id']}'") == "f"
         result = setup(check, conversation_id=advice["conversation_id"])
@@ -259,14 +257,11 @@ def exercise(h, project, fresh):
             fresh_prompt(again, role)
             assert advice["answer"] in again and feature_link not in again
         else:
-            # The receipt went back to ADM in the same session.
-            assert "Done so far for this request" in again and check in again
-            again = prompts()[-2]
-            assert "Done so far for this request" not in again
-            assert result["context_stats"]["resumed"] and "one JSON object" not in again
+            # The session has its instructions already.
+            assert result["context_stats"]["resumed"] and "Setup operations: " not in again
         assert "Current inventory" in again
         assert docs_url("help/admin.html#choose-a-dev-environment") in again
-        assert result["answer"].startswith("Local · ") and '"operation"' not in result["answer"]
+        assert result["answer"].startswith("Local · ")
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{result['id']}'") == "t"
         assert h.sql("SELECT count(*) FROM machine_requests") == "0"
     print("✓ Owner DevOps and ADM distinguish linked advice from host actions", flush=True)

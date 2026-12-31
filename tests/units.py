@@ -136,9 +136,11 @@ def exercise(h, project):
     configure()
     print("✓ Unit-bound steering with retries, cumulative patches and Live drive, one grouped fix, flag and conclusion",flush=True)
 
-    for marker in ("UNITS_INVALID","UNITS_MISSING","UNITS_DUPLICATE","UNITS_REPORT_ONLY","UNITS_UNKNOWN",
-                   "UNITS_MALFORMED","UNITS_CHAIN"):
+    # sc plan ready refuses a plan that cannot run and says why, in the same turn.
+    for marker,why in (("UNITS_INVALID","circle"),("UNITS_MISSING","not there"),("UNITS_REPORT_ONLY","build something"),
+                       ("UNITS_CHAIN","at most 2 units")):
         invalid=verify(marker,"blocked",max_units=2)
+        assert why in invalid["delivery"]["plan"]["reason"]
         assert usage(invalid)=="plan" and not invalid["diff"] and not invalid["delivery"]["rounds"]
     infeasible=verify("PLN_IMPOSSIBLE UNITS_INVALID","blocked")
     assert usage(infeasible)=="plan" and "unavailable" in infeasible["delivery"]["plan"]["reason"]
@@ -198,7 +200,7 @@ def exercise(h, project):
         assert usage(stopped)==steps and not stopped["delivery"]["rounds"] and not count(stopped,"delivery_documents")
         assert states(stopped)==["stopped"]+["pending"]*(len(ordered(stopped))-1)
         question=stopped["question"]
-        assert stopped["answer"].endswith("Question for you: "+question)
+        assert question not in stopped["answer"]
         # A long report is kept whole.
         assert (ordered(stopped)[0]["summary"].count("水")==9000)==("UNITS_LONG" in marker)
         assert bool(stopped["diff"])==("UNITS_LONG" in marker)

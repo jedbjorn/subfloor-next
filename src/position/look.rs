@@ -1,7 +1,7 @@
 //! What a new chat is shown of the project: the records its note names and
 //! the live facts, one line each, read when the chat starts. Every line has
 //! the kind and number that `project_records` opens.
-use super::{Opening, pointers};
+use super::{Opening, Pointer};
 use crate::records::{self, Brief};
 use std::collections::HashSet;
 
@@ -15,18 +15,17 @@ const FEATURES: i64 = 5;
 const SPARE: i64 = 20;
 
 /// What the note's records are now.
-pub(super) async fn pointed(grant: &records::Grant, note: &str) -> sqlx::Result<String> {
-    let pointers = pointers(note);
+pub(super) async fn pointed(grant: &records::Grant, pointers: &[Pointer]) -> sqlx::Result<String> {
     let mut out = String::new();
     let mut done: Vec<&str> = Vec::new();
-    for kind in pointers.iter().map(|p| p.kind) {
+    for kind in pointers.iter().map(|p| p.0.as_str()) {
         if done.contains(&kind) {
             continue;
         }
         done.push(kind);
         let numbers: Vec<i32> = (pointers.iter())
-            .filter(|p| p.kind == kind)
-            .map(|p| p.number)
+            .filter(|p| p.0 == kind)
+            .map(|p| p.1)
             .collect();
         for line in records::numbered(grant, kind, &numbers).await? {
             out += &format!("- {line}\n");

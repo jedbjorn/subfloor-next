@@ -4,6 +4,10 @@ import os
 import subprocess
 import time
 
+import fixture_marks
+
+unmarked = False  # The live drive below ended without its mark.
+
 
 def receipts(prompt):
     """The host supplies job results as data, with delegation disabled."""
@@ -46,10 +50,16 @@ def live_drive(prompt, resumed, home, call):
     calls = [call(step["tool"], step["args"]) for step in said.get("steps", [])]
     with (home / "drives.jsonl").open("a") as log:
         log.write(json.dumps({"prompt": prompt, "resumed": resumed, "calls": calls}) + "\n")
+    global unmarked
     if "text" in said:
+        unmarked = True
         return said["text"]
     reply = said.get("reply", {"answer": "go", "fixes": [], "flags": []})
-    return "I installed it and added two numbers.\n```live-drive\n" + json.dumps(reply) + "\n```"
+    for word, points in (("fix", reply["fixes"]), ("flag", reply["flags"])):
+        for point in points:
+            fixture_marks.sc("drive", word, point["title"], point["seen"])
+    fixture_marks.sc("drive", reply["answer"])
+    return "I installed it and added two numbers."
 
 
 def ask(request, shell="/bin/sh"):

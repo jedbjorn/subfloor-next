@@ -133,8 +133,7 @@ def check(h, project, fresh):
                       "complete")
     body = sql(f"SELECT body FROM role_messages WHERE from_run='{role['id']}'")
     assert FIXED in body and role_key not in body, body
-    # The message block arrives in the agent's reply, so that is where it is seen
-    # (a message sent through a tool is seen as "role message").
+    # It is seen where the agent gives it: in the command, before anything is sent.
     f = finding(entry("Role key"))
     assert f["count"] == 1 and f["places"][0]["run"] == role["id"], f
     assert all(p["direction"] == "model" for p in f["places"])

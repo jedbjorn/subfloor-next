@@ -39,7 +39,6 @@ export async function planFirst(page, url, data, shot) {
   await tell(say.new)
   await offer('PLN').waitFor({ timeout: 20000 })
   assert.match(await offer('PLN').innerText(), /PLN\s*· Discount codes on invoices/)
-  assert(!(await log.innerText()).includes('subfloor-handoff'))
   await looks('offer')
   const sent = posts.length
   await button('Take it to PLN').click()

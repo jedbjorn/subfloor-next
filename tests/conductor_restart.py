@@ -161,7 +161,7 @@ def exercise(h, project):
     # 4. Waiting at a review check-in or paused at a usage limit: a restart
     # changes nothing, and the operator's go or the reset still continues.
     # Its seven review rounds and six repairs also show that every turn's
-    # tokens count, and once when a restart begins a step again: the server
+    # tokens count once, and a review that is marked is not repeated: the server
     # dies after round 4's review recorded them, before the round was saved.
     h.ask_after(pid, 5)
     reports = holds[1].parent / "reports"
@@ -196,11 +196,11 @@ def exercise(h, project):
     rows = sql(f"""SELECT string_agg(step||' '||n,',' ORDER BY step) FROM (SELECT step,count(*) AS n
                    FROM model_usage WHERE run_id='{asked['id']}' GROUP BY step) by_step""")
     assert rows == "lead 1,recheck 1,recheck2 5,repair 1,repair2 5,review 1", rows
-    # One turn more than rows: round 4's review ran twice and counts once.
-    assert len(spent) == 15 and all(report == spent[0] for report in spent), spent
+    # Round 4's review was marked before the crash: it did not run again.
+    assert len(spent) == 14 and all(report == spent[0] for report in spent), spent
     total = sql(f"""SELECT sum(input_tokens),sum(cached_input_tokens),sum(output_tokens)
                     FROM model_usage WHERE run_id='{asked['id']}'""")
-    assert total == "|".join(str((len(spent) - 1) * spent[0][k]) for k in
+    assert total == "|".join(str(len(spent) * spent[0][k]) for k in
                              ("input_tokens", "cache_read_input_tokens", "output_tokens")), (total, spent[0])
     limited = request(runs, {"kind": "sprint", "prompt": "Fix addition. LIMIT_DEV_CLAUDE_MID", "selection": claude,
                              "reviewer": codex})

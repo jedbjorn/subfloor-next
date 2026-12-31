@@ -30,6 +30,14 @@ fn allowed(cfg: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The daemon's route, the only server of either mode.
+fn server() -> Value {
+    json!({"servers":{"research":{
+        "type":"remote","url":"http://127.0.0.1:4319/research/mcp",
+        "headers":{"Authorization":"Bearer {env:SF_RESEARCH_TOKEN}"},
+        "codemode":false,"timeout":{"execution":300000}}}})
+}
+
 #[test]
 fn native_config_allows_only_the_web_tools_through_the_host() {
     let a = account("deepseek", "deepseek");
@@ -39,11 +47,12 @@ fn native_config_allows_only_the_web_tools_through_the_host() {
         [
             ("*".into(), "deny".into()),
             ("webfetch".into(), "ask".into()),
-            ("websearch".into(), "ask".into())
+            ("websearch".into(), "ask".into()),
+            ("research_source".into(), "allow".into())
         ]
     );
     assert_eq!(cfg["websearch"], json!({"provider":"exa"}));
-    assert!(cfg.get("mcp").is_none());
+    assert_eq!(cfg["mcp"], server());
     assert_eq!(
         cfg["policies"],
         json!([
@@ -52,6 +61,7 @@ fn native_config_allows_only_the_web_tools_through_the_host() {
             {"action":"websearch.use","resource":"*","effect":"deny"},
             {"action":"websearch.use","resource":"exa","effect":"allow"},
             {"action":"mcp.use","resource":"*","effect":"deny"},
+            {"action":"mcp.use","resource":"research","effect":"allow"},
         ])
     );
     // The provider is declared exactly as an ordinary run declares it.
@@ -78,13 +88,7 @@ fn client_config_is_offline_with_one_mcp_server() {
     let a = account("ollama-cloud", "ollama-cloud");
     let cfg = config(&a, "ollama-cloud/deepseek-v4.1-flash:cloud", false).unwrap();
     assert_eq!(cfg["websearch"], false);
-    assert_eq!(
-        cfg["mcp"],
-        json!({"servers":{"research":{
-            "type":"remote","url":"http://127.0.0.1:4319/research/mcp",
-            "headers":{"Authorization":"Bearer {env:SF_RESEARCH_TOKEN}"},
-            "codemode":false,"timeout":{"execution":300000}}}})
-    );
+    assert_eq!(cfg["mcp"], server());
     let rules = allowed(&cfg);
     assert_eq!(rules[0], ("*".into(), "deny".into()));
     let open: Vec<_> = rules.iter().filter(|(_, e)| e != "deny").collect();
@@ -92,7 +96,8 @@ fn client_config_is_offline_with_one_mcp_server() {
         open,
         [
             &("research_web_search".into(), "allow".into()),
-            &("research_web_fetch".into(), "allow".into())
+            &("research_web_fetch".into(), "allow".into()),
+            &("research_source".into(), "allow".into())
         ]
     );
     for tool in ["webfetch", "websearch", "execute"] {

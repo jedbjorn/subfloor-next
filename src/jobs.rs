@@ -6,12 +6,13 @@
 use crate::{
     App,
     environments::{advice, operations},
-    history, outputs, resume,
+    history,
+    marks::Grant,
+    outputs, resume,
     runner::{self, Activity, Job},
-    steering::Offered,
     teammates,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 use sqlx::FromRow;
 use std::time::Duration;
@@ -39,8 +40,6 @@ const DESIGN: &str = include_str!("design.md");
 /// For chats, where the person can answer.
 const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
-pub(crate) const SETUP_ADVICE: &str =
-    "Begin advice with a plain sentence and put any guide link after it.\n";
 
 pub(crate) fn communication() -> String {
     format!("{POSTURE}{COMMUNICATION}{}", crate::doc_context::guidance())
@@ -331,7 +330,8 @@ pub(crate) async fn execute_step(
     started(app, step.id, Some(step), stop).await
 }
 
-const UNACTED: &str = "Nothing this answer asked the app to do was done: your last update may not have reached the agent. Say what still holds.";
+/// Beside a live drive whose verdict the person's late update may take back.
+const UNUSED: &str = "The verdict of this live drive was not used: your last update may not have reached the agent. Say what still holds.";
 
 type Turn<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>>;
 
@@ -358,7 +358,7 @@ const MEMBER: &str = "This person is a member, not an admin, so you cannot chang
 /// What earlier steps of this request did, for the next one.
 fn setup_so_far(receipts: &str) -> String {
     format!(
-        "\nDone so far for this request (host receipts, which the person sees above your answer). Do not repeat a finished step. Take the next step, or answer when the goal is done or needs a person.\n{}\n",
+        "\nDone so far for this request (host receipts, which the person sees above your answer). Do not repeat a finished step. Go on, or answer when the goal is done or needs a person.\n{}\n",
         operations::recent(receipts)
     )
 }
@@ -372,7 +372,8 @@ struct Given<'a> {
     /// Its worktree is a new or restored one.
     opened: crate::worktrees::Opened,
     plan: Option<&'a crate::delivery::Plan>,
-    setup: Option<&'a Result<operations::Context, String>>,
+    /// The inventory of a setup turn, or why it has none.
+    setup: Option<&'a Result<String, String>>,
     docs: Option<&'a crate::doc_context::Guide>,
 }
 
@@ -507,7 +508,7 @@ async fn context(
         dynamic += &advice::snapshot(app, a.id, grant).await?;
         if a.admin {
             dynamic += &match setup {
-                Some(Ok(snapshot)) => format!("{}\n", snapshot.prompt()),
+                Some(Ok(snapshot)) => format!("{snapshot}\n"),
                 Some(Err(why)) => format!("{NO_SETUP} {why}\n"),
                 None => format!("{NO_SETUP} Only the person's own message can start one.\n"),
             };
@@ -551,7 +552,10 @@ async fn context(
         }
         if advice_grant.is_some() {
             instructions += &if a.admin {
-                operations::reference(a.owner_login == crate::auth::LOCAL) + "\n"
+                format!(
+                    "{}\n",
+                    operations::reference(a.owner_login == crate::auth::LOCAL)
+                )
             } else {
                 MEMBER.to_owned()
             };
@@ -653,7 +657,7 @@ async fn context(
     }
     // The one thing reviewed work still stops for; kept out of the prefix.
     if let Some(plan) = plan {
-        dynamic += plan.question();
+        dynamic += &plan.marking();
     }
     // The skills an agent may load change when a project skill does. A new
     // session reads the list; a resumed one lists them with project_records.
@@ -661,8 +665,7 @@ async fn context(
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
-        // The launch form: how to open it is read once, like the message
-        // format. What this turn can open follows below, once the session
+        // How to open the launch form is read once, like the rest. What this turn can open follows below, once the session
         // it resumes is known.
         instructions += &crate::handoff::guidance(&a.role);
         instructions += &crate::launch::guidance(&a.role);
@@ -1143,6 +1146,7 @@ async fn execute(
         mixed: None,
         inbox: None,
         background: None,
+        marks: None,
         profile: profile.clone(),
         session: None,
         repo: a.path.clone().into(),
@@ -1174,6 +1178,7 @@ async fn execute(
         author: crate::attribution::turn(&app.db, step.map_or(id, |s| s.id)).await?,
         timeout: None,
         test_files: None,
+        schema: None,
     };
     // The one place a turn or a conducted step gets its command access.
     // YOLO work (the envelope's `yolo` flag; `id` is the envelope here) runs
@@ -1388,13 +1393,17 @@ async fn execute(
     } else {
         None
     };
+    let inventory = (setup.as_ref()).map(|s| match s {
+        Ok(context) => Ok(context.prompt()),
+        Err(why) => Err(why.clone()),
+    });
     // This one-shot Ask has its own instructions and bounded input. Skip
     // unrelated project decisions, skills, history and live steering.
     let given = Given {
         opened,
         path: &path,
         plan: delivery.as_ref().map(|d| &d.plan),
-        setup: setup.as_ref(),
+        setup: inventory.as_ref(),
         docs: docs.as_ref(),
     };
     let ctx = if resuming {
@@ -1427,8 +1436,8 @@ async fn execute(
             crate::records::READ_GUIDANCE,
             crate::commands::guidance(a.commands)
         );
-        let (prompt, asked) = crate::releases::drive::brief(app, id, &house).await?;
-        a.prompt = prompt;
+        a.prompt = crate::releases::drive::brief(app, id, &house).await?;
+        job.marks = Some(crate::releases::drive::marks(app, id).await?);
         // Cut off in its own session, it has these instructions already.
         let own = cut.as_ref().and_then(|c| c.session);
         let note = cut.as_ref().map_or(String::new(), |c| c.note());
@@ -1439,7 +1448,7 @@ async fn execute(
             } else {
                 format!("{note}{}", a.prompt)
             },
-            session: own.or(asked),
+            session: own,
             handoff: None,
         }
     } else {
@@ -1500,6 +1509,51 @@ async fn execute(
     if let Some(offer) = &routes {
         job.prompt += &offer.guidance;
     }
+    // What this turn does and marks with `sc` (marks.rs).
+    let mut desk = None;
+    if delivery.is_none() {
+        let mut marks = job.marks.take();
+        let mut grant = || marks.take().unwrap_or_else(|| Grant::new(app, id));
+        if let Some(snapshot) = &split {
+            job.marks = Some(grant().may(snapshot.split(), "split").await?);
+        } else if a.messaging(false) {
+            let mut all = grant()
+                .can(crate::messages::Post {
+                    app: app.clone(),
+                    run: id,
+                })
+                .can(crate::launch::Launch {
+                    app: app.clone(),
+                    run: id,
+                    person: a.interactive(),
+                });
+            if a.interactive() {
+                all = all.can(crate::handoff::Handoff {
+                    app: app.clone(),
+                    run: id,
+                    role: a.role.clone(),
+                });
+            }
+            if let Some(offer) = routes {
+                all = all.can(offer);
+            }
+            if let Some(Ok(context)) = setup {
+                let ledger = operations::Ledger::from_saved(receipt);
+                let own = operations::Desk::new(app, context, ledger, stop.clone());
+                all = all.can(own.clone());
+                desk = Some(own);
+            }
+            if cut.is_some() {
+                let did = all.did(true).await?;
+                if !did.is_empty() {
+                    job.prompt += &format!("\nDone in this turn already:\n{}\n", did.join("\n"));
+                }
+            }
+            job.marks = Some(all);
+        } else {
+            job.marks = marks;
+        }
+    }
     job.mixed = (split.is_none() && !bot_pr).then(|| crate::helpers::Grant {
         app: app.clone(),
         login: a.owner_login.clone(),
@@ -1532,12 +1586,6 @@ async fn execute(
         rules: None,
         spoke: Default::default(),
         opening: Default::default(),
-        offered: match &setup {
-            Some(Ok(snapshot)) => Offered::Setup(snapshot.handle().to_owned()),
-            _ if a.advice_grant().is_some() => Offered::NoSetup,
-            _ if routes.is_some() => Offered::Routes,
-            _ => Offered::Nothing,
-        },
         place: Default::default(),
     });
     // PLN, DEV and REV have all project rules in every turn. Reviewed work
@@ -1575,7 +1623,7 @@ async fn execute(
             opened,
             path: &path,
             plan: None,
-            setup: setup.as_ref(),
+            setup: inventory.as_ref(),
             docs: docs.as_ref(),
         },
         prefix,
@@ -1605,142 +1653,40 @@ async fn execute(
         return sprint.run_step(job, next, context, &mut stop).await;
     }
     let mut result = chat.start(app, &mut job, None, &mut stop).await?;
-    let mut earlier = runner::below(&answered, &result.earlier);
+    let earlier = runner::below(&answered, &result.earlier);
     let pending = ctx.pending.filter(|_| job.session.is_some());
     job.pictures.clear();
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", "", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }
-    if let Some(offer) = &routes
-        && result.question.is_none()
+    // A woken turn that wrote nothing on its thread answers there. Work that
+    // waits for the person is not done yet for who asked.
+    if a.woken
+        && a.messaging(false)
         && !result.unheard
-        && let Some(receipt) = offer.apply(app, &result.answer).await
+        && result.question.is_none()
+        && !crate::questions::asking(app, id).await
     {
-        result.answer = receipt;
-    }
-    // An ADM reply is one setup operation or an answer. Only a completed
-    // reply reaches the parser, and a malformed one runs nothing and never
-    // becomes chat text. After an operation the host hands its receipt back
-    // in the same session, until ADM answers or a step fails.
-    let mut receipts = None;
-    let mut operation = false;
-    let mut receipt = receipt;
-    if let Some(Ok(mut snapshot)) = setup {
-        let mut ledger = operations::Ledger::from_saved(receipt.clone());
-        let mut steps = 0;
-        while !result.unheard && snapshot.proposes(&result.answer) {
-            steps += 1;
-            let next =
-                operations::step(app, snapshot, &result.answer, stop.clone(), &mut ledger).await?;
-            ensure!(
-                !(ledger.blocked() && resume::stopping()),
-                "The server stopped during a setup operation."
-            );
-            if !matches!(next, operations::Next::Applied) {
-                break;
-            }
-            if steps == operations::MAX_STEPS {
-                ledger.stop(&format!(
-                    "Stopped after {steps} operations, the most one request runs. Ask ADM to carry on."
-                ));
-                break;
-            }
-            ensure!(
-                !*stop.borrow() && !was_cancelled(app, id).await?,
-                "Turn stopped between setup steps."
-            );
-            snapshot = match operations::snapshot(app, id, ledger.taken).await {
-                Ok(next) => next,
-                Err(e) => {
-                    ledger.stop(&e.to_string());
-                    break;
-                }
-            };
-            job.prompt = format!(
-                "Subfloor. Role ADM. Task type ask.\n{}{}\nCurrent operator request:\n{}",
-                setup_so_far(ledger.receipts()),
-                snapshot.prompt(),
-                a.prompt
-            );
-            job.session = result.session.or(job.session);
-            if let Some(inbox) = &mut job.inbox {
-                inbox.offered = Offered::Setup(snapshot.handle().to_owned());
-            }
-            let direct = runner::Phase::Direct;
-            let step = dispatch_inner(
-                app,
-                id,
-                &a.owner_login,
-                &job,
-                direct,
-                &mut stop,
-                a.dispatch_mode(),
-            );
-            result = step.await?;
-            earlier = runner::below(&earlier, &result.earlier);
-            if let Err(e) = crate::models::record_more(app, id, &result.telemetry).await {
-                eprintln!("Failed to record usage for {id}: {e}");
-            }
-        }
-        if ledger.blocked() {
-            // The reason stands last in the receipts.
-            operation = true;
-            let done = ledger.receipt();
-            receipts = Some(done.receipts as i32);
-            result.answer = done.answer;
-            result.blocked = true;
-            receipt = None;
-        } else if ledger.taken {
-            receipt = Some(ledger.receipts().to_owned());
-        }
-    } else if !result.unheard && a.advice_grant().is_some() && operations::proposal(&result.answer)
-    {
-        operation = true;
-        result.answer = "No setup operation ran: this turn could not start one. Ask ADM again in your own message, as a project admin.".into();
-        receipts = Some(operations::units(&result.answer) as i32);
-        result.blocked = true;
-    }
-    if result.unheard {
-        // Its requests may be what the update took back.
-        let words = job.words(&result.answer);
-        let line = if words == result.answer.trim() {
-            ""
-        } else {
-            UNACTED
-        };
-        result.answer = runner::below(&words, line);
-    }
-    // Message blocks leave the reply and go to their receivers; a woken
-    // turn answers its thread.
-    if !result.unheard && !operation && a.messaging(false) && split.is_none() {
-        // These blocks leave the reply first, so they never travel in a
-        // message. A turn that stops on a held command opens no form.
-        result.answer = crate::launch::after_turn(
-            app,
-            id,
-            &result.answer,
-            a.interactive(),
-            result.question.is_some(),
-            crate::api::Turn::has_switch,
-        )
-        .await;
-        result.answer = crate::handoff::after_turn(app, id, &result.answer, a.interactive()).await;
-        // Work that waits for the person is not done yet for who asked.
-        let waits = result.question.is_some() || crate::questions::asking(app, id).await;
-        result.answer = crate::messages::after_turn(app, id, &earlier, &result.answer, waits).await;
+        crate::messages::answered(app, id, &runner::below(&earlier, &result.answer)).await;
     }
     result.answer = runner::below(&earlier, &result.answer);
-    if let Some(done) = &receipt {
-        receipts = Some(operations::units(done) as i32);
-        result.answer = format!("{done}\n\n{}", result.answer);
+    if result.unheard && a.live_drive {
+        result.answer = runner::below(&result.answer, UNUSED);
+    }
+    // What the host did stands above the agent's own words.
+    let mut receipts = None;
+    if let Some(grant) = &job.marks {
+        let quiet = result.answer.trim().is_empty();
+        let did = grant.did(quiet).await?.join("\n");
+        result.answer = runner::below(&did, &result.answer);
+    }
+    if let Some(desk) = desk {
+        let done = desk.ledger().await.receipt(&result.answer);
+        receipts = (done.receipts > 0).then_some(done.receipts as i32);
+        result.answer = done.answer;
     }
     let (status, mut progress) = if result.question.is_some() {
         ("blocked", crate::checkin::WAITING.to_owned())
-    } else if operation && result.blocked {
-        (
-            "blocked",
-            "Check the setup result before continuing.".into(),
-        )
     } else if result.unheard && a.live_drive {
         // Its verdict may be what the update took back: the person decides.
         ("blocked", "The live drive gave no verdict".to_owned())
@@ -1800,7 +1746,15 @@ async fn execute(
         Some(tx)
     };
     let (answer, draft) = match &split {
-        Some(snapshot) if status == "complete" => snapshot.answer(result.answer),
+        Some(_) if status == "complete" => {
+            let marks = job.marks.as_ref().context("A split is marked.")?;
+            let split = marks.read::<crate::planning::splits::Split>().await?;
+            let advice = match result.answer.trim() {
+                "" => "PLN returned no recommendation.".into(),
+                _ => result.answer,
+            };
+            (advice, split.children())
+        }
         _ => (result.answer, None),
     };
     // Missing usage readings may prevent a new turn, never undo this answer.
@@ -1933,35 +1887,15 @@ pub(crate) async fn dispatch(
         .map(runner::Outcome::whole)
 }
 
-pub(crate) async fn dispatch_operations(
-    app: &App,
-    id: Uuid,
-    login: &str,
-    job: &Job,
-    stop: &mut watch::Receiver<bool>,
-) -> Result<runner::Outcome> {
-    dispatch_inner(
-        app,
-        id,
-        login,
-        job,
-        runner::Phase::Direct,
-        stop,
-        Dispatch::Operations,
-    )
-    .await
-}
-
 enum Dispatch {
     Ordinary,
-    Operations,
     Advice(Uuid),
 }
 
 impl Dispatch {
     async fn check_access(&self, app: &App, id: Uuid) -> Result<()> {
         match self {
-            Self::Ordinary | Self::Operations => Ok(()),
+            Self::Ordinary => Ok(()),
             Self::Advice(grant) => advice::current(app, id, *grant).await,
         }
     }
@@ -2121,21 +2055,15 @@ async fn dispatch_inner(
                         .bind(id).bind(stalled).execute(&app.db).await?;
                 }
                 Activity::Moving => went_on(app, id).await?,
-                // Never stream a setup proposal, or the start of one.
-                Activity::Message(text) => {
-                    let proposal = match mode {
-                        Dispatch::Ordinary => false,
-                        Dispatch::Operations => true,
-                        Dispatch::Advice(_) => text.trim_start().starts_with('{'),
-                    };
-                    if !proposal {
-                        commentary = Some(text);
-                    }
-                }
+                Activity::Message(text) => commentary = Some(text),
             }
         }
     };
     let result = tokio::try_join!(execute, monitor);
+    // A command that still runs belongs to this turn.
+    if let Some(grant) = &job.marks {
+        grant.settled().await;
+    }
     saved &= flush().await;
     // Stopped through the scheduler: a model switch unless it was a cancel.
     if !switching && model_step && interrupted.load(std::sync::atomic::Ordering::Relaxed) {

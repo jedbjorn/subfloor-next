@@ -3,7 +3,7 @@
 //! its exact chat. A project admin has no extra access to another person's log.
 mod agent;
 mod worker;
-pub use agent::Agent;
+pub use agent::{Agent, Mailbox};
 pub(crate) use worker::name as log_name;
 pub use worker::{continue_chat, expire, recover, worker};
 

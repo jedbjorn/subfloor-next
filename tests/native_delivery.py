@@ -99,12 +99,16 @@ def codex_reply(handler, *items):
     ])
 
 
-def claude_reply(handler, model, *, paths=(), answer=None, tokens=22):
+def claude_reply(handler, model, *, paths=(), run=None, tool=None, answer=None, tokens=22):
     msg = {"id":"msg_review","type":"message","role":"assistant","model":model,"content":[],
            "stop_reason":None,"stop_sequence":None,"usage":{"input_tokens":tokens,"output_tokens":0}}
     events = [{"type":"message_start","message":msg}]
     for i, path in enumerate(paths or [None]):
-        if path:
+        if run or tool:
+            name, params, *key = tool or ("Bash", {"command":run,"description":"Mark it"})
+            block = {"type":"tool_use","id":"_".join(["toolu_mark",*key]),"name":name,"input":{}}
+            delta = {"type":"input_json_delta","partial_json":json.dumps(params)}
+        elif path:
             block = {"type":"tool_use","id":f"toolu_read{i}","name":"Read","input":{}}
             delta = {"type":"input_json_delta","partial_json":json.dumps({"file_path":str(path)})}
         else:
@@ -116,11 +120,27 @@ def claude_reply(handler, model, *, paths=(), answer=None, tokens=22):
             {"type":"content_block_stop","index":i},
         ]
     events += [
-        {"type":"message_delta","delta":{"stop_reason":"tool_use" if paths else "end_turn","stop_sequence":None},
+        {"type":"message_delta","delta":{"stop_reason":"tool_use" if paths or run or tool else "end_turn","stop_sequence":None},
          "usage":{"output_tokens":3}},
         {"type":"message_stop"},
     ]
     send(handler, events)
+
+
+def marked(handler, body, claude, command, *steps):
+    """Have the installed CLI run the `sc` commands of a fresh step first. True:
+    the reply is sent, and the words come in the next one."""
+    done = [str(i) for i in body["messages" if claude else "input"]
+            if ("tool_result" if claude else "function_call_output") in str(i) and "_mark'" in str(i)]
+    if done:
+        assert "Marked" in done[-1] or "saved" in done[-1], done
+        return False
+    cmd = " && ".join(shlex.join(["sc",*step]) for step in steps)
+    if claude:
+        claude_reply(handler,body["model"],run=cmd)
+    else:
+        codex_reply(handler,{**command(body,cmd),"id":"fc_mark","call_id":"call_mark"})
+    return True
 
 
 # Credentials of this disposable home. A review sees the host as an Ask does,
@@ -161,8 +181,9 @@ done""" + WORK
     else:
         answer = DEV_ANSWER
     if "Subfloor. Role REV." in prompt:
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        answer = json.dumps({"tree":tree,"verdict":"approved","evidence":EVIDENCE,"gaps":""})
+        if marked(handler,body,claude,command,["review","approve","--built"]):
+            return
+        answer = EVIDENCE
         if claude:
             return claude_reply(handler,body["model"],answer=answer)
     codex_reply(handler, {"type":"message","id":"msg_fixture","role":"assistant","status":"completed",
@@ -216,7 +237,8 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         assert any(TOOL_LOG in str(i.get("output")) for i in dev_turn["input"])
         calls = [json.loads(line) for line in (root.parent/provider/"calls").read_text().splitlines()]
         rev = [c for c in calls if "Subfloor. Role REV." in str(c[key])]
-        initial, inspected = rev
+        initial, inspected, closed = rev
+        assert "Marked" in str(closed[key][-1])
         assert all(token not in str(rev) for token in (PRIOR,REJECTED,DEV_ANSWER,TOOL_LOG,HIDDEN,"Later unapproved scope."))
         prompt = next(text for text in user_text(initial[key]) if SPRINT in text)
         scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
@@ -224,7 +246,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         assert CRITERIA in scope["linked_scope"] and SPEC in scope["linked_scope"]
         evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
         assert evidence["passed"] and evidence["command"]==CHECK and evidence["verification"]==result["verification"]
-        assert result["base"] in prompt and result["tree"]==json.loads(prompt.splitlines()[-1])["tree"]
+        assert result["base"] in prompt and result["tree"] in evidence["verification"]
         tools = {t.get("name") or t["type"] for t in initial["tools"]}
         if provider=="claude":
             # REV has the shell, the web, sub-agents and research; no questions or writes.

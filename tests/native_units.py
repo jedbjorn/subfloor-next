@@ -96,20 +96,30 @@ def respond(handler, body, home, claude, command, api):
                 return write_file(handler,body["model"],number,api["send"])
             answer = RESULTS[number]
         else:
-            schema = json.loads(prompt.splitlines()[-1])
-            planning = "feasible" in schema
+            planning = prompt.startswith("Subfloor. Role PLN. Planning.")
             if not results:
                 paths = ["candidate/calculator.py"] if planning else ["changes.patch","candidate/README.md"]
                 return api["claude_reply"](handler,body["model"],paths=[Path.cwd()/p for p in paths])
             if planning:
-                reply = dict(tree=schema["tree"],feasible=True,spec=SPEC,estimate_minutes=[2,5],
-                             reason="The saved check can exercise both input types.",units=WORK)
-            elif "verdict" in schema:
-                reply = dict(tree=schema["tree"],verdict="approved",evidence="Both regression checks and the example pass.")
+                answer = "The saved check can exercise both input types."
+                steps = [["plan","spec",SPEC],["plan","estimate","2","5"]]
+                for unit in WORK:
+                    step = ["plan","unit",unit["title"],unit["task"]]
+                    if "kind" in unit:
+                        step.append("--report")
+                    if "requires" in unit:
+                        step += ["--after",",".join(map(str,unit["requires"]))]
+                    steps.append(step)
+                steps.append(["plan","ready",answer])
+            elif prompt.startswith("Subfloor. Role REV."):
+                answer = "Both regression checks and the example pass."
+                steps = [["review","approve"]]
             else:
-                reply = dict(tree=schema["tree"],summary="Verified signed and fractional fees together.",
-                             docs="# Invoice sums\nUse add(a, b) to total two lines, including a negative adjustment.")
-            answer = json.dumps(reply)
+                answer = "The conclusion is marked."
+                steps = [["conclude","guide","# Invoice sums\nUse add(a, b) to total two lines, including a negative adjustment."],
+                         ["conclude","summary","Verified signed and fractional fees together."]]
+            if api["marked"](handler,body,True,command,*steps):
+                return
         return api["claude_reply"](handler,body["model"],answer=answer)
 
     inputs = body["input"]
@@ -258,7 +268,7 @@ def verify_calls(root, receipt):
     assert RESULTS[4] in str(resume["input"]) and "PLN spec:" not in assignment(resume)[1]
     assert UPDATE not in str(resume["input"]) and UPDATE in str(steered["input"][-1])
 
-    plan, planned, switch, read, wrote, continued, example, rev, seen, close, concluded = calls("claude")
+    plan, _, planned, switch, read, wrote, continued, example, rev, seen, _, close, concluded, _ = calls("claude")
     groups = ((plan,planned),(switch,read,wrote,continued,example),(rev,seen),(close,concluded))
     def session(call):
         return json.loads(call["metadata"]["user_id"])["session_id"]
@@ -279,6 +289,5 @@ def verify_calls(root, receipt):
         assert scope["units"][2]["report"]==REPORT
         assert all(text not in prompt for text in (PRIOR,RESULTS[4],RESULTS[1],RESULTS[2],RESULTS[5]))
         assert field(prompt,"Host dev evidence")["verification"]==receipt["verification"]
-        assert json.loads(prompt.splitlines()[-1])["tree"]==receipt["tree"]
         assert all(name in str(claude_results(inspected)) for name in
                    ("calculator.py","test_integer.py","test_fraction.py","README.md"))

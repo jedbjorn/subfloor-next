@@ -142,7 +142,7 @@ struct Line {
 const LINES: &str =
     "SELECT w.id,w.unit,w.kind,w.requires,w.state,w.waits,w.ended_ms,r.id AS run,r.status,
         coalesce(CASE WHEN r.delivery->>'stage' IN ('blocked','failed','stalled','changes_requested')
-            THEN nullif(trim(r.delivery#>>'{rounds,-1,gaps}'),'') END,nullif(trim(r.progress),'')) AS reason,
+            THEN objections(r.delivery#>'{rounds,-1}') END,nullif(trim(r.progress),'')) AS reason,
         coalesce(r.status='blocked' AND (r.question IS NOT NULL OR r.delivery->>'stage'='escalated'),false) AS asks,
         coalesce(r.status='blocked' AND r.delivery->>'stage'='limited',false) AS paused,
         coalesce(r.status='verified' AND r.diff='',false) AS empty,

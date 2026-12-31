@@ -74,6 +74,8 @@ export type BuildReview = {
 export type Assignment = {
   launch?: Launch
   prompt: string; kind: Kind; role: Role; conversation_id: string | null; lane?: number; planner_lane?: number
+  /** What the work has to meet, apart from its scope. */
+  criteria?: string
   sprint_go?: { number: number; user: string; from_run?: string }
   spec_review?: Run['spec_review']
   mixed_helpers?: HelperChoice[]

@@ -5,27 +5,26 @@ from pathlib import Path
 import time
 import uuid
 
+from fixture_marks import halted
 import ops_admin
 
 
 CLAUDE = r'''
 if prompt.startswith("Subfloor. Role OPS."):
-    import re
     # DevOps has the manual and research as daemon tools, and turns to use them.
     # tests/docs.py runs this after the shared fixture took sf_question off the list.
     guide = ["subfloor_docs", "research", "research_result"]
-    assert daemon_tools in (guide, [*guide, "sf_question"]), daemon_tools
+    asks = [t for t in daemon_tools if t not in ("sc", "sf_question")]
+    assert asks == guide and globals().get("every_tool", daemon_tools)[-1] == "sc", daemon_tools
     assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "200"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
-    handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
     session = str(uuid.uuid4())
     emit("system", subtype="init", cwd=str(Path.cwd()), tools=[f"mcp__{LEAD}__{t}" for t in globals().get("every_tool", daemon_tools)],
          permissionMode="dontAsk", additional_directories=[],
          mcp_servers=[{"name": LEAD, "status": "connected", "source": "sdk"}])
-    answer = json.dumps(dict(version=1, turn=handle, operation={"action":"check","target":"local"}))
-    # After the host's receipt for this request, report instead of acting again.
-    if "Done so far for this request (host receipts" in prompt:
-        answer = "Checked Local."
+    import fixture_marks
+    fixture_marks.through(lead_call)
+    answer = fixture_marks.Inventory(prompt).steps([{"action": "check", "target": "local"}, "Checked Local."])
     if "$subfloor-docs first run" in prompt.split("Current operator request:\n")[-1]:
         ok, text = lead_call("subfloor_docs", {"query": "first run"})
         assert ok, text
@@ -61,7 +60,7 @@ def exercise(h, root):
     check = {"action": "check", "target": "local"}
     enroll = {"action": "enroll", "target": "@Builder"}
     pause = {"action": "pause", "target": "@Builder"}
-    offer = {"action": "offer", "request": "r1", "target": "@Builder"}
+    offer = {"action": "offer", "request": "%", "target": "@Builder"}
     replies = {
         "How do I onboard Builder?": "Mark the dedicated dev connection after verifying its host key.",
         "Enroll Builder": enroll, "Done, continue": enroll, "Hold enrollment": enroll,
@@ -69,13 +68,13 @@ def exercise(h, root):
         "Private admin request": {"action": "request", "kind": "vm", "platform": "linux",
                                   "packs": ["linux"], "note": "Private request note"},
         "Offer Builder": offer,
-        "Hold response": {"action": "block", "request": "r1", "note": "The original request needs details."},
+        "Hold response": {"action": "block", "request": "%", "note": "The original request needs details."},
         "What uses Builder?": "Builder is available for shared tests.",
         "Another check": check, "Which machine?": "Question for you: Which dedicated machine should I check?",
-        "Malformed": {**pause, "ssh": "arbitrary"},
+        "Unclear": {**pause, "ssh": "arbitrary"},
         "Project operation": {"action": "setup", "target": "local", "verify": "exit 1"},
-        "Provider failure": pause, "Untrusted": {"action": "enroll", "target": "unknown"},
-        "Forged": '{"version":1,"turn":"old","operation":{"action":"pause","target":"local"}}',
+        "Provider failure": "Not sent.", "Untrusted": {"action": "enroll", "target": "unknown"},
+        "Only words": "sc ops pause local",
     }
     ops_admin.answer(h, replies)
 
@@ -146,7 +145,7 @@ def exercise(h, root):
     assert inventory()["role"] == "OPS" and inventory()["server_owner"]
     assert "manage-fleet" in logged()[0]["prompt"] and not inventory()["pending"]
     api(path, {**first, "prompt": "Enroll Builder"}, status=409)
-    wait(cli("ops", "Untrusted", "--conversation", offline["conversation_id"]), "blocked")
+    halted(wait(cli("ops", "Untrusted", "--conversation", offline["conversation_id"])))
     assert "Enroll Builder" in logged()[-1]["prompt"] and offline["answer"] in logged()[-1]["prompt"]
     assert sql("SELECT count(*) FROM dev_machines") == "1"
     contact = h.state / "contact"
@@ -160,7 +159,7 @@ def exercise(h, root):
     held = hold("Hold enrollment")
     config.unlink()
     release.touch()
-    wait(held, "blocked")
+    halted(wait(held))
     assert not contact.exists() and not (h.state / "ssh.log").exists()
     assert sql("SELECT count(*) FROM dev_machines") == "2"
     assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{discovered}'") == "t"
@@ -168,7 +167,8 @@ def exercise(h, root):
     config.chmod(0o600)
     start = request("Enroll Builder", conversation_id=cid)
     registration = api(path, start)
-    steps = wait(registration, "blocked")
+    steps = wait(registration)
+    halted(steps)
     vm = sql("SELECT id FROM dev_machines WHERE name='Builder'")
     assert vm == discovered and "Registered Builder" in steps["answer"]
     assert "--pair " + vm in steps["answer"] and contact.exists(), steps
@@ -233,15 +233,20 @@ def exercise(h, root):
     def is_paused():
         return sql(f"SELECT paused FROM machine_maintenance WHERE machine_id='{vm}'") == "t"
 
-    for prompt in ("Malformed", "Project operation", "Forged", "Provider failure"):
-        item = wait(cli("ops", prompt), "failed" if prompt == "Provider failure" else "blocked")
-        assert "arbitrary" not in json.dumps(item) and '"operation"' not in item["answer"]
+    for prompt in ("Unclear", "Project operation", "Only words", "Provider failure"):
+        item = wait(cli("ops", prompt), "failed" if prompt == "Provider failure" else "complete")
+        assert "arbitrary" not in json.dumps(item)
+        if prompt in ("Unclear", "Project operation"):
+            halted(item)
+        else:
+            assert item["answer"] == ("sc ops pause local" if prompt == "Only words" else ""), item
         assert not is_paused()
     assert "Paused new work" in wait(cli("ops", "Pause Builder"))["answer"] and is_paused()
     assert "Resumed new work" in wait(cli("ops", "Resume Builder"))["answer"] and not is_paused()
-    # Resume saw the paused machine; the step after its receipt sees it running.
-    assert inventory(-2)["targets"][-1]["paused"] and not inventory()["targets"][-1]["paused"]
-    print("✓ Invalid envelopes, project actions and failed leads produced no effects. Pause and resume changed the actual machine", flush=True)
+    # The turn saw the paused machine, and the answer to its command the running one.
+    now = ops_admin.captured(h, "ops-done")[-1]["now"]
+    assert inventory()["targets"][-1]["paused"] and not now["targets"][-1]["paused"]
+    print("✓ Unclear commands, words in a message, project actions and failed leads produced no effects. Pause and resume changed the actual machine", flush=True)
 
     project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})
     pid = project["id"]
@@ -318,7 +323,8 @@ def exercise(h, root):
         if gate.read_text():
             break
         time.sleep(.04)
-    assert '"action": "check"' in sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
+    under_way = sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
+    assert under_way.startswith("sc ops check "), under_way
     h.crash()
     gate.unlink()
     asked = len(logged())
@@ -326,7 +332,7 @@ def exercise(h, root):
     done = wait(flying)
     told = logged()[asked]["prompt"]
     assert "The server restarted during this turn." in told and "This operation was under way, so its result is unknown." in told, told
-    assert '"action": "check"' in told.split("its result is unknown.")[1] and done["answer"], done
+    assert under_way in told.split("its result is unknown.")[1] and done["answer"], (under_way, told)
     assert done["resume"] == "restart" and not sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
     print("✓ One queue with private status, project and server separation, owner cancellation, and a request that goes on after a restart with a machine command in flight", flush=True)
 
@@ -349,16 +355,17 @@ def exercise(h, root):
     assert pending["status"] == "pending" and pending["note"] == "Private request note"
     assert sql("SELECT count(*) FROM ops_requests") == before_request
     held = hold("Hold response")
-    assert inventory()["pending"] == [{"request": "r1", "project": "Calculator", "kind": "vm",
-                                       "platform": "linux", "packs": ["linux"]}]
+    asked, = inventory()["pending"]
+    assert asked == {"request": asked["request"], "project": "Calculator", "kind": "vm",
+                     "platform": "linux", "packs": ["linux"]}
     api(env + "/request", {"action": "request", "revision": pending["revision"], "kind": "vm",
                            "platform": "linux", "packs": ["linux"], "note": "New note"}, remote=h.USER)
     release.touch()
-    wait(held, "blocked")
+    halted(wait(held))
     assert api(env, remote=h.USER)["request"]["status"] == "pending"
     body = request("Offer Builder")
     done = api(path, body, remote=h.OWNER)
-    assert "Test boxes are shared" in wait(done, "blocked")["answer"]
+    assert "Test boxes are shared" in halted(wait(done))["answer"]
     assert api(path, body) == done and pairing.stat().st_ino == identity
     pending = api(env, remote=h.USER)["request"]
     assert pending["status"] == "pending" and pending["note"] == "New note"

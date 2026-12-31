@@ -865,6 +865,8 @@ impl Grant {
             worktree: base.cwd.clone(),
             inbox: None,
             background: None,
+            marks: None,
+            schema: None,
             session,
             mixed: None,
             named_checks: None,

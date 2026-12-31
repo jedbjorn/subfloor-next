@@ -26,7 +26,15 @@ pub(crate) struct Escalation {
     pub(crate) objections: String,
     /// Whether "Cancel and rewrite the spec" was offered.
     pub(crate) rewrite: bool,
-    /// go, stop or rewrite, once the operator answers.
+    /// The step nobody marked (`marked`): review, verify, plan or conclude.
+    /// None is a check-in after review rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) step: Option<String>,
+    /// Whether "Accept as it is" was offered for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) accept: bool,
+    /// go, stop or rewrite, and for a step again, accept or stop, once the
+    /// operator answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) choice: Option<String>,
     /// YOLO said go for the person, who was not asked (`yolo`).
@@ -38,20 +46,43 @@ pub(crate) struct Escalation {
 }
 
 impl Escalation {
-    pub(super) fn corrected(round: usize, objections: String) -> Self {
+    /// One that waits for the person.
+    pub(super) fn new(round: usize, objections: String) -> Self {
         Self {
             round,
             objections,
             rewrite: false,
+            step: None,
+            accept: false,
+            choice: None,
+            auto: false,
+            corrected: false,
+        }
+    }
+
+    /// One nobody was asked about, or that a person just settled.
+    pub(super) fn gone(round: usize, objections: String, auto: bool) -> Self {
+        Self {
             choice: Some("go".into()),
-            auto: true,
+            auto,
+            ..Self::new(round, objections)
+        }
+    }
+
+    pub(super) fn corrected(round: usize, objections: String) -> Self {
+        Self {
             corrected: true,
+            ..Self::gone(round, objections, true)
         }
     }
 }
 
 /// The Check in question. It changes with how far the work has gone.
 pub(crate) fn question(round: usize, objections: &str, rewrite: bool) -> String {
+    asking(round, " REV still objects: ", objections, rewrite)
+}
+
+fn asking(round: usize, lead: &str, objections: &str, rewrite: bool) -> String {
     let opening = if round >= SPEC_ROUNDS {
         format!(
             "Round {round} of review ended without approval. This many rounds usually means the spec is the problem."
@@ -68,7 +99,6 @@ pub(crate) fn question(round: usize, objections: &str, rewrite: bool) -> String 
     } else {
         " Keep going or stop?"
     };
-    let lead = " REV still objects: ";
     let objections = objections.split_whitespace().collect::<Vec<_>>().join(" ");
     let room =
         QUESTION_LIMIT - opening.chars().count() - close.chars().count() - lead.chars().count() - 1;
@@ -116,6 +146,30 @@ impl Plan {
             .map(|e| e.round - 1)
     }
 
+    /// The person takes this step as far as it was marked.
+    pub(super) fn takes(&self, at: Option<&limits::Step>) -> bool {
+        self.escalations.last().zip(at).is_some_and(|(e, at)| {
+            e.step.as_deref() == Some(&at.step)
+                && e.choice.as_deref() == Some("accept")
+                && e.round == self.rounds.len()
+        })
+    }
+
+    /// The person took the last review as it is.
+    pub(super) fn accepted(&self) -> bool {
+        let last = self.rounds.last().and_then(|r| r.assessment.as_ref());
+        last.is_some_and(|a| a.accepted)
+    }
+
+    /// Who approved the candidate, for a progress line.
+    pub(super) fn approval(&self) -> &'static str {
+        if self.accepted() {
+            "You accepted the work"
+        } else {
+            "REV approved"
+        }
+    }
+
     /// Whether this request for changes ends a stretch of review rounds: the
     /// first after `review_rounds`, then every `AGAIN_AFTER` rounds past a go
     /// (5, 8, 11… by default, so the spec check-in lands on round 8).
@@ -159,14 +213,10 @@ impl Sprint<'_> {
         // YOLO is the person's go given in advance. Where the spec is the
         // likely problem PLN corrects it first (`respec`).
         if self.plan.yolo && seen < SPEC_ROUNDS {
-            self.plan.escalations.push(Escalation {
-                round: attempt + 1,
-                objections: self.plan.open_points(attempt),
-                rewrite: false,
-                choice: Some("go".into()),
-                auto: true,
-                corrected: false,
-            });
+            let points = self.plan.open_points(attempt);
+            self.plan
+                .escalations
+                .push(Escalation::gone(attempt + 1, points, true));
             self.plan.continued_after = seen;
             return self
                 .save(
@@ -186,11 +236,12 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        self.ask_person(attempt).await
+        self.ask_person(attempt, None).await
     }
 
-    /// Stop and ask the person, holding no model turn.
-    pub(super) async fn ask_person(&mut self, attempt: usize) -> Result<()> {
+    /// Stop and ask the person, holding no model turn. `need`: what PLN says
+    /// they have to decide or supply.
+    pub(super) async fn ask_person(&mut self, attempt: usize, need: Option<String>) -> Result<()> {
         let round = attempt + 1;
         // What the person is told leaves out rounds the default branch made.
         let seen = self.plan.counted(attempt);
@@ -207,17 +258,21 @@ impl Sprint<'_> {
             verify_question(seen, &self.plan.not_working(attempt))
         } else if self.plan.red(attempt) {
             checks_question(seen, &objections)
+        } else if let Some(need) = need {
+            asking(seen, " PLN needs from you: ", &need, rewrite)
         } else {
             question(seen, &objections, rewrite)
         };
         self.plan.escalations.push(Escalation {
-            round,
-            objections,
             rewrite,
-            choice: None,
-            auto: false,
-            corrected: false,
+            ..Escalation::new(round, objections)
         });
+        let line = format!("Waiting for you after round {seen} of review.");
+        self.wait_for_person(&text, &line).await
+    }
+
+    /// Hold no model turn until the person answers the open escalation.
+    pub(super) async fn wait_for_person(&mut self, question: &str, line: &str) -> Result<()> {
         self.plan.stage = "escalated".into();
         let mut tx = self.app.db.begin().await?;
         lock_current(self.app, &mut *tx, self.id).await?;
@@ -228,8 +283,8 @@ impl Sprint<'_> {
         )
         .bind(self.id)
         .bind(Json(&self.plan))
-        .bind(format!("Waiting for you after round {seen} of review."))
-        .bind(text)
+        .bind(line)
+        .bind(question)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -238,10 +293,72 @@ impl Sprint<'_> {
     }
 }
 
+/// The card for a step two models left unmarked. The same words each time:
+/// nothing the agents said decides anything.
+fn step_question(step: &str, accept: bool) -> String {
+    let (who, again, take) = match step {
+        "review" => (
+            "REV looked at the work twice and marked no result",
+            "Review again",
+            "accept the work as it is",
+        ),
+        "verify" => (
+            "REV tried the work live twice and marked nothing it saw",
+            "Try again",
+            "go on without the live check",
+        ),
+        "plan" => (
+            "PLN planned twice and did not mark the plan as ready",
+            "Ask again",
+            "start DEV with the spec as it is, in one turn",
+        ),
+        _ => (
+            "PLN concluded twice and did not mark all of its conclusion",
+            "Ask again",
+            "accept it as it is",
+        ),
+    };
+    let take = if accept {
+        format!(", {take},")
+    } else {
+        String::new()
+    };
+    format!("{who}. Nothing finished is lost. {again}{take} or stop?")
+}
+
+impl Sprint<'_> {
+    /// Ask about the step that runs now, which nobody marked.
+    pub(super) async fn ask_about(&mut self, accept: bool) -> Result<()> {
+        let step = self.at.as_ref().context("Missing the step that marks.")?;
+        let step = step.step.clone();
+        if step == "review"
+            && let Some(round) = self.plan.rounds.last_mut()
+        {
+            // An earlier verdict on this tree would end the work before the
+            // answer is used.
+            round.assessment = None;
+        }
+        self.plan.escalations.push(Escalation {
+            step: Some(step.clone()),
+            accept,
+            ..Escalation::new(self.plan.rounds.len(), String::new())
+        });
+        let line = match step.as_str() {
+            "review" => "Waiting for you: REV did not mark its review.",
+            "verify" => "Waiting for you: REV did not mark the live check.",
+            "plan" => "Waiting for you: PLN did not mark its plan.",
+            _ => "Waiting for you: PLN did not mark its conclusion.",
+        };
+        self.wait_for_person(&step_question(&step, accept), line)
+            .await
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Answer {
-    /// go, stop or rewrite
+    /// go, stop or rewrite; for a step nobody marked again (or go), accept
+    /// or stop
     choice: String,
     /// The round the operator saw, so a stale page cannot answer a later one.
     round: usize,
@@ -255,6 +372,60 @@ impl Plan {
             .flatten()
             .map(|e| e.round)
     }
+}
+
+impl Plan {
+    /// The person's answer about a step nobody marked. Returns the line the
+    /// work shows.
+    pub(super) fn answer_step(
+        &mut self,
+        step: &str,
+        choice: &str,
+        accept: bool,
+    ) -> Api<&'static str> {
+        // Work that is merged already goes back to PLN, not to its merge.
+        let on = if step == "conclude" {
+            "concluding"
+        } else {
+            "resuming"
+        };
+        let (choice, stage, line) = match choice {
+            // "Keep going", said to the planner.
+            "go" | "again" if step == "review" => ("again", on, "Queued for another review"),
+            "go" | "again" if step == "verify" => ("again", on, "Queued for another live check"),
+            "go" | "again" => ("again", on, "Queued to ask PLN again"),
+            "accept" if accept => ("accept", on, "You accepted it as it is"),
+            "stop" => (
+                "stop",
+                "blocked",
+                "You stopped it. What was finished is saved.",
+            ),
+            _ => return Err(crate::bad("Choose again or stop.")),
+        };
+        if let Some(open) = self.escalations.last_mut() {
+            open.choice = Some(choice.into());
+        }
+        self.stage = stage.into();
+        Ok(line)
+    }
+}
+
+/// The liberties of work the person ends before they were checked.
+async fn ended(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    plan: &Plan,
+) -> sqlx::Result<Option<super::yolo::Report>> {
+    if !plan.yolo {
+        return super::yolo::decided(&mut **tx, id).await;
+    }
+    if plan.liberties.is_some() {
+        return Ok(plan.liberties.clone());
+    }
+    let why = "The work ended before the check could run.";
+    super::yolo::unchecked(&mut **tx, id, plan, why)
+        .await
+        .map(Some)
 }
 
 /// The person's "keep going", said to the planner.
@@ -307,24 +478,45 @@ pub(crate) async fn answer(
     let round = open.round;
     let objections = open.objections.clone();
     let rewrite = open.rewrite;
+    let step = open.step.clone().map(|step| (step, open.accept));
     let mut rewritten = None;
+    if matches!(answer.choice.as_str(), "go" | "again" | "accept")
+        && kind == "sprint"
+        && let Some(feature) = feature
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM runs WHERE feature_id=$1 AND kind='sprint'
+               AND status IN ('queued','running') AND id<>$2)",
+        )
+        .bind(feature)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(crate::conflict(
+            "Another sprint is active for this feature. Wait for it or stop this one.",
+        ));
+    }
     let reply = match answer.choice.as_str() {
-        "go" => {
-            if kind == "sprint"
-                && let Some(feature) = feature
-                && sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT FROM runs WHERE feature_id=$1 AND kind='sprint'
-                       AND status IN ('queued','running') AND id<>$2)",
-                )
-                .bind(feature)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?
-            {
-                return Err(crate::conflict(
-                    "Another sprint is active for this feature. Wait for it or stop this one.",
-                ));
+        choice if step.is_some() => {
+            let (step, accept) = step.unwrap_or_default();
+            let line = plan.answer_step(&step, choice, accept)?;
+            if choice == "stop" {
+                plan.liberties = ended(&mut tx, id, &plan).await?;
             }
+            sqlx::query(
+                "UPDATE runs SET delivery=$2,question=NULL,progress=$3,
+                    status=CASE WHEN $4 THEN status ELSE 'queued' END,
+                    finished_at=CASE WHEN $4 THEN finished_at END WHERE id=$1",
+            )
+            .bind(id)
+            .bind(Json(&plan))
+            .bind(line)
+            .bind(choice == "stop")
+            .execute(&mut *tx)
+            .await?;
+            json!({"ok":true})
+        }
+        "go" => {
             if let Some(open) = plan.escalations.last_mut() {
                 open.choice = Some("go".into());
             }
@@ -362,19 +554,7 @@ pub(crate) async fn answer(
                 open.choice = Some("stop".into());
             }
             plan.stage = "changes_requested".into();
-            if plan.yolo && plan.liberties.is_none() {
-                plan.liberties = Some(
-                    super::yolo::unchecked(
-                        &mut *tx,
-                        id,
-                        &plan,
-                        "The work ended before the check could run.",
-                    )
-                    .await?,
-                );
-            } else if !plan.yolo {
-                plan.liberties = super::yolo::decided(&mut *tx, id).await?;
-            }
+            plan.liberties = ended(&mut tx, id, &plan).await?;
             sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
                 .bind(id)
                 .bind(Json(&plan))
@@ -463,5 +643,45 @@ mod tests {
         assert!(!plan.escalation_due(6) && plan.escalation_due(7));
         plan.continued_after = 8;
         assert!(!plan.escalation_due(9) && plan.escalation_due(10));
+    }
+
+    #[test]
+    fn an_answer_about_an_unmarked_step_runs_only_that_step() {
+        let waiting = |step: &str| -> Plan {
+            serde_json::from_value(json!({
+                "stage":"escalated","reviewer":{"provider":"codex","model":null,"effort":null},
+                "decisions":"","workload":"big","fallback":null,"rounds":[],
+                "active_unit":null,"live_drive":null,"planner":null,"planner_workload":null,
+                "planner_fallback":null,"plan":null,"conclusion":null,"repairer":null,
+                "repair_route_reason":null,"legacy":false,
+                "escalations":[{"round":0,"objections":"x","rewrite":false,"step":step,"accept":true}]
+            }))
+            .unwrap()
+        };
+        let mut plan = waiting("conclude");
+        assert!(plan.answer_step("conclude", "accept", false).is_err());
+        assert!(plan.answer_step("conclude", "rewrite", true).is_err());
+        plan.answer_step("conclude", "accept", true).ok().unwrap();
+        let lead = plan.reviewer.clone();
+        let at = |step: &str| limits::Step {
+            seat: "PLN".into(),
+            unit: None,
+            step: step.into(),
+            round: 0,
+            lead: lead.clone(),
+        };
+        assert_eq!(plan.stage, "concluding");
+        assert!(plan.takes(Some(&at("conclude"))) && !plan.takes(Some(&at("plan"))));
+        let mut plan = waiting("plan");
+        plan.answer_step("plan", "go", true).ok().unwrap();
+        assert_eq!(plan.escalations[0].choice.as_deref(), Some("again"));
+        assert!(!plan.takes(Some(&at("plan"))) && plan.resume_after().is_none());
+        let mut plan = waiting("review");
+        plan.answer_step("review", "stop", true).ok().unwrap();
+        assert_eq!(plan.stage, "blocked");
+        assert_eq!(
+            step_question("review", true),
+            "REV looked at the work twice and marked no result. Nothing finished is lost. Review again, accept the work as it is, or stop?"
+        );
     }
 }

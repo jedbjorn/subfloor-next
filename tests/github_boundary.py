@@ -132,7 +132,7 @@ def exercise(h, project, fresh):
     # ---- A key the agent left: refused, waits in Check in, a person allows it
     key = secret(github_key)
     keep = {"write": {"tests/sample.txt": f"one\n{key}\n"}, "answer": "Added a sample."}
-    run, log = work(keep, {"answer": "The sample is not a real key."})
+    run, log = work(keep, {"keep": "The sample is not a real key."})
     assert len(log) == 2
     before = branches()
     state = api(opening(run), {})

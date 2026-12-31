@@ -206,8 +206,8 @@ def exercise(h, project, fresh):
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({
         say["opening"]: "What should it do? I read the calculator and its open flag on totals.",
         say["goal"]: f"Here is the spec.\n\n**Outcome.** {spec}\n\n**Check.** 2.005 + 1 shows 3.01.\n\nIs half up right?",
-        say["agreed"]: "Agreed, half up.\n\n" + launch_form_ui.block(
-            kind="mini-sprint", request=spec, criteria="2.005 + 1 shows 3.01.", presets={"DEV": "medium"}, go="Go"),
+        say["agreed"]: launch_form_ui.launching("Agreed, half up.",
+            kind="mini-sprint", request=spec, criteria="2.005 + 1 shows 3.01.", presets={"DEV": "medium"}),
         say["after"]: "It rounds to cents, and REV passed it.",
     }))
     data = {"project": pid, "solo": solo, "feature": totals, "say": say, "spec": spec, "user": h.USER, "path": project["path"]}

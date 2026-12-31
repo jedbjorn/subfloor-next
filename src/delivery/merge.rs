@@ -60,7 +60,11 @@ impl Sprint<'_> {
             .await?;
         if !github {
             return self
-                .save("concluding", "REV approved. Preparing PLN closeout.", None)
+                .save(
+                    "concluding",
+                    &format!("{}. Preparing PLN closeout.", self.plan.approval()),
+                    None,
+                )
                 .await;
         }
         runner::confirm_delivery(job, candidate).await?;
@@ -68,8 +72,8 @@ impl Sprint<'_> {
         let mut tx = self.app.db.begin().await?;
         lock_current(self.app, &mut *tx, self.id).await?;
         runner::drive::confirm_proofs(&mut tx, self.id).await?;
-        self.checkpoint(&mut *tx, "REV approved. Opening the pull request.", None)
-            .await?;
+        let line = format!("{}. Opening the pull request.", self.plan.approval());
+        self.checkpoint(&mut *tx, &line, None).await?;
         self.sync_units(&mut tx).await?;
         sqlx::query("UPDATE runs r SET review_fingerprint=reviewed_version(r) WHERE r.id=$1")
             .bind(self.id)

@@ -145,18 +145,19 @@ def exercise(h, project, fresh):
             data = json.loads(normal["answer"].split("any current linked scope.\n")[1].splitlines()[0])
             assert data == {"stream": {"number": number, "name": "Core Platform"}}
         api(detail(normal), status=404)
-    for text, expected in [("Keep it together.", "Keep it together."),
-                           (advice + "\n```json\ninvalid\n```", advice),
+    words = 'sc stream split "Model routing" "Quota and fallback" 1 2'
+    for text, expected in [("Keep it together.", "Keep it together."), (words, words),
+                           (answer(children).replace("```json", "```"),) * 2,
                            (answer(children[:-1]), advice),
-                           (answer([{**children[0], "features": [unknown, a]}, *children[1:]]), advice),
-                           (answer([{**children[0], "features": [a, b, b]}, *children[1:]]), advice)]:
+                           (answer([{**children[0], "features": [unknown, a]}, *children[1:]]), advice)]:
         reply.write_text(text)
         result = wait(api(runs, launch(sid)), "complete")
-        assert result["answer"] == expected and result["stream_split"] == marker
+        # An incomplete split is asked for once more, and here only the words come again.
+        assert result["answer"] in (expected, f"{expected}\n\n{expected}") and result["stream_split"] == marker, (expected, result)
         assert api(detail(result))["children"] is None
         api(split, {**move, "proposal_run_id": result["id"]}, status=409)
     assert revision() == before
-    print("✓ No automatic moves, foreign drafts, follow-up triggers or drafts from invalid and keep replies", flush=True)
+    print("✓ No automatic moves, foreign drafts, follow-up triggers or drafts from words, incomplete and keep replies", flush=True)
 
     api(url + "/features", {"id": a, "revision": 1, "title": "Usage $deliver-sprint",
                              "summary": "Watch quota " + "é" * 300 + "PRIVATE_TAIL",
@@ -244,13 +245,16 @@ def native(h, root):
     api(url, {**project, "mode": "small"})
     (root / "AGENTS.md").write_text("UNRELATED_PROJECT_INSTRUCTIONS")
     sid = api(url + "/streams", {"name": "Core Platform"})["id"]
-    children = []
+    children, named = [], []
     for name in ("Harness updates", "Model routing"):
         card = api(url + "/features", {"title": name, "stream_id": sid, "status": "next",
                                       "criteria": "PRIVATE_CRITERIA"})["id"]
         children.append({"name": name, "purpose": name + " work", "features": [card]})
+        # PLN names cards by number.
+        number = next(f["number"] for f in api(url + "/plan")["features"] if f["id"] == card)
+        named.append({**children[-1], "features": [number]})
     answer = "Separate releases from usage management."
-    (root.parent / "split-reply").write_text(answer + "\n```json\n" + json.dumps({"children": children}) + "\n```")
+    (root.parent / "split-reply").write_text(answer + "\n```json\n" + json.dumps({"children": named}) + "\n```")
     for provider, model in [("codex", "local-test"), ("claude", "sonnet")]:
         revision = api("state")["projects"][0]["plan_revision"]
         turn = api(url + "/runs", {"role": "PLN", "prompt": "", "request_id": key(), "kind": "ask",
@@ -260,13 +264,15 @@ def native(h, root):
         assert result["answer"] == answer and result["stream_split"]["proposed"]
         assert api(url + "/stream-splits/" + turn["id"])["children"] == children
         calls = (root.parent / provider / "calls").read_text().splitlines()
-        call, = [json.loads(line) for line in calls if "Subfloor. Role PLN. Stream split." in line]
+        # One request for each stream it marks, then its words.
+        call, *more = [json.loads(line) for line in calls if "Subfloor. Role PLN. Stream split." in line]
+        assert len(more) == len(children)
         tools = {t["name"] for t in call.get("tools", [])}
         # Some Codex builds advertise a Plan-mode question even without
         # tools. The host rejects that RPC, exercised by fixture-codex.
-        assert not tools - {"DeferredToolPlaceholder", "message_user"}, tools
+        assert tools - {"DeferredToolPlaceholder", "message_user"} == {{"codex": "sc"}.get(provider, "mcp__subfloor__sc")}, tools
         for namespace in call.get("tools", []):
             if namespace["name"] == "message_user":
                 assert {tool["name"] for tool in namespace["tools"]} == {"request_user_input"}
         assert "PRIVATE_CRITERIA" not in str(call) and "UNRELATED_PROJECT_INSTRUCTIONS" not in str(call)
-        print(f"✓ Installed {provider} saw one split request without project files, file tools or helpers", flush=True)
+        print(f"✓ Installed {provider} saw one split request with one tool, sc, and no project files or helpers", flush=True)

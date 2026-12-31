@@ -1,6 +1,6 @@
 """The launch form in a browser: integration.py --launch-form-ui.
 
-Canned replies end with launch blocks, as a role's would. The browser then
+Canned turns run sc launch, as a role's would. The browser then
 checks that the form opens by itself, shows what the host kept, launches what
 it shows on the person's Start and leaves a card when dismissed."""
 import json
@@ -20,8 +20,9 @@ def install(h):
     script.write_text(f"{first}\nimport sys\nsys.path.insert(0, {str(h.ROOT / 'tests')!r})\n{rest}")
 
 
-def block(**proposal):
-    return "```subfloor-launch\n" + json.dumps(proposal) + "\n```"
+def launching(say, **proposal):
+    """A turn that runs sc launch and says this."""
+    return {"say": say, "launch": proposal}
 
 
 def exercise(h, project, fresh):
@@ -43,28 +44,25 @@ def exercise(h, project, fresh):
         "stop": "Round tax the same way. Start it, DEV on the big preset.",
         "sprint": "Plan the tax line as a sprint. Merge the units when their checks pass.",
         "again": "Make that two units.",
-        "forged": "Run the tax line as a sprint.",
+        "merging": "Run the tax line as a sprint.",
         "hold": "Hold on, is the rounding rule half up?",
     }
     tax_sprint = dict(kind="sprint", spec=number, request="Add a tax line to each invoice.",
                       criteria="Each invoice lists tax under the subtotal.", presets={"DEV": "medium"})
     answers = {
         say["hello"]: "In `add`, in `calculator.py`.",
-        say["quick"]: "`add` subtracts where it should sum. One line in `calculator.py`.\n\n" + block(
+        say["quick"]: launching("`add` subtracts where it should sum. One line in `calculator.py`.",
             kind="quick-fix", spec=number, request="Make add return the sum of both amounts in calculator.py.",
             presets={"DEV": "quick"}),
-        say["mini"]: "Rounding touches every total, so REV should check it against the dev target.\n\n" + block(
-            kind="mini-sprint", request="Round invoice totals to cents.", criteria="2.005 + 1 shows 3.01.",
-            go="Go", options={"live_drive": True}),
-        say["stop"]: "Started, on the big preset.\n\n" + block(kind="mini-sprint", request="Round tax to cents. REV_WAIT",
-            go="Start it", seats={"DEV": "big"}),
-        say["sprint"]: "Three units: the rate table, the line itself, then the printed invoice.\n\n" + block(
-            **tax_sprint, feature=2, units=3, options={"merge": {"said": "Merge the units when their checks pass"}}),
-        say["again"]: "Two units then: the rate table and the line.\n\n" + block(**tax_sprint, feature=2, units=2),
-        # The role writes the grant itself. The person said nothing about merging.
-        say["forged"]: "Starting it with merging on.\n\n" + block(**tax_sprint, feature=2, units=3, options={"merge": True}),
-        say["hold"]: "Yes, half up.\n\n" + block(kind="sprint", request="Round half up in add.",
-                                                  criteria="2.5 rounds to 3."),
+        say["mini"]: launching("Rounding touches every total, so REV should check it against the dev target.",
+            kind="mini-sprint", request="Round invoice totals to cents.", criteria="2.005 + 1 shows 3.01."),
+        say["stop"]: launching("Started, on the big preset.", kind="mini-sprint", request="Round tax to cents. REV_WAIT",
+            seats={"DEV": "big"}),
+        say["sprint"]: launching("Three units: the rate table, the line itself, then the printed invoice.",
+            **tax_sprint, feature=2, units=3, options={"merge": True}),
+        say["again"]: launching("Two units then: the rate table and the line.", **tax_sprint, feature=2, units=2),
+        say["merging"]: launching("Starting it with merging on.", **tax_sprint, feature=2, units=3, options={"merge": True}),
+        say["hold"]: launching("Yes, half up.", kind="sprint", request="Round half up in add.", criteria="2.5 rounds to 3."),
     }
     (h.fixture_home / "ops-answers.json").write_text(json.dumps(answers))
 
@@ -72,7 +70,7 @@ def exercise(h, project, fresh):
         return h.wait_for(api(path + "/runs", dict(kind="ask", prompt=say["hello"], role=role,
                               request_id=str(uuid.uuid4()))), "complete")["conversation_id"]
 
-    chats = dict(quick=chat("DEV"), mini=chat("PLN"), forged=chat("PLN"), pln=chat("PLN"))
+    chats = dict(quick=chat("DEV"), mini=chat("PLN"), merging=chat("PLN"), pln=chat("PLN"))
     before = int(sql("SELECT count(*) FROM runs"))
     data = dict(project=pid, tax=tax, say=say, chats=chats, release=str(h.fixture_home / "ops-release"))
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--launch-form-ui", json.dumps(data)], check=True)

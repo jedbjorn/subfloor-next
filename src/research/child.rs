@@ -7,10 +7,11 @@
 //! still write its report. Sandboxed harnesses reach the web only through
 //! the run's egress lease, revoked when the run ends. Client: only the
 //! daemon's `web_search` and `web_fetch`, answered through `web::call` with
-//! the client's key, which also enforces the budget.
+//! the client's key, which also enforces the budget. In both the agent gives
+//! its sources with the daemon's `source` tool, one at a time.
 use super::{
     egress::{Hit, Lease},
-    report::Seen,
+    report::{self, Listed, Seen},
     web::{self, Limits},
 };
 use crate::vault::scrub;
@@ -62,6 +63,8 @@ struct Observed {
     over: u32,
     calls: Vec<Call>,
     seen: Vec<Seen>,
+    /// What the agent gave as its sources.
+    listed: Vec<Listed>,
 }
 
 /// The host's answer to one native web permission request.
@@ -90,6 +93,7 @@ pub(crate) struct Summary {
     pub text_bytes: usize,
     pub calls: Vec<Call>,
     pub seen: Vec<Seen>,
+    pub listed: Vec<Listed>,
     /// Egress destinations (host, port, bytes) and total bytes, when the
     /// run had a lease.
     pub egress: Vec<Hit>,
@@ -102,6 +106,10 @@ pub(crate) struct Child {
     observed: Mutex<Observed>,
     egress: Mutex<Egress>,
 }
+
+/// The tool that lists one source of the report.
+pub(crate) const SOURCE: &str = "source";
+const SOURCE_DESCRIPTION: &str = "List one source of your report under the number you cite it with. The host adds the list below your report. The same number again replaces it.";
 
 const MAX_TARGET: usize = 512;
 const MAX_SEEN: usize = 2000;
@@ -166,12 +174,57 @@ impl Child {
         }
     }
 
-    /// Answer one MCP message for the daemon tools. Client mode only.
-    pub(crate) async fn mcp(&self, message: Value) -> Option<Value> {
-        match &self.web {
-            Some(run) => super::mcp::handle(run, message).await,
-            None => None,
+    /// The daemon tools this run offers.
+    pub(crate) fn tools(&self) -> Value {
+        let mut tools = match &self.web {
+            Some(_) => web::tools(),
+            None => json!([]),
+        };
+        tools.as_array_mut().expect("tools").push(
+            json!({"name":SOURCE,"description":SOURCE_DESCRIPTION,"inputSchema":{
+                "type":"object","properties":{
+                    "number":{"type":"integer","minimum":1,"maximum":999},
+                    "url":{"type":"string","description":"The page's full address."},
+                    "title":{"type":"string","description":"Title, publisher and date."}
+                },"required":["number","url","title"],"additionalProperties":false}}),
+        );
+        tools
+    }
+
+    /// List one source.
+    fn source(&self, args: &Value) -> Result<String, String> {
+        let bad = "Give number, url (http or https) and title.";
+        let n = args["number"].as_u64().filter(|n| (1..=999).contains(n));
+        let url = args["url"]
+            .as_str()
+            .and_then(|u| reqwest::Url::parse(u.trim()).ok());
+        let url = url.filter(|u| matches!(u.scheme(), "http" | "https"));
+        let (Some(n), Some(url), Some(title)) = (n, url, args["title"].as_str()) else {
+            return Err(bad.into());
+        };
+        let listed = Listed {
+            n: n as u32,
+            title: clip(title),
+            url,
+        };
+        let key = report::normal(listed.url.as_str());
+        let known = (self.summary().seen.iter()).any(|p| report::normal(&p.url) == key);
+        let mut s = self.state();
+        s.listed.retain(|l| l.n != listed.n);
+        if s.listed.len() >= report::MAX_SOURCES {
+            return Err("That is one source too many. Keep the ones you cite.".into());
         }
+        s.listed.push(listed);
+        Ok(if known {
+            format!("Listed as [{n}].")
+        } else {
+            format!("Listed as [{n}], marked as not seen in this run.")
+        })
+    }
+
+    /// Answer one MCP message for the daemon tools.
+    pub(crate) async fn mcp(&self, message: Value) -> Option<Value> {
+        super::mcp::handle(self, message).await
     }
 
     /// One native web permission request: a search (`read` false) for
@@ -359,12 +412,9 @@ impl Child {
         self.observed.lock().expect("research observations")
     }
 
-    /// The daemon tools as Codex `dynamicTools`; none in native mode.
+    /// The daemon tools as Codex `dynamicTools`.
     pub(crate) fn dynamic_tools(&self) -> Vec<Value> {
-        if self.web.is_none() {
-            return Vec::new();
-        }
-        web::tools()
+        self.tools()
             .as_array()
             .into_iter()
             .flatten()
@@ -377,11 +427,19 @@ impl Child {
 
     /// Whether `tool` is one of the daemon tools this run offers.
     pub(crate) fn offers(&self, tool: &str) -> bool {
-        self.web.is_some() && matches!(tool, web::WEB_SEARCH | web::WEB_FETCH)
+        tool == SOURCE || self.web.is_some() && matches!(tool, web::WEB_SEARCH | web::WEB_FETCH)
     }
 
-    /// Answer one daemon tool call. Client mode only.
+    /// Answer one daemon tool call.
     pub(crate) async fn call(&self, tool: &str, args: &Value) -> web::ToolResult {
+        if tool == SOURCE {
+            let done = self.source(args);
+            return web::ToolResult {
+                is_error: done.is_err(),
+                text: done.unwrap_or_else(|why| why),
+                images: Vec::new(),
+            };
+        }
         match &self.web {
             Some(run) => web::call(run, tool, args).await,
             None => web::ToolResult {
@@ -505,6 +563,7 @@ impl Child {
                 text_bytes,
                 calls,
                 seen,
+                listed: self.state().listed.clone(),
                 ..Summary::default()
             };
         }
@@ -520,6 +579,7 @@ impl Child {
             text_bytes: 0,
             calls: s.calls.clone(),
             seen: s.seen.clone(),
+            listed: s.listed.clone(),
             egress,
             egress_bytes,
         }
@@ -569,7 +629,43 @@ mod tests {
                 },
             ]
         );
-        assert!(child.dynamic_tools().is_empty() && !child.offers("web_search"));
+        let tools = child.dynamic_tools();
+        assert!(tools.len() == 1 && tools[0]["name"] == SOURCE);
+        assert!(child.offers(SOURCE) && !child.offers("web_search"));
+    }
+
+    #[tokio::test]
+    async fn a_source_is_listed_under_its_number() {
+        let child = Child::native(Limits::default());
+        child
+            .observe(
+                "open_page",
+                "https://a.example/x",
+                &[(String::new(), "https://a.example/x".into())],
+                true,
+            )
+            .unwrap();
+        let give = async |n: Value, url: &str, title: &str| {
+            let args = json!({"number":n,"url":url,"title":title});
+            let done = child.call(SOURCE, &args).await;
+            (!done.is_error, done.text)
+        };
+        let known = give(json!(1), "https://www.a.example/x/", "A").await;
+        assert_eq!(known, (true, "Listed as [1].".into()));
+        let (listed, said) = give(json!(2), "https://b.example/", "B").await;
+        assert!(listed && said.contains("not seen"), "{said}");
+        // The same number again replaces it, so a repeated call adds nothing.
+        assert!(give(json!(2), "https://c.example/", "C").await.0);
+        for (n, url) in [
+            (json!(0), "https://a.example/"),
+            (json!("x"), "https://a.example/"),
+            (json!(3), "javascript:alert(1)"),
+        ] {
+            assert!(!give(n, url, "Bad").await.0);
+        }
+        let listed = child.summary().listed;
+        let titles: Vec<_> = listed.iter().map(|l| (l.n, l.title.as_str())).collect();
+        assert_eq!(titles, [(1, "A"), (2, "C")]);
     }
 
     #[test]
@@ -758,7 +854,7 @@ mod tests {
         let child = Child::client(run, Limits::default());
         let tools = child.dynamic_tools();
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["web_search", "web_fetch"]);
+        assert_eq!(names, ["web_search", "web_fetch", SOURCE]);
         assert!(
             tools
                 .iter()

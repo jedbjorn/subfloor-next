@@ -1053,7 +1053,7 @@ async fn flags_live_in_streams_and_pln_closes(c: Case) {
 /// PLN's conclusion closes and moves flags, with a receipt each. An entry it
 /// got wrong changes nothing.
 async fn a_sprint_settles_its_flags(c: Case) {
-    use crate::delivery::flags::{settle, to_settle};
+    use crate::delivery::flags::{Settled, settle, to_settle};
     let p = c.project;
     c.exec(&format!(
         "INSERT INTO streams(project_id,name) VALUES('{p}','Billing');
@@ -1067,16 +1067,16 @@ async fn a_sprint_settles_its_flags(c: Case) {
     .await;
     let g = c.grant(MEMBER, p, "DEV").await;
     let none = c.grant(MEMBER, p, "DEV").await.run;
-    let (text, field) = to_settle(&c.app, none).await.unwrap();
-    assert!(text.is_empty() && field.is_empty());
+    let (text, numbers) = to_settle(&c.app, none).await.unwrap();
+    assert!(text.is_empty() && numbers.is_empty());
     c.exec(&format!(
         "UPDATE runs SET kind='sprint',delivery='{{}}',feature_id=(SELECT id FROM features) WHERE id='{run}';
          INSERT INTO delivery_flags(run_id,title_key,flag_id) SELECT '{run}','raised here',id FROM flags WHERE title='Raised here'",
         run = g.run
     ))
     .await;
-    let (text, field) = to_settle(&c.app, g.run).await.unwrap();
-    assert_eq!(field, r#","flags":[]"#);
+    let (text, numbers) = to_settle(&c.app, g.run).await.unwrap();
+    assert_eq!(numbers.len(), 3);
     assert!(
         text.contains("Raised here · from this review · no stream\n  two lines")
             && text.contains("Totals drift · Feature #1 · Invoices")
@@ -1096,19 +1096,22 @@ async fn a_sprint_settles_its_flags(c: Case) {
         number("Raised here").await,
         number("Odd order").await,
     );
-    let answer = json!([
-        {"number": drift, "closed": "Sums in cents now"},
-        {"number": raised, "stream": 2},
-        {"number": odd, "stream": 99},
-        {"number": 77, "closed": "not here"},
-        "nonsense",
-        {"number": odd},
-    ]);
+    let marked = |number, closed: Option<&str>, stream| Settled {
+        number,
+        closed: closed.map(str::to_owned),
+        feature: None,
+        stream,
+    };
+    let settled = [
+        marked(drift, Some("Sums in cents now"), None),
+        marked(raised, None, Some(2)),
+        marked(odd, None, Some(99)),
+        marked(77, Some("not here"), None),
+    ];
     let mut tx = c.app.db.begin().await.unwrap();
-    settle(&mut tx, g.run, &answer).await.unwrap();
-    settle(&mut tx, g.run, &json!("none")).await.unwrap();
+    settle(&mut tx, g.run, &settled).await.unwrap();
     // The step runs again after a restart: nothing is written twice.
-    settle(&mut tx, g.run, &json!([answer[0]])).await.unwrap();
+    settle(&mut tx, g.run, &settled[..1]).await.unwrap();
     tx.commit().await.unwrap();
     let rows: Vec<(String, bool, String, Option<String>)> = sqlx::query_as(
         "SELECT f.title,f.resolved,f.body,s.name FROM flags f JOIN flag_streams l ON l.flag_id=f.id

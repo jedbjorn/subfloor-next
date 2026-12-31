@@ -28,8 +28,8 @@ pub(crate) struct Part {
     local: bool,
 }
 
-const LOCAL: &str = "One unit of a sprint. Do and judge this unit only: the spec covers the whole sprint, and other units build the rest. Approved units land on the sprint branch, which must keep working with this one on it. The whole is checked, reviewed and merged once, at the end.";
-const UNIT: &str = "One unit of a sprint, with its own pull request. Do and judge this unit only: the spec covers the whole sprint, and the other units have pull requests of their own. The default branch must keep working with this one merged.";
+const LOCAL: &str = "One unit of a sprint. Do and judge this unit only, in whichever files it needs: the spec covers the whole sprint, and other units build the rest. Approved units land on the sprint branch, which must keep working with this one on it. The whole is checked, reviewed and merged once, at the end.";
+const UNIT: &str = "One unit of a sprint, with its own pull request. Do and judge this unit only, in whichever files it needs: the spec covers the whole sprint, and the other units have pull requests of their own. The default branch must keep working with this one merged.";
 
 impl Part {
     pub(super) fn describe(&self) -> Value {
@@ -216,13 +216,12 @@ impl Sprint<'_> {
         .bind(self.id)
         .fetch_all(&self.app.db)
         .await?;
-        let (planner, route_reason) = self.planner(job).await?;
-        job.prompt = self
+        let (_, route_reason) = self.planner(job).await?;
+        let closing = self
             .conclusion_prompt(
                 job,
-                &candidate,
                 &format!(
-                    "REV approved every unit in its own pull request and all are merged. candidate/ is the default branch with them, changes.patch what changed there since base {}, other people's merges included. Judge the whole against the assignment and say in summary what it still lacks. An investigation report is a private observation: never copy it into shared project material.",
+                    "REV approved every unit in its own pull request and all are merged. candidate/ is the default branch with them, changes.patch what changed there since base {}, other people's merges included. Judge the whole against the assignment and say in the summary what it still lacks. An investigation report is a private observation: never copy it into shared project material.",
                     candidate.base
                 ),
                 "",
@@ -231,24 +230,19 @@ impl Sprint<'_> {
             .await?;
         self.begin(job, "PLN", None, "conclude", 0, route_reason.as_deref())
             .await?;
-        let phase = Phase::Review {
-            candidate: &candidate,
-            repair: None,
-            proofs: None,
-        };
-        let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
-        self.keep_liberties(&mut result.answer).await?;
-        self.record(job, "conclusion", &result, route_reason.as_deref())
-            .await?;
         self.publish_conclusion(
             job,
             &candidate,
-            &result.answer,
-            planner,
+            None,
+            closing,
             route_reason,
+            stop,
             "Every unit is merged. PLN concluded the sprint and saved the spec and documentation.",
         )
         .await?;
+        if self.plan.conclusion.is_none() {
+            return Ok(());
+        }
         // What the chat builds next is measured from here.
         runner::settle_base(&job.worktree).await
     }

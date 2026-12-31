@@ -18,7 +18,7 @@ use super::{
     process::{self, Interactive},
     session_id,
 };
-use crate::{commands::Mode, held, models::Telemetry, steering};
+use crate::{background::Mailbox, commands::Mode, held, marks, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, time::Duration};
@@ -59,7 +59,8 @@ enum Policy {
     Approve,
     /// Any turn with a shell, Full access.
     Full,
-    /// A chat's closing turn: reads, and asks for nothing.
+    /// A chat's closing turn: reads, writes its temporary folder, where `sc`
+    /// reaches the host, and asks for nothing.
     Closing,
 }
 
@@ -185,17 +186,16 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             inspection::probe_repair(cwd).await?;
         }
     }
-    let mailbox = job
-        .background
-        .as_ref()
-        .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
+    let host = Mailbox::of(job);
+    let mailbox = (host.as_ref())
+        .map(|host| host.install(&mut cmd, scratch.path(), runtime.path()))
         .transpose()?;
     let session = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
     let invocation = run(session, job, cwd, progress);
-    if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
+    if let (Some(host), Some(dir)) = (&host, mailbox) {
         tokio::select! {
             result=invocation=>result,
-            _=agent.serve(dir)=>bail!("Job service stopped"),
+            _=host.serve(dir)=>bail!("Job service stopped"),
         }
     } else {
         invocation.await
@@ -268,12 +268,10 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy, profile: Option<&str>) 
         Some("auto_review" | "guardian_subagent" | "user")
     );
     let valid = match policy {
-        Policy::ReadOnly | Policy::Closing => {
-            sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false
-        }
+        Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
         // The older sandbox names cannot say this one; the profile's name does.
-        Policy::Ask => {
-            reviewed
+        Policy::Ask | Policy::Closing => {
+            (reviewed || policy == Policy::Closing && sandbox["networkAccess"] == false)
                 && sandbox["type"] != "dangerFullAccess"
                 && response["activePermissionProfile"]["id"]
                     .as_str()
@@ -355,14 +353,14 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
     } else {
         let mut profile = None;
         match policy {
-            Policy::Ask => {
+            Policy::Ask | Policy::Closing => {
                 profile = Some(inspection::permit(
                     &mut params,
                     json!({":root":"read",":tmpdir":"write"}),
-                    true,
+                    policy == Policy::Ask,
                 ));
             }
-            Policy::ReadOnly | Policy::Closing => params["sandbox"] = json!("read-only"),
+            Policy::ReadOnly => params["sandbox"] = json!("read-only"),
             Policy::Repair | Policy::Approve => params["sandbox"] = json!("workspace-write"),
             Policy::Full => params["sandbox"] = json!("danger-full-access"),
         }
@@ -428,6 +426,9 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
+    if let Some(schema) = &job.schema {
+        params["outputSchema"] = schema.clone();
+    }
     let started = rpc(&mut server, 4, "turn/start", params)
         .await
         .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
@@ -486,6 +487,7 @@ async fn listen(
     (session, turn): (Uuid, &str),
     mut telemetry: Telemetry,
 ) -> Result<Reply> {
+    let mut turn = turn.to_owned();
     let mut in_flight: Option<Uuid> = None;
     let mut serial = 4i64;
     let mut answer = String::new();
@@ -642,7 +644,7 @@ async fn listen(
             && frame["id"] == serial
         {
             in_flight = None;
-            if receipt(&frame, turn) {
+            if receipt(&frame, &turn) {
                 open.alongside(inbox.unwrap().settle(id)).await?;
                 unseen.push(id);
                 if let Some((_, stale)) = &mut streaming {
@@ -745,13 +747,31 @@ async fn listen(
                         "Check the installed model, local Codex login and sandbox support."
                     )
                 );
+                // The same thread is asked for a mark it forgot.
+                if let Some(text) = marks::ask(job, &answer).await? {
+                    if let Some(id) = in_flight.take() {
+                        inbox.unwrap().again(id).await?;
+                    }
+                    serial += 1;
+                    let mut params = json!({"threadId":session,"input":message(&text, &[])});
+                    if let Some(effort) = &job.effort {
+                        params["effort"] = json!(effort);
+                    }
+                    let next = rpc(&mut server, serial, "turn/start", params).await?;
+                    turn = next["turn"]["id"]
+                        .as_str()
+                        .context("Codex did not identify the active turn")?
+                        .to_owned();
+                    answer.clear();
+                    continue;
+                }
                 break;
             }
             _ => {}
         }
     }
     ensure!(
-        !answer.trim().is_empty(),
+        !answer.trim().is_empty() || marks::done(job).await,
         "Codex completed without an answer"
     );
     // An update without a receipt is as unseen as one taken too late.
@@ -1021,7 +1041,7 @@ mod tests {
         assert!(settings(Policy::Full).contains(&"approval_policy=\"never\""));
     }
 
-    /// A closing turn has the chat's tools and may neither write nor ask.
+    /// A closing turn has the chat's tools and may neither edit nor ask.
     #[test]
     fn a_closing_turn_only_reads() {
         let launch = settings(Policy::Closing);
@@ -1030,16 +1050,18 @@ mod tests {
         assert!(launch.contains(&"sandbox_workspace_write.network_access=false"));
         let cwd = Path::new("/work");
         let confirmed = json!({"approvalPolicy":"never","cwd":"/work",
-            "sandbox":{"type":"readOnly","networkAccess":false}});
-        sandbox(&confirmed, cwd, Policy::Closing, None).unwrap();
+            "sandbox":{"type":"readOnly","networkAccess":false},
+            "activePermissionProfile":{"id":"subfloor_1","extends":null}});
+        sandbox(&confirmed, cwd, Policy::Closing, Some("subfloor_1")).unwrap();
         for (path, value) in [
             ("/approvalPolicy", json!("on-request")),
-            ("/sandbox/type", json!("workspaceWrite")),
+            ("/sandbox/networkAccess", json!(true)),
             ("/sandbox/type", json!("dangerFullAccess")),
+            ("/activePermissionProfile", Value::Null),
         ] {
             let mut weaker = confirmed.clone();
             *weaker.pointer_mut(path).unwrap() = value;
-            assert!(sandbox(&weaker, cwd, Policy::Closing, None).is_err());
+            assert!(sandbox(&weaker, cwd, Policy::Closing, Some("subfloor_1")).is_err());
         }
     }
 

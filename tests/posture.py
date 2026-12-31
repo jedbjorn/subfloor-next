@@ -145,7 +145,7 @@ def exercise(h, project, fresh):
         assert (depth in text) == (role in ("PLN", "ADM")) and (design in text) == (role in ("PLN", "REV")), role
         assert ("could delete or shrink the work" in text) == (role == "PLN"), role
         # Each role is told how to launch its own kinds, and whose work it is to hand on.
-        assert ("Starting work. End your final reply" in text) == (role in ("DEV", "PLN", "ADM")), role
+        assert ("Starting work: sc launch KIND" in text) == (role in ("DEV", "PLN", "ADM")), role
         assert ("You start new work once the person and you agree" in text) == (role == "PLN"), role
         assert ("quick-fix (you build it" in text) == (role == "DEV"), role
         assert ("quick-fix (DEV builds it" in text) == (role == "ADM"), role
@@ -193,8 +193,8 @@ def exercise(h, project, fresh):
     ops_admin.answer(h, {goal: {**setup, "verify": "true || member"}})
     refused = member(goal, role="ADM", request_id=str(uuid.uuid4()))
     last = ops_admin.captured(h)[-1]
-    assert refused["status"] == "blocked" and not refused["setup"] and '"operation"' not in refused["answer"], refused
-    assert last["handle"] == "no-grant" and "This person is a member, not an admin" in last["prompt"]
+    assert refused["status"] == "complete" and not refused["setup"], refused
+    assert not last["can"] and "This person is a member, not an admin" in last["prompt"]
     assert saved() == setup["verify"]
     api(url + "/runs", {"kind": "ask", "role": "ADM", "prompt": goal, "selection": CODEX, "setup": True,
                         "request_id": str(uuid.uuid4())}, remote=h.USER, status=403)

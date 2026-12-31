@@ -31,13 +31,16 @@ def lead(session, turn, prompt, resumed):
     return "\n" + json.dumps(answers)
 
 
-def compile_memory(home, model, prompt):
+def compile_memory(home, model, prompt, schema):
     """The writer: the single tool-free turn made through the research lead.
     The test scripts it in CODEX_HOME/writer.json: `rules`, each with `has` (a
     text the prompt holds), `answers` (one for each call that fits, the last
     one from there on) and `delay` in seconds or "hold"; the first rule that fits
-    answers. Every call is logged with what it answered. With no script, or
-    no rule that fits, the turn fails."""
+    answers: its lines, or SEPARATE when it says that what it was asked for
+    does not fit. The answer goes out in the shape the host asked for. Every
+    call is logged with what it answered. With no script, or no rule that
+    fits, the turn fails."""
+    assert schema["required"] == ["separate", "lines"] and schema["additionalProperties"] is False, schema
     script = json.loads((home / "writer.json").read_text())
     counts = home / "writer-counts.json"
     seen = json.loads(counts.read_text()) if counts.exists() else {}
@@ -54,4 +57,5 @@ def compile_memory(home, model, prompt):
             time.sleep(.05)
     else:
         time.sleep(rule.get("delay", 0))
-    return answer
+    lines = [] if answer == "SEPARATE" else [line.removeprefix("- ") for line in answer.split("\n")]
+    return json.dumps({"separate": answer == "SEPARATE", "lines": lines})

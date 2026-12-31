@@ -13,6 +13,9 @@ use std::{
 use tokio::{process::Command, time::sleep};
 use uuid::Uuid;
 
+/// Bytes of one request.
+const LARGEST: u64 = 131_072;
+
 #[derive(Clone)]
 pub struct Agent {
     pub app: App,
@@ -47,7 +50,27 @@ enum Request {
     },
 }
 
-impl Agent {
+/// How the `sc` of one turn reaches the host. A turn that judges has only its
+/// marks; an editing or chat turn has its jobs and machines too.
+pub struct Mailbox<'a> {
+    agent: Option<&'a Agent>,
+    marks: Option<&'a crate::marks::Grant>,
+}
+
+/// A command that marks (marks.rs).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Marking {
+    mark: Vec<String>,
+}
+
+impl<'a> Mailbox<'a> {
+    pub fn of(job: &'a crate::runner::Job) -> Option<Self> {
+        let marks = job.marks.as_ref().filter(|_| job.shell());
+        let agent = job.background.as_ref();
+        (agent.is_some() || marks.is_some()).then_some(Self { agent, marks })
+    }
+
     /// This mailbox exists only in the turn's sandbox temp directory. The
     /// host resolves the project and chat itself. No bearer token, shared
     /// socket, model credential or network access is needed for sc.
@@ -88,6 +111,86 @@ impl Agent {
         Ok(fs::File::open(&queue)?)
     }
 
+    /// Read one request. A mark is answered from its own task: what it does
+    /// can take minutes, and `marks` keeps the order.
+    async fn consume(
+        &self,
+        dir: &Path,
+        handle: &fs::File,
+        key: Uuid,
+        boxes: &mut tokio::task::JoinSet<()>,
+    ) -> Result<()> {
+        let name = dir.join(format!("{key}.request"));
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&name)?;
+        fs::remove_file(&name)?;
+        anyhow::ensure!(file.metadata()?.is_file(), "Not a regular request");
+        let mut raw = Vec::new();
+        file.take(LARGEST + 1).read_to_end(&mut raw)?;
+        let reply = if raw.len() as u64 > LARGEST {
+            json!({"error":"That is too long: 128 KiB at most."})
+        } else if let Ok(marking) = serde_json::from_slice::<Marking>(&raw) {
+            match self.marks {
+                Some(grant) => {
+                    let (grant, handle) = (grant.clone(), handle.try_clone()?);
+                    boxes.spawn(async move {
+                        let reply = match grant.run(marking.mark).await {
+                            Ok(text) => json!({ "text": text }),
+                            Err(text) => json!({ "error": text }),
+                        };
+                        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+                        let _ = reply_to(&dir, key, &reply);
+                    });
+                    return Ok(());
+                }
+                None => json!({"error":"This turn has nothing to mark."}),
+            }
+        } else if let Some(agent) = self.agent {
+            return agent.consume(raw, dir, handle, key, boxes).await;
+        } else {
+            json!({"error":"This turn only marks its result with sc."})
+        };
+        reply_to(dir, key, &reply)
+    }
+
+    pub async fn serve(&self, handle: fs::File) {
+        // Anchor every access to the open directory. A renamed or replaced
+        // directory and symlinks inside the sandbox cannot redirect the host.
+        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+        // Dropping this set when the turn ends stops its box requests too.
+        let mut boxes = tokio::task::JoinSet::new();
+        let mut beat = tokio::time::Instant::now();
+        loop {
+            sleep(Duration::from_millis(150)).await;
+            while boxes.try_join_next().is_some() {}
+            // While this turn lives, its test box lease and queue place do.
+            if let Some(agent) = self.agent
+                && beat.elapsed() >= Duration::from_secs(15)
+            {
+                beat = tokio::time::Instant::now();
+                crate::environments::boxes::heartbeat(&agent.app, agent.source).await;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                return;
+            };
+            for entry in entries.flatten().take(256) {
+                let name = entry.file_name();
+                let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".request"))
+                else {
+                    continue;
+                };
+                let Ok(key) = Uuid::parse_str(stem) else {
+                    continue;
+                };
+                let _ = self.consume(&dir, &handle, key, &mut boxes).await;
+            }
+        }
+    }
+}
+
+impl Agent {
     async fn dispatch(&self, raw: &[u8]) -> Api<Value> {
         let scope = Scope {
             app: &self.app,
@@ -180,28 +283,18 @@ impl Agent {
         }
     }
 
-    /// Read one request. Test box requests can run for minutes and test files
-    /// can be large, so both are answered from their own task; job requests
-    /// stay in order here.
+    /// One request. Test box requests can run for minutes and test files can
+    /// be large, so both are answered from their own task; job requests stay
+    /// in order here.
     async fn consume(
         &self,
+        raw: Vec<u8>,
         dir: &Path,
         handle: &fs::File,
         key: Uuid,
         boxes: &mut tokio::task::JoinSet<()>,
     ) -> Result<()> {
-        let name = dir.join(format!("{key}.request"));
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&name)?;
-        fs::remove_file(&name)?;
-        anyhow::ensure!(file.metadata()?.is_file(), "Not a regular request");
-        let mut raw = Vec::new();
-        file.take(131073).read_to_end(&mut raw)?;
-        if raw.len() <= 131072
-            && let Ok(request) = serde_json::from_slice::<crate::environments::boxes::Request>(&raw)
-        {
+        if let Ok(request) = serde_json::from_slice::<crate::environments::boxes::Request>(&raw) {
             let caller = self.caller();
             let handle = handle.try_clone()?;
             boxes.spawn(async move {
@@ -214,9 +307,7 @@ impl Agent {
             });
             return Ok(());
         }
-        if raw.len() <= 131072
-            && let Ok(request) = serde_json::from_slice::<crate::test_files::Request>(&raw)
-        {
+        if let Ok(request) = serde_json::from_slice::<crate::test_files::Request>(&raw) {
             let caller = crate::test_files::Caller {
                 app: self.app.clone(),
                 conversation: self.conversation,
@@ -234,10 +325,7 @@ impl Agent {
             });
             return Ok(());
         }
-        let release = (raw.len() <= 131072)
-            .then(|| serde_json::from_slice::<crate::releases::Request>(&raw).ok())
-            .flatten();
-        let reply = if let Some(request) = release {
+        let reply = if let Ok(request) = serde_json::from_slice::<crate::releases::Request>(&raw) {
             crate::releases::Caller {
                 app: self.app.clone(),
                 run: self.source,
@@ -248,46 +336,12 @@ impl Agent {
             .handle(request)
             .await
             .unwrap_or_else(|error| json!({"error":error.1}))
-        } else if raw.len() > 131072 {
-            json!({"error":"Job request too large."})
         } else {
             self.dispatch(&raw)
                 .await
                 .unwrap_or_else(|error| json!({"error":error.1}))
         };
         reply_to(dir, key, &reply)
-    }
-
-    pub async fn serve(&self, handle: fs::File) {
-        // Anchor every access to the open directory. A renamed or replaced
-        // directory and symlinks inside the sandbox cannot redirect the host.
-        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
-        // Dropping this set when the turn ends stops its box requests too.
-        let mut boxes = tokio::task::JoinSet::new();
-        let mut beat = tokio::time::Instant::now();
-        loop {
-            sleep(Duration::from_millis(150)).await;
-            while boxes.try_join_next().is_some() {}
-            // While this turn lives, its test box lease and queue place do.
-            if beat.elapsed() >= Duration::from_secs(15) {
-                beat = tokio::time::Instant::now();
-                crate::environments::boxes::heartbeat(&self.app, self.source).await;
-            }
-            let Ok(entries) = fs::read_dir(&dir) else {
-                return;
-            };
-            for entry in entries.flatten().take(256) {
-                let name = entry.file_name();
-                let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".request"))
-                else {
-                    continue;
-                };
-                let Ok(key) = Uuid::parse_str(stem) else {
-                    continue;
-                };
-                let _ = self.consume(&dir, &handle, key, &mut boxes).await;
-            }
-        }
     }
 }
 

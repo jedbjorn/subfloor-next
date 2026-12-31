@@ -120,7 +120,7 @@ export async function live(page, browser, shot) {
     await page.reload()
     await transcript.getByLabel('Accepted by Codex', { exact: true }).last().waitFor()
     assert.equal(await transcript.locator('article').count(),1)
-    assert.equal(await transcript.getByLabel('Accepted by Codex', { exact: true }).count(),2)
+    assert.equal(await transcript.getByLabel('Accepted by Codex', { exact: true }).count(),3)
     assert.equal(page.url(),active)
     await button('Choose lead model').click()
     await page.getByRole('combobox',{name:'Provider'}).selectOption('claude')

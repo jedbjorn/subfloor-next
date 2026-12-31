@@ -106,9 +106,9 @@ def respond(handler, body, api):
         if not results:
             return call("review", "admin#live-drive")
         # A successful manual lookup must never be treated as a source read.
-        prompt = next(s for s in api["user_text"](body["input"]) if "Subfloor. Role REV." in s)
-        tree = json.loads(prompt.splitlines()[-1])["tree"]
-        answer = json.dumps({"tree": tree, "verdict": "approved", "evidence": "The check passed."})
+        if "mark" not in results:
+            return use("mark", "exec_command", {"cmd": "sc review approve", "yield_time_ms": 2000})
+        answer = "The check passed."
     else:
         assert model == "local-ask"
         if LATER in str(body["input"]):
@@ -211,7 +211,7 @@ def exercise(h, root):
     assert ADVICE in str(outputs(advised)["consult"])
     receipt, = run["mixed_helpers"]["calls"]
     assert receipt["status"] == "complete" and not run["jobs"] and not run["diff"]
-    review, verdict = calls("local-review")
+    review, _, verdict = calls("local-review")
     assert {TOOL, "exec_command"} <= tools(review) and not tools(review) & CLOSED, tools(review)
     check(verdict, "review", "admin#live-drive")
     attempt, = run["delivery"]["rounds"]

@@ -3,7 +3,7 @@
 //! and age only: never a value, a hint, a note or an endpoint. No files are
 //! read beyond the size walk the owner's own disk check makes.
 use super::*;
-use reply::AuditPart;
+use command::AuditPart;
 use std::fmt::Write as _;
 
 /// Keys older than this are called out.

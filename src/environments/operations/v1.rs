@@ -431,13 +431,7 @@ impl Session<'_> {
         action: Action,
         projects: &[(String, Known)],
     ) -> Result<Api<()>, Box<Action>> {
-        let pick = |handle: &str| {
-            projects
-                .iter()
-                .find(|(h, _)| h == handle)
-                .map(|(_, k)| k.clone())
-                .ok_or_else(|| bad("Choose a project from the current server picture."))
-        };
+        let pick = |handle: &str| super::server::named(projects, handle).cloned();
         Ok(match action {
             Action::FindV1 { folder } => self.find_v1(&folder, projects).await,
             Action::AddProject { folder } => self.add_project(&folder, projects).await.map(drop),

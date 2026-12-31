@@ -3,28 +3,26 @@
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::{Escalation, Next, Plan, Verdict, limits, sync};
-use crate::{Api, App, api::Turn, auth::Operator, bad, conflict, models::Selection, questions};
+use crate::{
+    Api, App, api::Turn, auth::Operator, bad, conflict, marks::Args, models::Selection, questions,
+};
 use axum::{
     Extension, Json,
     extract::{Path, State as Shared},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 /// One thing the planner does to a sprint on the person's word.
-#[derive(Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Act {
     Pause {
         sprint: i32,
-        #[serde(default)]
         unit: Option<i32>,
     },
     Resume {
         sprint: i32,
-        #[serde(default)]
         unit: Option<i32>,
     },
     Order {
@@ -40,17 +38,56 @@ pub(super) enum Act {
     },
     Tell {
         sprint: i32,
-        #[serde(default)]
         unit: Option<i32>,
         text: String,
         /// The open question this answers, such as "Q57". Left out, it is a
         /// message like any other.
-        #[serde(default)]
-        question: Option<Value>,
+        question: Option<String>,
     },
 }
 
 impl Act {
+    /// `sc sprint` with one of these words.
+    pub(super) fn read(word: &str, args: &mut Args) -> Result<Self, String> {
+        let unit = args.count("unit")?;
+        let question = args.option("question")?;
+        let sprint = args.id("the number of the work")?;
+        let act = match word {
+            "pause" => Self::Pause { sprint, unit },
+            "resume" => Self::Resume { sprint, unit },
+            "order" => {
+                let mut units = vec![args.id("the units in their order")?];
+                while let Some(unit) = args.next() {
+                    units.push(unit.parse().map_err(|_| format!("“{unit}” is no unit."))?);
+                }
+                Self::Order { sprint, units }
+            }
+            "skip" => Self::Skip {
+                sprint,
+                unit: args.id("the unit to leave out")?,
+            },
+            "cancel" => Self::Cancel { sprint },
+            "tell" => Self::Tell {
+                sprint,
+                unit,
+                text: args.text("what DEV should hear")?,
+                question: question.clone(),
+            },
+            _ => return Err(format!("sc sprint has no “{word}”.")),
+        };
+        if unit.is_some()
+            && matches!(
+                act,
+                Self::Order { .. } | Self::Skip { .. } | Self::Cancel { .. }
+            )
+            || question.is_some() && !matches!(act, Self::Tell { .. })
+        {
+            return Err(format!("sc sprint {word} does not take that option."));
+        }
+        args.end()?;
+        Ok(act)
+    }
+
     pub(super) fn sprint(&self) -> i32 {
         match self {
             Self::Pause { sprint, .. }
@@ -254,14 +291,8 @@ pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyh
     {
         let round = plan.rounds.len();
         if plan.stage == "changes_requested" || review.verdict == Verdict::ChangesRequested {
-            plan.escalations.push(Escalation {
-                round,
-                objections: review.objections(),
-                rewrite: false,
-                choice: Some("go".into()),
-                auto: false,
-                corrected: false,
-            });
+            plan.escalations
+                .push(Escalation::gone(round, review.objections(), false));
             plan.continued_after = plan.counted(round - 1);
             plan.stage = "resuming".into();
         } else if review.verdict != Verdict::Approved || !plan.checks_allow_approval(last) {
@@ -420,7 +451,7 @@ pub(super) async fn tell(
     id: Uuid,
     unit: Option<i32>,
     text: &str,
-    question: Option<&Value>,
+    question: Option<&str>,
 ) -> Api<&'static str> {
     let text = text.trim();
     if text.is_empty() {
@@ -438,7 +469,7 @@ pub(super) async fn tell(
         ));
     }
     if let Some(question) = question {
-        questions::pass_on(app, login, to.run, question, text).await?;
+        questions::pass_on(app, login, to.run, &json!(question), text).await?;
         return Ok("DEV has your answer.");
     }
     if to.status == "running" && to.open {
@@ -454,7 +485,7 @@ pub(super) async fn tell(
             "DEV is not in a turn there right now. Say it again when it is.",
         )),
         (_, Some("escalated")) => Err(conflict(
-            "It waits after its review rounds: keep going (resume) or cancel it.",
+            "It waits for the person's decision: keep going (resume) or cancel it.",
         )),
         (_, Some("limited")) => Err(conflict(
             "It is paused at a usage limit. Another model lets it go on.",
@@ -520,17 +551,26 @@ mod tests {
 
     #[test]
     fn an_act_names_its_sprint_and_nothing_else() {
-        let act = |v: Value| serde_json::from_value::<Act>(v);
-        assert_eq!(act(json!({"do":"pause","sprint":3})).unwrap().sprint(), 3);
-        assert_eq!(act(json!({"do":"cancel","sprint":3})).unwrap().sprint(), 3);
-        assert!(act(json!({"do":"tell","sprint":3,"unit":2,"text":"EUR"})).is_ok());
-        assert!(act(json!({"do":"tell","sprint":3,"text":"EUR","question":"Q57"})).is_ok());
+        let act = |words: &[&str]| {
+            let mut args = Args::new(words[1..].iter().map(|w| w.to_string()));
+            Act::read(words[0], &mut args)
+        };
+        assert_eq!(act(&["pause", "3"]).unwrap().sprint(), 3);
+        assert_eq!(act(&["cancel", "#3"]).unwrap().sprint(), 3);
+        assert!(act(&["tell", "3", "EUR please", "--unit", "2"]).is_ok());
+        assert!(act(&["tell", "3", "EUR", "--question", "Q57"]).is_ok());
+        assert!(
+            matches!(act(&["order", "3", "2", "1"]), Ok(Act::Order { units, .. }) if units == [2, 1])
+        );
         for bad in [
-            json!({"do":"merge","sprint":3}),
-            json!({"do":"pause"}),
-            json!({"do":"order","sprint":3}),
+            &["merge", "3"][..],
+            &["pause"],
+            &["order", "3"],
+            &["skip", "3"],
+            &["cancel", "3", "--unit", "2"],
+            &["pause", "3", "4"],
         ] {
-            assert!(act(bad).is_err());
+            assert!(act(bad).is_err(), "{bad:?}");
         }
     }
 }

@@ -2,7 +2,7 @@
 
 VERIFY_FAIL fails until DEV repaired it once, VERIFY_NEVER always, and
 VERIFY_RESPEC fails until PLN corrects the spec. VERIFY_MUTE
-never says anything usable. VERIFY_STAY:name keeps it running until the test
+marks nothing, VERIFY_BLIND flags that it could not try. VERIFY_STAY:name keeps it running until the test
 creates holds/name. A unit planned as only testable in production is left to it."""
 from pathlib import Path
 import json
@@ -21,7 +21,6 @@ WRAP = "The preview fits on one line"
 def verify(prompt):
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
-    schema = json.loads(next(line for line in prompt.splitlines() if line.startswith('{"tree":')))
     assert (evidence["passed"] or evidence["not_from_this_change"]) and Path("candidate").is_dir() and Path("changes.patch").read_text()
     assert "Never touch production" in prompt and "Conversation history" not in prompt
     asked = scope["assignment"]
@@ -35,6 +34,9 @@ def verify(prompt):
             time.sleep(.05)
     if "VERIFY_MUTE" in asked:
         return "It looks fine to me."
+    if "VERIFY_BLIND" in asked:
+        return json.dumps({"summary": "Nothing could be tried here.", "criteria": [
+            {"criterion": "The live check cannot run here", "result": "flagged", "note": "No machine here has a calculator."}]})
     criteria = [] if "VERIFY_FLAGS_ONLY" in asked else [
         {"criterion": "It does what was asked", "result": "seen", "note": "Opened it and used it."}
     ]
@@ -66,7 +68,7 @@ def verify(prompt):
     for unit in scope["units"]:
         if unit.get("verify") == "Only testable in production.":
             criteria.append({"criterion": unit["title"], "result": "production", "note": "Only the live server shows it."})
-    return json.dumps({"tree": schema["tree"], "summary": "Used the finished work.", "criteria": criteria})
+    return json.dumps({"summary": "Used the finished work.", "criteria": criteria})
 
 
 def repair(prompt):

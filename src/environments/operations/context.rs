@@ -233,7 +233,6 @@ pub(crate) struct Context {
     pub(super) run: Uuid,
     pub(super) login: String,
     pub(super) project: Option<Project>,
-    pub(super) turn: String,
     pub(super) inventory: Vec<Choice>,
     pub(super) requests: Vec<(String, Request)>,
     pub(super) handles: super::server::Handles,
@@ -241,37 +240,32 @@ pub(crate) struct Context {
     pub(super) loopback: bool,
     pub(super) who: Who,
     pub(super) asked: bool,
-    prompt: String,
+    /// The inventory as the agent reads it.
+    pub(super) data: Value,
 }
 impl Context {
-    pub(crate) fn prompt(&self) -> &str {
-        &self.prompt
-    }
-
-    /// What marks an operation as one of this turn.
-    pub(crate) fn handle(&self) -> &str {
-        &self.turn
-    }
-
-    /// Whether a reply tries to run an operation rather than answer.
-    pub(crate) fn proposes(&self, reply: &str) -> bool {
-        proposes(reply, &self.turn)
+    /// The inventory a turn starts with. DevOps has its instructions with it;
+    /// ADM reads those once, in its session's fixed part (`reference`).
+    pub(crate) fn prompt(&self) -> String {
+        let (to, example) = match self.who {
+            Who::Project => ("this project's ADM", "ADM"),
+            _ => ("the ADM of a project, by its handle", "PROJECT"),
+        };
+        let how = match self.who {
+            Who::Adm { .. } => String::new(),
+            who => format!(
+                "{}\n{}",
+                command::instructions(who),
+                crate::messages::writing(to, example)
+            ),
+        };
+        format!("{how}Current inventory\n{}", self.data)
     }
 }
 
-/// Whether a reply tries to run an operation of the turn with this handle.
-pub(crate) fn proposes(reply: &str, handle: &str) -> bool {
-    reply.contains(handle) || proposal(reply)
-}
-
-/// A reply shaped like an operation, whatever its turn.
-pub(crate) fn proposal(reply: &str) -> bool {
-    reply.trim_start().starts_with('{') && reply.contains("\"operation\"")
-}
-
-/// What a project admin's ADM can run, without this turn's handle.
-pub(crate) fn reference(owner: bool) -> String {
-    reply::instructions(Who::Adm { owner }, "<setup turn handle>")
+/// What a project admin's ADM reads of its operations.
+pub(crate) fn reference(owner: bool) -> &'static str {
+    command::instructions(Who::Adm { owner })
 }
 
 /// A fresh view for one step. `taken` is whether an earlier step of this
@@ -340,8 +334,13 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     ).bind(pid).fetch_all(&mut *tx).await?;
     let mut pending = Vec::new();
     let mut request_data = Vec::new();
-    for (i, q) in requests.into_iter().enumerate() {
-        let key = format!("r{}", i + 1);
+    // One request per project: another one of it is another item.
+    let ids: Vec<_> = requests
+        .iter()
+        .map(|q| format!("{} {}", q.project, q.revision))
+        .collect();
+    let keys = super::server::handles('r', &ids);
+    for (q, key) in requests.into_iter().zip(keys) {
         request_data.push(json!({"request":key,"project":q.name,"kind":q.kind,"platform":q.platform,"packs":q.packs}));
         pending.push((key, q));
     }
@@ -394,7 +393,12 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut trusted = trusted.unwrap_or_default();
     let mut inventory = Vec::new();
     let mut targets = Vec::new();
-    for (i, row) in machines.into_iter().enumerate() {
+    let ids: Vec<_> = machines
+        .iter()
+        .map(|m| m.registration.machine.id.to_string())
+        .collect();
+    let keys = super::server::handles('m', &ids);
+    for (row, key) in machines.into_iter().zip(keys) {
         let machine = &row.registration.machine;
         let offered = request.offered == Some(machine.id);
         let trust = trusted
@@ -416,7 +420,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         } else if let Some(t) = &trust {
             t.choice.clone()
         } else {
-            format!("m{}", i + 1)
+            key
         };
         let settings = row.settings.map(|e| e.0);
         let choice = Choice {
@@ -521,7 +525,6 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     if let Some(p) = &mut project {
         p.head = baseline::head(&p.path).await.ok();
     }
-    let turn = Uuid::new_v4().to_string();
     let mut data = json!({"role":role,"server_owner":owner,
         "targets":targets,"pending":request_data,"packs":packs()});
     if let Some(p) = &project {
@@ -552,17 +555,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             "The entries in the owner's own dev_ssh_config cannot be read. Its file must stay private (0600)."
         );
     }
-    // A project ADM reads the operations once, in its session's fixed
-    // instructions (`reference`); only the handle and facts change per turn.
-    let prompt = if matches!(who, Who::Adm { .. }) {
-        format!("Setup turn handle: {turn}\nCurrent inventory\n{data}")
-    } else {
-        format!(
-            "{}\nCurrent inventory\n{data}",
-            reply::instructions(who, &turn)
-        )
-    };
-    if prompt.len() > 96 * 1024 {
+    if data.to_string().len() > 96 * 1024 {
         return Err(conflict(
             "The machine inventory is too large for this setup turn.",
         ));
@@ -571,13 +564,12 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         run,
         login,
         project,
-        turn,
         inventory,
         requests: pending,
         handles,
         loopback,
         who,
         asked,
-        prompt,
+        data,
     })
 }

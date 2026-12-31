@@ -133,19 +133,34 @@ def exercise(h, project):
     assert patch(reverted,1)==original_patch
     patch(reverted,1,remote=h.USER,status=404)
     print("✓ Private first patch survives empty failed repair and host restart",flush=True)
-    unchanged = verify("REV_REPAIR REV_NO_FIX")
+    unchanged = verify("REV_REPAIR REV_NO_FIX REV_KEPT")
     assert usage(unchanged) == "lead,review,repair,recheck"
     first, second = unchanged["delivery"]["rounds"]
     assert first["tree"] == second["tree"] and second["verdict"] == "approved"
-    for marker in ("REV_ARRAY","REV_INVALID", "REV_WRONG_TREE", "REV_EMPTY"):
+    # Words are no verdict. REV is asked once in its session, looks once more,
+    # and then the person decides. No round is counted and DEV does nothing.
+    for marker, choices in (("REV_INVALID",("accept",)), ("REV_EMPTY",("again","stop"))):
         result = verify(marker,"blocked",selection=claude,reviewer=codex)
-        assert result["diff"] and result["verification"]
-        assert result["delivery"]["rounds"][0].get("verdict") in (None,"inconclusive")
+        for n, choice in enumerate(choices, 1):
+            assert result["diff"] and result["verification"] and "Looks good" not in result["question"]
+            receipt, = result["delivery"]["rounds"]
+            asked = result["delivery"]["escalations"][-1]
+            assert "verdict" not in receipt and (asked["step"],asked["accept"],asked["round"])==("review",True,1)
+            assert usage(result)=="lead"+",review,review"*n
+            request("runs/"+result["id"]+"/escalation",{"choice":choice,"round":1})
+            if choice!="stop":
+                result = wait(result,"verified" if choice=="accept" else "blocked")
+        result = next(r for r in request("state?conversation="+result["conversation_id"])["runs"] if r["id"]==result["id"])
+        receipt, = result["delivery"]["rounds"]
+        if choices==("accept",):
+            assert receipt["verdict"]=="approved" and receipt["accepted"] and "you accepted" in result["progress"]
+        else:
+            assert result["delivery"]["stage"]=="blocked" and "verdict" not in receipt
     request(url,{**team,"verify":"exit 23"})
     failed = verify("Must not review","failed",selection=claude)
     assert usage(failed)=="lead" and failed["delivery"]["rounds"][0]["check"]=="failed"
     request(url,team)
-    print("✓ Repaired and rechecked or escalated after one fix, malformed verdicts and red checks blocked",flush=True)
+    print("✓ Repaired and rechecked or escalated after one fix, unmarked reviews left to the person and red checks blocked",flush=True)
 
     exercise_roles(h,project)
     # Keep a scope snapshot while the roadmap and live conversation both change.
@@ -202,7 +217,7 @@ def exercise(h, project):
     unresolved = stop(wait(repair,"blocked"),2)
     assert usage(unresolved)=="lead,review,repair,recheck"
     last = unresolved["delivery"]["rounds"][-1]
-    assert last["verdict"]=="changes_requested" and "negative" in last["gaps"]
+    assert last["verdict"]=="changes_requested" and "negative" in last["findings"][0]["body"]
 
     busy = [request(runs,{"kind":"ask","prompt":"Long running","selection":codex}) for _ in range(2)]
     for occupied in busy:
@@ -444,7 +459,7 @@ def exercise_roles(h, project):
     def count(row,table):
         return int(sql(f"SELECT count(*) FROM {table} WHERE run_id='{row['id']}'"))
 
-    full_prompt="REV_REPAIR REV_HIGH REV_LOW REV_FENCE PLN_ESTIMATE"
+    full_prompt="REV_REPAIR REV_HIGH REV_LOW PLN_ESTIMATE"
     key=str(uuid.uuid4())
     full=verify(full_prompt,request_id=key,repairs=1)
     d=full["delivery"]
@@ -474,11 +489,20 @@ def exercise_roles(h, project):
 
     for marker in ("PLN_IMPOSSIBLE","PLN_INVALID"):
         blocked=verify(marker,"blocked")
-        assert usage(blocked)=="plan" and not blocked["delivery"]["rounds"] and not count(blocked,"delivery_documents")
+        assert usage(blocked)==("plan" if marker=="PLN_IMPOSSIBLE" else "plan,plan")
+        assert not blocked["delivery"]["rounds"] and not count(blocked,"delivery_documents")
+    # Without a spec there is nothing to accept.
+    assert blocked["delivery"]["escalations"][-1]=={"round":0,"objections":"","rewrite":False,"step":"plan"}
+    request("runs/"+blocked["id"]+"/escalation",{"choice":"accept","round":0},status=400)
     bad=verify("PLN_BAD_DOCS","blocked")
-    assert usage(bad)=="plan,lead,review,conclusion"
+    assert usage(bad)=="plan,lead,review,conclusion,conclusion"
     assert not count(bad,"delivery_documents") and not bad["delivery"]["conclusion"]
     assert bad["delivery"]["rounds"][0]["verdict"]=="approved" and bad["diff"] and bad["verification"]
+    # The summary was kept; the person takes it as it is.
+    request("runs/"+bad["id"]+"/escalation",{"choice":"accept","round":1})
+    bad=wait(bad,"verified")
+    assert usage(bad)=="plan,lead,review,conclusion,conclusion"
+    assert bad["delivery"]["conclusion"]["summary"]=="Partial" and count(bad,"delivery_documents")==1
     waiting=launch("PLN_WAIT_DOCS")
     in_close=h.await_input(waiting,lambda r:r["delivery"]["stage"]=="concluding")
     assert in_close["delivery"]["rounds"][0]["verdict"]=="approved"
@@ -494,8 +518,10 @@ def exercise_roles(h, project):
 
     low=verify("REV_LOW",repairs=1,**quick)
     assert usage(low)=="lead,review" and count(low,"delivery_flags")==1 and not count(low,"delivery_documents")
+    # sc review changes needs a finding that DEV can fix now, and says so.
     uncertain=verify("REV_LOW_ONLY_FIX","blocked",repairs=1,**quick)
-    assert usage(uncertain)=="lead,review" and not count(uncertain,"delivery_flags")
+    assert usage(uncertain)=="lead,review,review" and not count(uncertain,"delivery_flags")
+    assert uncertain["delivery"]["escalations"][-1]["step"]=="review"
     zero=verify("REV_REPAIR","blocked",repairs=0,**quick)
     assert usage(zero)=="lead,review" and zero["delivery"]["stage"]=="changes_requested"
     stalled=verify("REV_REPAIR REV_NO_FIX","blocked",repairs=1,**quick)
@@ -548,8 +574,10 @@ def exercise_roles(h, project):
     repaired=verify("REV_REPAIR")
     assert [r["check"] for r in repaired["delivery"]["rounds"]]==["failed","passed"]
     rejected=verify("REV_LOW","blocked",**quick)
-    assert usage(rejected)=="lead,review" and rejected["delivery"]["rounds"][0]["verdict"]=="approved"
-    assert count(rejected,"delivery_flags")==1 and not rejected["git_handoff"]
+    # sc review approve is refused on a red check it does not explain, and so is accepting it unread.
+    assert usage(rejected)=="lead,review,review" and "verdict" not in rejected["delivery"]["rounds"][0]
+    assert not rejected["delivery"]["escalations"][-1].get("accept") and not rejected["git_handoff"]
+    request("runs/"+rejected["id"]+"/escalation",{"choice":"accept","round":1},status=400)
     for script in ("no-such-interpreter-subfloor","+","echo changed > calculator.py"):
         request(url,{**team,"verify":script})
         unavailable=verify("Unusable command","blocked",**quick)

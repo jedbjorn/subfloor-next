@@ -293,7 +293,7 @@
       <p class="warn">No REV verdict recorded.</p>
     {/if}
     {#if round.evidence}
-      <div><h4>REV evidence{round.verdict ? ' · ' + verdict[round.verdict] : ''}</h4><p>{round.evidence}</p></div>
+      <div><h4>REV evidence{round.accepted ? ' · Accepted by you' : round.verdict ? ' · ' + verdict[round.verdict] : ''}</h4><p>{round.evidence}</p></div>
     {:else if round.verdict}
       <p class="warn">No review evidence recorded.</p>
     {/if}

@@ -1,16 +1,18 @@
 //! The hidden closing turn. Every decision is read from the database, so a
 //! restart picks up where the server stopped. It takes no seat and no turn
 //! of the project: in Solo mode each role's one turn is the person's.
-use super::TASK;
+use super::{Position, TASK};
 use crate::{
     App,
     compaction::{cache_minutes, idle_minutes},
+    marks::Grant,
     records, research,
     runner::{self, Job},
     scheduler,
     vault::detect,
 };
 use anyhow::{Context, Result};
+use serde_json::json;
 use std::time::Duration;
 use tokio::{
     sync::{mpsc, watch},
@@ -74,11 +76,18 @@ const WRITTEN: &str = "EXISTS(SELECT FROM current_states s JOIN members m ON m.g
         AND m.project_id=c.project_id AND m.login=c.owner_login
     WHERE s.conversation_id=c.id AND s.run_id=r.id)";
 
-/// The note of a chat, when it covers its latest turn, and when it was
-/// written.
-pub(super) async fn current(app: &App, chat: Uuid) -> sqlx::Result<Option<(String, String)>> {
+/// Where a chat stopped, and when that was written.
+#[derive(sqlx::FromRow)]
+pub(super) struct Note {
+    pub body: String,
+    pub at: String,
+    pub records: sqlx::types::Json<Vec<super::Pointer>>,
+}
+
+/// The note of a chat, when it covers its latest turn.
+pub(super) async fn current(app: &App, chat: Uuid) -> sqlx::Result<Option<Note>> {
     sqlx::query_as(&format!(
-        "SELECT s.body,to_char(s.written_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')
+        "SELECT s.body,to_char(s.written_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI') AS at,s.records
          FROM conversations c {LATEST} JOIN current_states s ON s.conversation_id=c.id AND s.run_id=r.id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=s.grant_id
          WHERE c.id=$1"
@@ -221,6 +230,8 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
     };
     let settled = match ended {
         Ok(()) => Ok(()),
+        // The stop can reach the turn first.
+        Err(_) if *stop.borrow() => return,
         Err(error) => {
             // For the logs of this table only: nobody is shown it.
             let text = crate::vault::scrub::scrub_owned(format!("{error:#}").replace('\0', ""));
@@ -291,7 +302,10 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
         settle(app, id, "skipped", "The chat has no session to close out.").await?;
         return Ok(());
     };
-    let job = job(app, &chat).await?;
+    let marks = Grant::closing(app, id)
+        .may(Position::default(), "chat")
+        .await?;
+    let job = job(app, &chat, marks.clone()).await?;
     let (progress, _) = mpsc::channel(1);
     let done = {
         // An update of this CLI waits until the note is written.
@@ -308,6 +322,8 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
         )
         .await?
     };
+    let position = marks.read::<Position>().await?;
+    let note = position.note.context("It marked no position")?;
     let [input, cached, cache_write, output] = done.telemetry.spent();
     // The note replaces the chat's earlier one.
     sqlx::query(
@@ -316,10 +332,10 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
                 cache_write_input_tokens=$4,output_tokens=$5
             WHERE id=$1 AND status='running' RETURNING conversation_id,run_id
          )
-         INSERT INTO current_states(conversation_id,run_id,grant_id,body)
-         SELECT conversation_id,run_id,$6,$7 FROM done WHERE run_id IS NOT NULL
+         INSERT INTO current_states(conversation_id,run_id,grant_id,body,records)
+         SELECT conversation_id,run_id,$6,$7,$8 FROM done WHERE run_id IS NOT NULL
          ON CONFLICT (conversation_id) DO UPDATE SET run_id=EXCLUDED.run_id,grant_id=EXCLUDED.grant_id,
-            body=EXCLUDED.body,written_at=now()",
+            body=EXCLUDED.body,records=EXCLUDED.records,written_at=now()",
     )
     .bind(id)
     .bind(input)
@@ -327,7 +343,8 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
     .bind(cache_write)
     .bind(output)
     .bind(chat.grant_id)
-    .bind(super::note(&done.answer))
+    .bind(note)
+    .bind(json!(position.records))
     .execute(&app.db)
     .await?;
     Ok(())
@@ -336,7 +353,7 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
 /// The chat's own turn once more, as its harness knows it: the same model,
 /// effort, folder and tools, so the prompt cache is read. What it may do is
 /// taken away in the runner (`Job::closing`).
-async fn job(app: &App, chat: &Chat) -> Result<Job> {
+async fn job(app: &App, chat: &Chat, marks: Grant) -> Result<Job> {
     let login = &chat.owner_login;
     crate::worktrees::open(app, chat.conversation_id).await?;
     let tree = app
@@ -384,6 +401,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         }),
         inbox: None,
         background: None,
+        marks: Some(marks),
         profile: crate::connections::profile(app, login)
             .await
             .context("Connections unavailable")?,
@@ -447,6 +465,7 @@ async fn job(app: &App, chat: &Chat) -> Result<Job> {
         pictures: Vec::new(),
         rules: None,
         test_files: None,
+        schema: None,
     };
     // The same text in the system slot as every turn of the chat.
     job.hold(

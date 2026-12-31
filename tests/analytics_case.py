@@ -202,11 +202,11 @@ def build(repairing, prompt):
     Path("test_analytics.py").write_text(TEST)
     return "Added project-level usage totals and a regression check covering shared session references."
 
-def review(prompt, scope, tree):
+def review(prompt, scope):
     candidate = Path("candidate/analytics.py").read_text()
     if prompt.startswith("Subfloor. Role PLN. Planning."):
         assert candidate == BASELINE
-        return json.dumps(dict(tree=tree, feasible=True, spec=SPEC, estimate_minutes=[1, 3],
+        return json.dumps(dict(feasible=True, spec=SPEC, estimate_minutes=[1, 3],
                                reason="The sample dashboard reads the same session aggregator as the regression test."))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     fixed = candidate == REPAIRED
@@ -217,16 +217,16 @@ def review(prompt, scope, tree):
     assert Path("proofs", proof["name"]).read_bytes().startswith(b"\x89PNG")
     if prompt.startswith("Subfloor. Role PLN. Conclusion."):
         assert fixed and '"verdict":"approved"' in prompt
-        return json.dumps(dict(tree=tree,
+        return json.dumps(dict(({"left": ""} if "sc conclude built" in prompt else {}),
             summary="Both projects now count their own sessions. The dashboard shows 4 sessions and 48,000 tokens. The first build missed a 12,000-token Studio Web session because Atlas API used the same ID. The regression test and the running dashboard now agree.",
             docs=f"# {DOC_TITLE}\nSession identity now includes the project, harness and session reference. A repeated observation of one session still counts once. In the replay, Atlas API contributes 30,000 tokens and Studio Web contributes 18,000 tokens."))
     assert prompt.startswith("Subfloor. Role REV.")
     if fixed:
         assert Path("repair.patch").is_file()
-        return json.dumps(dict(tree=tree, verdict="approved",
+        return json.dumps(dict(verdict="approved",
             evidence="Atlas API shows 30,000 tokens and Studio Web shows 18,000. Repeating a record still counts that session once. Both the regression test and the running dashboard passed on the repaired build."))
     assert candidate == FIRST
-    return json.dumps(dict(tree=tree, verdict="changes_requested",
+    return json.dumps(dict(verdict="changes_requested",
         evidence="The dashboard and regression test both lose Studio Web's shared Codex session. Totals are 3 sessions and 36,000 tokens instead of 4 and 48,000.",
         findings=[dict(severity="high", title="Qualify each session by project",
                        body="Include the project in the deduplication key alongside the harness and session reference. Rerun the same checks."),

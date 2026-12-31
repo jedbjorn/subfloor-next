@@ -36,14 +36,10 @@ export interface LaunchProposal {
   continues?: { id: string; number: number; units: string[]; stops: boolean }
   /** Plain switches the role set. */
   options?: Record<string, boolean>
-  /** Switches only the person can grant, each with the person's own words. */
-  grants?: Record<string, string>
-  /** Grants the role proposed without the person's words: left off. */
-  suggested?: string[]
+  /** Switches only the person can grant, on because they told the role so. */
+  grants?: Record<string, boolean>
   /** What the host dropped or corrected. */
   notes?: string[]
-  /** The person's go that started it, in their own words. */
-  said?: string
   launched?: {
     id: string; conversation_id: string; kind: 'build' | 'sprint'
     number?: number | null; label?: string | null; status?: RunState; stopping?: boolean
@@ -57,7 +53,7 @@ export interface LaunchProposal {
 /**
  * An on or off option of a launch. `field` is the launch request's own name
  * for it. A `grant` gives something only the person can give: a proposal
- * never turns it on without their words. The form draws some below
+ * turns it on only when they told the role to. The form draws some below
  * itself, because each depends on the project; any other row here, and any
  * switch a proposal carries that this file does not list, is drawn as a
  * plain checkbox and sent as `field: true`. To add a switch, add a row here
@@ -108,19 +104,17 @@ export function switchFor(key: string): LaunchSwitch {
  * launch does not have.
  */
 export function otherSwitches(kind: LaunchKind, proposal?: LaunchProposal, review = true): LaunchSwitch[] {
-  const carried = [...Object.keys(proposal?.options ?? {}), ...Object.keys(proposal?.grants ?? {}), ...(proposal?.suggested ?? [])]
+  const carried = [...Object.keys(proposal?.options ?? {}), ...Object.keys(proposal?.grants ?? {})]
   const keys = new Set([...launchSwitches.map(s => s.key), ...carried])
   // Older proposals can carry the retired wake option. Never draw or send it.
   return [...keys].filter(key => !drawn.has(key) && key !== 'wake' && key !== 'wake_on_jobs').map(switchFor)
     .filter(s => s.kinds.includes(kind) && (review || !s.review))
 }
 
-/** How a proposal sets a switch: on with the person's words, on or off by the role, or untouched. */
+/** How a proposal sets a switch: on or off by the role, or untouched. */
 export function proposed(proposal: LaunchProposal | undefined, key: string): boolean | undefined {
   if (!proposal) return
   if (proposal.grants && Object.hasOwn(proposal.grants, key)) return true
-  // A grant the role only suggested stays off until the person turns it on.
-  if (proposal.suggested?.includes(key)) return false
   if (proposal.options && Object.hasOwn(proposal.options, key) && !switchFor(key).grant) return proposal.options[key]
 }
 
@@ -150,10 +144,9 @@ export function summary({ kind, review, plan, units, drive, here }: Summary) {
   return line + ', ' + where + '.'
 }
 
-/** A grant that came with the proposal, in the person's own words. */
+/** The grants that came with the proposal and are still on. */
 export function carried(proposal: LaunchProposal | undefined, values: Record<string, boolean>) {
-  return Object.entries(proposal?.grants ?? {}).filter(([key]) => values[key])
-    .map(([key, said]) => ({ key, label: switchFor(key).label, said }))
+  return Object.keys(proposal?.grants ?? {}).filter(key => values[key]).map(key => switchFor(key).label)
 }
 
 /** The compact card's line: what was proposed, cut to one line. */

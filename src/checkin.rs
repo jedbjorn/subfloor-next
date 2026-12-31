@@ -14,13 +14,9 @@ use uuid::Uuid;
 
 pub const WAITING: &str = "Stopped for your decision.";
 
-// Reviewed work ends on this line when it needs a sign-in that only the
-// person can enter (`delivery::yolo::QUESTION`). Called only on a successful
-// provider's final reply, outside the JSON-only handoffs. A quoted example or an unfinished code block is not a request.
-pub fn question(answer: &str) -> Option<String> {
-    let answer = answer.trim_end();
-    let (before, last) = answer.rsplit_once('\n').unwrap_or(("", answer));
-    let text = last.strip_prefix("Question for you:")?.trim();
+/// What the person is asked, as one line of `runs.question`.
+pub fn line(text: &str) -> Option<String> {
+    let text = text.trim();
     if text.is_empty()
         || text
             .chars()
@@ -28,27 +24,12 @@ pub fn question(answer: &str) -> Option<String> {
     {
         return None;
     }
-    let mut fence = None;
-    for line in before.lines() {
-        let line = line.trim();
-        if let Some((marker, width)) = fence {
-            if line.len() >= width && line.trim_matches(marker).is_empty() {
-                fence = None;
-            }
-        } else if line.starts_with("```") || line.starts_with("~~~") {
-            let marker = line.as_bytes()[0] as char;
-            fence = Some((marker, line.len() - line.trim_start_matches(marker).len()));
-        }
+    let mut line: String = text.chars().take(360).collect();
+    if line.len() < text.len() {
+        line.pop();
+        line.push('…');
     }
-    if fence.is_some() {
-        return None;
-    }
-    let mut question: String = text.chars().take(360).collect();
-    if question.len() < text.len() {
-        question.pop();
-        question.push('…');
-    }
-    Some(question)
+    Some(line)
 }
 
 pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
@@ -218,27 +199,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_standalone_final_signal() {
-        for answer in [
-            "Anything else?",
-            "Question for you: Which one?\nDone.",
-            "Question for you:  \n",
-            "The example is Question for you: Which one?",
-            "> Question for you: Which one?",
-            "    Question for you: Which one?",
-            "```text\nQuestion for you: Example?",
-            "~~~\nQuestion for you: Example?",
-            "Question for you: First\rSecond",
-            "Question for you: First\u{2028}Second",
-            "Question for you: First\0Second",
-        ] {
-            assert_eq!(question(answer), None, "{answer}");
+    fn a_question_is_one_line_of_what_fits() {
+        assert_eq!(
+            line(" Which tax rate? \n").as_deref(),
+            Some("Which tax rate?")
+        );
+        for text in [" ", "First\rSecond", "First\u{2028}Second", "First\0Second"] {
+            assert_eq!(line(text), None, "{text}");
         }
-        let answer =
-            "```\nQuestion for you: Example?\n```\r\nQuestion for you:  Which tax rate? \r\n \n";
-        assert_eq!(question(answer).as_deref(), Some("Which tax rate?"));
-        let long = question(&format!("Question for you: {}", "水".repeat(400))).unwrap();
-        assert_eq!(long.chars().count(), 360);
-        assert!(long.ends_with('…'));
+        let long = line(&"水".repeat(400)).unwrap();
+        assert!(long.chars().count() == 360 && long.ends_with('…'));
     }
 }

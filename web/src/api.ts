@@ -156,12 +156,16 @@ export interface LimitPause {
   choice?: 'wait' | 'continue' | 'reset' | 'fallback' | 'switch' | null
 }
 
-/** A pause after a stretch of review rounds without approval. */
+/** A pause after a stretch of review rounds without approval, or for a reply that lacks a piece. */
 export interface Escalation {
   round: number
   objections: string
   rewrite: boolean
-  choice?: 'go' | 'stop' | 'rewrite'
+  /** The finished step whose reply lacks a piece. */
+  step?: 'review' | 'verify' | 'plan' | 'conclude'
+  /** That reply can be taken as it is. */
+  accept?: boolean
+  choice?: 'go' | 'stop' | 'rewrite' | 'again' | 'accept'
   /** YOLO said go without asking. */
   auto?: boolean
   /** PLN corrected the spec before it went on. */
@@ -467,6 +471,8 @@ export interface DeliveryRound {
   reviewer?: Lead | null
   route_reason?: string | null
   verdict?: 'approved' | 'changes_requested' | 'inconclusive' | 'stalled' | 'failed'
+  /** REV gave no clear verdict and the person took the work as it is. */
+  accepted?: boolean
   findings?: Finding[]
   flags?: string[]
   /** Checks GitHub reported red for this tree. */
@@ -671,7 +677,8 @@ export interface Run extends WorkRefs {
   provider: 'codex' | 'claude' | 'opencode'
   model_override: boolean
   // `receipt`: how much of the answer of a DevOps or machine setup turn the host wrote.
-  context_stats: (((HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt }) & { receipt?: number }) | null
+  // `asks_dev`: ADM's message to DEV waits for the person's permission.
+  context_stats: (((HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt }) & { receipt?: number; asks_dev?: boolean }) | null
   id: string
   conversation_id: string
   kind: Kind

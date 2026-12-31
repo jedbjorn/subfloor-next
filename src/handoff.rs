@@ -2,34 +2,29 @@
 //! or still to be decided to PLN, a clear fix to DEV, an audit or a diagnosis
 //! to REV, the project's own upkeep to ADM.
 //!
-//! The role says so in one line and may end its reply with one
-//! `subfloor-handoff` block. The host takes the block out and saves it on the
-//! turn (`handoff_offers`); the chat shows it with one button. That opens a
-//! new chat with an editable draft (`web/src/roleHandoff.ts`). Nothing is
-//! sent and nothing starts: the earlier chat stays private until the person
-//! sends the draft themselves.
+//! The role says so in one line and offers it with `sc handoff`. The host
+//! saves the offer on the turn (`handoff_offers`); the chat shows it with one
+//! button. That opens a new chat with an editable draft
+//! (`web/src/roleHandoff.ts`). Nothing is sent and nothing starts: the earlier
+//! chat stays private until the person sends the draft themselves.
 //!
 //! It is a nudge. A person who goes on in this chat has answered it, and the
 //! next turn is told so.
-use crate::{App, blocks, blocks::Block};
-use serde::Deserialize;
+use crate::{
+    App,
+    marks::{self, Acting, Args},
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub(crate) const FENCE: &str = "subfloor-handoff";
-/// The line the guidance shows as its example.
-const EXAMPLE: &str = "The work in one line.";
 /// The longest line, in characters.
 const WHAT: usize = 200;
 /// The longest notes, in bytes: they go into a draft a person reads.
 const NOTES: usize = 8 * 1024;
 
-#[derive(Deserialize)]
 pub(crate) struct Offer {
     pub to: String,
-    #[serde(default)]
     pub what: String,
-    #[serde(default)]
     pub notes: String,
 }
 
@@ -42,42 +37,24 @@ fn may(from: &str, to: &str) -> bool {
 
 /// What a role that hands work on reads once, at the start of a session.
 pub(crate) fn guidance(role: &str) -> String {
-    let (to, rule) = match role {
-        "DEV" => (
-            "PLN",
-            "Whose work it is. Is anything still to be decided? If not, as with a bug, a tweak or a UI change the request fully describes, it is yours: do it. If so, as with something new or a fix that means choosing new behavior, PLN writes a spec first: say so once, in one line, and end your reply with the block below. The same when something small grows into that as you talk. If a bug's cause is unknown, find it first. If the person says to just do it, do it here and do not bring it up again.",
-        ),
-        "REV" => (
-            "PLN",
-            "Whose work it is. You diagnose and audit. Leave implementation to DEV. At the person’s direction, subagents can read code or run tests. You remain responsible for the verdict. When the person wants something done about it, say once, in one line, who should take it and end your reply with the block below. Choose DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided.",
-        ),
-        "PLN" => (
-            "DEV",
-            "Whose work it is. You plan and you run mini-sprints and sprints. When the person wants something else done, say once, in one line, who should take it and end your reply with the block below: DEV for a clear fix or tweak that needs no spec, REV for an audit or a diagnosis, ADM for the project's setup and upkeep.",
-        ),
-        "ADM" => (
-            "PLN",
-            "Whose work it is. You look after the project. When the person wants something else done, say once, in one line, who should take it and end your reply with the block below: DEV for a clear fix, PLN for anything new or still to be decided, REV for an audit or a diagnosis.",
-        ),
+    let rule = match role {
+        "DEV" => {
+            "Whose work it is. Is anything still to be decided? If not, as with a bug, a tweak or a UI change the request fully describes, it is yours: do it. If so, as with something new or a fix that means choosing new behavior, PLN writes a spec first: say so once, in one line, and offer it with sc handoff. The same when something small grows into that as you talk. If a bug's cause is unknown, find it first. If the person says to just do it, do it here and do not bring it up again."
+        }
+        "REV" => {
+            "Whose work it is. You diagnose and audit. Leave implementation to DEV. At the person’s direction, subagents can read code or run tests. You remain responsible for the verdict. When the person wants something done about it, say once, in one line, who should take it, and offer it with sc handoff. Choose DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided."
+        }
+        "PLN" => {
+            "Whose work it is. You plan and you run mini-sprints and sprints. When the person wants something else done, say once, in one line, who should take it, and offer it with sc handoff: DEV for a clear fix or tweak that needs no spec, REV for an audit or a diagnosis, ADM for the project's setup and upkeep."
+        }
+        "ADM" => {
+            "Whose work it is. You look after the project. When the person wants something else done, say once, in one line, who should take it, and offer it with sc handoff: DEV for a clear fix, PLN for anything new or still to be decided, REV for an audit or a diagnosis."
+        }
         _ => return String::new(),
     };
     format!(
-        "{rule}\n```{FENCE}\n{{\"to\":\"{to}\",\"what\":\"{EXAMPLE}\",\"notes\":\"What they want, what you found and what is open.\"}}\n```\nThe person gets a button that opens a new chat there with your notes as a draft they can edit.\n"
+        "{rule} The command is sc handoff ROLE \"the work in one line\" --notes \"what they want, what you found and what is open\". The person gets a button that opens a new chat there with your notes as a draft they can edit.\n"
     )
-}
-
-fn read(json: &str) -> Block<Offer> {
-    match blocks::json::<Offer>(json) {
-        Some(offer) if offer.what == EXAMPLE => Block::Example,
-        mut parsed => {
-            // Without its line, the notes say what the work is.
-            if let Some(offer) = parsed.as_mut().filter(|o| o.what.trim().is_empty()) {
-                let first = offer.notes.trim().lines().next().unwrap_or_default();
-                offer.what = first.to_owned();
-            }
-            Block::Read(parsed)
-        }
-    }
 }
 
 /// `text` within `max` bytes.
@@ -126,7 +103,7 @@ pub(crate) async fn now(app: &App, run: Uuid) -> sqlx::Result<String> {
             let next = if from == "DEV" {
                 "Help them here and do not raise it again unless they ask."
             } else {
-                "Offer it again, with the block, only when they want it done."
+                "Offer it again with sc handoff only when they want it done."
             };
             format!(
                 "You offered to take this to {to} (“{what}”) and the person went on here. {next}\n"
@@ -151,49 +128,55 @@ pub(crate) async fn save(db: &PgPool, run: Uuid, offer: &Offer) -> sqlx::Result<
     Ok(())
 }
 
-/// After a project role's turn: take the block out of the reply and, when a
-/// person is there to read it (`accept`), save the offer. What a block that
-/// makes no offer says stays in the reply.
-pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, accept: bool) -> String {
-    let (text, offers) = blocks::take(answer, FENCE, read);
-    let Some(mut offer) = offers.into_iter().flatten().next().filter(|_| accept) else {
-        return text;
-    };
-    let role = sqlx::query_scalar::<_, String>(
-        "SELECT c.role FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
-    )
-    .bind(run)
-    .fetch_one(&app.db)
-    .await
-    .unwrap_or_default();
-    offer.to = offer.to.trim().to_ascii_uppercase();
-    let what = offer.what.trim();
-    let notes = offer.notes.trim();
-    let stays = |why: &str| {
-        let said = if notes.starts_with(what) {
-            notes.to_owned()
-        } else {
-            format!("{what}\n{notes}")
+/// `sc handoff`, in a turn a person reads.
+pub(crate) struct Handoff {
+    pub app: App,
+    pub run: Uuid,
+    pub role: String,
+}
+
+impl marks::Act for Handoff {
+    fn word(&self) -> &'static str {
+        "handoff"
+    }
+
+    fn help(&self) -> String {
+        "sc handoff PLN|DEV|REV|ADM \"THE WORK IN ONE LINE\" [--notes \"WHAT THEY WANT, WHAT YOU FOUND, WHAT IS OPEN\"]
+  Offer to take the work to another role. The person gets one button; nothing starts by itself. A second one replaces the first.".into()
+    }
+
+    fn act(&self, mut args: Args) -> Acting<'_> {
+        Box::pin(async move {
+            let offer = Offer::read(&mut args).map_err(|e| marks::unclear(e, "handoff"))?;
+            if !may(&self.role, &offer.to) {
+                return Err(format!(
+                    "Not offered: “{}” is no other role of this project.",
+                    offer.to
+                ));
+            }
+            save(&self.app.db, self.run, &offer).await.map_err(|e| {
+                eprintln!("Could not save the handoff offer of {}: {e}", self.run);
+                "Not offered: the server could not save it. Try again."
+            })?;
+            Ok(format!(
+                "The button here opens a new chat with {}.",
+                offer.to
+            ))
+        })
+    }
+}
+
+impl Offer {
+    fn read(args: &mut Args) -> Result<Self, String> {
+        let notes = args.option("notes")?.unwrap_or_default();
+        let offer = Self {
+            to: args.text("the role")?.to_ascii_uppercase(),
+            what: args.text("the work in one line")?,
+            notes,
         };
-        match said.trim() {
-            "" => text.clone(),
-            said => format!("{text}\n\n{}", blocks::kept(why, said))
-                .trim()
-                .to_owned(),
-        }
-    };
-    if !may(&role, &offer.to) || what.is_empty() {
-        return stays("No button for this one: it names no other role of this project.");
+        args.end()?;
+        Ok(offer)
     }
-    if let Err(error) = save(&app.db, run, &offer).await {
-        eprintln!("Could not save the handoff offer of {run}: {error}");
-        return stays("No button for this one: the server could not save it.");
-    }
-    // A reply that was only the block still answers in the chat.
-    if text.is_empty() {
-        return format!("This is one for {}.", offer.to);
-    }
-    text
 }
 
 #[cfg(test)]
@@ -211,22 +194,15 @@ mod tests {
     }
 
     #[test]
-    fn the_block_leaves_the_reply() {
-        let answer = "This needs a spec.\n\n```subfloor-handoff\n{\"to\":\"pln\",\"what\":\"Tax by region\"}\n```";
-        let (text, offers) = blocks::take(answer, FENCE, read);
-        assert_eq!(text, "This needs a spec.");
-        assert_eq!(offers[0].as_ref().unwrap().what, "Tax by region");
-        for role in ROLES {
-            let (text, offers) = blocks::take(&guidance(role), FENCE, read);
-            assert!(offers.is_empty() && text.contains(EXAMPLE));
-        }
-        let (text, offers) = blocks::take("```subfloor-handoff\nPLN\n```", FENCE, read);
-        assert!(matches!(offers.as_slice(), [None]) && text.contains("PLN"));
-        // Without its line the notes say what the work is.
-        let notes =
-            "```subfloor-handoff\n{\"to\":\"PLN\",\"notes\":\"Tax by region\nTwo rates.\"}\n```";
-        let (_, offers) = blocks::take(notes, FENCE, read);
-        assert_eq!(offers[0].as_ref().unwrap().what, "Tax by region");
+    fn one_command_makes_the_offer() {
+        let read =
+            |words: &[&str]| Offer::read(&mut Args::new(words.iter().map(|w| w.to_string())));
+        let offer = read(&["pln", "Tax by region", "--notes", "Two\nrates."]).unwrap();
+        assert_eq!(
+            (offer.to.as_str(), offer.what.as_str(), offer.notes.as_str()),
+            ("PLN", "Tax by region", "Two\nrates.")
+        );
+        assert!(read(&["PLN"]).is_err() && read(&["PLN", "a", "b"]).is_err());
     }
 
     #[test]

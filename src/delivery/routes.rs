@@ -2,9 +2,9 @@
 //! Builds. On the operator's instruction in the planner's chat, PLN may set
 //! the model for a seat of that operator's active work, or act on it
 //! (`manage`). One count numbers all of it, so `sprint` is the number of any
-//! of them. Only a whole reply for the current turn
-//! counts, as for DevOps operations; the host checks the sprint and the
-//! model before anything changes. The operator's own picks still come first.
+//! of them. PLN does it with `sc sprint`, in this turn only; the host checks
+//! the sprint and the model before anything changes. The operator's own picks
+//! still come first.
 use super::{
     Plan,
     limits::{go_on, listed, waiting_seat},
@@ -12,40 +12,26 @@ use super::{
 };
 use crate::{
     App,
+    marks::{self, Acting, Args},
     models::{self, Lead},
     runner::limits::{clock, provider_name},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Reply {
-    version: u8,
-    turn: String,
-    #[serde(default)]
-    route: Option<Route>,
-    #[serde(default)]
-    manage: Vec<manage::Act>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Route {
     sprint: i32,
     role: String,
-    #[serde(default)]
     unit: Option<usize>,
     provider: String,
     model: String,
-    #[serde(default)]
     effort: Option<String>,
 }
 
 /// What a planner turn may change, offered only in a turn the operator
 /// started in the planner's own chat.
 pub(crate) struct Offer {
+    app: App,
     turn: Uuid,
     login: String,
     project: Uuid,
@@ -163,14 +149,13 @@ pub(crate) async fn offer(
     } else {
         ""
     };
-    let example = json!({"version":1,"turn":turn,"route":{"sprint":active[0]["sprint"],"role":"DEV",
-        "unit":null,"provider":"codex","model":"<a listed model>","effort":null}});
     let guidance = format!(
-        "\nActive work. You manage these sprints, mini-sprints and quick fixes; \"sprint\" is the number of any of them. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of that work. The operator's own picks come first. Use only a model and effort from the lists. {ACTS} Otherwise answer normally and never emit either object.{paused}\nActive now: {}\nListed models: {}\n",
+        "\nActive work. You manage these sprints, mini-sprints and quick fixes with sc sprint, only when the operator's current message asks for it: a model for a seat, pause, resume, order, skip, cancel, or tell DEV something. It takes the number of the work. Changing the spec stays theirs, and so does merging, except what starting it already allowed.{paused}\nActive now: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );
     Ok(Some(Offer {
+        app: app.clone(),
         turn,
         login: login.into(),
         project,
@@ -178,52 +163,71 @@ pub(crate) async fn offer(
     }))
 }
 
-/// The object of a reply that manages work, or None for an ordinary one.
-pub(crate) fn instruction(answer: &str) -> Option<&str> {
-    let text = answer.trim();
-    let text = text
-        .strip_prefix("```json")
-        .or_else(|| text.strip_prefix("```"))
-        .and_then(|t| t.strip_suffix("```"))
-        .map_or(text, str::trim);
-    (text.starts_with('{') && ["\"route\"", "\"manage\""].iter().any(|k| text.contains(k)))
-        .then_some(text)
+const HELP: &str = "\
+sc sprint route NUMBER PLN|DEV|REV PROVIDER MODEL [EFFORT] [--unit N]
+  Run a seat, or one DEV unit, on a listed model from its next step for the rest of the work.
+sc sprint pause NUMBER [--unit N]
+  Hold it, or one unit. A step that runs finishes first.
+sc sprint resume NUMBER [--unit N]
+  Go on, also after a pause for review rounds.
+sc sprint order NUMBER UNIT [UNIT ...]
+  What starts first.
+sc sprint skip NUMBER UNIT
+  Go on without a stuck unit and what needs it.
+sc sprint cancel NUMBER
+  Stop all of it for good. To make it wait, pause it.
+sc sprint tell NUMBER \"TEXT\" [--unit N] [--question Q57]
+  Steer DEV, in the operator's sense. --question only when the text answers that open question.";
+
+impl marks::Act for Offer {
+    fn word(&self) -> &'static str {
+        "sprint"
+    }
+
+    fn help(&self) -> String {
+        HELP.into()
+    }
+
+    fn place(&self) -> marks::Place {
+        marks::Place::Above
+    }
+
+    fn act(&self, mut args: Args) -> Acting<'_> {
+        Box::pin(async move {
+            let unclear = |why| marks::unclear(why, "sprint");
+            let word = args.text("what to do").map_err(unclear)?;
+            let done = if word == "route" {
+                let route = Route::read(&mut args).map_err(unclear)?;
+                self.set(route).await
+            } else {
+                let act = Act::read(&word, &mut args).map_err(unclear)?;
+                self.act(&act).await
+            };
+            done.map_err(|why| format!("Nothing changed. {why}"))
+        })
+    }
+}
+
+impl Route {
+    fn read(args: &mut Args) -> Result<Self, String> {
+        let unit = args.count("unit")?.map(|u| u as usize);
+        let route = Self {
+            sprint: args.id("the number of the work")?,
+            role: args.text("PLN, DEV or REV")?.to_ascii_uppercase(),
+            unit,
+            provider: args.text("the provider")?,
+            model: args.text("a listed model")?,
+            effort: args.next(),
+        };
+        args.end()?;
+        Ok(route)
+    }
 }
 
 impl Offer {
-    /// The receipt that replaces a route reply, or None for an ordinary one.
-    pub(crate) async fn apply(&self, app: &App, answer: &str) -> Option<String> {
-        let text = instruction(answer)?;
-        let reply = match serde_json::from_str::<Reply>(text) {
-            Ok(reply) if reply.version == 1 && reply.turn == self.turn.to_string() => reply,
-            Ok(_) => return Some(format!("{NOTHING} That instruction was not for this turn.")),
-            Err(_) => {
-                return Some(format!(
-                    "{NOTHING} Ask again with one piece of work and what to do."
-                ));
-            }
-        };
-        let mut lines = Vec::new();
-        if let Some(route) = reply.route {
-            lines.push(match self.set(app, route).await {
-                Ok(line) => line,
-                Err(why) => format!("No model changed. {why}"),
-            });
-        }
-        for act in &reply.manage {
-            lines.push(match self.act(app, act).await {
-                Ok(line) => line,
-                Err(why) => format!("{NOTHING} {why}"),
-            });
-        }
-        if lines.is_empty() {
-            lines.push(NOTHING.into());
-        }
-        Some(lines.join("\n"))
-    }
-
     /// One act on a piece of work, with the operator's own rights and no others.
-    async fn act(&self, app: &App, act: &Act) -> Result<String, String> {
+    async fn act(&self, act: &Act) -> Result<String, String> {
+        let app = &self.app;
         let number = act.sprint();
         let (id, conducted, label) = sqlx::query_as::<_, (Uuid, bool, String)>(
             "SELECT r.id,r.conducted,w.label FROM runs r JOIN conversations c ON c.id=r.conversation_id
@@ -293,7 +297,7 @@ impl Offer {
                 question,
                 ..
             } => {
-                let done = manage::tell(app, &self.login, id, *unit, text, question.as_ref())
+                let done = manage::tell(app, &self.login, id, *unit, text, question.as_deref())
                     .await
                     .map_err(why)?;
                 format!(
@@ -305,7 +309,8 @@ impl Offer {
         })
     }
 
-    async fn set(&self, app: &App, route: Route) -> Result<String, String> {
+    async fn set(&self, route: Route) -> Result<String, String> {
+        let app = &self.app;
         if !matches!(route.role.as_str(), "PLN" | "DEV" | "REV")
             || route
                 .unit
@@ -408,6 +413,4 @@ impl Offer {
     }
 }
 
-const ACTS: &str = r#"When it asks you to act on this work, reply the same way with "manage" in place of "route": a list of {"do":"pause","sprint":N,"unit":U} (no unit: all of it), {"do":"resume",…} (also to keep going after review rounds), {"do":"order","sprint":N,"units":[U,…]} (what starts first), {"do":"skip","sprint":N,"unit":U} (go on without a stuck unit and what needs it), {"do":"cancel","sprint":N} (stop all of it for good; to make it wait, pause), {"do":"tell","sprint":N,"unit":U,"text":"…"} (steer DEV, in the operator's sense; add "question":"Q57" only when the text answers that open question of DEV). Changing the spec stays theirs, and so does merging, except what starting it already allowed."#;
-const NOTHING: &str = "Nothing changed.";
 const UNAVAILABLE: &str = "The server could not save it. Try again.";

@@ -759,6 +759,15 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    /// A turn of this model that brought no numbers.
+    pub(crate) fn of(lead: &Lead) -> Self {
+        Self {
+            model: lead.model.clone(),
+            effort: lead.effort.clone(),
+            ..Self::default()
+        }
+    }
+
     /// The peak resident memory of the turn's processes, in KiB.
     pub(crate) fn peak_rss(&mut self, kb: Option<i64>) {
         self.peak_rss_kb = kb;

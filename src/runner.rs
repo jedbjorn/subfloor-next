@@ -65,13 +65,15 @@ use crate::vault::{
 pub struct Job {
     /// The hidden turn that writes where a chat stopped (`crate::position`):
     /// the chat's own session and tools, so it reads the prompt cache, but
-    /// every tool call is refused, the host is read-only and the harness
+    /// it may only run `sc position`, the host is read-only and the harness
     /// saves nothing.
     pub closing: bool,
     pub bot_pr: bool,
     pub mixed: Option<crate::helpers::Grant>,
     pub inbox: Option<crate::steering::Inbox>,
     pub background: Option<crate::background::Agent>,
+    /// What this turn marks with `sc` (marks.rs).
+    pub marks: Option<crate::marks::Grant>,
     pub profile: Option<PathBuf>,
     pub repo: PathBuf,
     pub worktree: PathBuf,
@@ -126,26 +128,12 @@ pub struct Job {
     pub author: Option<String>,
     /// The project's test files (test_files.rs).
     pub test_files: Option<crate::test_files::Turn>,
+    /// A model used as a function: its whole answer is JSON of this schema.
+    /// Codex and Claude Code hold it to that; OpenCode has its prompt alone.
+    pub schema: Option<serde_json::Value>,
 }
 
 impl Job {
-    /// An answer the host does not act on, as the person reads it: without
-    /// its blocks, and nothing of one that is an instruction as a whole.
-    pub(crate) fn words(&self, answer: &str) -> String {
-        if self.inbox.as_ref().is_some_and(|i| i.offered.takes(answer)) {
-            return String::new();
-        }
-        crate::blocks::without(
-            answer,
-            &[
-                crate::launch::FENCE,
-                crate::handoff::FENCE,
-                crate::messages::FENCE,
-                crate::releases::drive::FENCE,
-            ],
-        )
-    }
-
     /// The first message of this turn. A session that goes on and knows
     /// other project rules reads the current ones ahead of it.
     pub(crate) fn opening(&self) -> String {
@@ -190,6 +178,15 @@ impl Job {
             inbox.rules = rules.clone();
         }
         self.rules = rules;
+    }
+
+    /// The model that runs it.
+    pub(crate) fn lead(&self) -> crate::models::Lead {
+        crate::models::Lead {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
     }
 
     /// Whether this turn gets a shell. The tool-less kinds and the steps on
@@ -801,6 +798,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         staged.hide().await;
     }
     let mut reply = reply?;
+    if let Some(marks) = &job.marks {
+        reply.answer = marks.words(reply.answer);
+    }
     if let Some(rules) = &job.rules
         && !job.closing
     {
@@ -859,7 +859,7 @@ async fn provide(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
 }
 
 /// Opens the turn that brings an update the last answer did not see.
-const LATE: &str = "Operator update. It came while you were finishing your last answer. The person reads that answer above your next one. If you had not taken this update into account, do so now and say what changed. No block for the host in your last answer was acted on: repeat the ones that still hold.\n";
+const LATE: &str = "Operator update. It came while you were finishing your last answer. The person reads that answer above your next one. If you had not taken this update into account, do so now and say what changed. What you did with sc before still stands: do not do it again.\n";
 
 const UNHEARD: &str = "Your last update may not have reached the agent, so this work stops here. Should it be sent again, or does the work go on without it?";
 
@@ -875,7 +875,7 @@ async fn go_on(
 ) -> Result<Reply> {
     progress.stage("Going on with your update");
     let id = update.id;
-    let words = job.words(&reply.answer);
+    let words = reply.answer.clone();
     inbox.stands(&scrub(&words)).await?;
     // The next turn is another invocation, with questions of its own.
     let asked = crate::held::finish(job).await?;
@@ -1195,10 +1195,10 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     });
     let checkout = git::Checkout::prepare(job).await?;
     let mut out = invoke(job, &checkout.path, progress).await?;
-    // Reviewed work stops for a sign-in only the person can enter. Everything
-    // else is a question that holds nobody (`questions`).
-    if matches!(phase, Phase::Develop) {
-        out.question = crate::checkin::question(&out.answer).or(out.question);
+    // Reviewed work stops for a sign-in only the person can enter, when DEV
+    // marks that. Everything else is a question that holds nobody.
+    if let Some(marks) = &job.marks {
+        out.question = marks.stops().await?.or(out.question);
     }
     if out.question.is_some() {
         out.blocked = true;

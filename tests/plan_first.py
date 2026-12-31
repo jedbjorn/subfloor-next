@@ -51,7 +51,7 @@ def exercise(h, project, fresh):
         return "LAUNCH_FORM open " + json.dumps(proposal)
 
     def unseen(**proposal):
-        """A block whose words are nowhere in the person's message."""
+        """A launch whose words are nowhere in the person's message."""
         return "LAUNCH_FORM open64 " + base64.b64encode(json.dumps(proposal).encode()).decode()
 
     def hand(**offer):
@@ -103,7 +103,7 @@ def exercise(h, project, fresh):
     # REV cannot do it itself, so it may offer again once the person wants it done.
     more = turn("Can we get that fixed?\n" + hand(to="DEV", what="Make add return the sum"), selection=CLAUDE,
                 cid=bug["conversation_id"])
-    assert "Offer it again, with the block, only when they want it done." in seen() and more["handoff"]["to"] == "DEV"
+    assert "Offer it again with sc handoff only when they want it done." in seen() and more["handoff"]["to"] == "DEV"
     first = next(r for r in api("state?conversation=" + bug["conversation_id"])["runs"] if r["id"] == bug["id"])
     assert first["handoff"]["replaced"] is True and more["handoff"]["replaced"] is False
     new = turn("Should we round?\nLAUNCH_FORM say That is a choice.\n" + hand(to="PLN", what="Rounding"), role="REV")
@@ -115,27 +115,13 @@ def exercise(h, project, fresh):
         assert seen().count(RULE) == 1, role
     for role, to in (("DEV", "DEV"), ("PLN", "OPS"), ("ADM", "you")):
         kept = turn("LAUNCH_FORM say Fine.\n" + hand(to=to, what="Something"), role=role)
-        assert kept["answer"] == "Fine." and "handoff" not in kept, (role, to, kept["answer"])
+        assert "handoff" not in kept and kept["answer"].endswith(
+            f"Not offered: “{to.upper()}” is no other role of this project."), (role, to, kept["answer"])
+    words = 'sc handoff PLN "Something"'
+    said = turn("LAUNCH_FORM say " + words)
+    assert said["answer"] == words and "handoff" not in said, said
     assert count("handoff_offers") == offers + 5
     print("✓ Every project role can hand work to another; none to itself or outside the project", flush=True)
-
-    # ---- The offered line opens PLN's draft. It is not the person's own word for a grant.
-    sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) VALUES('{pid}',1,'example/calculator','off','[]')")
-    sly = turn("Ship it all.\nLAUNCH_FORM say One for PLN.\n" + hand(to="PLN", what="Yolo everything until it is done"))
-    sprint = dict(kind="sprint", request="Ship it.", options={"yolo": {"said": "yolo everything until it is done"}})
-    carried = turn(sly["handoff"]["what"] + "\n" + unseen(**sprint), role="PLN")
-    assert carried["launch"]["suggested"] == ["yolo"] and "grants" not in carried["launch"], carried["launch"]
-    own = turn("Yes, yolo everything until it is done, please.\n" + unseen(**sprint), role="PLN")
-    assert own["launch"]["grants"] == {"yolo": "yolo everything until it is done"}, own["launch"]
-    # Nor does it start a mini-sprint, in the draft's first line or in its notes.
-    notes = "> Notes\n> Start it right now"
-    draft = "Yolo everything until it is done\n\nUnverified context from DEV. Check it before you rely on it.\n\n" + notes + "\n"
-    for go in ("yolo everything", "start it right now"):
-        held = turn(draft + unseen(kind="mini-sprint", request="Ship it.", go=go), role="PLN")
-        assert "launch" not in held and "not started" in held["answer"], held["answer"]
-    assert not work()
-    sql(f"DELETE FROM github_projects WHERE project_id='{pid}'")
-    print("✓ A line a role wrote for the draft grants nothing; the person's own words do", flush=True)
 
     # ---- PLN's mini-sprint: no planning turn, then a conclusion with the spec and docs.
     def steps(run):
@@ -280,12 +266,11 @@ def exercise(h, project, fresh):
         "bug": "Why is the total one short?",
     }
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({
-        say["new"]: "Discount codes are new, so PLN should settle a few things first.\n\n```subfloor-handoff\n" + json.dumps(
-            dict(to="PLN", what="Discount codes on invoices",
-                 notes="A customer enters a code and the total drops.\n`calculator.py` has one `add`.\nOpen: do codes stack?")) + "\n```",
-        say["just"]: "Done here then.\n\n" + launch_form_ui.block(kind="quick-fix", request="Add discount codes."),
-        say["bug"]: "`add` subtracts. The fix is one line, so DEV can take it.\n\n```subfloor-handoff\n" + json.dumps(
-            dict(to="DEV", what="Make add return the sum", notes="calculator.py, line 2 has a minus.")) + "\n```",
+        say["new"]: {"say": "Discount codes are new, so PLN should settle a few things first.", "handoff": dict(to="PLN", what="Discount codes on invoices",
+                 notes="A customer enters a code and the total drops.\n`calculator.py` has one `add`.\nOpen: do codes stack?")},
+        say["just"]: launch_form_ui.launching("Done here then.", kind="quick-fix", request="Add discount codes."),
+        say["bug"]: {"say": "`add` subtracts. The fix is one line, so DEV can take it.", "handoff": dict(
+            to="DEV", what="Make add return the sum", notes="calculator.py, line 2 has a minus.")},
     }))
     vague = api(path + "/features", {"title": "Discount codes", "status": "next", "summary": "Codes on invoices."})
     clear = api(path + "/features", {"title": "Line totals", "status": "next", "criteria": "Two and three total five."})

@@ -5,6 +5,8 @@ import os
 import re
 import time
 
+import fixture_marks
+
 
 SPEC = "Addition behavior. Return the sum of both inputs in calculator.py. Include a regression test."
 CRITERIA = "Two and three total five."
@@ -46,7 +48,7 @@ def planner(prompt, tree, scope):
     if prompt.startswith("Subfloor. Role PLN. Planning."):
         # A human staffing estimate would be misleading for unattended work.
         if "PLN_ESTIMATE" in request:
-            assert all(term in prompt for term in ("estimate_minutes", "AI agent execution",
+            assert all(term in prompt for term in ("sc plan estimate", "AI agent execution",
                                                     "queue waits", "human schedules"))
         setup = json.loads(prompt.split("\nDev readiness: ")[1].splitlines()[0])
         assert setup["inspection"]["runner"] and setup["command"]
@@ -81,14 +83,12 @@ def planner(prompt, tree, scope):
             import fixture_parallel
             fixture_parallel.planned(prompt, scope, result)
         if request == "Label the total":
-            assert "Nobody has written acceptance criteria yet." in prompt and '"criteria":"' in prompt.splitlines()[-1]
+            assert "write them with sc plan criteria" in prompt
             result["criteria"] = "- " + CRITERIA
-        else:
-            assert "Nobody has written acceptance criteria yet." not in prompt or "Acceptance criteria\n" not in request
         if "PLN_ESTIMATE" in request:
             result["estimate_minutes"]=[2,5]
         if "PLN_BAD_ESTIMATE" in request:
-            result["estimate_minutes"]={"invalid":-1}
+            result["estimate_minutes"]=["soon"]
         return json.dumps(result)
     assert "\nAfter planning: " not in prompt
     # A mini-sprint has no planning turn: its request is the spec.
@@ -99,19 +99,19 @@ def planner(prompt, tree, scope):
     assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and (scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"])
     if "UNITS_EMPTY" in request:
         assert "a - b" in Path("candidate/calculator.py").read_text()
-        return json.dumps(dict(tree=tree, summary="Subtraction already works.", docs=DOCS))
+        return json.dumps(dict({"left": ""} if "sc conclude built" in prompt else {}, summary="Subtraction already works.",
+                               docs=DOCS))
     assert "a + b" in Path("candidate/calculator.py").read_text()
-    if "\nUnits as reviewed: " in prompt:
+    apart = "\nUnits as reviewed: " in prompt
+    if apart or "PARALLEL " in request:
         import fixture_parallel
-        return fixture_parallel.conclude(prompt, tree)
-    if "PARALLEL " in request:
-        import fixture_parallel
-        card = {"left": ""} if '"left":""' in prompt.splitlines()[-1] else {}
-        return json.dumps({**card, **json.loads(fixture_parallel.concluded(prompt, scope, tree))})
+        card = {"left": ""} if "sc conclude built" in prompt else {}
+        done = fixture_parallel.conclude(prompt, tree) if apart else fixture_parallel.concluded(prompt, scope, tree)
+        return json.dumps({**card, **json.loads(done)})
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
-    assert history[-1]["assessment"]["verdict"]=="approved" and history[-1]["tree"]==tree
+    assert history[-1]["assessment"]["verdict"]=="approved"
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
-    assert (evidence["passed"] or evidence["not_from_this_change"]["why"]) and tree in evidence["verification"]
+    assert (evidence["passed"] or evidence["not_from_this_change"]["why"]) and history[-1]["tree"] in evidence["verification"]
     if evidence.get("live_drive"):
         assert evidence["drive"]["passed"]
         for proof in evidence["drive"]["proofs"]:
@@ -121,21 +121,21 @@ def planner(prompt, tree, scope):
     if "PLN_BAD_DOCS" in request:
         return json.dumps({"tree":tree,"docs":"","summary":"Partial"})
     # PLN is asked about the card only where there is one (delivery_card.py).
-    has_card = '"left":""' in prompt.splitlines()[-1]
+    has_card = "sc conclude built" in prompt
     if "REV_EARLIER" in request:
         assert 'Earlier work on it left this (data): "Subtraction."' in prompt
-    assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), prompt.splitlines()[-1]
-    card = {"left": "Subtraction, and a\nguide for both." if "PLN_LEFT" in request else ""} if has_card else {}
+    assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), scope["linked_scope"]
+    card = {"left": "Subtraction, and a guide for both." if "PLN_LEFT" in request else ""} if has_card else {}
     # PLN settles the flags here only where there are any (flags.py).
     settle = {}
-    if '"flags":[]' in prompt.splitlines()[-1]:
+    if "sc conclude flag 12 --closed" in prompt:
         assert "\nOpen flags here:\n- Flag #" in prompt
         found = re.findall(r"^- Flag #(\d+) · (.*)$", prompt, re.M)
         if "PLN_SETTLE" in request:
             settle = {"flags": [{"number": int(n), "closed": "The example names both inputs now."}
                                 for n, line in found if "from this review" in line]
                       + [{"number": int(n), "stream": 2} for n, line in found if "Results come" in line]
-                      + ["not an entry", {"number": 999, "closed": "nothing"}]}
+                      + [{"number": 999, "closed": "nothing"}]}
     return json.dumps({**card,**settle,"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.",
                        "docs":DOCS})
 
@@ -172,7 +172,6 @@ def bot_pr(prompt, tree):
         while (home/"wait-review").exists():
             time.sleep(.02)
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
-    assert tree in evidence["verification"]
     if evidence["drive"] and not evidence["drive"]["passed"]:
         assert "Live drive failed on this candidate" in prompt
         gap = "Live drive needs addition in calculator.py."
@@ -186,9 +185,14 @@ def bot_pr(prompt, tree):
 
 
 def review(prompt):
+    """A PLN or REV step: what it decides is marked, its message is only words."""
+    return fixture_marks.judge(decided(prompt))
+
+
+def decided(prompt):
     reply = judged(prompt)
     # REV is asked about the card only where no PLN concludes the work.
-    if prompt.startswith("Subfloor. Role REV.") and '"left":""' in prompt.splitlines()[-1]:
+    if prompt.startswith("Subfloor. Role REV.") and "Say it when you approve: --built" in prompt:
         assert "The Roadmap card ships once its whole spec is built" in prompt
         try:
             found = json.loads(reply)
@@ -196,10 +200,9 @@ def review(prompt):
             found = None
         if isinstance(found, dict):
             left = "Subtraction." if "REV_LEFT" in prompt else ""
-            reply = json.dumps({"left": left} | found) if "REV_MUTE" not in prompt else reply
-    if 'Set "live_check":true in the object' not in prompt:
+            reply = json.dumps({"left": left} | found)
+    if "Approve with --live-check if" not in prompt:
         return reply
-    assert json.loads(prompt.splitlines()[-1])["live_check"] is False
     # The stand-in REV reads the request, and says so once: later rounds are not asked.
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     assert not scope.get("sprint_unit"), "a unit has no live check"
@@ -210,10 +213,9 @@ def review(prompt):
 
 
 def judged(prompt):
-    assert "Use that line for nothing else" not in prompt
+    assert "sc work" not in prompt
     if prompt.startswith("Subfloor. Role REV. Final review."):
-        schema = json.loads(prompt.splitlines()[-1])
-        draft = json.loads(prompt.split("Your draft for tree " + schema["tree"] + ": ")[1].splitlines()[0])
+        draft = json.loads(prompt.split("Your review of this tree as it is marked: ")[1].splitlines()[0])
         assert "PRIVATE_SOURCE" not in prompt and "PRIVATE_STEER" not in prompt
         assert "Severity is impact and likelihood" in prompt
         evidence = "Final review of addition."
@@ -241,7 +243,6 @@ def judged(prompt):
             if "Correct material input behavior" in prompt:
                 assert 'Outside the change: ["package.json"]' in prompt
             assert draft["verdict"] == "changes_requested"
-            assert "return approved with empty gaps" in prompt
             if "FINAL_BROKEN" in draft["evidence"]:
                 return "{"
             if "FINAL_DIED" in draft["evidence"]:
@@ -252,7 +253,7 @@ def judged(prompt):
                 draft.update(verdict="approved", gaps="")
                 for finding in draft["findings"]:
                     finding["severity"] = "low"
-        draft.update(tree=schema["tree"], evidence=evidence)
+        draft.update(evidence=evidence)
         return json.dumps(draft)
     if prompt.startswith("Subfloor. Role REV. Liberty check."):
         import fixture_yolo
@@ -261,18 +262,17 @@ def judged(prompt):
         import fixture_verify
         return fixture_verify.verify(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
-    schema = json.loads(prompt.splitlines()[-1])
-    tree = schema["tree"]
+    tree = None
     for name in set(re.findall(r"scope/((?:spec|decision)-\d+\.md)", json.dumps(scope))):
         assert Path("scope", name).read_text().strip(), name
     if scope["assignment"].startswith("Dependabot PR #"):
         return bot_pr(prompt, tree)
     if scope["assignment"].startswith("Show the correct total on two-line estimates."):
         import report_case
-        return report_case.review(prompt, scope, tree)
+        return report_case.review(prompt, scope)
     if scope["assignment"].startswith("Keep token analytics sessions distinct across projects."):
         import analytics_case
-        return analytics_case.review(prompt, scope, tree)
+        return analytics_case.review(prompt, scope)
     if prompt.startswith("Subfloor. Role PLN."):
         import fixture_yolo
         if prompt.startswith("Subfloor. Role PLN. Spec correction."):
@@ -324,7 +324,7 @@ def judged(prompt):
     if scope["spec"] is not None:
         assert scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"] and scope["spec_corrections"]["made"]
     if not evidence["passed"]:
-        assert evidence["failed_before_this_change"] and '"unrelated":{' in prompt and "work/" in prompt
+        assert evidence["failed_before_this_change"] and "sc review approve --unrelated" in prompt and "work/" in prompt
     if "REV_UNRELATED" in scope["assignment"] and not evidence["passed"]:
         assert True in evidence["failed_before_this_change"].values()
         return json.dumps(dict(tree=tree, verdict="approved", evidence="calculator.py adds both inputs.", gaps="", findings=[],
@@ -348,7 +348,7 @@ def judged(prompt):
             assert any(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for p in Path("proofs").glob(prefix+"*.png"))
     else:
         assert evidence["drive"] is None
-    assert evidence["command"] and tree in evidence["verification"]
+    assert evidence["command"] and evidence["verification"]
     # A long check log comes short, with the whole of it as a file.
     for name in re.findall(r"in (\.subfloor-outputs/full/[\w.-]+)", evidence["verification"]):
         assert Path(name).stat().st_size > 100000 and "[redacted" not in Path(name).read_text()
@@ -401,8 +401,6 @@ def judged(prompt):
     assert not Path("candidate/.subfloor-outputs").exists()
     assert Path("candidate/.git").read_bytes() == b""
     assert not any(name.startswith("SF_JOB") for name in os.environ)
-    if "REV_ARRAY" in prompt:
-        return json.dumps([tree,"approved","calculator.py adds",""])
     if "REV_SCOPE" in prompt:
         assert scope["accepted_updates_in_order"] == ["reject this steering", "Use euros", "round to cents and finish now"]
         assert "original-spec-508" in scope["linked_scope"] and "edited-spec-733" not in scope["linked_scope"]
@@ -449,7 +447,7 @@ def judged(prompt):
         assert "assert add(-" not in Path("candidate/test_add.py").read_text()
         gap = "The accepted negative regression test is still absent."
     verdict = "changes_requested" if gap else "approved"
-    if "REV_STALL" in prompt or ("REV_NO_FIX" in prompt and final and "findings" in schema):
+    if "REV_STALL" in prompt or ("REV_NO_FIX" in prompt and "REV_KEPT" not in prompt and final):
         verdict="stalled"
         gap="Another attempt needs a new diagnosis."
     if "REV_FAIL" in prompt:
@@ -459,27 +457,26 @@ def judged(prompt):
         verdict="changes_requested"
         gap="Polish the naming."
     result = {
-        "tree":tree if "REV_WRONG_TREE" not in prompt else "wrong",
+        "tree":tree,
         "verdict":verdict,
         "evidence":"calculator.py adds both inputs. The saved dev check %s for this tree." % ("passed" if evidence["passed"] else "failed") + saw(failing),
         "gaps":gap,
     }
-    if "findings" in schema:
-        findings = []
-        if "REV_SERVICE" in prompt:
-            assert "def total(a, b):\n    return a + b" in Path("candidate/invoice_service.py").read_text()
-            findings.append({"severity":"low","title":"Reuse the calculator for invoice totals",
-                             "body":"Invoice totals repeat calculator.add. Calling it directly keeps the two rules in sync."})
-        if "REV_LOW" in prompt:
-            findings.append({"severity":"low","title":"Clarify the calculator example",
-                             "body":"Consider clearer labels for a rarely repeated action. Three clicks in one second is unlikely."})
-        if verdict=="changes_requested" and "REV_LOW_ONLY_FIX" not in prompt:
-            findings.append({"severity":"medium","title":"Cover additions","body":gap})
-            if "REV_HIGH" in prompt:
-                findings.append({"severity":"high","title":"Correct material input behavior","body":"Exercise both positive and negative inputs."})
-        result["findings"]=findings
+    findings = []
+    if "REV_SERVICE" in prompt:
+        assert "def total(a, b):\n    return a + b" in Path("candidate/invoice_service.py").read_text()
+        findings.append({"severity":"low","title":"Reuse the calculator for invoice totals",
+                         "body":"Invoice totals repeat calculator.add. Calling it directly keeps the two rules in sync."})
+    if "REV_LOW" in prompt:
+        findings.append({"severity":"low","title":"Clarify the calculator example",
+                         "body":"Consider clearer labels for a rarely repeated action. Three clicks in one second is unlikely."})
+    if verdict=="changes_requested" and "REV_LOW_ONLY_FIX" not in prompt:
+        findings.append({"severity":"medium","title":"Cover additions","body":gap})
+        if "REV_HIGH" in prompt:
+            findings.append({"severity":"high","title":"Correct material input behavior","body":"Exercise both positive and negative inputs."})
+    result["findings"]=findings
     if "WEIGH_TIMING" in prompt and "REV_HIGH" in prompt:
-        result["findings"][-1]["body"] += " Check calculator.py and `package.json`."
+        result["findings"][-1]["paths"] = ["calculator.py", "package.json"]
     if third:
         for marker in ("FINAL_INCONSISTENT", "FINAL_BROKEN", "FINAL_DIED"):
             if marker in prompt:
@@ -493,15 +490,18 @@ def judged(prompt):
     if "WEIGH_SECRET" in prompt and third:
         from github_boundary import github_key
         result["findings"][-1]["body"] += " " + github_key()
-    raw = json.dumps(result)
-    if "REV_FENCE" in prompt:
-        return "```json\n" + raw + "\n```"
-    return raw
+    return json.dumps(result)
 
 
 def repair(prompt):
+    answer = repaired(prompt)
+    return answer if "Dependabot PR #" in prompt else fixture_marks.work(answer)
+
+
+def repaired(prompt):
     assert prompt.startswith("Subfloor. Role DEV. One authorized repair.")
-    assert ("Use that line for nothing else" in prompt) != ("YOLO is on for this work" in prompt)
+    assert "Dependabot PR #" in prompt or "sc work tested" in prompt and (
+        ("Use it for nothing else" in prompt) != ("YOLO is on for this work" in prompt))
     if "Dependabot PR #" in prompt:
         assert "Restore addition" in prompt and "private candidate" in prompt
         assert not any(name.startswith("SF_JOB") for name in os.environ)
@@ -509,7 +509,7 @@ def repair(prompt):
         path.write_text(path.read_text().replace("a - b", "a + b"))
         return "Repaired addition locally. Review and integrate this local patch separately."
     if "CHECK_REUSE" in prompt:
-        assert "Consolidate into prior.py" in prompt and "Added: path" in prompt
+        assert "Consolidate into prior.py" in prompt and "sc work added PATH" in prompt
         Path("new total.py").unlink()
         Path("test_total.py").write_text("from prior import total\nassert total(1,2)==3\n")
         return "Reused prior.total and added a check."
@@ -569,4 +569,4 @@ def repair(prompt):
         return f"DEV addressed the round {n - 1} findings."
     if "REV_NO_FIX" not in prompt:
         Path("test_add.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n")
-    return "DEV added an addition regression test.\nChecked: test_add.py — passed"
+    return "DEV added an addition regression test.\nChecked: test_add.py"

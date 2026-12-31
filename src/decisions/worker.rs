@@ -496,7 +496,15 @@ pub(super) async fn write(
         return Err(Stop("secret"));
     }
     let begun = Instant::now();
-    let Some((_, answer)) = crate::research::note(app, login, prompt, WRITER_WAIT).await else {
+    let Some((_, answer)) = crate::research::note(
+        app,
+        login,
+        prompt,
+        Some(super::packets::writer_schema()),
+        WRITER_WAIT,
+    )
+    .await
+    else {
         let late = begun.elapsed() >= WRITER_WAIT;
         let why = if late {
             "timeout"

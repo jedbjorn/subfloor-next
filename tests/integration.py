@@ -312,11 +312,9 @@ def steering(url):
             continue
         report=wait_for(turn,expected)
         if after.endswith("with a message"):
-            # The answer's own request is not carried out, and only its words stay.
-            assert not report.get("role_messages") and "Taken back" not in report["answer"],report
-            assert report["answer"]=="Original answer\n\n"+(
-                "Nothing this answer asked the app to do was done: your last update may not have reached the agent. Say what still holds."
-                if after.startswith("fail") else "Investigated in read-only mode."),report
+            # What the agent did with a command before the update is done, once.
+            assert [m["body"] for m in report["role_messages"]]==["Sent once"],report
+            assert report["answer"]=="Original answer"+("" if after.startswith("fail") else "\n\nInvestigated in read-only mode."),report
             continue
         assert report["answer"]=="Original answer",report
         assert report["inputs"][0]["status"]=="unconfirmed",report

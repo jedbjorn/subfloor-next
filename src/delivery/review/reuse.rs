@@ -17,36 +17,20 @@ pub(super) struct Addition {
     reply: Option<Value>,
 }
 
-fn additions(report: &str, created: &[String]) -> Vec<Addition> {
-    let mut items = Vec::new();
-    for line in report.lines() {
-        let Some(text) = line
-            .trim()
-            .trim_start_matches(['-', '*', ' '])
-            .strip_prefix("Added: ")
-        else {
-            continue;
-        };
-        let (path, description) = text
-            .split_once(" — ")
-            .or_else(|| text.split_once(" - "))
-            .unwrap_or(("", text));
-        let path = path.trim().trim_matches('`');
-        items.push(Addition {
-            path: path.to_owned(),
-            description: description.to_owned(),
-            created: created.iter().any(|p| p == path),
-            ..Addition::default()
-        });
-    }
+/// What DEV said it added, and every new file it did not name.
+fn additions(said: Vec<work::Added>, created: &[String]) -> Vec<Addition> {
+    let item = |path: &str, why: String| Addition {
+        created: created.iter().any(|p| p == path),
+        path: path.to_owned(),
+        description: why,
+        ..Addition::default()
+    };
+    let mut items: Vec<_> = (said.into_iter())
+        .map(|a| item(a.path.trim_matches('`'), a.why))
+        .collect();
     for path in created {
         if !items.iter().any(|a| a.path == *path) {
-            items.push(Addition {
-                path: path.clone(),
-                description: String::new(),
-                created: true,
-                ..Addition::default()
-            });
+            items.push(item(path, String::new()));
         }
     }
     items
@@ -61,22 +45,17 @@ impl Sprint<'_> {
         decisions: &[Value],
     ) -> Result<Vec<Addition>> {
         let until = Instant::now() + jev::REVIEW_WAIT;
-        let (from, report) = if attempt == 0 {
-            (candidate.base.as_str(), candidate.answer.as_str())
-        } else {
+        let from = if let Some(before) = attempt.checked_sub(1) {
             // A sync alone is not a DEV repair.
-            let report = candidate
-                .answer
-                .rsplit_once(REPAIR)
-                .map_or("", |(_, text)| text);
-            if self.plan.rounds[attempt].sync.is_some() && self.plan.conflict(attempt - 1).is_none()
-            {
+            if self.plan.rounds[attempt].sync.is_some() && self.plan.conflict(before).is_none() {
                 return Ok(Vec::new());
             }
-            (self.plan.rounds[attempt - 1].tree.as_str(), report)
+            self.plan.rounds[before].tree.as_str()
+        } else {
+            candidate.base.as_str()
         };
         let created = reuse::changed(job, from, &candidate.tree, true).await?;
-        let mut items = additions(report, &created);
+        let mut items = additions(self.added(attempt.checked_sub(1)).await?, &created);
         if items.is_empty() {
             return Ok(items);
         }

@@ -41,7 +41,7 @@ def exercise(h, project):
     question = row["question"]
     assert question.startswith("Round 5 of review ended without approval. That is past the usual 3 or 4 rounds, "
                                "so it may have stopped moving forward. REV still objects: "), question
-    assert "regression test" in question and question.endswith(" Keep going or stop?"), question
+    assert "Cover additions." in question and question.endswith(" Keep going or stop?"), question
     assert not item["escalation"]["rewrite"] and "choice" not in item["escalation"]
     assert row["progress"] == "Waiting for you after round 5 of review."
     # Waiting on the operator is not a failure: REV's round is done, not stopped.
@@ -94,7 +94,7 @@ def exercise(h, project):
     said = request(runs, {"kind": "ask", "role": "PLN", "selection": claude, "prompt": "MANAGE_DIRECTIVE " + json.dumps(acts)})
     ended = "Nothing changed. This work has ended or is no longer yours."
     assert wait(said, "complete")["answer"].splitlines() == [
-        ended, ended, f"Sprint #{no} is cancelled. What it built so far stays in its chat."]
+        f"Sprint #{no} is cancelled. What it built so far stays in its chat.", "", ended, ended]
     wait(waiting, "cancelled")
     assert current(stopped)["status"] == "blocked" and not current(stopped)["on_hold"]
     print("✓ PLN cancelled the sprint that waited after its review, and said that the ended one did not change", flush=True)
@@ -119,7 +119,7 @@ def exercise(h, project):
     changed = current(row)
     assert changed["spec_changed"] and "launch-spec-311" in changed["delivery"]["scope"]
     reply = answer(row, "rewrite", 8)
-    assert reply["feature_id"] == feature and reply["round"] == 8 and "regression test" in reply["objections"]
+    assert reply["feature_id"] == feature and reply["round"] == 8 and "Cover additions" in reply["objections"]
     cancelled = wait(row, "cancelled")
     assert len(cancelled["delivery"]["rounds"]) == 8 and cancelled["diff"] and not cancelled.get("question")
     assert cancelled["delivery"]["escalations"][-1]["choice"] == "rewrite"

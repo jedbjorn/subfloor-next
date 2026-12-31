@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import fixture_local_access
+import fixture_marks
 
 
 def told(prompt, request):
@@ -42,4 +43,6 @@ def turn(prompt, request, resumed):
         except OSError:
             token = ""
         (home / "boundary-tried.json").write_text(json.dumps({"statuses": tried, "token": bool(token)}))
+    if "keep" in step:
+        fixture_marks.sc("work", "keep", step["keep"])
     return step.get("answer", "Fixed the arithmetic.")

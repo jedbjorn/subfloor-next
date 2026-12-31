@@ -3,7 +3,7 @@
 //! (`mcp_message`) and the OpenCode forwarder's HTTP route, and the lead
 //! tools Claude Code reaches the same way (`parse`). One request in, at most
 //! one response out; notifications get none.
-use super::web::{self, Run};
+use super::child::Child;
 use serde_json::{Value, json};
 
 /// Protocol versions this server speaks, newest first.
@@ -24,12 +24,11 @@ fn result(id: Value, result: Value) -> Value {
 }
 
 /// Handle one JSON-RPC message. `None` for notifications and responses.
-pub(crate) async fn handle(run: &Run, request: Value) -> Option<Value> {
-    let known = |name: &str| name == web::WEB_SEARCH || name == web::WEB_FETCH;
-    match parse(request, SERVER, web::tools, known) {
+pub(crate) async fn handle(child: &Child, request: Value) -> Option<Value> {
+    match parse(request, SERVER, || child.tools(), |name| child.offers(name)) {
         Message::Answer(answer) => answer,
         Message::Call(call) => {
-            let out = web::call(run, &call.name, &call.arguments).await;
+            let out = child.call(&call.name, &call.arguments).await;
             Some(reply_result(
                 call.id,
                 &super::tool::Reply {
@@ -183,17 +182,18 @@ pub(crate) fn parse_error() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::research::{net::Policy, web::Limits};
+    use crate::research::{net::Policy, web, web::Limits};
     use std::sync::Arc;
 
-    fn run() -> Run {
-        web::tests_support::run(
+    fn run() -> Child {
+        let run = web::tests_support::run(
             None,
             None,
             Arc::new(Policy::strict()),
             Limits::default(),
             &[],
-        )
+        );
+        Child::client(run, Limits::default())
     }
 
     #[tokio::test]
@@ -232,7 +232,8 @@ mod tests {
             .await
             .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 3);
+        assert_eq!(tools[2]["name"], "source");
         assert_eq!(tools[0]["name"], "web_search");
         assert_eq!(tools[1]["name"], "web_fetch");
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["query"]));

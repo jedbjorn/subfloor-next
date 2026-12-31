@@ -8,7 +8,8 @@
 //!
 //! Native: `web_search="live"`. Searches and page opens run at OpenAI; the
 //! host reads them from `webSearch` items. Client: `web_search="disabled"`
-//! and the daemon's `web_search`/`web_fetch` as dynamic tools.
+//! and the daemon's `web_search`/`web_fetch` as dynamic tools. In both the
+//! daemon's `source` lists what the report cites.
 //!
 //! `config/read` and the `thread/start` receipt are checked against this
 //! posture before the prompt is sent; any mismatch withholds it. A command,
@@ -19,7 +20,7 @@ use super::{
 };
 use crate::{
     models::Telemetry,
-    research::child::{Child, Posture},
+    research::child::{Child, Posture, SOURCE},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -247,10 +248,10 @@ async fn listen(
             ensure!(requests <= 2000, "Too many research tool requests");
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
             let reply = if fresh {
-                progress.note(if tool == "web_search" {
-                    "Searching the web"
-                } else {
-                    "Reading a web page"
+                progress.note(match tool {
+                    "web_search" => "Searching the web",
+                    SOURCE => "Listing its sources",
+                    _ => "Reading a web page",
                 });
                 let result = child.call(tool, &params["arguments"]).await;
                 crate::research::tool::Reply {

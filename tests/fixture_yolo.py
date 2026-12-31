@@ -1,4 +1,4 @@
-"""YOLO cases for the disposable calculator adapters: liberties blocks from
+"""YOLO cases for the disposable calculator adapters: liberties of
 the steps and the cheap liberty check. Markers in the request choose a case:
 YOLO_ASK (a step that would ask decides instead), YOLO_MISSING (a declared
 liberty the code does not show), YOLO_UNDECLARED (a change nobody declared),
@@ -8,6 +8,8 @@ from pathlib import Path
 import json
 import os
 import time
+
+import fixture_marks
 
 ON = "YOLO is on for this work"
 CHECK = "Subfloor. Role REV. Liberty check."
@@ -25,7 +27,7 @@ def dev(prompt, answer):
     if ON not in prompt:
         # Without YOLO the same work stops to ask, as it always has.
         return answer + "\n" + QUESTION if "YOLO_ASK" in prompt else answer
-    assert "Use that line for nothing else" not in prompt
+    assert "Use it for nothing else" not in prompt
     assert "never ask for, read or handle a credential" in prompt
     items = []
     if "YOLO_ASK" in prompt:
@@ -45,8 +47,8 @@ def dev(prompt, answer):
 def planner(prompt, request, reply):
     """PLN's planning reply: a YOLO planner declares a scope choice too."""
     if ON in prompt and "YOLO_" in request:
-        return reply + block([{"what": "Kept the scope to addition only (YOLO_CONFIRM)",
-                               "where": "calculator.py", "why": "The criteria name only totals"}])
+        fixture_marks.sc("liberty", "took", "Kept the scope to addition only (YOLO_CONFIRM)",
+                         "--where", "calculator.py", "--why", "The criteria name only totals")
     return reply
 
 

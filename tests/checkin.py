@@ -2,7 +2,7 @@
 
 
 def final(prompt, request, resumed, answer):
-    # The stand-in asks this with sf_question; a sprint keeps the line.
+    # The stand-in asks this with sf_question; in a sprint with sc work stop.
     question = request.split("CHECK_IN_QUESTION", 1)[1].split("\n")[0].strip()
     return answer + "\n\nQuestion for you: " + (question or "Which tax rate should I apply?")
 
