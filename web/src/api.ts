@@ -110,6 +110,8 @@ export interface Thread extends WorkRefs {
   lane?: number | null
   /** Its last turn is paused at a usage limit. */
   paused?: true
+  /** When that turn goes on by itself. */
+  resume_ms?: number
   /** Its pull requests, and work without one. */
   git?: ChatGit
   status: Status
@@ -124,7 +126,7 @@ export interface Thread extends WorkRefs {
   files?: number
 }
 
-interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'paused' | 'updated_at' | 'question' | 'live_question_id'> {
+interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'paused' | 'resume_ms' | 'updated_at' | 'question' | 'live_question_id'> {
   expires_ms?: number
   id: string
   conversation_id: string
@@ -415,6 +417,8 @@ export interface UnitRun {
   stage?: Delivery['stage']
   progress?: string
   question?: string
+  /** Paused at a usage limit: when it goes on. */
+  resume_ms?: number
   rounds?: number
   check?: DeliveryRound['check']
   verdict?: DeliveryRound['verdict']
@@ -655,7 +659,7 @@ export interface Run extends WorkRefs {
   job_parent: string | null
   /** REV uses a release here before it is published. */
   live_drive?: boolean
-  job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested'> | null
+  job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested' | 'resume_ms'> | null
   timing?: Timing | null
   cancel_requested: boolean
   cached_input_tokens: number | null

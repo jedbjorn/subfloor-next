@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { pauseLine } from './resume'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
@@ -409,11 +410,11 @@
             {#if item.escalation}
               <Escalation run={item.id} escalation={item.escalation} {item} report={text => failure = text}/>
             {:else}
-              <p>{item.question}</p>
+              <p>{pauseLine(item.question, item)}</p>
             {/if}
             {#if item.limit}<LimitPause run={item.id} pause={item.limit} compact/>{/if}
           {:else if item.progress && item.progress.toLowerCase() !== item.status}
-            <p class="small dim">{item.progress}</p>
+            <p class="small dim">{pauseLine(item.progress, item)}</p>
           {/if}
           <div class="row actions">
             {#if item.live_question_id && item.expires_ms}

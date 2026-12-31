@@ -173,6 +173,7 @@ export function entriesMark(data?: { decisions: Decision[]; personal_preferences
 const reasons: Record<string, string> = {
   off: 'Jev was off', no_key: 'No TypeSafe key', rejected: 'The TypeSafe key was refused', secret: 'A vault value was in the text',
   limited: 'Jev was at its limit', timeout: 'No answer in time', unavailable: 'Jev could not be reached',
+  writer_unavailable: 'The research model could not be reached',
   invalid: 'An invalid answer', too_large: 'The request was too large', no_fit: 'A line did not fit in 280 characters',
   separate: 'It needs more lines than one pass writes', too_many: 'Too many entries to combine',
   too_long: 'It is too long to send', failed_twice: 'The lines failed their check twice',

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import { active, type Run } from './api'
   import { boardTitle } from './delivery'
   import { yourMerge } from './merge'
@@ -51,7 +52,7 @@
         {#if unit.run}<PRChip runId={unit.run}/>{/if}
         {#if merge?.grant && unit.run && unit.state !== 'done'}<MergeChip runId={unit.run}/>
         {:else if unit.waits && !unit.question}<small class="waits">{boardTitle(unit.waits)}</small>{/if}
-        {#if unit.question}<p class="small">{boardTitle(unit.question)}</p>{/if}
+        {#if unit.question}<p class="small">{boardTitle(pauseLine(unit.question, unit))}</p>{/if}
         {#if unit.run && unit.status === 'verified'}<MergeAction runId={unit.run} compact/>{/if}
         <div class="row wrap ways">
           {#if unit.question && unit.conversation_id}

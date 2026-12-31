@@ -68,6 +68,8 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
             'kind',r.kind,'status',r.status,'progress',left(work_progress(r.kind,r.status,r.progress,r.project_id),240),
             'paused',CASE WHEN t.limited->>'choice'='close' THEN true END,
+            -- The page words the time a pause line names.
+            'resume_ms',CASE WHEN r.status='blocked' THEN run_ms(t.resume_at) END,
             'lane',CASE WHEN r.status='running' AND team_size(p.mode,coalesce(st.seat,r.role))>1
                 THEN CASE WHEN st.seat IS NOT NULL THEN st.lane ELSE t.lane END END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t

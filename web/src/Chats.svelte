@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import Plus from '@lucide/svelte/icons/plus'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
@@ -292,7 +293,7 @@
               </button>
             {/if}
             {#each threads as t (t.id)}
-              {const preview = $derived(t.question ?? chatPreview(t.preview))}
+              {const preview = $derived(t.question ? pauseLine(t.question, t) : chatPreview(pauseLine(t.preview, t)))}
               {const began = $derived(startedWith(t.starter))}
               {const facts = $derived(ws.stale ? [] : t.activity ?? [])}
               {const signal = $derived(facts[0])}

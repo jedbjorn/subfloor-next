@@ -75,7 +75,8 @@ WITH selected AS MATERIALIZED (
         r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.job_wake,r.job_parent,
         r.live_drive IS NOT NULL AS live_drive,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
-            'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)
+            'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested,
+            'resume_ms',run_ms(f.resume_at))
             FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id',j.id,'label',j.label,'state',j.state,
             'exit_code',j.exit_code,'cancel_requested',j.cancel_requested,'restarts',j.restarts) ORDER BY j.id)
@@ -169,6 +170,7 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
         'conversation_id',CASE WHEN u.id IS NOT NULL THEN u.conversation_id END,'status',u.status,
         'stage',u.delivery->>'stage','progress',left(u.progress,240),
         'question',CASE WHEN NOT u.question_set_aside THEN u.question END,
+        'resume_ms',CASE WHEN u.status='blocked' THEN run_ms(u.resume_at) END,
         'rounds',nullif(jsonb_array_length(u.delivery->'rounds'),0),
         'check',u.delivery#>>'{rounds,-1,check}','verdict',u.delivery#>>'{rounds,-1,verdict}',
         'seat',st.seat,'lane',st.lane,

@@ -376,7 +376,7 @@ async fn chat_index(
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         LEFT JOIN current_chats h ON h.conversation_id=c.id AND h.project_id=c.project_id
             AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
-        JOIN LATERAL (SELECT status,coalesce(asked_as,kind) AS kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,
+        JOIN LATERAL (SELECT status,coalesce(asked_as,kind) AS kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,resume_ms,
             CASE WHEN NOT question_set_aside THEN question END AS question,
             CASE WHEN question_set_aside THEN true END AS set_aside,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
@@ -388,7 +388,8 @@ async fn chat_index(
             FROM (SELECT id,job_parent,live_drive,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
                          question_set_aside,question,input_open,live_message,progress,answer,
                          CASE WHEN status='blocked' AND delivery IS NULL
-                              AND (resume_at IS NOT NULL OR limited->>'choice'='close') THEN true END AS paused
+                              AND (resume_at IS NOT NULL OR limited->>'choice'='close') THEN true END AS paused,
+                         CASE WHEN status='blocked' THEN run_ms(resume_at) END AS resume_ms
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             -- After a release's live drive the chat keeps the work of the turn before.
             LEFT JOIN LATERAL (
@@ -1485,23 +1486,25 @@ pub(crate) async fn enqueue(
 
 // Only the two transient text fields can be applied without reloading state.
 // An input boundary, cancellation or missing grant requires a full refresh.
+// An ended turn answers null: it is not an error to ask just as it ends.
 pub async fn activity(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
 ) -> Api {
-    let value = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',r.id,'conversation_id',c.id,'input_open',r.input_open,
-             'active_unit',r.delivery->'active_unit','progress',r.progress,'live_message',r.live_message)
+    let value = sqlx::query_scalar::<_, Option<Value>>(
+        "SELECT CASE WHEN r.status='running' AND NOT r.cancel_requested THEN
+             jsonb_build_object('id',r.id,'conversation_id',c.id,'input_open',r.input_open,
+             'active_unit',r.delivery->'active_unit','progress',r.progress,'live_message',r.live_message) END
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='running' AND NOT r.cancel_requested",
+         WHERE r.id=$1 AND c.owner_login=$2",
     )
     .bind(id)
     .bind(login)
     .fetch_one(&app.db)
     .await?;
-    Ok(Json(value))
+    Ok(Json(value.unwrap_or_default()))
 }
 
 pub async fn cancel(
@@ -1890,5 +1893,102 @@ mod batch_tests {
     fn unknown_fields_are_rejected() {
         assert!(serde_json::from_str::<Batch>(r#"{"ids":[],"all":true}"#).is_err());
         assert!(serde_json::from_str::<Batch>(r#"{"ids":["nope"]}"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+    use crate::{Config, connections::Access, test_db::Cluster};
+    use clap::Parser;
+    use std::sync::Arc;
+
+    /// The page asks just as a turn ends. That is no error: a run that does
+    /// not exist or is another person's still is not found. A turn paused at a
+    /// limit sends when it goes on, for the chat list and Check in.
+    #[tokio::test]
+    async fn an_ended_turn_has_no_activity_and_a_paused_one_says_until_when() -> anyhow::Result<()>
+    {
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let state = tempfile::tempdir()?;
+        let app = App {
+            cfg: Arc::new(Config::parse_from([
+                "subfloord",
+                "--state",
+                state.path().to_str().unwrap(),
+            ])),
+            db: cluster.pool("postgres").await,
+            events: tokio::sync::broadcast::channel(4).0,
+            input: Arc::default(),
+            permissions: tokio::sync::watch::channel(()).0,
+            markdown: Arc::default(),
+            access: Arc::new(std::sync::RwLock::new(Access {
+                owner: LOCAL.into(),
+                host: None,
+                port: None,
+                operators: false,
+            })),
+            harness: Arc::default(),
+        };
+        sqlx::migrate!().run(&app.db).await?;
+        let project: Uuid = sqlx::query_scalar(
+            "WITH o AS (INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING),
+                p AS (INSERT INTO projects(path,name,mode,dev,verify) VALUES('/p','p','small','Local','') RETURNING id,machine_id)
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM p RETURNING project_id",
+        )
+        .fetch_one(&app.db)
+        .await?;
+        sqlx::query("INSERT INTO members(project_id,login,role) VALUES($1,'local','admin') ON CONFLICT DO NOTHING")
+            .bind(project)
+            .execute(&app.db)
+            .await?;
+        let run: Uuid = sqlx::query_scalar(
+            "WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES($1,'local','x','DEV') RETURNING id)
+             INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+             SELECT id,'build','x','','','running' FROM c RETURNING id",
+        )
+        .bind(project)
+        .fetch_one(&app.db)
+        .await?;
+        let ask = |login: &str, id: Uuid| {
+            activity(
+                State(app.clone()),
+                Extension(Operator(login.into())),
+                Path(id),
+            )
+        };
+        let found = ask(LOCAL, run).await.unwrap().0;
+        assert_eq!(found["id"], json!(run));
+
+        sqlx::query(
+            "UPDATE runs SET status='blocked',finished_at=now(),resume_at=to_timestamp(4007196300)",
+        )
+        .execute(&app.db)
+        .await?;
+        assert_eq!(ask(LOCAL, run).await.unwrap().0, Value::Null);
+        for (login, id) in [(LOCAL, Uuid::new_v4()), ("another", run)] {
+            assert_eq!(ask(login, id).await.err().unwrap().0, StatusCode::NOT_FOUND);
+        }
+
+        let chats = chat_index(&app, LOCAL, Some(project), None, None)
+            .await
+            .unwrap()
+            .1;
+        assert_eq!(chats[0]["resume_ms"], json!(4_007_196_300_000_i64));
+        let waiting = crate::checkin::list(State(app.clone()), Extension(Operator(LOCAL.into())))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(waiting["recent"][0]["resume_ms"], chats[0]["resume_ms"]);
+        let chat = serde_json::from_value(chats[0]["id"].clone())?;
+        let shown = turns(&app.db, Some(chat), Some(project), LOCAL, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(shown[0]["resume_ms"], chats[0]["resume_ms"]);
+        Ok(())
     }
 }

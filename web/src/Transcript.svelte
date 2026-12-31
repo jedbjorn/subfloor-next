@@ -44,7 +44,7 @@
   import CardOutcome from './CardOutcome.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
-  import { resumeLine } from './resume'
+  import { pauseLine, resumeLine } from './resume'
   import LimitPause from './LimitPause.svelte'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
@@ -347,7 +347,7 @@
           {:else if run.resume_ms && run.limited?.offer && !run.delivery}
             <LimitPause run={run.id} turn offer={{ from: run.provider, lead: run.limited.offer }} pause={{ seat: ws.role }}/>
           {:else if run.progress && (!run.answer || warning || ['failed','blocked'].includes(run.status))}
-            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' && !run.resume_ms && run.limited?.choice !== 'close' ? 'warn' : 'dim']}>{run.check_advice ?? run.progress}</p>
+            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' && !run.resume_ms && run.limited?.choice !== 'close' ? 'warn' : 'dim']}>{pauseLine(run.check_advice ?? run.progress, run)}</p>
             {#if run.resume_ms && !run.delivery}
               <LimitPause run={run.id} turn pause={{ seat: ws.role, reset_at: run.limited?.reset_at }}/>
             {/if}

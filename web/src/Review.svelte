@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import Download from '@lucide/svelte/icons/download'
   import GitBranch from '@lucide/svelte/icons/git-branch'
   import { active, timestamp, type Run } from './api'
@@ -107,7 +108,7 @@
   {:else if run.question}
     <Card class="details">
       <h3>Question for you</h3>
-      <p>{run.question}</p>
+      <p>{pauseLine(run.question, run)}</p>
       {#if run.delivery?.stage === 'escalated' && run.delivery.escalations?.length}
         <Escalation run={run.id} escalation={run.delivery.escalations.at(-1)!}/>
       {:else if run.delivery?.stage === 'limited' && run.delivery.paused}
@@ -151,9 +152,9 @@
         <p class="warn">Unverified. {run.check_advice}</p>
         <details>
           <summary>Original message at completion</summary>
-          <p>{run.progress}</p>
+          <p>{pauseLine(run.progress, run)}</p>
         </details>
-      {:else if run.progress}<p>{run.progress}</p>{/if}
+      {:else if run.progress}<p>{pauseLine(run.progress, run)}</p>{/if}
       {#if run.packs.length}<p>Add-ons · {run.packs.join(', ')}</p>{/if}
       {#if run.kind === 'sprint'}<p>Independent review off</p>{/if}
       {#if run.worktree_may_be_newer}

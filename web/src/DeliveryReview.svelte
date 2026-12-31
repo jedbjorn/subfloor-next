@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import Download from '@lucide/svelte/icons/download'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
@@ -109,7 +110,7 @@
     </div>
     {/if}
   {:else}
-    {#if run.progress && run.progress.toLowerCase() !== run.status}<p>{run.progress}</p>{/if}
+    {#if run.progress && run.progress.toLowerCase() !== run.status}<p>{pauseLine(run.progress, run)}</p>{/if}
     {#if run.spec_changed}<p class="warn small">The spec changed since launch. This work keeps the spec it started with.</p>{/if}
     {#if active(run.status) && delivery.stage === 'repair' && delivery.repairer}
       <p class="small dim">DEV repair {liveRound(delivery) - 1} · {describeLead(delivery.repairer)}</p>

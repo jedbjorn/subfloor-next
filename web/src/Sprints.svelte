@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import { tick } from 'svelte'
   import Play from '@lucide/svelte/icons/play'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
@@ -196,7 +197,7 @@
                   </div>
                 {/if}
                 {#if summary && summary.toLowerCase() !== latest.status && summary !== state.label}
-                  <p class={{ summary: summary !== item.check_advice }}>{boardTitle(summary)}</p>
+                  <p class={{ summary: summary !== item.check_advice }}>{boardTitle(pauseLine(summary, item.question ? item : latest))}</p>
                 {/if}
                 {#if delivery}
                   {const pln = $derived(delivery.conclusion?.planner ?? delivery.plan?.planner ?? delivery.planner)}

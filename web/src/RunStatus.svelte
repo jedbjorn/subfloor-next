@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pauseLine } from './resume'
   import { active, type Run, type Status as RunState } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Status } from './lib/ui'
@@ -32,7 +33,7 @@
   let waiting = $derived(status === 'running' && !!run && (run.status !== 'running' || stage === 'jobs'))
   // A review check-in or a reviewed step at a usage limit waits on the
   // operator, which is not a failure.
-  let held = $derived(status === 'blocked' && (paused || !!run && 'resume_ms' in run && (!!run.resume_ms || run.limited?.choice === 'close')))
+  let held = $derived(status === 'blocked' && (paused || !!run && 'resume_ms' in run && (!!run.resume_ms || 'limited' in run && run.limited?.choice === 'close')))
   let limited = $derived(status === 'blocked' && !!run && (stage === 'limited' || stage === 'continuing'))
   let checkin = $derived(limited || status === 'blocked' && stage === 'escalated' && !!run && 'question' in run && !!run.question)
 
@@ -62,7 +63,7 @@
   let state = $derived(runState(status, { stage, stale, stopping, question, merge, checkin, held, jobs: waiting, past }))
   // The line where the agent asked says it already.
   let progress = $derived(prominent && !question && run?.progress && run.progress.toLowerCase() !== status &&
-    run.progress !== title && !(run.progress === 'Asking you a question' && 'asked' in run && run.asked) ? run.progress : '')
+    run.progress !== title && !(run.progress === 'Asking you a question' && 'asked' in run && run.asked) ? pauseLine(run.progress, run) : '')
 </script>
 
 {#if prominent}

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { entriesMark, entryEdit, entryForm, going, placeOf, placeStreams, receiptActions, receiptReads, receiptsByRun,
+import { entriesMark, entryEdit, entryForm, going, placeOf, placeStreams, reasonName, receiptActions, receiptReads, receiptsByRun,
   receiptsTitle, retiredWhy, splitFrom, streamLists } from '../src/entries.ts'
 import type { Decision, EntryBrief, EntryLog, EntryReceipt, Preference } from '../src/api.ts'
 
@@ -172,6 +172,9 @@ test('How it is going counts what the log payload holds', () => {
     { label: 'Long records that wait to be distilled', count: 12, detail: 'the oldest since 2026-12-01' },
   ])
   assert.deepEqual(going({ counts: [], long_waiting: { count: 0, since: null } }), [])
+  // Which model could not be reached. `unavailable` is also what older entries have.
+  assert.equal(reasonName('writer_unavailable'), 'The research model could not be reached')
+  assert.equal(reasonName('unavailable'), 'Jev could not be reached')
 })
 
 test('an open entry is read again when an entry or a receipt changes, and a retired one says why', () => {
