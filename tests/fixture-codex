@@ -666,8 +666,7 @@ if judging:
     sys.dont_write_bytecode = True
     import fixture_steps
     fixture_steps.probe(prompt, "codex", home_dir)
-    if fixture_steps.by_shell(prompt):
-        ran(fixture_steps.by_shell(prompt))
+    fixture_steps.by_shell(prompt, ran)
 if resumed and prompt.startswith(("The person went through your questions", "Host receipt, not the person's words")):
     # The same editing step goes on with what the person said, or without it.
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":"Fixed the arithmetic. It fits the answer."})
@@ -729,6 +728,18 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     answer = fixture_delivery.review(prompt) if reviewing else fixture_delivery.repair(prompt)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
+    if reviewing and "REV_FOLLOW" in prompt:
+        frame = receive("turn/start")
+        assert frame["params"]["threadId"] == session
+        turn = str(uuid.uuid4())
+        reply(frame, turn={"id": turn})
+        path, answer = fixture_steps.follow_up(home_dir, prompt, frame["params"]["input"][0]["text"], answer)
+        if path and not fixture_steps.by_shell(prompt, ran, follow=True):
+            ran("sed -n 1,50p " + path)
+        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
+        emit("turn/completed", turn={"id":turn,"status":"completed"})
+        if sys.stdin.readline():
+            fixture_steps.record(home_dir, {"step":"unexpected third turn"})
     sys.exit(0)
 
 if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request):

@@ -341,6 +341,9 @@ def review(prompt):
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"Looks correct","gaps":""})
     if "REV_LARGE_READ" in prompt:
         assert Path("changes.patch").stat().st_size > 65536
+        if "REV_FOLLOW" in prompt:
+            return json.dumps(dict(tree=tree, verdict="approved", evidence="calculator.py adds", gaps="",
+                                   findings=[dict(severity="note", title="Addition", body="Checked the sum.")]))
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
     inline = json.loads(changes)
     if "REV_UNCHANGED" in prompt:

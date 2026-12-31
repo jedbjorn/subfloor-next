@@ -300,7 +300,7 @@ Return one JSON object. Copy the tree. summary says in a few plain sentences wha
             job.prompt = format!("{prompt}{again}");
             job.verifying = true;
             let round = &self.plan.rounds[attempt];
-            let phase = self.independent(&candidate, repair.as_deref(), round);
+            let phase = self.independent(&candidate, repair.as_deref(), round, None);
             let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await;
             job.verifying = false;
             let result = result?;

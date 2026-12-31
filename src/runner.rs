@@ -386,6 +386,7 @@ pub enum Activity {
 }
 
 struct Progress {
+    receipt: Option<Box<crate::delivery::ReadCheck>>,
     channel: mpsc::Sender<Activity>,
     readings: crate::models::reserve::Readings,
     count: AtomicUsize,
@@ -404,6 +405,7 @@ struct Progress {
 impl Progress {
     fn new(channel: mpsc::Sender<Activity>, readings: crate::models::reserve::Readings) -> Self {
         Self {
+            receipt: None,
             channel,
             readings,
             count: AtomicUsize::new(0),
@@ -413,6 +415,39 @@ impl Progress {
             context: Default::default(),
             scope: detect::current(),
         }
+    }
+
+    fn request_read(&self, session: Uuid, answer: &str, read: bool) -> Option<String> {
+        if read {
+            return None;
+        }
+        let prompt = self.receipt.as_ref()?.request(session, &scrub(answer))?;
+        self.note("Asking REV once to inspect the source and confirm its verdict");
+        Some(prompt)
+    }
+
+    // A failed or incomplete second turn is still the original review
+    // without a read. Cancellation and the copy checks surround invoke.
+    fn review_reply(&self, result: Result<Reply>) -> Result<Reply> {
+        let Some(check) = &self.receipt else {
+            return result;
+        };
+        let Some((session, first)) = check.first.get() else {
+            return result;
+        };
+        let mut reply = result.unwrap_or_else(|_| Reply {
+            session: *session,
+            answer: String::new(),
+            review_read: false,
+            telemetry: Default::default(),
+            compacted: false,
+        });
+        if reply.review_read && check.revised(&reply.answer) {
+            return Ok(reply);
+        }
+        reply.review_read &= check.confirmed(&reply.answer);
+        reply.answer.clone_from(first);
+        Ok(reply)
     }
 
     /// Hand text that reached the agent's context to the exposure scanner.
@@ -578,6 +613,7 @@ pub enum Phase<'a> {
     Review {
         candidate: &'a Outcome,
         repair: Option<&'a str>,
+        receipt: Option<Box<crate::delivery::ReadCheck>>,
         proofs: Option<Proofs<'a>>,
     },
 }
@@ -609,7 +645,7 @@ pub fn span(limit: Duration) -> String {
 
 pub async fn run(
     job: &Job,
-    phase: Phase<'_>,
+    mut phase: Phase<'_>,
     progress: mpsc::Sender<Activity>,
     readings: crate::models::reserve::Readings,
     mut cancel: watch::Receiver<bool>,
@@ -626,7 +662,10 @@ pub async fn run(
         (job.kind == "research") == job.research.is_some(),
         "Invalid research permissions"
     );
-    let progress = Progress::new(progress, readings);
+    let mut progress = Progress::new(progress, readings);
+    if let Phase::Review { receipt, .. } = &mut phase {
+        progress.receipt = receipt.take();
+    }
     // A value stored or rotated before this run is already in the needle set.
     scrub::settle().await;
     let waited = || {
@@ -738,7 +777,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(staged) = shown {
         staged.hide().await;
     }
-    let mut reply = reply?;
+    let mut reply = progress.review_reply(reply)?;
     if let Some(rules) = &job.rules
         && !job.closing
     {
@@ -955,6 +994,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         candidate,
         repair,
         proofs,
+        ..
     } = phase
     {
         ensure!(

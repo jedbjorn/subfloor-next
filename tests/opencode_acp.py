@@ -1019,8 +1019,7 @@ while True:
         import fixture_steps
         if "shell" in posture:
             fixture_steps.probe(prompt, "opencode", str(DATA))
-        if command := fixture_steps.by_shell(prompt):
-            done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+        def report_shell(command, done):
             ran = {"toolCallId": "call_shell", "kind": "execute", "title": command, "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "shell", "status": "pending", "rawInput": {}},
                           {"sessionUpdate": "tool_call_update", "status": "in_progress", "rawInput": {"command": command}},
@@ -1028,7 +1027,18 @@ while True:
                               {"type": "content", "content": {"type": "text", "text": done.stdout}}],
                            "rawOutput": {"output": done.stdout, "metadata": {"exit": done.returncode}}}):
                 send(method="session/update", params={"sessionId": session, "update": {**ran, **event}})
-        elif "REV_BLIND" not in prompt:
+        shell = fixture_steps.by_shell(prompt, report_shell)
+        if "REV_FOLLOW" in prompt:
+            draft = fixture_delivery.review(prompt)
+            message(draft)
+            reply(frame, stopReason="end_turn")
+            frame = receive("session/prompt")
+            assert frame["params"]["sessionId"] == session
+            path, answer = fixture_steps.follow_up(DATA, prompt, frame["params"]["prompt"][0]["text"], draft)
+            shell = fixture_steps.by_shell(prompt, report_shell, follow=True)
+        else:
+            path = "REV_BLIND" not in prompt
+        if path and not shell:
             at = str(Path.cwd() / ("changes.patch" if Path("changes.patch").stat().st_size else "candidate/calculator.py"))
             read = {"toolCallId": "call_read", "kind": "read", "title": "read", "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},
@@ -1040,6 +1050,12 @@ while True:
         if "\nAssigned unit: " in prompt:
             import fixture_units
             assigned = fixture_units.assignment(prompt)
+        if "REV_FOLLOW" in prompt:
+            message(answer)
+            reply(frame, stopReason="end_turn")
+            if sys.stdin.readline():
+                fixture_steps.record(DATA, {"step":"unexpected third turn"})
+            break
         answer = fixture_units.deliver(prompt, assigned, True, False) if assigned else fixture_delivery.review(prompt)
     elif snapshot:
         if prompt.startswith("Subfloor. Role OPS."):

@@ -1072,7 +1072,16 @@ pub(super) async fn prompt<'a>(
             !answer.text.trim().is_empty(),
             "OpenCode finished without an answer. Try again"
         );
-        return Ok((answer.finish(), usage, compacted));
+        let answer = answer.finish();
+        if let Some(receipt) = receipt.as_deref_mut()
+            && let Some(prompt) = progress.request_read(handle, &answer, receipt.read)
+        {
+            receipt.calls.clear();
+            follow = Some(prompt);
+            id += 1;
+            continue;
+        }
+        return Ok((answer, usage, compacted));
     }
 }
 
