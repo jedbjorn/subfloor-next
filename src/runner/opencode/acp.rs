@@ -521,12 +521,8 @@ mod replay {
     fn retry_frames_become_fixed_progress_lines() {
         let (channel, mut events) = tokio::sync::mpsc::channel(32);
         let progress = Progress::new(channel, Default::default());
-        let mut answer = Answer::default();
-        let mut feed = |frame: Value| {
-            answer
-                .update(&frame, "ses_1", "demo/calc", &progress)
-                .unwrap()
-        };
+        let mut answer = Answer::new(&progress);
+        let mut feed = |frame: Value| answer.update(&frame, "ses_1", "demo/calc").unwrap();
         for frame in [
             retry(json!(2)),
             info(Value::Null),
@@ -601,15 +597,39 @@ mod replay {
     }
 }
 
-#[derive(Default)]
-struct Answer {
+struct Answer<'a> {
+    progress: &'a Progress,
     message: Option<String>,
     text: String,
     retrying: bool,
 }
 
-impl Answer {
-    fn update(&mut self, frame: &Value, sid: &str, model: &str, progress: &Progress) -> Result<()> {
+impl Drop for Answer<'_> {
+    fn drop(&mut self) {
+        // Cancellation or a failed prompt can end a message mid-stream.
+        self.finish();
+    }
+}
+
+impl<'a> Answer<'a> {
+    fn new(progress: &'a Progress) -> Self {
+        Self {
+            progress,
+            message: None,
+            text: String::new(),
+            retrying: false,
+        }
+    }
+
+    fn finish(&mut self) -> String {
+        if !self.text.is_empty() {
+            self.progress.answer(&self.text);
+        }
+        std::mem::take(&mut self.text)
+    }
+
+    fn update(&mut self, frame: &Value, sid: &str, model: &str) -> Result<()> {
+        let progress = self.progress;
         let params = &frame["params"];
         let update = &params["update"];
         if frame["method"] != "session/update"
@@ -653,7 +673,7 @@ impl Answer {
                 if !name.starts_with("subfloor_") {
                     progress.note("OpenCode is working with project files");
                 }
-                self.text.clear();
+                self.finish();
             }
             Some("agent_message_chunk") if update["content"]["type"] == "text" => {
                 let text = update["content"]["text"]
@@ -662,7 +682,7 @@ impl Answer {
                 if let Some(id) = update["messageId"].as_str()
                     && self.message.as_deref() != Some(id)
                 {
-                    self.text.clear();
+                    self.finish();
                     self.message = Some(id.to_owned());
                 }
                 ensure!(
@@ -670,7 +690,7 @@ impl Answer {
                     "OpenCode's answer is larger than the free memory allows"
                 );
                 self.text.push_str(text);
-                progress.message(&self.text);
+                progress.preview(&self.text);
             }
             _ => {}
         }
@@ -921,7 +941,7 @@ pub(super) async fn prompt<'a>(
         {
             inbox.open().await?;
         }
-        let mut answer = Answer::default();
+        let mut answer = Answer::new(progress);
         let mut taps = super::super::taps::Taps::default();
         let mut interrupt = None;
         // Notify can coalesce a burst while the previous prompt is
@@ -1008,7 +1028,7 @@ pub(super) async fn prompt<'a>(
             if let Some(receipt) = receipt.as_deref_mut() {
                 receipt.update(&frame, sid);
             }
-            answer.update(&frame, sid, model, progress)?;
+            answer.update(&frame, sid, model)?;
         };
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
@@ -1052,7 +1072,16 @@ pub(super) async fn prompt<'a>(
             !answer.text.trim().is_empty(),
             "OpenCode finished without an answer. Try again"
         );
-        return Ok((answer.text, usage, compacted));
+        let answer = answer.finish();
+        if let Some(receipt) = receipt.as_deref_mut()
+            && let Some(prompt) = progress.request_read(handle, &answer, receipt.read)
+        {
+            receipt.calls.clear();
+            follow = Some(prompt);
+            id += 1;
+            continue;
+        }
+        return Ok((answer, usage, compacted));
     }
 }
 
@@ -1060,13 +1089,11 @@ pub(super) async fn prompt<'a>(
 fn only_top_level_final_message_is_returned() {
     let (channel, mut events) = tokio::sync::mpsc::channel(16);
     let progress = Progress::new(channel, Default::default());
-    let mut answer = Answer::default();
+    let mut answer = Answer::new(&progress);
     let mut push = |session: &str, event: &str, id: &str, text: &str| {
         let frame = json!({"method":"session/update","params":{"sessionId":session,
             "update":{"sessionUpdate":event,"messageId":id,"content":{"type":"text","text":text}}}});
-        answer
-            .update(&frame, "ses_1", "demo/calc", &progress)
-            .unwrap();
+        answer.update(&frame, "ses_1", "demo/calc").unwrap();
     };
     push("ses_1", "agent_message_chunk", "one", "Investigation");
     push("ses_1", "tool_call", "one", "private args");

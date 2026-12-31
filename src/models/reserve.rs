@@ -542,6 +542,25 @@ fn passed_over(walk: &Walk, at: i32) -> Option<String> {
     })
 }
 
+/// A message after Close tries the same model, even if the last
+/// reading is still full. Another limit must ask, not silently switch.
+async fn reopening(app: &App, run: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM runs r JOIN LATERAL (
+            SELECT provider,model,limited FROM runs WHERE conversation_id=r.conversation_id
+              AND (created_at,id)<(r.created_at,r.id) ORDER BY created_at DESC,id DESC LIMIT 1
+         ) prior ON prior.provider=r.provider AND prior.model IS NOT DISTINCT FROM r.model
+         WHERE r.id=$1 AND r.delivery IS NULL AND prior.limited->>'choice'='close'
+           AND (r.job_follow_up OR r.setup_grant IS NOT NULL
+                OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
+           AND r.role_message IS NULL AND NOT EXISTS(
+                SELECT FROM question_answers WHERE run_id=r.id AND place='woke'))",
+    )
+    .bind(run)
+    .fetch_one(&app.db)
+    .await
+}
+
 /// The first lead of a preset, or of a role's default row, that can run now
 /// and is below the reserve.
 pub async fn choose(
@@ -554,6 +573,9 @@ pub async fn choose(
     let at = percent(app).await?;
     let standard = policy.fallback.standard;
     let walk = walk(app, login, &policy, Look::Start(home)).await?;
+    if matches!(walk.passed.first(), Some((_, Why::Full))) && reopening(app, run).await? {
+        return Ok((Some(policy.primary), String::new()));
+    }
     if let Some(lead) = &walk.chosen {
         let reason = if walk.kept {
             "Primary usage unavailable. Kept the chosen lead.".into()

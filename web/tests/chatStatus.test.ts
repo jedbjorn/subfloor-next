@@ -46,8 +46,12 @@ test('transcript markers and Compact refusals', () => {
   const base = { id: 'k', cause: 'manual' as const, detail: null, run_id: 'r', created_at: minutes(1), finished_at: minutes(0) }
   assert.deepEqual(marker({ ...base, status: 'done', tokens_before: 412_000, tokens_after: 38_000 }),
     { ok: true, text: 'Compacted · 412k → 38k · Manual' })
+  assert.deepEqual(marker({ ...base, cause: 'idle', status: 'done', tokens_before: 182_000, tokens_after: 41_000 }),
+    { ok: true, text: 'Compacted while idle · 182k → 41k' })
+  assert.deepEqual(marker({ ...base, cause: 'automatic', status: 'done', tokens_before: 500_000, tokens_after: 96_000 }),
+    { ok: true, text: 'Compacted at limit · 500k → 96k' })
   assert.deepEqual(marker({ ...base, cause: 'automatic', status: 'done', tokens_before: null, tokens_after: 31_000 }),
-    { ok: true, text: 'Compacted · now 31k · Auto' })
+    { ok: true, text: 'Compacted at limit · now 31k' })
   assert.deepEqual(marker({ ...base, status: 'failed', tokens_before: 1, tokens_after: null, detail: 'Not enough messages to compact.' }),
     { ok: false, text: 'Compaction failed · Not enough messages to compact.' })
   assert.equal(marker({ ...base, cause: 'idle', status: 'skipped', tokens_before: 1, tokens_after: null }), null)

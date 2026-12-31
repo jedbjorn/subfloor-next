@@ -1,16 +1,19 @@
 <script lang="ts">
   import { result } from './visibleResults'
+  import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Database from '@lucide/svelte/icons/database'
+  import { SvelteSet } from 'svelte/reactivity'
   import { memoryReceipt, recordLabel, recordNote, recordVerb, type RecordWrite } from './records'
   import { openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
+  import EntryOpen from './EntryOpen.svelte'
 
-  import { reference } from './references'
-  import DecisionActions from './DecisionActions.svelte'
-
-  let { writes }: { writes: RecordWrite[] } = $props()
+  /** `stream`: the stream of the chat's feature, offered first where a recorded entry is placed. */
+  let { writes, stream }: { writes: RecordWrite[]; stream?: string | null } = $props()
+  // A recorded decision or preference shows its name only. It opens in place.
+  const opened = new SvelteSet<string>()
+  const toggle = (id: string) => opened.has(id) ? opened.delete(id) : opened.add(id)
   let hasRecords = $derived(writes.some(write => write.kind !== 'decision' && write.kind !== 'preference'))
-  let admin = $derived(ws.project?.role === 'admin')
   let specs = $derived(new Set(ws.plan.docs.filter(d => d.kind === 'spec').map(d => d.id)))
 
   function present(write: RecordWrite) {
@@ -34,20 +37,13 @@
   {/if}
   <ul>
     {#each writes as write, i (i)}
-      {const item = $derived(write.kind === 'decision' ? ws.data?.decisions.find(d => d.id === write.id) : undefined)}
-      {const receipt = $derived(memoryReceipt(write, item))}
+      {const receipt = $derived(memoryReceipt(write))}
       <li {@attach result(write.result_id)}>
-        {#if admin && item?.status === 'proposed' && !item.deferred}
-          <div class="proposal" role="group" aria-label="Proposed decision">
-            <span class="dim">{item.features.length ? item.features.map(f => reference(f, 'Feature')).join(', ') : 'Project'} · Proposed decision{item.later ? ' · Later' : ''}</span>
-            <p>{item.body}</p>
-            {#if item.replaces.length}<small class="dim">Replaces {item.replaces.map(d => reference(d, 'Decision')).join(', ')}</small>{/if}
-            <DecisionActions {item} inline/>
-          </div>
-        {:else if admin && item?.status === 'proposed' && item.deferred}
-          <button class="link" title="Review in Decisions" onclick={() => ws.navigate({ tab: 'Decisions', decision: write.id })}>{receipt}</button>
-        {:else if receipt}
-          <span class="dim">{receipt}</span>
+        {#if receipt}
+          <button class="link recorded" aria-expanded={opened.has(write.id)} onclick={() => toggle(write.id)}>
+            {receipt}<ChevronDown size={13} class={{ turned: opened.has(write.id) }}/>
+          </button>
+          {#if opened.has(write.id)}<div class="opened"><EntryOpen id={write.id} {stream}/></div>{/if}
         {:else}
           {const label = $derived(recordLabel(write, specs, write.id))}
           {const note = $derived(recordNote(write))}
@@ -68,6 +64,9 @@
   .receipt ul { margin: 3px 0 0 22px }
   ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px }
   li .link { min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere }
-  .proposal { display: grid; gap: 5px; padding-block: 4px; overflow-wrap: anywhere }
-  .proposal p { font-size: 14px; white-space: pre-wrap }
+  .recorded { color: var(--dim); font-weight: 420 }
+  .recorded :global(svg) { flex: none; transition: transform .15s }
+  .recorded :global(svg.turned) { transform: rotate(180deg) }
+  .opened { margin: 4px 0 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas) }
+  @media (prefers-reduced-motion: reduce) { .recorded :global(svg) { transition: none } }
 </style>

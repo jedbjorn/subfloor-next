@@ -67,6 +67,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'conversation_id',r.conversation_id,'title',left(r.title,640),'role',coalesce(st.seat,r.role),
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
             'kind',r.kind,'status',r.status,'progress',left(work_progress(r.kind,r.status,r.progress,r.project_id),240),
+            'paused',CASE WHEN t.limited->>'choice'='close' THEN true END,
             'lane',CASE WHEN r.status='running' AND team_size(p.mode,coalesce(st.seat,r.role))>1
                 THEN CASE WHEN st.seat IS NOT NULL THEN st.lane ELSE t.lane END END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t
@@ -109,6 +110,10 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     for (name, count, items) in groups {
         result["totals"][&name] = json!(count);
         result[&name] = items;
+    }
+    let stops = crate::standstill::list(&app.db, &login).await?;
+    if !stops.is_empty() {
+        result["standstills"] = json!(stops);
     }
     // Pull requests whose merge waits on this person's approval on GitHub.
     // Listed only when there are some, so an empty Check in keeps its shape.

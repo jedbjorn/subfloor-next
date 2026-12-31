@@ -86,7 +86,7 @@ export function size(c: ChatContext) {
   return tokens(c.context_tokens) + (of ? ' of ' + tokens(of) : '')
 }
 
-export const causes = { automatic: 'Auto', idle: 'Idle', manual: 'Manual' } as const
+const receipts = { automatic: 'Compacted at limit', idle: 'Compacted while idle', manual: 'Compacted' }
 
 /** The transcript marker of one compaction, or nothing for one that never ran. */
 export function marker(k: Compaction) {
@@ -94,7 +94,7 @@ export function marker(k: Compaction) {
     const sizes = k.tokens_before !== null && k.tokens_after !== null
       ? tokens(k.tokens_before) + ' → ' + tokens(k.tokens_after)
       : k.tokens_after !== null ? 'now ' + tokens(k.tokens_after) : ''
-    return { ok: true, text: ['Compacted', sizes, causes[k.cause]].filter(Boolean).join(' · ') }
+    return { ok: true, text: [receipts[k.cause], sizes, k.cause === 'manual' && 'Manual'].filter(Boolean).join(' · ') }
   }
   if (k.status === 'failed') return { ok: false, text: 'Compaction failed' + (k.detail ? ' · ' + k.detail : '') }
   return null

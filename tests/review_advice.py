@@ -34,8 +34,8 @@ def exercise(h, project, fake, key, submit):
     assert not fake.seen
     api("server/decisions", {"jev": True})
     decision, = submit("PRIVATE_SOURCE always use decimals." + " more" * 1000 + " CLIPPED_SOURCE",
-                       {"body": "Use exact decimals.", "words": "always use decimals"})["records"]
-    api(f"decisions/{decision['id']}/accept", {})
+                       {"body": "Use exact decimals."})["records"]
+    assert decision["action"] == "noted"
 
     def review(marker="", rounds=3, status="blocked", **extra):
         fake.seen.clear()
@@ -82,10 +82,12 @@ def exercise(h, project, fake, key, submit):
     sql(f"""INSERT INTO run_inputs(id,run_id,body,status,passed_on,unspoken) VALUES
         (gen_random_uuid(),'{earlier}','PRIVATE_STEER chase invoices ' || repeat('é"quote"',9000),
          'accepted',false,false)""")
-    feature = api(url + "/features", {"title": "Addition", "status": "next"})
-    scoped, = submit("Use the existing calculator.",
-                     {"body": "Reuse calculator.", "words": "existing calculator", "feature": feature["number"]})["records"]
-    api(f"decisions/{scoped['id']}/accept", {})
+    # A decision made on a card holds for that card's stream, and work elsewhere is not read it.
+    stream = api(url + "/streams", {"name": "Sums", "purpose": "Arithmetic"})
+    feature = api(url + "/features", {"title": "Addition", "status": "next", "stream_id": stream["id"]})
+    scoped, = submit("Use the existing calculator.", {"body": "Reuse calculator."},
+                     new=True, feature_id=feature["id"])["records"]
+    assert scoped["action"] == "noted"
     api(url + "/docs", {"feature_id": feature["id"], "title": "Arithmetic", "kind": "spec",
                          "body": "Start of spec. " + "é" * 30000 + " End of spec."})
     last, stored = review("WEIGH_LOW", status="verified", feature_id=feature["id"])
@@ -133,8 +135,8 @@ def exercise(h, project, fake, key, submit):
     (h.repo / "prior.py").write_text("# Existing total helper.\n# Second line stays local.\ndef total(a, b): return a + b\n")
     h.commit_fixture(h.repo)
     reuse, = submit("Use the existing total helper.",
-                    {"body": "Reuse existing services.", "words": "existing total helper"}, new=True)["records"]
-    api(f"decisions/{reuse['id']}/accept", {})
+                    {"body": "Reuse existing services."}, new=True)["records"]
+    assert reuse["action"] == "noted"
 
     build("Change the sum. NO_POINTER")
     assert not fake.seen

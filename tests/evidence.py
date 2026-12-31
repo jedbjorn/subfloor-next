@@ -454,10 +454,13 @@ def capture(w, h):
     assert not w.measure(chat=chat, say="native compact")[1]["told"]
     assert w.measure(chat=chat)[1]["told"], "A compaction may have dropped it"
     assert not w.measure(chat=chat)[1]["told"]
-    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH {}", "conversation_id": chat})
+    order = {"write": {f"feature-{w.number('Told')}/after-ask.md": first}}
+    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH " + json.dumps(order),
+                                  "conversation_id": chat})
     built = h.wait_for(run, "verified", timeout=90)
     said = json.JSONDecoder().raw_decode(built["answer"].split("\nBENCH ", 1)[1])[0]
-    assert said["told"] and said["folder"] == "benchmarks", said
+    assert built["context_stats"]["resumed"] and said["told"] and said["folder"] == "benchmarks", said
+    assert w.benchmarks()["after-ask"]["body"] == first
     row, said = w.measure(chat=chat)
     assert said["folder"] == "benchmarks" and said["told"] != row["context_stats"]["resumed"], (said, row)
     print("✓ The folder is told to a new session, again after a compaction and in a new working folder, "

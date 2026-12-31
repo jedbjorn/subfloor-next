@@ -51,8 +51,10 @@ def exercise(h, project, fresh):
         seen = json.loads((home / "team-seen.json").read_text())
         return seen["prompt"], seen["answers"]
 
-    def decide(body, remote=None, **extra):
-        api(url + "/decisions", {"body": body, **extra}, remote=remote)
+    def decide(body, remote=None, status=200, **extra):
+        api(url + "/decisions", {"body": body, **extra}, remote=remote, status=status)
+        if status != 200:
+            return None
         return sql(f"SELECT d.id||' '||n.number FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id "
                    f"WHERE d.body='{body}'").split()
 
@@ -76,7 +78,7 @@ def exercise(h, project, fresh):
     lookups = [{"kind": "decision", "number": int(old_number)}, {"kind": "decision"},
                {"kind": "feature", "number": invoices["number"]}, {"kind": "document", "number": guide["number"]}]
     given, answers = ask(None, "PLN", *lookups)
-    assert "Current project decisions:\n" in given and f"- Decision #{old_number} · Totals are whole euros\n" in given, given
+    assert f"Current project decisions:\nWhole-project decisions:\n- Decision #{old_number} · Totals are whole euros\n" in given, given
     assert not any(word in text for text in (given, *answers) for word in ("who decided", "teammates", h.OWNER, "changed by")), answers
     print("✓ A project with one member shows no names, in the pages or to its agents", flush=True)
 
@@ -108,13 +110,19 @@ def exercise(h, project, fresh):
     # A record from before names were kept has none, until someone changes it.
     sql(f"UPDATE document_numbers SET changed_by=NULL,changed_via=NULL,changed_at=NULL WHERE document_id='{guide['id']}'")
     assert one("docs", guide["id"], h.USER)["changed_by"] is None
-    # What a member proposes and an admin accepts names both.
+    # What a member decides is theirs and in force at once. Nobody accepts it,
+    # and only they change it: a teammate reads it.
     proposed, proposed_number = decide("Sessions last a week", remote=h.USER)
-    if sql(f"SELECT status FROM decisions WHERE id='{proposed}'") == "proposed":
-        api(f"decisions/{proposed}/accept", {})
+    assert sql(f"SELECT status||' '||coalesce(accepted_by,'-') FROM decisions WHERE id='{proposed}'") == "active -"
+    api(f"decisions/{proposed}/accept", {}, status=409)
     seen = {d["id"]: d for d in api("state?project=" + pid, remote=h.USER)["decisions"]}
-    assert seen[new]["author"] == h.OWNER and seen[new]["accepted_by"] is None, seen[new]
-    assert (seen[proposed]["author"], seen[proposed]["accepted_by"]) == (h.USER, h.OWNER), seen[proposed]
+    assert seen[new]["author"] == h.OWNER and not seen[new]["mine"] and "accepted_by" not in seen[new], seen[new]
+    assert seen[proposed]["author"] == h.USER and seen[proposed]["mine"], seen[proposed]
+    theirs = api("entries/" + proposed)["entry"]
+    assert not theirs["mine"] and theirs["body"] == "Sessions last a week", theirs
+    api("entries/" + proposed, {"revision": theirs["revision"], "body": "Sessions last a day"}, status=403)
+    api(f"entries/{proposed}/retire", {"revision": theirs["revision"]}, status=403)
+    decide("Not mine to replace", supersedes=proposed, status=403)
     print("✓ Each member sees who decided and who changed a record last, by hand or through an agent; "
           "an older record names nobody", flush=True)
 
@@ -171,10 +179,10 @@ def exercise(h, project, fresh):
                {"kind": "feature", "number": signin["number"]}, {"kind": "document", "number": draft["number"]},
                {"kind": "flag", "number": member_flag["number"]}, {"kind": "document", "number": guide["number"]}, {"query": "PRIVATE"}]
     given, answers = ask(None, "PLN", *lookups)
-    owner, member = h.OWNER.split("@")[0], h.USER.split("@")[0]
-    assert f"Current project decisions, with who decided and when (this person is {h.OWNER}):" in given, given
-    assert re.search(rf"- Decision #{new_number} · Totals show two decimals · {owner} {DAY}\n", given), given
-    assert re.search(rf"- Decision #{proposed_number} · Sessions last a week · {member} {DAY}\n", given), given
+    # Readable, not told: an agent is given its own person's decisions and
+    # nobody else's. A teammate's is looked up, and reads as reference.
+    assert f"Current project decisions:\nWhole-project decisions:\n- Decision #{new_number} · Totals show two decimals\n" in given, given
+    assert "Sessions last a week" not in given and "who decided" not in given, given
     assert "In progress by teammates. Plan around it" in given
     assert f"- {h.USER}: a Quick fix for Feature #{signin['number']} · Sign in, building, started " in given, given
     assert f"- {h.USER}: a Quick fix, waiting on them, started " in given, given
@@ -182,18 +190,30 @@ def exercise(h, project, fresh):
     assert re.search(rf"By {re.escape(h.OWNER)} {DAY}\.", replaced) and re.search(
         rf"Decision #{old_number} · Totals are whole euros \(superseded\) · {re.escape(h.OWNER)} {DAY}", replaced), replaced
     assert re.search(rf"Decision #{new_number} · .*{re.escape(h.OWNER)} {DAY}", before), before
-    assert re.search(rf"By {re.escape(h.USER)} {DAY}, accepted by {re.escape(h.OWNER)}\.", accepted), accepted
-    assert re.search(rf"Decision #{proposed_number} · .*{re.escape(h.USER)} {DAY}", listed), listed
+    assert re.search(rf"Not your person's decision: by {re.escape(h.USER)} {DAY}\. It is reference: this work follows "
+                     r"its own person's decisions\.", accepted) and "accepted by" not in accepted, accepted
+    assert "Sessions last a week" in accepted and "By " not in accepted, accepted
+    assert re.search(rf"Decision #{proposed_number} · .*{re.escape(h.USER)} {DAY} · not your person's\n", listed), listed
+    assert re.search(rf"Decision #{new_number} · .*{re.escape(h.OWNER)} {DAY}\n", listed), listed
     assert f"changed by {h.USER} " in feature and "In progress by teammates:\n- " + h.USER in feature, feature
     assert f"changed by {h.USER} via PLN " in document and f"changed by {h.USER} " in noted, (document, noted)
     assert "changed by" not in unnamed, unnamed
     admin, _ = ask(None, "ADM")
     assert "In progress by teammates" in admin, admin
     developer, _ = ask(None, "DEV")
-    assert "In progress by teammates" not in developer and f"· {member} " in developer, developer
-    own, _ = ask(h.USER, "PLN")
+    assert "In progress by teammates" not in developer and "Sessions last a week" not in developer, developer
+    assert "Totals show two decimals" in developer, developer
+    # The member's side of the same rule: their new chat, the note to their
+    # running chat and their agent's lookup.
+    own, (theirs, all_of_them) = ask(h.USER, "PLN", {"kind": "decision", "number": int(new_number)}, {"kind": "decision"})
     assert "In progress by teammates" not in own, own
-    print("✓ Agents read who decided and when, who changed a record and what teammates have in hand", flush=True)
+    assert f"- Decision #{proposed_number} · Sessions last a week\n" in own, own
+    assert "Totals show" not in own and "Totals are" not in own, own
+    assert re.search(rf"Not your person's decision: by {re.escape(h.OWNER)} {DAY}\.", theirs) and "Totals show two decimals" in theirs
+    assert re.search(rf"Decision #{new_number} · .* · not your person's\n", all_of_them), all_of_them
+    assert not re.search(rf"Decision #{proposed_number} · .*not your person's", all_of_them), all_of_them
+    print("✓ Agents are given their own person's decisions, read a teammate's as reference, "
+          "and read who changed a record and what teammates have in hand", flush=True)
 
     # Every address the app reads, as the owner and as the outsider.
     def get(path, remote):
@@ -244,6 +264,15 @@ def exercise(h, project, fresh):
     # Finished work leaves the list; what someone removed recorded keeps their name.
     (homes[h.USER] / "holds/team").touch()
     settled(build, h.USER, ("verified", "complete"))
+    # The note to the member's running chat names their own change, and
+    # nothing the owner decided meanwhile.
+    decide("Totals are in cents")
+    later, later_number = decide("Sessions last a month", remote=h.USER)
+    told = settled(api(url + "/runs", {"kind": "ask", "prompt": "repeat context", "selection": CODEX,
+                                       "conversation_id": secret["conversation_id"]}, remote=h.USER), h.USER)
+    assert sql(f"SELECT session_reason FROM runs WHERE id='{told['id']}'") == "continued"
+    assert f"- New whole-project decision: Decision #{later_number} · Sessions last a month" in told["answer"], told["answer"]
+    assert not any(text in told["answer"] for text in ("Totals are", "Totals show", "Sessions last a week")), told["answer"]
     sql("DELETE FROM runs WHERE id IN (" + ",".join(f"'{r}'" for r in seeded) + ")")
     assert work() == [], work()
     api(url + "/members", {"login": h.USER, "role": "remove"})
@@ -254,6 +283,7 @@ def exercise(h, project, fresh):
     assert one("features", invoices["id"])["changed_by"] is None
     kept = {d["id"]: d["author"] for d in api("state?project=" + pid)["decisions"]}
     assert kept[proposed] == h.USER and kept[new] is None, kept
-    given, _ = ask(None, "PLN")
-    assert re.search(rf"Sessions last a week · {member} {DAY}\n", given) and "In progress by teammates" not in given, given
+    given, (read,) = ask(None, "PLN", {"kind": "decision", "number": int(proposed_number)})
+    assert "Sessions last a week" not in given and "In progress by teammates" not in given, given
+    assert re.search(rf"Not your person's decision: by {re.escape(h.USER)} {DAY}\.", read), read
     print("✓ Someone removed sees nothing more, and what they recorded keeps their name", flush=True)

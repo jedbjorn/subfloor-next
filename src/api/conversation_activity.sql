@@ -4,7 +4,7 @@
 WITH facts AS MATERIALIZED (
     SELECT a.*,CASE state WHEN 'needs' THEN 1 WHEN 'result' THEN 2
         WHEN 'paused' THEN 3 WHEN 'running' THEN 4 ELSE 5 END AS priority
-    FROM chat_activity a
+    FROM visible_activity a
     WHERE a.project_id=$1 AND a.owner_login=$2
 ), agents AS (
     SELECT *,row_number() OVER (PARTITION BY role,lane,state ORDER BY

@@ -10,11 +10,11 @@ use tokio::sync::watch;
 /// A new turn also locks the conversation. Recheck in a separate statement
 /// after taking that lock so that a turn which won the race keeps its files.
 /// The caller commits both changes before removing anything from the disk.
-async fn finish(
+async fn mark_closed(
     tx: &mut Transaction<'_, Postgres>,
     chat: Uuid,
     automatic: bool,
-) -> sqlx::Result<Vec<Uuid>> {
+) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE conversations SET closed_at=coalesce(closed_at,now()),auto_close=$2 WHERE id=$1",
     )
@@ -22,6 +22,10 @@ async fn finish(
     .bind(automatic)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+async fn delete_files(tx: &mut Transaction<'_, Postgres>, chat: Uuid) -> sqlx::Result<Vec<Uuid>> {
     sqlx::query_scalar(
         "UPDATE chat_files SET deleted_at=now() WHERE conversation_id=$1
            AND deleted_at IS NULL AND spec_id IS NULL RETURNING id",
@@ -36,15 +40,51 @@ pub(super) async fn close(
     Extension(Operator(login)): Actor,
     Path(chat): Path<Uuid>,
 ) -> Api {
+    manual(&app, &login, Some(chat), None).await
+}
+
+/// The inline button answers one particular offer. A stale click must
+/// never close a newer turn or delete its attachments.
+pub(crate) async fn close_offer(app: &App, login: &str, run: Uuid) -> Api {
+    manual(app, login, None, Some(run)).await
+}
+
+async fn manual(app: &App, login: &str, chat: Option<Uuid>, run: Option<Uuid>) -> Api {
     let mut tx = app.db.begin().await?;
-    sqlx::query(
-        "SELECT c.id FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         WHERE c.id=$1 AND c.owner_login=$2 FOR UPDATE OF c",
+    let (chat, ops) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT c.id,c.role='OPS' FROM conversations c
+         WHERE c.id=coalesce($1,(SELECT conversation_id FROM runs WHERE id=$3))
+           AND c.owner_login=$2 AND (c.role<>'OPS' OR $3 IS NOT NULL)
+           AND (c.project_id IS NULL OR EXISTS(
+               SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=$2))
+         FOR UPDATE OF c",
     )
     .bind(chat)
-    .bind(&login)
+    .bind(login)
+    .bind(run)
     .fetch_one(&mut *tx)
     .await?;
+    // Remove only the timer. The ordinary in-use guard still protects
+    // other work, and a second Close chat must still keep the files.
+    let paused = sqlx::query(
+        "UPDATE runs SET status=status,resume_at=NULL,
+            limited=(limited-'offer')||jsonb_build_object('choice','close'),
+            progress='Paused at a usage limit. Send a message to continue.'
+         WHERE id=(SELECT id FROM runs WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1)
+           AND ($2::uuid IS NULL OR id=$2) AND status='blocked' AND NOT cancel_requested
+           AND delivery IS NULL AND ((resume_at IS NOT NULL AND limited->>'offer' IS NOT NULL)
+               OR ($2 IS NULL AND limited->>'choice'='close'))",
+    )
+    .bind(chat)
+    .bind(run)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() == 1;
+    if run.is_some() && !paused {
+        return Err(conflict(
+            "This turn is no longer paused. Check the latest turn.",
+        ));
+    }
     if sqlx::query_scalar::<_, bool>("SELECT chat_in_use($1)")
         .bind(chat)
         .fetch_one(&mut *tx)
@@ -52,10 +92,17 @@ pub(super) async fn close(
     {
         return Err(conflict("A turn is still at work. Stop it first."));
     }
-    let gone = finish(&mut tx, chat, false).await?;
+    if !ops {
+        mark_closed(&mut tx, chat, false).await?;
+    }
+    let gone = if paused {
+        Vec::new()
+    } else {
+        delete_files(&mut tx, chat).await?
+    };
     tx.commit().await?;
-    app.private_changed(&login);
-    purge(&app, gone).await?;
+    app.private_changed(login);
+    purge(app, gone).await?;
     crate::api::ok()
 }
 
@@ -85,7 +132,8 @@ async fn settle(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
         {
             continue;
         }
-        let gone = finish(&mut tx, chat, true).await?;
+        mark_closed(&mut tx, chat, true).await?;
+        let gone = delete_files(&mut tx, chat).await?;
         tx.commit().await?;
         changed.insert(login);
         purge(app, gone).await?;

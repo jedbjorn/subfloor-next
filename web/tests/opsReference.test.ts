@@ -159,6 +159,7 @@ test('a chat in the list shows what its latest turn left', () => {
   assert.deepEqual(chatState({ status: 'cancelled' }), { state: 'stopped', label: 'Cancelled' })
   // Finished badly is history in a list: the cross, never the sign.
   assert.deepEqual(chatState({ status: 'failed' }), { state: 'failed', label: 'Failed' })
+  assert.deepEqual(chatState({ status: 'blocked', paused: true }), { state: 'waiting', label: 'Paused · usage limit' })
   assert.deepEqual(chatState({ status: 'blocked' }), { state: 'failed', label: 'Stopped' })
   assert.deepEqual(chatState({ status: 'running' }, true), { state: 'offline', label: 'Last known · Working' })
   assert.deepEqual(chatState({ status: 'blocked', question: true }, true), { state: 'you', label: 'Question for you' })

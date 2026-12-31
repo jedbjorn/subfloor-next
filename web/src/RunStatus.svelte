@@ -15,7 +15,7 @@
     embedded?: boolean
     /** An earlier turn in a log. */
     past?: boolean
-    /** Waits on a usage limit and goes on by itself. */
+    /** Paused at a usage limit. */
     paused?: boolean
     /** The status is the subject: beside a heading, the words are written out. */
     written?: boolean
@@ -31,8 +31,8 @@
   let merge = $derived(status === 'running' && !!run && 'delivery' in run && pullRequests.waits(run))
   let waiting = $derived(status === 'running' && !!run && (run.status !== 'running' || stage === 'jobs'))
   // A review check-in or a reviewed step at a usage limit waits on the
-  // operator, which is not a failure. A single turn goes on by itself.
-  let held = $derived(status === 'blocked' && (paused || !!run && 'resume_ms' in run && !!run.resume_ms))
+  // operator, which is not a failure.
+  let held = $derived(status === 'blocked' && (paused || !!run && 'resume_ms' in run && (!!run.resume_ms || run.limited?.choice === 'close')))
   let limited = $derived(status === 'blocked' && !!run && (stage === 'limited' || stage === 'continuing'))
   let checkin = $derived(limited || status === 'blocked' && stage === 'escalated' && !!run && 'question' in run && !!run.question)
 

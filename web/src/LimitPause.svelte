@@ -2,15 +2,19 @@
   import { api, message, type LimitPause } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
+  import { providers, type Lead, type Provider } from './models.svelte'
+  import { modelName } from './nextModel'
   import Dialog from './Dialog.svelte'
   import ModelPick from './ModelPick.svelte'
 
   // Work paused at a usage limit. Nothing failed: what it did is kept, no
-  // model turn is held and it goes on by itself. One line of actions: continue
-  // on a model picked in a dialog, or let it wait. A single turn is not a
-  // question: its wait can only be ended.
-  let { run, pause, compact = false, turn = false }: {
-    run: string; pause: Pick<LimitPause, 'reset_at' | 'choice'> & { seat: LimitPause['seat'] | 'ADM' | 'OPS' }; compact?: boolean; turn?: boolean
+  // model turn is held. Only Close disables the automatic retry.
+  let { run, pause, offer, compact = false, turn = false }: {
+    run: string
+    pause: Pick<LimitPause, 'reset_at' | 'choice'> & { seat: LimitPause['seat'] | 'ADM' | 'OPS' }
+    offer?: { from: Provider; lead: Lead }
+    compact?: boolean
+    turn?: boolean
   } = $props()
   let open = $state(false)
   let provider = $state<'claude' | 'codex' | 'opencode'>('codex')
@@ -21,14 +25,14 @@
   let waiting = $derived(pause.choice === 'wait')
   let size = $derived<'sm' | 'md'>(compact ? 'sm' : 'md')
 
-  async function answer(choice: 'continue' | 'wait' | 'cancel') {
+  async function answer(choice: 'continue' | 'wait' | 'close' | 'cancel') {
     if (busy) return
     busy = choice
     error = ''
     try {
       if (choice === 'cancel') await api('/runs/' + run + '/cancel', {}, AbortSignal.timeout(15000))
       else await api('/runs/' + run + '/limit',
-        choice === 'continue' ? { choice, pick: { provider, model, effort } } : { choice },
+        choice === 'continue' ? { choice, pick: offer?.lead ?? { provider, model, effort } } : { choice },
         AbortSignal.timeout(15000))
       open = false
     } catch (e) {
@@ -41,12 +45,18 @@
 </script>
 
 <div class="limit" role="group" aria-label="Usage limit">
-  <Button {size} disabled={!!busy} onclick={() => { error = ''; open = true }}>Continue…</Button>
-  {#if turn}
-    <Button {size} disabled={!!busy} onclick={() => answer('cancel')}>{busy === 'cancel' ? 'Stopping…' : 'Stop waiting'}</Button>
+  {#if offer}
+    <span>Limit reached for {providers[offer.from]} · chat switched to {modelName(offer.lead)}</span>
+    <Button {size} variant="primary" disabled={!!busy} onclick={() => answer('continue')}>Continue</Button>
+    <Button {size} disabled={!!busy} onclick={() => answer('close')}>Close</Button>
   {:else}
-    <Button {size} disabled={!!busy || waiting} onclick={() => answer('wait')}>
-      {waiting ? 'Waiting' : busy === 'wait' ? 'Saving…' : pause.reset_at ? 'Wait for the reset' : 'Let it wait'}</Button>
+    <Button {size} disabled={!!busy} onclick={() => { error = ''; open = true }}>Continue…</Button>
+    {#if turn}
+      <Button {size} disabled={!!busy} onclick={() => answer('cancel')}>{busy === 'cancel' ? 'Stopping…' : 'Stop waiting'}</Button>
+    {:else}
+      <Button {size} disabled={!!busy || waiting} onclick={() => answer('wait')}>
+        {waiting ? 'Waiting' : busy === 'wait' ? 'Saving…' : pause.reset_at ? 'Wait for the reset' : 'Let it wait'}</Button>
+    {/if}
   {/if}
   {#if error && !open}<p class="alert small" role="alert">{error}</p>{/if}
 </div>
@@ -70,6 +80,7 @@
 
 <style>
   .limit { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; align-items: center; position: relative; z-index: 1 }
+  .limit span { overflow-wrap: anywhere }
   .limit .alert { flex-basis: 100% }
   .body { display: grid; gap: 12px }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }

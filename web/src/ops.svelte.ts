@@ -19,6 +19,7 @@ export interface Chat {
   title: string
   updated_at: string
   status?: Run['status'] | null
+  paused?: boolean
   /** Its latest turn waits on the owner. */
   question?: boolean
   /** Questions it has open with the owner. */

@@ -10,7 +10,7 @@
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import { api, active, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { describeLead, providers } from './models.svelte'
+  import { describeLead, providers, sameLead } from './models.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { compact, fitChat } from './viewport.svelte'
   import { ops } from './ops.svelte'
@@ -77,7 +77,19 @@
   let login = $derived(status === 'missing' || status === 'disconnected')
   // What the next turn runs on, as the host says.
   const answer = nextLead(() => ops.model && { primary: ops.model, fallback: ops.behind ?? null }, () => ops.chat)
-  let next = $derived(answer.value)
+  let next = $derived(ops.last?.limited?.choice === 'close' && ops.model && !ops.draft?.standard && answer.value?.passed[0]?.why === 'full'
+    ? { lead: ops.model, passed: [], stopped: null, again: null } : answer.value)
+  // DevOps has only role defaults behind its lead. Keep the first
+  // model offered before the switch, even when the defaults change.
+  let original = $derived([...ops.turns].reverse().find(t => t.limited?.first)?.limited?.first ?? ops.standard?.lead)
+  const first = nextLead(() => original && ops.behind && !ops.running && !ops.last?.resume_ms &&
+    !ops.draft?.standard && sameLead(original, ops.behind)
+    ? { primary: original, fallback: ops.behind } : undefined, () => ops.chat)
+  function switchBack() {
+    if (!original) return
+    if (ops.standard?.lead && sameLead(original, ops.standard.lead)) ops.choose(undefined, false, true)
+    else ops.choose(original)
+  }
   let line = $derived(!ops.model ? 'No model connected' : !next ? '' : next.lead ? modelLine(next.lead) : 'No model can run now')
   let why = $derived(next?.passed.map(p => whyPassed(p)) ?? [])
   // The chat list sits beside the chat, the reference beside that when there
@@ -254,7 +266,7 @@
               {/each}
               {#each turn.answers?.filter(a => a.place !== 'woke') ?? [] as card (card.id)}<AnsweredCard {card} role="OPS"/>{/each}
               <div class="meta row wrap">
-                <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status} paused={!!turn.resume_ms}/>{/if}
+                <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status} paused={!!turn.resume_ms || turn.limited?.choice === 'close'}/>{/if}
                 <ExposureMark run={turn.id}/>
                 <span title={turn.route_reason || undefined}>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
@@ -277,6 +289,8 @@
                     {/if}
                     <span class="dim grow">{turn.progress || 'Waiting for an agent'}</span><Cancel run={turn}/>
                   </div>
+                {:else if turn.resume_ms && turn.limited?.offer}
+                  <LimitPause run={turn.id} turn offer={{ from: turn.provider, lead: turn.limited.offer }} pause={{ seat: 'OPS' }}/>
                 {:else if !turn.answer || turn.status === 'failed' || turn.status === 'blocked'}
                   <p class={turn.status === 'failed' ? 'bad' : 'dim'}>{turn.progress}</p>
                   {#if turn.resume_ms}<LimitPause run={turn.id} turn pause={{ seat: 'OPS', reset_at: turn.limited?.reset_at }}/>{/if}
@@ -364,6 +378,10 @@
         <span class={['truncate', { waiting: !line }]}>{(line || modelLine(ops.model!)) + (ops.model && next ? ' | ' + (ops.configured ? 'Configured' : 'Default') : '')}</span><ChevronDown size={14}/>
         {#if ops.draft.saving !== undefined}<strong class="accent">Save on send</strong>{/if}
       </button>
+      {#if first.value?.lead && !first.value.passed.length && original}
+        <button class="link small" disabled={ops.busy || ops.loading || !!retry}
+          onclick={switchBack}>Switch back to {modelLine(original)}</button>
+      {/if}
     </div>
     {#if picker}
       <DevOpsPicker current={ops.model} {next} saved={ops.page.choice} keep={owner} own={!ops.page.standard} standard={ops.standard} saving={ops.draft.saving !== undefined}

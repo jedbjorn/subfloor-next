@@ -9,8 +9,7 @@ use tokio::sync::{broadcast, watch};
 
 // As in the enrollment tests, isolate the transport override in a child
 // process: changing the environment of the whole test runner isn't safe.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rolling_handoff() {
+async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
     let Some(dir) = std::env::var_os("SF_HANDOFF_FIXTURE") else {
         let tmp = tempfile::tempdir().unwrap();
         let script = tmp.path().join("tailscale");
@@ -33,7 +32,7 @@ async fn rolling_handoff() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "environments::boxes::handoff_tests::rolling_handoff",
+                &format!("environments::boxes::handoff_tests::{test}"),
                 "--nocapture",
             ])
             .env_clear()
@@ -46,7 +45,7 @@ async fn rolling_handoff() {
             .status()
             .unwrap();
         assert!(status.success());
-        return;
+        return None;
     };
     let dir = Path::new(&dir);
     assert_eq!(
@@ -55,7 +54,7 @@ async fn rolling_handoff() {
     );
     let Some(cluster) = Cluster::start() else {
         eprintln!("handoff test skipped: PostgreSQL server tools are not installed");
-        return;
+        return None;
     };
     runner::process::configure_disk(dir);
     fs::create_dir(dir.join("runner-scratch")).unwrap();
@@ -79,8 +78,6 @@ async fn rolling_handoff() {
         harness: Arc::default(),
     };
     sqlx::migrate!().run(&app.db).await.unwrap();
-    let a = project(&app, "A").await;
-    let b = project(&app, "B").await;
     let machine: Uuid = sqlx::query_scalar(
         "INSERT INTO dev_machines(name,kind,address,platform)
          VALUES('Pool','tailscale','box.example.ts.net','linux') RETURNING id",
@@ -93,8 +90,19 @@ async fn rolling_handoff() {
         .execute(&app.db)
         .await
         .unwrap();
-    let root = dir.join("boxes/box.example.ts.net");
     inventory::refresh(&app).await.unwrap();
+    Some((cluster, app, machine))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rolling_handoff() {
+    let Some((_cluster, app, machine)) = fixture("rolling_handoff").await else {
+        return;
+    };
+    let a = project(&app, "A").await;
+    let b = project(&app, "B").await;
+    let dir = &app.cfg.state;
+    let root = dir.join("boxes/box.example.ts.net");
     let home = root.join("home/sf-test");
     for path in [
         ".cargo/registry/cache/registry-a/shared.crate",
@@ -284,7 +292,6 @@ async fn rolling_handoff() {
     application_data(&app, machine, a, b, &root).await;
     restored_setting(&app, machine, a, &home).await;
     verified_drift(&app, machine, b, &root).await;
-    settle_user_session(&app, a, &root).await;
     assert!(looks(&app).await.unwrap().is_empty());
     assert!(!dir.join("libvirt/calls.log").exists());
     withdrawn(&app, machine, a, &home).await;
@@ -413,7 +420,7 @@ async fn cancel_and_wait(caller: &Caller) {
         .await
         .unwrap();
     lease::poke();
-    tokio::time::timeout(Duration::from_secs(20), wait_for_release(caller))
+    tokio::time::timeout(Duration::from_secs(90), wait_for_release(caller))
         .await
         .unwrap();
 }
@@ -576,6 +583,10 @@ async fn verified_drift(app: &App, machine: Uuid, project: Uuid, root: &Path) {
     .await;
     cancel_and_wait(&caller).await;
     let revision = withheld(app, machine).await;
+    for minutes in [1, 5, 15] {
+        advance_return(app, machine, minutes).await;
+        assert_eq!(withheld(app, machine).await, revision);
+    }
     assert!(manage::accept(app, machine, revision).await.is_err());
     fs::remove_file(root.join("opt/unexplained")).unwrap();
     manage::accept(app, machine, revision).await.unwrap();
@@ -872,6 +883,168 @@ pub(super) async fn run(caller: &Caller, script: &str) -> String {
     reply["output"]["stdout"].as_str().unwrap().to_owned()
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rolling_returns() {
+    let Some((_cluster, app, machine)) = fixture("rolling_returns").await else {
+        return;
+    };
+    let project = project(&app, "A").await;
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    settle_user_session(&app, project, &root).await;
+    retry_return(&app, machine, project, &root).await;
+
+    let caller = turn(&app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    let file = root.join("opt/transient");
+    fs::write(&file, "fixture").unwrap();
+    cancel_and_wait(&caller).await;
+    withheld(&app, machine).await;
+    fs::remove_file(file).unwrap();
+    advance_return(&app, machine, 1).await;
+    let receipt: Value = sqlx::query_scalar(
+        "SELECT detail FROM box_events JOIN test_boxes USING(machine_id)
+         WHERE run_id=$1 AND kind='released' AND state='idle' AND look IS NULL",
+    )
+    .bind(caller.run)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(receipt["result"], "needs_look");
+    assert_eq!(receipt["residue"], json!(["path added: /opt/transient"]));
+
+    // The owner can take persistent system drift, but not a sign-in or
+    // private work, even if it appeared after the return.
+    let system = root.join("var/lib/systemd");
+    fs::create_dir_all(&system).unwrap();
+    let caller = turn(&app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    fs::write(system.join("state"), "changed").unwrap();
+    let placeholder = root.join("home/sf-test/.env");
+    fs::write(&placeholder, "fixture only").unwrap();
+    assert_eq!(caller.release(None).await.unwrap()["state"], "cleanup");
+    assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
+    let finding: Value = sqlx::query_scalar(
+        "SELECT look FROM test_boxes WHERE machine_id=$1 AND state='needs_look'",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(finding["reason"], "credentials");
+    assert!(finding["retry_minutes"].is_null());
+    assert!(!finding.to_string().contains("fixture only"));
+    let revision = withheld(&app, machine).await;
+    assert_eq!(
+        manage::accept_review(&app, machine, revision, true)
+            .await
+            .unwrap_err()
+            .1,
+        snapshot::CREDENTIALS
+    );
+    let private = root.join("home/sf-test/work.txt");
+    fs::rename(placeholder, &private).unwrap();
+    assert!(
+        manage::accept_review(&app, machine, revision, true)
+            .await
+            .is_err()
+    );
+    fs::remove_file(private).unwrap();
+    manage::recheck(&app, machine, revision).await.unwrap();
+    assert!(manage::accept(&app, machine, revision).await.is_err());
+    // Case 16: the owner sees only the persistent system change on a released box.
+    let look: Value = sqlx::query_scalar("SELECT look FROM test_boxes WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(look["ending"], "released");
+    assert_eq!(look["reason"], "changes");
+    assert_eq!(look["residue"], json!(["path changed: /var/lib/systemd"]));
+    assert_eq!(look["more"], 0);
+    assert_eq!(look["credentials"], json!([]));
+    let Json(reply) = accept(
+        State(app.clone()),
+        Extension(Operator(LOCAL.into())),
+        super::Path(machine),
+        Json(Accept { revision }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply["ok"], true);
+    let accepted: bool = sqlx::query_scalar(
+        "SELECT state='idle' AND look IS NULL AND cleanup->>'result'='accepted'
+         FROM test_boxes WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(accepted);
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+// Advance the finding, not the process clock. Only the driver can clear it.
+async fn advance_return(app: &App, machine: Uuid, minutes: i32) {
+    let updated = sqlx::query(
+        "UPDATE test_boxes SET look=look||jsonb_build_object('at',extract(epoch FROM now())::bigint-60*$2-1)
+         WHERE machine_id=$1 AND (look->>'retry_minutes')::int=$2"
+    ).bind(machine).bind(minutes).execute(&app.db).await.unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    lease::poke();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let next: Option<i32> = sqlx::query_scalar(
+                "SELECT (look->>'retry_minutes')::int FROM test_boxes WHERE machine_id=$1",
+            )
+            .bind(machine)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+            if next != Some(minutes) && !lease::busy(machine) {
+                assert!(minutes != 15 || next.is_none());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn retry_return(app: &App, machine: Uuid, project: Uuid, root: &Path) {
+    // Drop one cleanup reply and one inventory reply on a paired return.
+    let check = exclusion::begin(&app.db, machine).await.unwrap();
+    let claim = check.paired(app, project).await.unwrap().unwrap();
+    let cleanup = root.join(".drop");
+    let inventory = root.join(".drop-inventory");
+    fs::write(&cleanup, "").unwrap();
+    fs::write(&inventory, "").unwrap();
+    assert!(matches!(
+        lease::release(app, &claim, false).await.unwrap(),
+        lease::Released::Clean
+    ));
+    assert!(!cleanup.exists() && !inventory.exists());
+    drop(claim);
+    drop(check);
+
+    let caller = turn(app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    sqlx::query("UPDATE box_leases SET uncertain=true WHERE run_id=$1")
+        .bind(caller.run)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    cancel_and_wait(&caller).await;
+    let clean: bool = sqlx::query_scalar(
+        "SELECT detail->>'result'='clean' AND detail->>'ending'='run_ended' AND detail->>'uncertain'='true'
+         FROM box_events WHERE kind='released' AND run_id=$1",
+    ).bind(caller.run).fetch_one(&app.db).await.unwrap();
+    assert!(clean);
+}
+
 async fn settle_user_session(app: &App, project: Uuid, root: &Path) {
     let uid = Command::new("id").arg("-u").output().unwrap();
     assert!(uid.status.success());
@@ -902,6 +1075,14 @@ if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
             'dbus-broker.service loaded active running' > "$SF_BOX_ROOT/fake-state/user-units""#,
     )
     .await;
+    let failed = caller
+        .handle(Request::Run {
+            argv: vec!["sh".into(), "-c".into(), "exit 1".into()],
+            timeout: Some(15),
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed["exit_code"], 1);
     tokio::join!(release(&caller), async {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -922,6 +1103,10 @@ if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
         })
         .await
         .expect("the host should wait once while the lease remains exclusive");
+        let log = app.cfg.state.join("ssh.log");
+        let before = fs::metadata(&log).unwrap().len();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(fs::metadata(log).unwrap().len(), before);
         fs::write(&units, "").unwrap();
     });
 

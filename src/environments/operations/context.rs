@@ -9,6 +9,7 @@ struct Inventory {
     registration: Registered,
     observation: Option<Value>,
     pooled: bool,
+    guest: Option<Value>,
     fresh: bool,
     work: Value,
     settings: Option<sqlx::types::Json<Settings>>,
@@ -16,16 +17,20 @@ struct Inventory {
     recheck_revision: Option<i64>,
 }
 
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 pub(super) struct Registered {
     #[sqlx(flatten)]
     pub machine: Machine,
+    runner: String,
     pub name: String,
     pub pause_revision: i64,
     pub paused: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Choice {
+    // Host-only binding, including the canonical machine behind an alias.
+    pub guest: Option<Value>,
     pub pooled: bool,
     pub handle: String,
     pub trust: Option<Target>,
@@ -36,6 +41,66 @@ pub(super) struct Choice {
 }
 
 impl Choice {
+    pub fn box_revision(&self, handles: &Handles) -> Option<(Uuid, i64)> {
+        let id = self.registered.as_ref()?.machine.id;
+        self.recheck_box
+            .or_else(|| handles.boxes.iter().find(|b| b.0 == id).copied())
+    }
+
+    pub fn machine_revision(&self) -> Option<(i64, i64)> {
+        self.registered
+            .as_ref()
+            .map(|m| (m.machine.revision, m.pause_revision))
+    }
+
+    pub async fn refreshed<'a>(&self, app: &App, inventory: &'a [Choice]) -> Api<&'a Choice> {
+        let changed =
+            || conflict("The selected machine or its test tag changed. Refresh the inventory.");
+        let next = inventory
+            .iter()
+            .find(|c| c.handle == self.handle)
+            .filter(|c| self.same_target(c))
+            .ok_or_else(changed)?;
+        if next.pooled {
+            let peer = next
+                .guest
+                .as_ref()
+                .and_then(|g| g["peer"].as_str())
+                .ok_or_else(changed)?;
+            let status = runner::boxes::status().await.map_err(problem)?;
+            if !next
+                .registration()?
+                .machine
+                .matches_peer(&app.cfg.state, &status, peer)
+            {
+                return Err(changed());
+            }
+        }
+        Ok(next)
+    }
+
+    fn same_target(&self, next: &Self) -> bool {
+        if self.trust != next.trust
+            || self.guest != next.guest
+            || self.pooled != next.pooled
+            || self.settings.as_ref().map(|s| s.assignment_id)
+                != next.settings.as_ref().map(|s| s.assignment_id)
+        {
+            return false;
+        }
+        match (&self.registered, &next.registered) {
+            (Some(a), Some(b)) => {
+                a.machine.id == b.machine.id
+                    && a.runner == b.runner
+                    && a.machine.kind == b.machine.kind
+                    && a.machine.platform == b.machine.platform
+                    && a.machine.address() == b.machine.address()
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub fn registration(&self) -> Api<&Registered> {
         self.registered
             .as_ref()
@@ -139,7 +204,7 @@ fn packs() -> Vec<Value> {
         .collect()
 }
 
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 pub(super) struct Request {
     pub project: Uuid,
     pub revision: i64,
@@ -204,7 +269,7 @@ pub(crate) async fn snapshot(app: &App, run: Uuid, taken: bool) -> anyhow::Resul
         .map_err(|e| anyhow::Error::msg(e.1))
 }
 
-async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
+pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut tx = app.db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -227,12 +292,20 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut project = None;
     let mut request = requests::Summary::default();
     if let (Some(id), Some(grant)) = (pid, grant) {
-        let (path,active,environment_revision,deploys)=sqlx::query_as::<_,(String,Uuid,i64,Option<bool>)>(
-            "SELECT p.path,p.machine_id,p.environment_revision,p.merge_deploys
+        let (path, active, environment_revision, deploys) =
+            sqlx::query_as::<_, (String, Uuid, i64, Option<bool>)>(
+                "SELECT p.path,p.machine_id,p.environment_revision,p.merge_deploys
              FROM projects p JOIN members m ON m.project_id=p.id
-             JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision
-             WHERE p.id=$1 AND m.login=$2 AND m.grant_id=$3 AND m.role='admin'"
-        ).bind(id).bind(&login).bind(grant).bind(run).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+             JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id
+             WHERE p.id=$1 AND m.login=$2 AND m.grant_id=$3 AND m.role='admin'",
+            )
+            .bind(id)
+            .bind(&login)
+            .bind(grant)
+            .bind(run)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(stale)?;
         request = requests::summary(&mut tx, id, &login).await?;
         project = Some(Project {
             id,
@@ -263,10 +336,12 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         "SELECT d.*,s.paused,s.pause_revision,coalesce(i.fresh,false) AS fresh,to_jsonb(e) AS settings,
          EXISTS(SELECT FROM pooled_machines WHERE id=d.id) AS pooled,
          CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work,
+         CASE WHEN g.live THEN jsonb_build_object('id',g.machine_id,'peer',g.peer_id,'account',g.account,'platform',g.platform,'reset',g.reset) END AS guest,
          x.machine_id AS recheck_box,x.revision AS recheck_revision
          FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
          JOIN setup_inventory i ON i.id=d.id LEFT JOIN dev_environments e ON e.machine_id=d.id AND e.project_id=$1
          LEFT JOIN box_aliases a ON a.machine_id=d.id
+         LEFT JOIN test_boxes g ON g.machine_id=coalesce(a.box_id,d.id)
          LEFT JOIN box_pool b ON $5 AND ($2 OR e.machine_id IS NOT NULL) AND b.machine_id=coalesce(a.box_id,d.id)
             AND b.live AND b.reset='rolling' AND b.state='needs_look' AND NOT b.paused
          LEFT JOIN test_boxes x ON x.machine_id=b.machine_id AND x.reference IS NOT NULL
@@ -332,6 +407,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         let settings = row.settings.map(|e| e.0);
         let choice = Choice {
             pooled: row.pooled,
+            guest: row.guest,
             handle,
             trust,
             registered: Some(row.registration),
@@ -415,6 +491,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         for target in trusted.into_iter().take(24) {
             let choice = Choice {
                 pooled: false,
+                guest: None,
                 handle: target.choice.clone(),
                 trust: Some(target),
                 registered: None,

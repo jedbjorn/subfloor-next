@@ -100,7 +100,7 @@ impl Caller {
     // the normal return path may remove the lease.
     pub(super) async fn cancel(&self, key: Uuid) -> Api<Value> {
         let cancelled = sqlx::query(
-            "UPDATE box_queue SET status='cancelled',finished_at=now()
+            "UPDATE box_queue SET status='cancelled',finished_at=now(),end_reason='The person stopped or cancelled it'
                   WHERE run_id=$1 AND request_key=$2 AND finished_at IS NULL",
         )
         .bind(self.run)
@@ -120,7 +120,7 @@ impl Caller {
             "SELECT p.machine_id,p.paused,p.state='needs_look' AND b.look->>'reason' NOT IN ('access','setup','capability'),
                 EXISTS(SELECT FROM box_current_ready i WHERE i.machine_id=p.machine_id AND i.project_id=$3)
              FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
-             JOIN box_pool p ON p.machine_id=a.box_id JOIN test_boxes b ON b.machine_id=p.machine_id
+             JOIN box_admission p ON p.machine_id=a.box_id JOIN test_boxes b ON b.machine_id=p.machine_id
              WHERE lower(d.name)=lower($1) AND p.live AND NOT ({WINDOWS_RUNNER}) AND ($2::text IS NULL OR p.reset='snapshots')
                 AND ($4::text IS NULL OR p.platform=$4)",
         ))

@@ -328,11 +328,11 @@ def exercise(h, project, fresh):
     api("files/" + kept[0], status=410)
     print("✓ A reply resumes the closed chat on DEV 2 without bringing back its deleted files", flush=True)
 
-    # Nothing but a fresh result keeps a finished Build open. A plain
-    # state read does not mark the result seen. Clear the synthetic
-    # receipts here as the viewer does when the result becomes visible.
+    # A verified Build no longer shows a notice, but its unseen receipts
+    # still protect the sent file until the viewer acknowledges each one.
     build_chat = built["conversation_id"]
     wrong = built["files"][0]["id"]
+    assert not sql(f"SELECT 1 FROM visible_activity WHERE conversation_id='{build_chat}' AND state='result'")
     receipts = sql(f"SELECT id FROM unseen_results WHERE conversation_id='{build_chat}'").split()
     assert receipts and sql(f"SELECT chat_ready_to_close('{build_chat}')") == "f"
     assert api("files/" + wrong, raw=True)[1] == shot
@@ -396,6 +396,20 @@ def exercise(h, project, fresh):
     # Check every source of work against the real production predicate.
     # Roll back fixture rows before a provider could be dispatched.
     check_blockers(sql, pid, chat, again["id"], built)
+
+    # Close chat at a fallback offer is a pause, even on a repeated close.
+    api(path + "/presets", {"role": "DEV", "workload": "big", "provider": "claude", "model": "sonnet",
+                            "fallback": {"provider": "codex", "model": "standard", "allow_unknown": True}})
+    kept = add("paused.txt", b"Keep until the next turn")
+    paused = ask([kept], "LIMIT_TURN", {"workload": "big"}, "blocked")
+    assert paused["limited"]["offer"]["provider"] == "codex"
+    cid = paused["conversation_id"]
+    for _ in range(2):
+        api(f"conversations/{cid}/close", {})
+        assert api("files/" + kept["id"], raw=True)[1] == b"Keep until the next turn"
+    assert sql(f"SELECT closed_at IS NOT NULL AND NOT auto_close FROM conversations WHERE id='{cid}'") == "t"
+    assert sql(f"SELECT resume_at IS NULL FROM runs WHERE id='{paused['id']}'") == "t"
+    print("✓ Close chat at a limit keeps sent files without scheduling a retry", flush=True)
 
     # ---- What nobody sent goes by itself, and so does what no chat has.
     old = add("draft.txt", b"draft")

@@ -116,7 +116,7 @@ Return one JSON object. Copy the tree. spec is the whole corrected spec in Markd
         );
         self.begin(job, "PLN", None, "respec", attempt, reason.as_deref())
             .await?;
-        let phase = self.independent(&candidate, None, &self.plan.rounds[attempt]);
+        let phase = self.independent(&candidate, None, &self.plan.rounds[attempt], None);
         let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.keep_liberties(&mut result.answer).await?;
         self.record(job, "plan", &result, reason.as_deref()).await?;

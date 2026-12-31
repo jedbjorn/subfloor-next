@@ -37,7 +37,7 @@ Checks U04 S03 S04 U08 W06
 ## Switch projects from the drawer
 
 1. Select the **Subfloor logo** at the top left. Search by project name or checkout path. Pick a project to switch. Return to it in this window to pick up your chat or draft.
-2. Point at or tap a sign under a project to inspect it without switching. Amber means you have a request. A green package marks an unread result. Bring its message into view in the foreground chat to clear it. [Check in](#check-in-across-projects) takes you to waiting work.
+2. Point at or tap a sign under a project to inspect it without switching. Amber means you have a request. A green package marks an [unread result](workspace.md#switch-projects). Verification clears notices for that work. You can also clear one by bringing its message into view in the foreground chat. [Check in](#check-in-across-projects) takes you to waiting work.
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
 4. Choose **Global settings** from the drawer for personal preferences and connections. Its **Defaults** set models, delivery, team size and command access once for every project. Change a project that differs in its **Settings**, where **Use global default** gives it back. **Commands** is **Approve for me** or **Full access**.
 5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).
@@ -56,7 +56,7 @@ Checks S01 U15 U16 U17 U19 M10 M11 S11 U18 M21
 
 1. Open **Settings → General → Appearance**. Choose **Light**, **Dark** or **System** under **App theme**. Select **Save preferences**. Switch projects and check that your theme follows you.
 2. In **Chats**, pick a numbered agent. Each group shows free seats. Search that agent’s history, including closed chats. **Current** marks where you’ll return. Opening an older chat moves the marker. Reading a preview leaves it in place.
-3. On a phone, use **Check in** for open questions, **Chats** for a quick reply or **Docs** to read a spec. Review shared choices in [Decisions](#keep-project-knowledge). A theme or reader preset belongs to your login.
+3. On a phone, use **Check in** for open questions, **Chats** for a quick reply or **Docs** to read a spec. Read and change your own choices in [Decisions](#keep-project-knowledge). A theme or reader preset belongs to your login.
 
 Checks U01 U02 U03 U07 P03
 
@@ -310,7 +310,7 @@ Checks W21 W22 W06 W07 Q05 V24
 ## Plan a Team sprint
 
 1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds more seats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
-2. Choose **Roadmap → Add feature**. Record acceptance criteria, or leave them to PLN, and link blockers. Approved feature decisions follow the card. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
+2. Choose **Roadmap → Add feature**. Record acceptance criteria, or leave them to PLN, and link blockers. Your decisions for the card's stream follow it. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Any number of linked specs and decisions can go to review; what does not fit the prompt reaches the agents as files.
 4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
@@ -721,8 +721,10 @@ Checks U14 P05 P06 P08 V11 W21
 
 1. Use **Docs → New document** to write a project note or spec. In **Frozen docs and specs**, open a finished sprint’s immutable spec and choose **New draft** for future edits. Working drafts survive closeout.
 2. On **Roadmap**, select a stream and use **Split stream** to distribute cards while preserving links. Choose **Raise flag** on a feature to track an issue. Say who is next: you, an agent or something outside. **Flags** opens on **For you**. Resolve or reopen one there. High priority comes first.
-3. With [Jev enabled](workspace.md#decisions-and-documents), tell the agent a lasting project or feature choice in chat. Admins can approve their own proposals there or defer them to **Decisions → Proposed**. Review teammates’ proposals there too. Personal preferences apply automatically and stay private under **Decisions → My preferences**. Feedback is optional. Rejecting a current item retires it immediately.
-4. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
+3. Tell the agent a lasting choice in chat. It is [recorded and in force at once](workspace.md#decisions-and-documents), and it is yours: nobody approves it. **Decision recorded**, **Project preference recorded** or **Global preference recorded** shows under the reply. Open the line to change its text, turn a decision into a preference or back, and choose its stream, the whole project or all your projects.
+4. Keep working. After three more turns, or five minutes, Jev reads what you said before and after and judges the entry by your intent. If the engine reworded, combined, replaced, placed or marked something, **Decision updated** appears under a reply. Open it for **Edit** and **Undo** on each action. No line means nothing changed.
+5. Open **Decisions** for your own entries by stream, your preferences, **Recent changes** and **How it is going**. Teammates' decision lines are there by name, read-only, and their preferences never. Each list holds 20 entries unless the server owner [moved the slider](admin.md#decisions-and-preferences-on-this-server). What every member's agents must follow goes into a [project rule](workspace.md#project-rules).
+6. For repeatable instructions, admins can use **Settings → Skills → New skill**. Set a trigger, the audience and the roles it is for, then **Create skill**. Members can invoke an assigned skill by its dollar-prefixed name.
 
 Checks P01 P02 P03 P06 P07 P08 M17 M18
 

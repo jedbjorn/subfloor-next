@@ -405,6 +405,21 @@ digest() {
               rel = substr(p, length(root) + 2); slash = index(rel, "/")
               top = slash ? substr(rel, 1, slash - 1) : rel
               key = root "/" top
+              # On every distro systemd touches empty stamps when timers run.
+              # Ignore only the time, in both the digest and Ubuntu evidence.
+              if ((root == r "/var/cache" && rel == "fwupd") ||
+                  (root == r "/var/lib" && (rel == "systemd" || rel == "systemd/timers"))) {
+                  parents[key] = parents[key] ":" $1
+                  safe[rel] = ($1 ~ /^drwx[r-]-[x-][r-]-[x-]:0:0:/)
+              }
+              if ($1 == "-rw-r--r--:0:0:1" && !size &&
+                  ((safe["fwupd"] && rel == "fwupd/devices.json") ||
+                   (safe["systemd"] && safe["systemd/timers"] && rel ~ /^systemd\/timers\/stamp-[^/]+[.]timer$/))) mt = 0
+              # Keep the existing fwupd mode and parent suffix.
+              if ((root == r "/var/cache" && rel == "fwupd/devices.json") ||
+                  (root == r "/var/lib" && rel == "systemd/timers/stamp-fwupd-refresh.timer")) {
+                  stamp[key] = parents[key] ":" $1
+              }
               if (tracking(top) && !(root == r "/var/lib" && $1 ~ /^-/ && rel == "systemd/timesync/clock" && !size)) {
                   proof_count[top]++
                   proof_top[rel] = top
@@ -413,20 +428,6 @@ digest() {
                   proof_time[rel] = mt
                   proof_dev[rel] = dev
                   proof_inode[rel] = inode
-              }
-              # fwupd can refresh two empty records while the box is idle.
-              # Keep counting both, including their mode, owner, link count
-              # and parent metadata. Only a safe empty stamp can change time.
-              if ((root == r "/var/cache" && rel == "fwupd") ||
-                  (root == r "/var/lib" && (rel == "systemd" || rel == "systemd/timers"))) {
-                  parents[key] = parents[key] ":" $1
-                  safe[rel] = ($1 ~ /^drwx[r-]-[x-][r-]-[x-]:0:0:/)
-              }
-              if ((root == r "/var/cache" && rel == "fwupd/devices.json") ||
-                  (root == r "/var/lib" && rel == "systemd/timers/stamp-fwupd-refresh.timer")) {
-                  stamp[key] = parents[key] ":" $1
-                  if ($1 == "-rw-r--r--:0:0:1" && !size &&
-                      (safe["fwupd"] || (safe["systemd"] && safe["systemd/timers"]))) mt = 0
               }
               # Split package records from application data. A package
               # change never excuses other files in the same directory.

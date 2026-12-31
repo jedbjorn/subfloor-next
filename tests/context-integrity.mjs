@@ -102,10 +102,14 @@ export async function contextIntegrity(browser, page, url, fixture) {
   const second = await browser.newPage()
   second.setDefaultTimeout(7500)
   try {
-    await second.goto(decisions)
+    // A proposal only comes from an import, and is accepted there.
+    await second.goto(decisions + '&filter=imported')
     const record = name => second.locator('article.record').filter({ hasText: name })
     const selected = record('Selected Unicode proposal')
-    await selected.getByRole('button', { name: 'Approve' }).click()
+    await selected.getByRole('checkbox').check()
+    await second.getByRole('button', { name: 'Accept 1', exact: true }).click()
+    await second.getByRole('dialog').getByRole('button', { name: 'Accept 1', exact: true }).click()
+    await second.getByLabel('Decision status').selectOption('')
     await selected.getByText('Active').waitFor()
     assert.equal(await record('Competing Unicode proposal').count(), 0)
     await dialog.getByRole('button', { name: 'Save changes' }).click()
@@ -114,13 +118,16 @@ export async function contextIntegrity(browser, page, url, fixture) {
     await dialog.getByRole('button', { name: 'View decisions · 1' }).waitFor()
     const before = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
     assert.deepEqual(before.features.find(f => f.id === feature).decisions, [winner])
-    await selected.getByRole('button', { name: 'Reject' }).click()
+    // Its owner retires it: out of force at once, on every open page.
+    const entry = url + '/api/entries/' + winner
+    const { revision } = (await (await second.request.get(entry)).json()).entry
+    assert((await second.request.post(entry + '/retire', { data: { revision } })).ok())
     await selected.waitFor({ state: 'detached' })
     await dialog.getByRole('button', { name: 'View decisions · 1' }).waitFor({ state: 'detached' })
     const plan = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
     assert(!plan.features.find(f => f.id === feature).decisions.includes(winner))
   } finally { await second.close() }
-  console.log('✓ Two browser tabs observe replacement, obsolete proposal removal, stale editor rejection and live feature refresh')
+  console.log('✓ Two browser tabs observe replacement, obsolete proposal removal, stale editor rejection and live feature refresh on Retire')
 
   // One person's agents can save in bursts. An open screen shows the end of
   // it without reloading for every save.
