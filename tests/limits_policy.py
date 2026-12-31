@@ -1,7 +1,7 @@
 """The limits as the operator set them, from integration.py --limits-policy.
 
 Few hard stops, each shown to let the work go on: role messages past six
-exchanges and the one hourly cap, a missed question and the next one, a
+on one thread and the one hourly cap, a missed question and the next one, a
 reviewed launch with more than eight specs, a person's word to go over the
 usage reserve (and nobody else's), and several background jobs at once."""
 import http.client
@@ -32,29 +32,28 @@ def exercise(h, project, fresh):
     def ask(prompt, **extra):
         return api(url + "/runs", {"kind": "ask", "prompt": prompt, **extra})
 
-    # ---- Messages: ADM and DevOps go past six exchanges on one thread with no
-    # person in between; the 50th wake in the hour is the last.
-    def pong(first, already):
-        adm = wait(ask("ROLE_MSG check", role="ADM"), "complete")["conversation_id"]
-        sql(f"""INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
-                  to_role,owner_login,kind,body,wake,held)
-                SELECT gen_random_uuid(),'Earlier',1,'{pid}','ADM','{adm}','OPS','local',
-                  'request','Earlier '||n,true,'gone' FROM generate_series(1,{already}) n""")
-        note = {"to": "DevOps", "kind": "request", "body": first + "\nROLE_MSG pong 1"}
-        run = wait(ask("ROLE_MSG send " + json.dumps(note), conversation_id=adm), "complete")
-        thread = sql(f"SELECT thread_id FROM role_messages WHERE from_run='{run['id']}'")
-        until(lambda: sql(f"SELECT count(*) FROM role_messages WHERE thread_id='{thread}' AND held='hourly'") == "1",
-              "the exchange never met the hourly cap", 120)
-        rows = json.loads(sql(f"""SELECT json_agg(json_build_array(from_role,woke_run IS NOT NULL,held) ORDER BY created_at)
-                                  FROM role_messages WHERE thread_id='{thread}'"""))
-        woke = int(sql(f"""SELECT count(*) FROM role_messages WHERE from_conversation='{adm}' AND wake
-                           AND created_at>now()-interval '1 hour' AND held IS DISTINCT FROM 'hourly'"""))
-        api(f"messages/{thread}/set-aside", {})
-        return rows, woke
-    rows, woke = pong("Could you look at the runner image?", 45)
-    assert len(rows) > 6 and all(m[1] for m in rows[:-1]) and rows[-1][1:] == [False, "hourly"], rows
-    assert woke == 50, woke
-    print(f"✓ {len(rows)} messages on one thread without a person; the sender's 51st wake in an hour waits", flush=True)
+    # ---- Messages: DEV wakes ADM more than six times on one thread; its 50th
+    # wake in the hour is the last. ADM and DevOps cannot wake each other back.
+    dev = wait(ask("ROLE_MSG check", role="DEV"), "complete")["conversation_id"]
+    sql(f"""INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
+              to_project,to_role,owner_login,kind,body,wake,held)
+            SELECT gen_random_uuid(),'Earlier',1,'{pid}','DEV','{dev}','{pid}','ADM','local',
+              'request','Earlier '||n,true,'gone' FROM generate_series(1,42) n""")
+    thread, sent = None, []
+    for n in range(1, 10):
+        note = {"kind": "request", "body": f"Could you look at runner image {n}?\nROLE_MSG answer",
+                **({"thread": thread} if thread else {"to": "ADM"})}
+        run = wait(ask("ROLE_MSG send " + json.dumps(note), conversation_id=dev), "complete")
+        row = until(lambda: sql(f"""SELECT json_build_array(m.thread_id,m.held,r.status) FROM role_messages m
+                                    LEFT JOIN runs r ON r.id=m.woke_run WHERE m.from_run='{run['id']}'
+                                      AND (m.held IS NOT NULL OR r.status='complete')"""), f"message {n} woke nobody")
+        found, *state = json.loads(row)
+        thread = thread or found
+        assert found == thread, row
+        sent.append(state)
+    assert all(m == [None, "complete"] for m in sent[:-1]) and sent[-1] == ["hourly", None], sent
+    api(f"messages/{thread}/set-aside", {})
+    print(f"✓ {len(sent)} messages on one thread wake ADM until the hour's 50th; the 51st waits", flush=True)
 
     # ---- Questions: twelve at once in two calls, and none of them holds the turn.
     me = Person(h, project)

@@ -67,9 +67,9 @@ def exercise(h, project, fresh):
         assert text.count("Be proactive. Investigate first") == posture
         # When to write to a teammate is said once, and only where a turn can.
         sends = "```subfloor-message" in text or "- message(to, kind, body)" in text
-        assert text.count("Send a message only when it moves the work forward") == sends
+        assert text.count("Send a message only when it moves work forward") == sends
         assert text.count("Never relay a shared test VM request") == sends
-        assert text.count("Never confirm, thank or say you received something") == sends
+        assert text.count("Never confirm, thank or acknowledge") == sends
         assert ("descriptive Markdown links" in text) == chat
         if chat:
             assert "fenced code for commands" in text and "small tables" in text
