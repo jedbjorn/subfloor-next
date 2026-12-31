@@ -100,7 +100,7 @@ fn owner_bridge_is_scoped_to_the_current_project() {
 }
 
 #[test]
-fn adm_can_recheck_a_guest_without_server_box_controls() {
+fn adm_can_run_a_command_and_recheck_a_guest_without_server_box_controls() {
     let recheck = action(json!({"action":"test_box","target":"m1","do":"recheck"}));
     for who in [
         Who::Adm { owner: true },
@@ -108,6 +108,7 @@ fn adm_can_recheck_a_guest_without_server_box_controls() {
         Who::Server,
     ] {
         assert!(recheck.allowed(who));
+        assert!(action(json!({"action":"box_command","target":"m1","command":"ls"})).allowed(who));
     }
     for op in SERVER_ONLY.iter().chain(&[
         r#"{"action":"test_box","target":"m1","do":"accept"}"#,
@@ -138,6 +139,7 @@ fn project_devops_has_a_closed_list() {
     }
     for op in SERVER_ONLY.iter().chain(&[
         r#"{"action":"setup","target":"local"}"#,
+        r#"{"action":"box_command","target":"m1","command":"ls"}"#,
         r#"{"action":"attach","target":"m1"}"#,
         r#"{"action":"merging","deploys":true}"#,
         r#"{"action":"test_box","target":"m1","do":"accept"}"#,
@@ -161,7 +163,6 @@ const SERVER_ONLY: &[&str] = &[
     r#"{"action":"block","request":"r1","note":"x"}"#,
     r#"{"action":"add_device","device":"d1"}"#,
     r#"{"action":"trust_device","device":"d1","account":"sfdev"}"#,
-    r#"{"action":"box_command","target":"m1","command":"ls"}"#,
     r#"{"action":"forget_machine","target":"m1"}"#,
     r#"{"action":"list_vms"}"#,
     r#"{"action":"audit"}"#,
@@ -180,6 +181,7 @@ fn only_the_owner_reaches_what_cannot_be_undone() {
         json!({"action":"pause","target":"m1"}),
         json!({"action":"offer","target":"m1","request":"r1"}),
         json!({"action":"test_box","target":"m1","do":"reset"}),
+        json!({"action":"test_box","target":"m1","do":"accept","reason":"Planned update"}),
         json!({"action":"test_box","target":"m1","do":"prepare"}),
         json!({"action":"test_box","target":"m1","do":"update"}),
         json!({"action":"test_box","target":"m1","do":"reboot"}),
@@ -314,7 +316,6 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         json!({"action":"cancel_work","work":"w1"}),
         json!({"action":"read_repo","project":"p1"}),
         json!({"action":"wait","target":"m2"}),
-        json!({"action":"box_command","target":"m2","command":"ls /opt"}),
         json!({"action":"trust_device","device":"d1","account":"sfdev"}),
     ] {
         let parsed = action(op.clone());

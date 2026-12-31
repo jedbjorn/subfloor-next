@@ -18,6 +18,14 @@ import testbox
 # what the host gives it: the receipts so far and the current picture.
 PLANNER = r'''
 plans = Path(__file__).with_name("fleet-plans.json")
+# ADM's later steps repeat the original request under the operator label.
+# Earlier role messages in the inbox do not select a plan.
+current = re.split(r"Current (?:operator request|role message [^\n]+):\n", prompt)[-1]
+wakes = re.findall(r"FLEET_WAKE ([A-Za-z ]+)", current)
+if wakes:
+    request = wakes[-1]
+elif current.startswith("The person went through your questions") and "End the loan on box1?" in current:
+    request = "Owner approves release"
 if plans.exists() and request in json.loads(plans.read_text()):
     plan = json.loads(plans.read_text())[request]
     calls = Path(__file__).with_name("fleet-calls.jsonl")
@@ -417,59 +425,205 @@ def exercise(h, root):
     assert 'It is idle again.' in ask(baseline)["answer"]
     assert sql(f"SELECT reference IS NOT NULL FROM test_boxes WHERE machine_id='{rolling}'") == "t"
     guest = h.state.parent / "testbox" / "boxes" / testbox.BOX
-    residue = guest / "opt" / "private-recheck-fixture"
-    residue.write_text("owner-only finding")
-    sql(f"""UPDATE test_boxes SET state='needs_look',
-        look='{{"reason":"changes","residue":["private-recheck-fixture"]}}',revision=revision+1
-        WHERE machine_id='{rolling}'""")
+    box = testbox.Box(h, rolling, pid, beta)
+    home = guest / "home/sf-test"
+    recheck = {"action": "test_box", "target": "@box1", "do": "recheck"}
+    command = {"action": "box_command", "target": "@box1", "command": "sudo -n echo repaired"}
+    take = {"action": "test_box", "target": "@box1", "do": "accept"}
+    reason = "The new setting is intentional."
+    state = f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'"
+    owner = f"machines/{rolling}/test-box"
 
-    def adm_recheck(goal, remote=None, expected="complete"):
-        target = "m99" if expected == "blocked" else "@box1"
-        ops_admin.answer(h, {goal: {"action": "test_box", "target": target, "do": "recheck"}})
-        run = api(f"projects/{pid}/runs", {"role": "ADM", "kind": "ask", "prompt": goal,
-                  "setup": True, "request_id": str(uuid.uuid4()),
-                  "selection": {"provider": "codex", "workload": "question"}}, remote=remote)
-        until = time.monotonic() + 30
-        while time.monotonic() < until:
-            row = api("state?conversation=" + run["conversation_id"], remote=remote)["runs"][0]
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == expected, row
-                captures = [c for c in ops_admin.captured(h) if goal in c["prompt"]]
-                return row["answer"], captures
-            time.sleep(.04)
-        raise AssertionError(row)
+    # Let the real driver consider a waiter during the command.
+    goal = "Install probe on idle box1"
+    plan(goal, [{**command, "command": 'sudo -n pacman -S probe && touch "$SF_BOX_ROOT/started"; '
+                 'timeout 30 sh -c \'until test -e "$SF_BOX_ROOT/finish"; do sleep .1; done\''}, "Installed."])
+    run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
+    box.until(lambda: (guest / "started").exists(), "idle command to start")
+    assert sql(state) == "idle" and box.owner()["box"]["look"] is None
+    loan = testbox.request_box(box, "local")
+    testbox.swept(box)
+    assert not box.lease() and sql(f"SELECT status FROM box_queue WHERE run_id='{loan}'") == "waiting"
+    (guest / "finish").touch()
+    assert "Done." in wait(run, "complete")["answer"]
+    box.until(lambda: box.lease() == "held", "the waiting loan")
+    assert sql(f"SELECT reference::text LIKE '%probe%' FROM test_boxes WHERE machine_id='{rolling}'") == "t"
+    print("✓ An idle command holds off a waiter and takes a fresh reference before the loan", flush=True)
+
+    until = sql(f"SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id='{rolling}'")
+    plan("Try a command on loan", [command, "Finished."])
+    assert until + " UTC" in ask("Try a command on loan")["answer"]
+    for op in ("accept", "recheck"):
+        assert until in api(owner + "/" + op, {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
+    print("✓ A loan refuses repairs with its end time", flush=True)
+
+    def wake(goal, actions, project=None, login="local", expected="complete"):
+        if project:
+            ops_admin.answer(h, {goal: [*actions, "Finished."]})
+        else:
+            plan(goal, [*actions, "Finished."])
+        to = f"'{project}','ADM'" if project else "NULL,'OPS'"
+        source = "DEV" if project else "ADM"
+        message = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+              VALUES ('{project or pid}','{login}','Repair','{source}') RETURNING id)
+            INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
+              to_project,to_role,owner_login,kind,body,wake)
+            SELECT gen_random_uuid(),'Repair',1,'{project or pid}','{source}',id,{to},'{login}',
+               'request','FLEET_WAKE {goal}',true FROM c RETURNING id""").splitlines()[0]
+        row = f"FROM runs WHERE role_message='{message}'"
+        box.until(lambda: sql("SELECT status " + row) not in ("", "queued", "running"), goal, 45)
+        answer = sql("SELECT answer " + row)
+        assert sql("SELECT status " + row) == expected, (goal, answer, sql("SELECT progress " + row))
+        return answer
+
+    # A real loan leaves a new admin setting. The look reports its directory.
+    residue = guest / "etc/sudoers.d"
+    residue.mkdir()
+    (residue / "fixture").touch()
+    release = {"action": "test_box", "target": "@box1", "do": "release"}
+    question = "End the loan on box1?"
+    reply = wake("Confirm release", [release, "Question for you: " + question])
+    assert "owner's own word" in reply and box.lease() == "held", reply
+    qid = sql(f"SELECT id FROM questions WHERE role='OPS' AND body='{question}'")
+    assert qid
+    plan("Owner approves release", [release, "Released."])
+    api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": qid, "version": 1, "choice": 0}]})
+    answered = f"FROM runs r JOIN question_answers a ON a.run_id=r.id WHERE a.asked_run=(SELECT run_id FROM questions WHERE id='{qid}')"
+    box.until(lambda: sql("SELECT r.status " + answered) not in ("", "queued", "running"), "the owner's answer")
+    reply = sql("SELECT r.answer " + answered)
+    assert "Ended the lease" in reply, reply
+    assert sql("SELECT r.role_message IS NOT NULL " + answered) == "t"
+    print("✓ Only the owner's yes lets message-woken DevOps end the loan", flush=True)
+    sql(f"UPDATE runs SET status='complete',finished_at=now() WHERE id='{loan}'")
+    box.until(lambda: not box.lease() and sql(state) == "needs_look", "withheld return", 100)
+    assert sql(f"SELECT project_id FROM box_blocks WHERE machine_id='{rolling}' AND closed_at IS NULL") == pid
+    leftover = home / "after-return"
 
     url = f"projects/{pid}"
     h.membership(url, pid)
     api(url + "/members", {"login": h.USER, "role": "admin"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
-    goal = "Project admin recheck of an unassigned guest"
-    _, recorded = adm_recheck(goal, remote=h.USER, expected="blocked")
-    assert not any(t.get("test_box_recheck") for t in picture(recorded[0])["targets"])
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "needs_look"
+    (repos / "beta/.test-repository").write_text("Subfloor integration test")
+    for project, login, name in [(pid, h.USER, "alpha"), (beta, "local", "beta")]:
+        goal = "Repair for " + name
+        answer = wake(goal, [command, recheck], project, login)
+        assert "repaired" in answer and "Still withheld" in answer, answer
+        assert ("sudoers.d" in answer) == (project == pid), answer
+        if project != pid:
+            captured = [c for c in ops_admin.captured(h) if c["request"] == goal]
+            assert captured and "another project's loan" in answer and "sudoers.d" not in str(captured)
+        assert "Only DevOps or the server owner" in wake("Take for " + name, [take], project, login, "blocked")
+        print(f"✓ Woken ADM for {name} runs sudo and rechecks, reads only its own findings and cannot accept", flush=True)
+    goal = "Save setup on the unassigned guest"
+    ops_admin.answer(h, {goal: {"action": "setup", "target": "@box1", "verify": "make test"}})
+    run = api(f"projects/{pid}/runs", {"role": "ADM", "kind": "ask", "prompt": goal,
+              "setup": True, "request_id": str(uuid.uuid4()),
+              "selection": {"provider": "codex", "workload": "question"}}, remote=h.USER)
+    def adm():
+        return api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][0]
+    box.until(lambda: adm()["status"] not in ("queued", "running"), goal)
+    assert adm()["status"] == "blocked" and "unassigned test box" in adm()["answer"], adm()["answer"]
+    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{rolling}'")
+    print("✓ Seeing an unassigned guest does not let another admin configure it", flush=True)
 
-    goal = "Owner ADM recheck of blocked box1"
-    answer, recorded = adm_recheck(goal)
-    assert 'rechecked "box1". It still needs a look' in answer, answer
-    shown, = [t for t in picture(recorded[0])["targets"] if t.get("test_box_recheck")]
-    assert shown["label"] == "box1" and not shown["assigned"], shown
-    assert "private-recheck-fixture" not in answer + "".join(c["prompt"] for c in recorded)
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "needs_look"
+    leftover.mkdir()
+    assert "one-line reason" in wake("Try without reason", [take], expected="blocked")
+    assert leftover.exists() and sql(state) == "needs_look"
+    assert "Accepted" in wake("Take the setting", [{**take, "reason": reason}])
+    event = json.loads(sql(f"SELECT detail FROM box_events WHERE machine_id='{rolling}' AND kind='accepted' ORDER BY id DESC LIMIT 1"))
+    assert event["who"] == "DevOps" and not event["asked"] and event["reason"] == reason and event["at"]
+    assert "sudoers.d" in str(event["lines"]) and event["moved"] == ["/home/sf-test/after-return"], event
+    assert not leftover.exists() and list((guest / "var/subfloor-returns").glob("*/home/sf-test/after-return"))
+    assert sql(state) == "idle"
+    (residue / "fixture").unlink()
+    residue.rmdir()
+    print("✓ DevOps takes a withheld machine by itself only with a reason; the event records the move and findings", flush=True)
 
-    residue.unlink()
-    answer, _ = adm_recheck("Recheck box1 after cleanup")
-    assert 'rechecked "box1" and returned it to the pool' in answer, answer
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "idle"
+    sql(f"UPDATE machine_maintenance SET paused=true WHERE machine_id='{rolling}'")
+    waiting = testbox.request_box(box, "local")
+    plan("Work while paused", [command, recheck, "Checked."])
+    answer = ask("Work while paused")["answer"]
+    assert "repaired" in answer and "idle again" in answer and not box.lease(), answer
+    assert sql(f"SELECT status FROM box_queue WHERE run_id='{waiting}'") == "waiting"
+    sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{waiting}'")
+    print("✓ Pause keeps loans out but allows command and recheck", flush=True)
+
+    # No actual sign-in: the location alone is a finding.
+    marker = home / ".env"
+    marker.write_text("fixture only")
+    plan("Command with saved sign-in", [command, "Finished."])
+    answer = ask("Command with saved sign-in")["answer"]
+    assert ".env" in answer and "owner" in answer and sql(state) == "needs_look", answer
+    assert ".env" in wake("Refuse to take", [{**take, "reason": reason}], expected="blocked")
+    assert ".env" in wake("Refuse ADM command", [command], beta)
+    assert ".env" in api(owner + "/accept", {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
+    marker.unlink()
+    assert api(owner + "/recheck", {"revision": box.owner()["box"]["revision"]})["ok"]
+    print("✓ A sign-in place refuses commands and acceptance until the owner clears it", flush=True)
+
+    # An unconfirmed desktop command is not permission to stop the session.
+    (guest / "fake-state/desktop").touch()
+    (guest / "fake-state/units-running").write_text("gdm.service loaded active running\n")
+    (guest / ".drop-check").touch()
+    answer = wake("Lose a command reply", [{**command, "command": "echo once"}, recheck], beta)
+    assert "did not report back" in answer and "server owner can take" in answer, answer
+    assert "gdm.service" in answer and "another project's loan" not in answer, answer
+    answer = wake("Check interrupted machine", [recheck], pid, h.USER)
+    assert "gdm.service" not in answer and "another project's loan" not in answer, answer
+    assert "did not report back" in answer and "server owner can take" in answer, answer
+    assert sql(state) == "needs_look" and not (guest / "fake-state/stops").exists()
+    old = box.owner()["box"]["revision"]
+    (guest / "etc/ssh").mkdir()
+    assert not api(owner + "/recheck", {"revision": old})["ok"]
+    assert "/etc/ssh" in api(owner + "/accept", {"revision": old}, status=409)["error"]
+    print("✓ Desktop work stays running, and a stale click returns the changed lines", flush=True)
+
+    # Too little room for the move does not block the owner's decision.
+    (guest / "fake-state/free").write_text("0")
+    leftover.mkdir()
+    ps = guest / "fakebin/ps"
+    ps.write_text('#!/bin/sh\ntest "$3 $4" = "-o comm=" || exit 1\nfor i in $(/usr/bin/seq 25); do echo "/bin/app$i"; done\n')
+    ps.chmod(0o755)
+    assert api(owner + "/accept", {"revision": box.owner()["box"]["revision"]})["ok"]
+    event = json.loads(sql(f"SELECT detail FROM box_events WHERE machine_id='{rolling}' AND kind='accepted' ORDER BY id DESC LIMIT 1"))
+    assert event["who"] == "owner" and event["asked"] and event["reason"] is None
+    assert event["processes"] == [f"app{i}" for i in range(1, 21)], event
+    assert event["left_in_place"] == ["/home/sf-test/after-return"] and leftover.exists() and sql(state) == "idle"
+    print("✓ The owner can take a paused guest with an unmoved path and up to 20 program names on record", flush=True)
+
+    sql(f"""UPDATE test_boxes SET state='needs_look',look='{{"reason":"changes"}}',
+            revision=revision+1,reference=NULL WHERE machine_id='{rolling}'""")
+    answer = wake("Missing picture", [recheck], beta, expected="blocked")
+    assert "DevOps" in answer and "server owner" in answer, answer
+    marker.write_text("fixture only")
+    answer = wake("Missing picture and sign in", [recheck])
+    assert ".env" in answer and "owner" in answer and sql(state) == "needs_look", answer
+    marker.unlink()
+    assert "idle again" in wake("Restore picture", [recheck])
+    assert sql(f"SELECT reference IS NOT NULL FROM test_boxes WHERE machine_id='{rolling}'") == "t"
+    print("✓ Only DevOps or the owner can recheck without a reference, never over a sign-in", flush=True)
 
     sql(f"""INSERT INTO project_environments(project_id,machine_id,dev_checks,verify)
-        VALUES('{pid}','{rolling}',true,'make saved-check');
-        UPDATE test_boxes SET state='needs_look',look='{{"reason":"changes"}}',revision=revision+1
-        WHERE machine_id='{rolling}'""")
-    answer, _ = adm_recheck("Project admin recheck of the assigned guest", remote=h.USER)
-    assert 'rechecked "box1" and returned it to the pool' in answer, answer
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'") == "idle"
-    assert sql(f"SELECT verify FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'") \
-        == "make saved-check"
-    sql(f"DELETE FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'")
-    print("✓ ADM rechecks rolling guests with scoped access and keeps owner findings private",
-          flush=True)
+        VALUES('{pid}','{rolling}',true,'make saved-check')""")
+    assert "returned it to the pool" in wake("Recheck assigned guest", [recheck], pid, h.USER)
+    assert sql(f"SELECT verify FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'") == "make saved-check"
+    print("✓ Assigned guest recheck keeps the project's saved check", flush=True)
+
+    # A hard restart cannot run the command guard's destructor. Exercise the
+    # actual queue after restart with an unpaused machine and a live waiter.
+    sql(f"UPDATE machine_maintenance SET paused=false WHERE machine_id='{rolling}'")
+    goal = "Interrupt an idle repair"
+    plan(goal, [{**command, "command": 'touch "$SF_BOX_ROOT/repair-started"; sleep 15'}, "Interrupted."])
+    run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
+    box.until((guest / "repair-started").exists, "the command to reach the guest")
+    h.crash()
+    h.launch()
+    assert sql(f"SELECT state FROM machine_commands WHERE run_id='{run['id']}'") == "lost"
+    waiting = testbox.request_box(box, "local")
+    testbox.swept(box)
+    assert sql(state) == "needs_look" and not box.lease()
+    assert box.owner()["box"]["look"]["reason"] == "changes"
+    assert sql(f"SELECT status FROM box_queue WHERE run_id='{waiting}'") == "waiting"
+    assert "did not report back" in sql(f"SELECT look->>'note' FROM test_boxes WHERE machine_id='{rolling}'")
+    sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{waiting}'")
+    print("✓ A crash before a command reports back keeps the restarted pool from lending the guest", flush=True)

@@ -162,7 +162,7 @@ pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
 }
 
 /// When a message is worth its cost. Every role that can send reads this.
-pub(crate) const WHEN: &str = "Send a message only when it moves the work forward or clears what blocks it. Never relay a shared test VM request, wait, repair or return to another role. The host handles these directly. Check the records first. \"Done\" is worth sending only to someone who waits for it to start. Never confirm, thank or say you received something, and do not answer a message that only does that.\n";
+pub(crate) const WHEN: &str = "Send a message only when it moves work forward. Check the records first. Never relay a shared test VM request, wait, repair or return. ADM and DevOps: act on the machine yourself, one real try, never pass it to the other role. Tell the person in one line what remains, what you found and tried. Answer a role on its thread as done, which wakes nobody. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
 
 /// What a project role reads in its instructions when it can send.
 pub(crate) fn guidance(role: &str) -> String {
@@ -302,7 +302,6 @@ pub(crate) async fn send(
         seen(At::new("role message", Direction::Model).scope(scope), body);
     }
     let body = crate::vault::scrub::scrub_owned(body.to_owned());
-    let wake = waking(&m.kind);
     let id = Uuid::new_v4();
     // The thread and its other party: an explicit thread, or the message
     // that woke this turn when it writes back to that sender.
@@ -378,6 +377,14 @@ pub(crate) async fn send(
             }
         }
     };
+    // A turn cannot wake its sender back, even via another thread or seat.
+    // Compare the resolved party: server DevOps has no project.
+    let back = waking(&m.kind)
+        && woken
+            .as_ref()
+            .is_some_and(|w| w.from_role == to_role && w.from_project == to_project);
+    let kind = if back { "info" } else { &m.kind };
+    let wake = waking(kind);
     // The chain. A reply against it may still inform, never wake.
     let grant_needed = s.role == "ADM" && to_role == "DEV" && (reply.is_none() || wake);
     let granted = if grant_needed {
@@ -436,7 +443,11 @@ pub(crate) async fn send(
     if to_role != "OPS" && to_project.is_none() {
         return Err(format!("Not sent: {}", refusal(&s.role)));
     }
-    let thread = reply.as_ref().map_or_else(Uuid::new_v4, |p| p.thread_id);
+    let new_thread = reply.is_none() || (back && m.thread.is_none());
+    let thread = match &reply {
+        Some(p) if !new_thread => p.thread_id,
+        _ => Uuid::new_v4(),
+    };
     // Dropped: the same body on this thread, or a new thread repeating one
     // this sender opened with the same receiver today.
     let duplicate = sqlx::query_scalar::<_, bool>(
@@ -450,7 +461,7 @@ pub(crate) async fn send(
     .bind(s.conversation)
     .bind(&to_role)
     .bind(to_project)
-    .bind(reply.is_none())
+    .bind(new_thread)
     .fetch_one(&mut **tx)
     .await
     .map_err(fail)?;
@@ -481,14 +492,14 @@ pub(crate) async fn send(
         (sent >= PER_HOUR).then_some("hourly")
     };
     let subject = match &reply {
-        Some(_) => sqlx::query_scalar::<_, String>(
+        Some(_) if !new_thread => sqlx::query_scalar::<_, String>(
             "SELECT subject FROM role_messages WHERE thread_id=$1 ORDER BY created_at LIMIT 1",
         )
         .bind(thread)
         .fetch_one(&mut **tx)
         .await
         .map_err(fail)?,
-        None => subject(&body),
+        _ => subject(&body),
     };
     sqlx::query(
         "INSERT INTO role_messages(id,thread_id,subject,hops,from_project,from_role,from_seat,
@@ -509,7 +520,7 @@ pub(crate) async fn send(
     .bind(m.seat.filter(|n| (1..=8).contains(n)))
     .bind(to_conversation)
     .bind(&owner)
-    .bind(&m.kind)
+    .bind(kind)
     .bind(&body)
     .bind(wake)
     .bind(held)
@@ -525,12 +536,16 @@ pub(crate) async fn send(
             .map_err(fail)?;
     }
     let to = name(&to_role).to_owned();
-    let line = held.map(|_| {
-        format!(
+    let line = if back {
+        Some(format!(
+            "Saved as info: {to} woke this turn and cannot be woken back."
+        ))
+    } else {
+        held.map(|_| format!(
             "{to} reads it at its next turn: {} already woke others {PER_HOUR} times this hour.",
             name(&s.role)
-        )
-    });
+        ))
+    };
     Ok(Sent {
         thread,
         to_role,
@@ -940,9 +955,10 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         let rid = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO runs(id,conversation_id,prompt,kind,dev,verify,machine_id,environment_revision,
-                packs,pack_versions,revit_year,named_checks,role_message)
+                packs,pack_versions,revit_year,named_checks,role_message,setup_grant)
              SELECT $1,$2,$3,'ask',p.dev,p.verify,p.machine_id,p.environment_revision,
-                e.packs,e.pack_versions,e.revit_year,'[]'::jsonb,$4
+                e.packs,e.pack_versions,e.revit_year,'[]'::jsonb,$4,
+                (SELECT grant_id FROM members WHERE project_id=p.id AND login=$6 AND role='admin' AND $7='ADM')
              FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
              WHERE p.id=$5 RETURNING id",
         )
@@ -951,6 +967,8 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         .bind(&prompt)
         .bind(m.id)
         .bind(project)
+        .bind(&m.owner_login)
+        .bind(&m.to_role)
         .fetch_one(&mut *tx)
         .await?;
         // A chat keeps its model across turns; a new chat takes the role's preset.

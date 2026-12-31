@@ -46,8 +46,12 @@ impl Session<'_> {
                 Err(e) => Err(e),
             },
             Action::ListVms {} => self.list_vms().await,
-            Action::TestBox { target, verb } => match pick(&target) {
-                Ok(c) => self.test_box(c, verb, handles).await,
+            Action::TestBox {
+                target,
+                verb,
+                reason,
+            } => match pick(&target) {
+                Ok(c) => self.test_box(c, verb, reason.as_deref(), handles).await,
                 Err(e) => Err(e),
             },
             Action::BoxCommand { target, command } => match pick(&target) {
@@ -282,6 +286,11 @@ impl Session<'_> {
 
     /// A machine that is a test box, and its revision as the model saw it.
     pub(super) fn test_box_of(&self, choice: &Choice, handles: &Handles) -> Api<(Uuid, i64)> {
+        if matches!(self.who, Who::Adm { .. }) {
+            return choice
+                .recheck_box
+                .ok_or_else(|| bad("Choose a rolling test box from the current inventory."));
+        }
         let m = self.tailnet(choice)?;
         let id = m.machine.id;
         choice
@@ -294,13 +303,11 @@ impl Session<'_> {
         &mut self,
         choice: &Choice,
         verb: BoxVerb,
+        reason: Option<&str>,
         handles: &Handles,
     ) -> Api<()> {
-        if matches!(self.who, Who::Adm { .. }) && verb == BoxVerb::Recheck {
-            return self.recheck_shared_box(choice).await;
-        }
         let (id, revision) = self.test_box_of(choice, handles)?;
-        let m = self.tailnet(choice)?;
+        let m = choice.registration()?;
         drop(self.begin(Some(choice)).await?);
         // Old clients cannot retire a tagged guest. The check operation
         // handles its own live tag and reachability report.
@@ -348,6 +355,18 @@ impl Session<'_> {
                     })?;
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
+            BoxVerb::Recheck if matches!(self.who, Who::Adm { .. }) => {
+                let project = self.project.as_ref().ok_or_else(denied)?.id;
+                let left = manage::recheck_for_admin(self.app, id, revision, project).await?;
+                if left.is_empty() {
+                    format!("The host rechecked {name} and returned it to the pool.")
+                } else {
+                    format!(
+                        "The host rechecked {name}. Still withheld:\n- {}",
+                        left.join("\n- ")
+                    )
+                }
+            }
             BoxVerb::Recheck => match manage::recheck_for_ops(self.app, id, revision).await? {
                 left if left.is_empty() => {
                     format!("Nothing is left on {name}. It is idle again.")
@@ -355,7 +374,12 @@ impl Session<'_> {
                 left => format!("Still on {name}:\n- {}", left.join("\n- ")),
             },
             BoxVerb::Accept => {
-                manage::accept(self.app, id, revision).await?;
+                let ops = manage::DevOps {
+                    asked: self.asked,
+                    reason: reason.unwrap_or_default(),
+                    review: choice.review.as_ref(),
+                };
+                manage::take(self.app, id, revision, Some(ops)).await?;
                 format!(
                     "Accepted {name} as it is now. It answered with no saved credentials and is idle."
                 )
@@ -371,50 +395,6 @@ impl Session<'_> {
                 format!(
                     "{name} is no longer a test box. The machine, its VM and every snapshot stay as they are."
                 )
-            }
-        };
-        self.note(&receipt).await
-    }
-
-    async fn recheck_shared_box(&mut self, choice: &Choice) -> Api<()> {
-        if !self.asked || (self.login != LOCAL && choice.settings.is_none()) {
-            return Err(denied());
-        }
-        let unavailable =
-            || conflict("Choose a test box marked for recheck in the current inventory.");
-        let (id, revision) = choice.recheck_box.ok_or_else(unavailable)?;
-        let machine = choice.registration()?.machine.id;
-        let name = json!(choice.shown());
-        self.progress(&format!("Rechecking {name}")).await;
-        let mut tx = self.begin(Some(choice)).await?;
-        // Check the alias and recorded baseline again under the current grant.
-        // The host recheck claims the guest and checks its revision and live identity.
-        let current: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM test_boxes b
-                WHERE b.machine_id=$1 AND b.revision=$2 AND b.reference IS NOT NULL
-                  AND b.machine_id=coalesce((SELECT a.box_id FROM box_aliases a WHERE a.machine_id=$3),$3))",
-        )
-        .bind(id)
-        .bind(revision)
-        .bind(machine)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !current {
-            return Err(conflict(manage::REFUSED));
-        }
-        drop(tx);
-        let receipt = match manage::recheck_for_admin(self.app, id, revision).await {
-            Ok(left) if left.is_empty() => {
-                format!("The host rechecked {name} and returned it to the pool.")
-            }
-            Ok(_) => {
-                format!("The host rechecked {name}. It still needs a look from the server owner.")
-            }
-            Err(e) if e.1 == manage::REFUSED => return Err(e),
-            Err(_) => {
-                return Err(conflict(
-                    "The host could not complete the recheck. Refresh the inventory for the current state.",
-                ));
             }
         };
         self.note(&receipt).await

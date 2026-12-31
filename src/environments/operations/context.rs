@@ -15,6 +15,7 @@ struct Inventory {
     settings: Option<sqlx::types::Json<Settings>>,
     recheck_box: Option<Uuid>,
     recheck_revision: Option<i64>,
+    review: Option<Value>,
 }
 
 #[derive(Clone, FromRow)]
@@ -38,6 +39,7 @@ pub(super) struct Choice {
     pub settings: Option<Settings>,
     /// The current rolling guest available for host recheck, including aliases.
     pub recheck_box: Option<(Uuid, i64)>,
+    pub review: Option<Value>,
 }
 
 impl Choice {
@@ -185,6 +187,7 @@ impl Choice {
         }
         if self.recheck_box.is_some() {
             data["test_box_recheck"] = json!(true);
+            data["box_command"] = json!(true);
         }
         data
     }
@@ -276,7 +279,8 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         .await?;
     let (login,pid,grant,role,asked)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>,String,bool)>(
         "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,
-            NOT EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by<>'owner')
+            (c.role<>'ADM' OR r.role_message IS NULL)
+            AND NOT EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by<>'owner')
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
            AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.job_follow_up
@@ -337,17 +341,16 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
          EXISTS(SELECT FROM pooled_machines WHERE id=d.id) AS pooled,
          CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work,
          CASE WHEN g.live THEN jsonb_build_object('id',g.machine_id,'peer',g.peer_id,'account',g.account,'platform',g.platform,'reset',g.reset) END AS guest,
-         x.machine_id AS recheck_box,x.revision AS recheck_revision
+         x.machine_id AS recheck_box,x.revision AS recheck_revision,
+         CASE WHEN $2 AND $1 IS NULL THEN g.look END AS review
          FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
          JOIN setup_inventory i ON i.id=d.id LEFT JOIN dev_environments e ON e.machine_id=d.id AND e.project_id=$1
          LEFT JOIN box_aliases a ON a.machine_id=d.id
          LEFT JOIN test_boxes g ON g.machine_id=coalesce(a.box_id,d.id)
-         LEFT JOIN box_pool b ON $5 AND ($2 OR e.machine_id IS NOT NULL) AND b.machine_id=coalesce(a.box_id,d.id)
-            AND b.live AND b.reset='rolling' AND b.state='needs_look' AND NOT b.paused
-         LEFT JOIN test_boxes x ON x.machine_id=b.machine_id AND x.reference IS NOT NULL
-            AND x.operation IS NULL AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=x.machine_id)
-         WHERE $2 OR e.machine_id IS NOT NULL
-         ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,x.machine_id IS NULL,e.machine_id IS NULL,d.kind<>'local',d.id LIMIT 48"
+         LEFT JOIN test_boxes x ON $5 AND x.machine_id=g.machine_id AND x.live AND x.reset='rolling'
+         WHERE $2 OR e.machine_id IS NOT NULL OR x.machine_id=d.id
+         ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,x.machine_id IS NULL,e.machine_id IS NULL,d.kind<>'local',d.id
+         LIMIT CASE WHEN $5 THEN NULL ELSE 48 END"
     ).bind(pid).bind(owner).bind(active).bind(request.offered).bind(matches!(who, Who::Adm { .. })).fetch_all(&mut *tx).await?;
     // The owner can assess a shared change before acting. Include accepted
     // work even after a project switches away, and prioritize busy targets
@@ -389,10 +392,11 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             .position(|t| t.matches(machine))
             .map(|k| trusted.remove(k));
         // The owner can choose to save dev checks on a shared guest.
-        // Everyone else sees only the project's configured dev targets.
+        // Other admins see unassigned rolling guests for repairs only.
         if pid.is_some()
             && row.pooled
             && row.settings.is_none()
+            && row.recheck_box.is_none()
             && !matches!(who, Who::Adm { owner: true })
         {
             continue;
@@ -413,6 +417,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             registered: Some(row.registration),
             settings,
             recheck_box: row.recheck_box.zip(row.recheck_revision),
+            review: row.review,
         };
         let mut data = choice.describe(active, who);
         if offered {
@@ -497,6 +502,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
                 registered: None,
                 settings: None,
                 recheck_box: None,
+                review: None,
             };
             targets.push(choice.describe(active, who));
             inventory.push(choice);

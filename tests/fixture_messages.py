@@ -8,8 +8,8 @@ to do:
 - ``ROLE_MSG ops [ops]``: DevOps takes these operations, one per step; a
   ``"to":"@Name"`` names the project by its display name;
 - in a received message: ``ROLE_MSG answer`` answers plainly (the host sends
-  it back as done), ``ROLE_MSG question`` asks the person, ``ROLE_MSG pong N``
-  thanks the sender back on the thread, forever, and ``ROLE_MSG fanout A B``
+  it back as done), ``ROLE_MSG question`` asks the person, ``ROLE_MSG reply``
+  tries to wake the sender twice, and ``ROLE_MSG fanout A B``
   (DevOps) writes to the admins of projects A and B.
 Every prompt is logged to msg-prompts.jsonl beside the fixture's home."""
 import json
@@ -45,12 +45,11 @@ def ops(prompt, text, woken):
     for line in text.splitlines():
         if "ROLE_MSG ops " in line:
             plan = json.loads(line.split("ROLE_MSG ops ", 1)[1])
-    pong = re.search(r"ROLE_MSG pong (\d+)", text)
     fanout = re.search(r"ROLE_MSG fanout (\S+) (\S+)", text)
-    if woken and pong:
-        n = int(pong.group(1)) + 1
-        plan = [{"action": "message", "thread": thread(text), "kind": "request",
-                 "body": f"Thanks for the image ({n})\nROLE_MSG pong {n}"}]
+    if woken and "ROLE_MSG reply" in text:
+        plan = [{"action": "message", "thread": thread(text), "kind": "request", "body": "Ops on thread"},
+                {"action": "message", "to": "@Calculator", "kind": "escalation", "body": "Ops new thread"},
+                {"action": "message", "to": "@fresh", "kind": "request", "body": "Other project\nROLE_MSG answer"}]
     elif woken and fanout:
         body = "The shared runner image changed; rebuild your dev check once.\nROLE_MSG answer"
         plan = [{"action": "message", "to": "@" + name, "kind": "escalation", "body": body}
@@ -98,11 +97,9 @@ def answer(prompt, request, home):
         start = prompt.index("Role messages. You can write to")
         end = prompt.index("The host checks who may receive it.", start)
         parts.append("Here is how a message looks:\n" + prompt[start:end].strip())
-    pong = re.search(r"ROLE_MSG pong (\d+)", text)
-    if woken and pong:
-        n = int(pong.group(1)) + 1
-        parts.append(block({"thread": thread(text), "kind": "request",
-                            "body": f"Thanks for the image ({n})\nROLE_MSG pong {n}"}))
+    if woken and "ROLE_MSG reply" in text:
+        parts.append(block({"thread": thread(text), "kind": "escalation", "body": "ADM on thread"}))
+        parts.append(block({"to": "DevOps", "kind": "request", "body": "ADM new thread"}))
     elif woken and "ROLE_MSG question" in text:
         parts.append("Question for you: Which runner image should DEV use?")
     elif woken and "ROLE_MSG answer" in text:

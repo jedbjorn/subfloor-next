@@ -370,7 +370,7 @@ def boxes(h, ops, project, fresh):
     print("✓ Residue raised one private item and no turn. Owner-requested cleanup waited for setup and verified the result.", flush=True)
 
     # A chat answer cannot certify cleanup. The same issue stays open until
-    # an owner check passes, and an idle box rejects new cleanup commands.
+    # an owner check passes, and the next idle command is recorded.
     dirty(h, box)
     revision = finding("test-box-changes")
     ops.ask("What was left on Test box?", "I could not tell who owns the remaining directory.")
@@ -379,18 +379,18 @@ def boxes(h, ops, project, fresh):
     api(accept, {"revision": revision})
     ops.ask("Run a command on the idle box", {"action": "box_command", "target": "@Test box", "command": "id"},
             "The box is idle.")
-    assert sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'") == ran
+    assert sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'") == "3"
 
     # A saved sign-in is also for the owner alone.
     dirty(h, box, credentials=True)
     revision = finding("test-box-credentials")
     (box.root / "opt/left").rmdir()
     (box.home / ".netrc").unlink()
-    api(accept, {"revision": revision})
+    api(accept, {"revision": revision}, status=409)
+    assert api(f"machines/{machine}/test-box/recheck", {"revision": revision})["ok"]
     assert ("server", "test-box-credentials") not in notes(h)
 
-    # Pause the owner's command after its reservation and receipt but before
-    # transport dispatch. No one can accept the guest out from under it.
+    # The reservation covers preflight, before a command record exists.
     dirty(h, box)
     revision = finding("test-box-changes")
     prompt = "Remove the verified empty directory on Test box and recheck."
@@ -403,8 +403,7 @@ def boxes(h, ops, project, fresh):
     gate.touch()
     (h.fixture_home / "fleet-release").touch()
     try:
-        box.until(lambda: gate.read_text() and sql(f"SELECT 1 FROM machine_commands WHERE run_id='{run['id']}' "
-                                                    "AND state='running'"), "the command reservation")
+        box.until(gate.read_text, "the command preflight")
         api(accept, {"revision": revision}, status=409)
         assert not box.lease() and (box.root / "opt/left").is_dir()
     finally:

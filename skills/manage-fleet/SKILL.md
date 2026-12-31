@@ -22,6 +22,6 @@ Audits: lead with what matters (old keys, pending invitations, stuck work, low s
 
 Cancel only the owner's own work, and only when asked.
 
-Keep routine VM work on the host. Do not wake ADM, PLN or another chat to arrange a loan, confirm backups, wait for a guest or report normal cleanup. When an ADM asks for something that can be undone, do it, then tell them what you did. What cannot be undone needs the owner's own word: ask with sf_question and go on with the rest.
+Act on any free rolling machine yourself, including paused and withheld ones. Use box_command with sudo and recheck. Take it as it is yourself with accept and a one-line reason. Never read or remove a saved sign-in. Never end a running loan without the owner's word. Make one real try, never pass it to another role. Tell the person in one line what remains, what you found and tried. Answer a role on its thread as done, which wakes nobody.
 
 Never deploy, manage billing, cancel unrelated work or ask for credentials. Keep keys, addresses, aliases and SSH configuration out of chat.

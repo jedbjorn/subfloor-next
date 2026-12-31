@@ -1,4 +1,5 @@
 """Guest-only upkeep. Run solely with the isolated fake tailnet and commands."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -245,21 +246,34 @@ fi
     assert box.owner()["box"]["state"] == "needs_look"
     shutil.rmtree(user_unit)
 
+    # Keep one real blocker so each look compares with the same reference.
+    blocker = root / "etc/sudoers"
+    blocker.touch()
+
+    def may_stay(line, *other_blockers):
+        recheck(False)
+        residue = box.owner()["box"]["look"]["residue"]
+        assert sorted(residue) == sorted(["path added: /etc/sudoers", *other_blockers]), residue
+        recorded = sql(f"""SELECT detail->'may_stay' FROM box_events WHERE machine_id='{box.machine}'
+                           AND kind='rechecked' ORDER BY id DESC LIMIT 1""")
+        assert line in json.loads(recorded), (line, recorded)
+
     extra = cache.with_name("unexplained")
     extra.touch()
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/apt"]
+    may_stay("path changed: /var/cache/apt")
     extra.unlink()
     token = root / "home/sf-test/.netrc"
     token.write_text("private")
     recheck(False)
     assert box.owner()["box"]["look"]["reason"] == "credentials"
     token.unlink()
+    blocker.unlink()
     recheck(True)
     assert box.owner()["box"]["state"] == "idle"
 
-    # The next check uses the newly recorded reference. A service start
-    # can recreate these roots, but any actual contents remain a finding.
+    # The next check uses the newly recorded reference. System temporary
+    # roots may stay even if a service has written files inside them.
+    blocker.touch()
     for folder in private:
         folder.mkdir(mode=0o700)
         (folder / "tmp").mkdir()
@@ -274,20 +288,17 @@ fi
     private_file.touch()
     sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
              look='{{"reason":"changes","ending":"run_ended"}}' WHERE machine_id='{box.machine}'""")
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path added: /tmp/" + private[0].name]
+    may_stay("path added: /tmp/" + private[0].name)
     private_file.unlink()
 
     extra_firmware = fwupd_metadata[1].with_name("unexplained")
     extra_firmware.write_text("private")
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/fwupd"]
+    may_stay("path changed: /var/lib/fwupd")
     extra_firmware.unlink()
 
     extra_stamp = existing_stamps[-1].with_name("unattended-upgrades-extra-stamp")
     extra_stamp.touch()
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/lib/apt"]
+    may_stay("path changed: /var/lib/apt")
     extra_stamp.unlink()
 
     records = fwupd_metadata + existing_stamps + man_tags
@@ -295,49 +306,42 @@ fi
         scope = "/" + "/".join(path.relative_to(root).parts[:3])
         outside = root / "fake-state/saved-record"
         outside.hardlink_to(path)
-        recheck(False)
-        assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+        may_stay(f"path changed: {scope}")
         outside.unlink()
         path.rename(outside)
-        recheck(False)
-        assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+        may_stay(f"path changed: {scope}")
         outside.rename(path)
         if path in existing_stamps:
             path.write_text("not an empty stamp")
-            recheck(False)
-            assert f"path changed: {scope}" in box.owner()["box"]["look"]["residue"]
+            may_stay(f"path changed: {scope}")
             path.write_text("")
 
     invalid_tag = man_tags[1]
     invalid_tag.write_bytes(b"X" + stock_tag[1:])
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    may_stay("path changed: /var/cache/man")
     invalid_tag.write_bytes(stock_tag)
     invalid_tag.parent.chmod(0o777)
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    may_stay("path changed: /var/cache/man")
     invalid_tag.parent.chmod(0o755)
     outside_tag = root / "fake-state/stock-tag"
     outside_tag.write_bytes(stock_tag)
     invalid_tag.unlink()
     invalid_tag.symlink_to(outside_tag)
-    recheck(False)
-    assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+    may_stay("path changed: /var/cache/man")
     invalid_tag.unlink()
     invalid_tag.write_bytes(stock_tag)
     for location in ("de/CACHEDIR.TAG", "en/CACHEDIR.TAG", "pt_BR/unexplained"):
         extra_tag = man / location
         extra_tag.write_bytes(stock_tag)
-        recheck(False)
-        assert box.owner()["box"]["look"]["residue"] == ["path changed: /var/cache/man"]
+        may_stay("path changed: /var/cache/man")
         extra_tag.unlink()
 
-    # A local unit override means the firmware files no longer qualify.
+    # A local override withholds for the service, not its metadata.
     stock_unit = systemctl.read_text()
     systemctl.write_text(stock_unit.replace("DropInPaths=", "DropInPaths=/etc/override.conf"))
-    recheck(False)
-    assert "path changed: /var/lib/fwupd" in box.owner()["box"]["look"]["residue"]
+    may_stay("path changed: /var/lib/fwupd", "unit added: fwupd.service running")
     systemctl.write_text(stock_unit)
+    blocker.unlink()
 
     recheck(True)
     assert box.owner()["box"]["state"] == "idle"
@@ -349,13 +353,14 @@ fi
     recheck(True)
     sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
              look='{{"reason":"changes","ending":"run_ended"}}' WHERE machine_id='{box.machine}'""")
+    blocker.touch()
     for path, scope, contents in zip(created, ["/var/lib/fwupd", "/var/lib/apt"],
                                      ["new metadata record", ""]):
         path.write_text(contents)
         path.chmod(0o644)
-        recheck(False)
-        assert box.owner()["box"]["look"]["residue"] == [f"path changed: {scope}"]
+        may_stay(f"path changed: {scope}")
         path.unlink()
+    blocker.unlink()
     recheck(True)
     print("✓ Ubuntu recheck proves routine churn and waits for interrupted guest work to finish", flush=True)
 

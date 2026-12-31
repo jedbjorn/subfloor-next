@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import time
 
 BOX = "box1.example.ts.net"
@@ -19,6 +20,13 @@ STUBS = {
 db="$SF_BOX_ROOT/fake-state/packages"
 file="$SF_BOX_ROOT/opt/system"
 [ "$1" = -Q ] && exec cat "$db"
+if [ "$*" = "-S probe" ]; then
+    echo "probe 1" >> "$db"
+    tool="$SF_BOX_ROOT/usr/local/bin/probe"
+    printf '#!/bin/sh\necho installed\n' > "$tool"
+    chmod +x "$tool"
+    exit
+fi
 [ "$2" = system ] || exit 1
 version=$(awk '$1 == "system" { print $2 }' "$db")
 case "$1" in
@@ -36,15 +44,29 @@ case "$1" in
     *) exit 1 ;;
 esac''',
     "systemctl": 'case "$1" in\n list-unit-files) exec cat "$SF_BOX_ROOT/fake-state/units-enabled" ;;\n'
-                 ' list-units) exec cat "$SF_BOX_ROOT/fake-state/units-running" ;;\nesac',
-    "loginctl": "exit 1",
+                 ' list-units) exec cat "$SF_BOX_ROOT/fake-state/units-running" ;;\n'
+                 ' --user) exec cat "$SF_BOX_ROOT/fake-state/user-units" ;;\nesac',
+    "loginctl": """[ -f "$SF_BOX_ROOT/fake-state/desktop" ] || exit 1
+case "$1" in
+ show-user) echo c2 ;;
+ show-session) printf 'Active=yes\nType=x11\nService=gdm-autologin\n' ;;
+esac""",
     "ss": 'exec cat "$SF_BOX_ROOT/fake-state/ports"',
     "crontab": '[ -f "$SF_BOX_ROOT/fake-state/crontab" ] && exec cat "$SF_BOX_ROOT/fake-state/crontab"\n'
                'echo "no crontab" >&2\nexit 1',
     "tailscale": 'cat "$SF_BOX_ROOT/fake-state/serve.json" 2>/dev/null || echo "{}"',
     "df": 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
           'echo "/dev/vda2 20000000 5000000 15000000 25% /"',
-    "docker": "exit 0",
+    "docker": """db="$SF_BOX_ROOT/fake-state/containers"
+case "$1" in
+ ps) cat "$db" ;;
+ rm) sed -i "/^$3 /d" "$db" ;;
+esac""",
+    "stop-work": """set -e
+cd "$SF_BOX_ROOT/fake-state"
+: > user-units
+echo stopped >> stops
+echo stopped""",
     "podman": "exit 0",
 }
 
@@ -55,6 +77,9 @@ def make_box(root, account="sf-test"):
     (root / "etc/os-release").write_text("ID=arch\nVERSION_ID=rolling\n")
     (root / "etc/passwd").write_text(f"root:x:0:0::/root:/bin/sh\n{account}:x:1000:1000::/home/{account}:/bin/sh\n")
     (root / "etc/group").write_text(f"root:x:0:\nwheel:x:10:{account}\n")
+    (root / "fake-state/free").write_text(str(15 << 30))
+    (root / "fake-state/containers").touch()
+    (root / "fake-state/user-units").touch()
     (root / "fake-state/packages").write_text("bash 5.2.37-1\ncoreutils 9.5-1\ntailscale 1.80.0-1\n")
     (root / "fake-state/units-enabled").write_text("sshd.service enabled\ntailscaled.service enabled\n")
     (root / "fake-state/units-running").write_text("sshd.service loaded active running\n")
@@ -323,6 +348,7 @@ def exercise(h, project, fresh):
     if "--testbox" in __import__("sys").argv:
         import testbox_repair
         import testbox_upkeep
+        install_in_loan(box)
         testbox_upkeep.before_first_use(box)
         testbox_repair.exercise(h, box)
         with renamed_peer(box):
@@ -362,8 +388,8 @@ def exercise(h, project, fresh):
     assert second["extend"]["exit"] == 1 and "wait" in second["extend"]["error"].lower(), second
     assert second["next"]["output"]["stdout"] == "second test\n"
     assert second["first"]["state"] == "cleanup", second["first"]
-    assert "path added: /home/sf-test/made-by-agent" in second["first"]["changes"], second["first"]
-    assert "path added: /etc/run-setting" in second["first"]["changes"]
+    assert "path added: /home/sf-test/made-by-agent" not in second["first"]["changes"], second["first"]
+    assert "path added: /etc/run-setting" not in second["first"]["changes"]
     assert "unit added: temporary.service enabled" in second["first"]["changes"]
     assert "undo" in second["first"]["guidance"].lower() or "remove" in second["first"]["guidance"].lower()
     assert (second["second"]["state"], second["second"]["result"]) == ("released", "clean"), second["second"]
@@ -409,6 +435,11 @@ def exercise(h, project, fresh):
     print("✓ A holder that dies is released and cleaned without anyone asking", flush=True)
 
     # The transport drops mid-command: uncertain, never retried.
+    # With a desktop session the engine must not stop the account.
+    running = box.root / "fake-state/units-running"
+    previous = running.read_text()
+    running.write_text(previous + "gdm.service loaded active running\n")
+    (box.root / "fake-state/desktop").touch()
     for expected, name in enumerate(("uncertain", "uncertain_check"), 1):
         before = len((box.folder / "ssh.log").read_text().splitlines())
         lost = box.start(name)
@@ -417,23 +448,27 @@ def exercise(h, project, fresh):
         assert shaky["run"]["message"] == "The connection ended before the command finished. Its effect is unknown."
         log = (box.folder / "ssh.log").read_text().splitlines()[before:]
         assert sum("echo once" in line for line in log) == 1, log
-        assert "path added: /home/sf-test/count" in shaky["first"]["changes"]
+        assert any("did not report back" in line for line in shaky["first"]["changes"])
+        assert not (box.home / "count").exists()
         assert shaky["second"]["result"] == "needs_look"
         box.finished(lost)
         accept(box, box.handed())
         assert sql("SELECT count(*) FROM box_events WHERE kind='uncertain'") == str(expected)
+    running.write_text(previous)
+    (box.root / "fake-state/desktop").unlink()
     print("✓ A command whose outcome is unknown is reported uncertain and never retried", flush=True)
 
     # A dirty release: back to the agent once, then Needs a look, then Accept.
     dirty = box.start("dirty")
     result = box.record("dirty", timeout=110)
-    assert "package added: nginx 1.24" in result["first"]["changes"]
+    assert "package added: nginx 1.24" not in result["first"]["changes"]
     assert "listening port added: tcp 0.0.0.0:8080 nginx" in result["first"]["changes"]
     assert result["second"]["result"] == "needs_look"
     box.finished(dirty)
     look = box.handed()
     assert look["state"] == "needs_look" and look["look"]["reason"] == "changes"
-    assert "package added: nginx 1.24" in look["look"]["residue"]
+    assert "package added: nginx 1.24" not in look["look"]["residue"]
+    assert "listening port added: tcp 0.0.0.0:8080 nginx" in look["look"]["residue"]
     assert look["look"]["note"] == "nginx was installed before this run"
     assert box.view(other)["look"] == {"reason": "changes"}, "members see why, not what"
     items = [(i["area"], i["source"], i["level"]) for i in api("attention")["items"]]
@@ -447,7 +482,6 @@ def exercise(h, project, fresh):
     accept(box, look)
     print("✓ A dirty release goes back to the agent once, then Needs a look with one red item, then Accept",
           flush=True)
-    temporary(box)
     credentials(box)
     paused(box)
     import testbox_snapshots
@@ -627,61 +661,85 @@ def accept(box, look):
     assert not [i for i in api("attention")["items"] if i["area"] == "server"]
 
 
+def install_in_loan(box):
+    old = box.root / "tmp/old"
+    old.mkdir(parents=True)
+    tool = box.root / "usr/local/bin/probe"
+    for install in (True, False):
+        run = request_box(box, "local")
+        box.until(lambda: box.lease() == "held", "the install loan")
+        if install:
+            subprocess.run([box.root / "fakebin/pacman", "-S", "probe"], check=True,
+                           env={"SF_BOX_ROOT": str(box.root), "PATH": "/usr/bin:/bin"})
+            old.rmdir()
+        else:
+            assert subprocess.check_output([tool]) == b"installed\n"
+        box.h.request(f"machines/{box.machine}/test-box/release", {})
+        box.until(lambda: not box.lease(), "the install return")
+        assert box.events().endswith("released:clean:owner"), box.events()
+        box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
+    assert box.h.sql(f"SELECT count(*) FROM box_drift WHERE machine_id='{box.machine}' "
+                     "AND line IN ('package added: probe 1','path removed: /tmp/old')") == "2"
+    print("✓ A package install returns clean and the next loan runs the installed tool", flush=True)
+
+
 def temporary(box, browser=None):
-    """Only the owner can recognize deliberate removals after a failed return."""
+    """New removals clear on return. A pre-upgrade review can still be open."""
     api = box.h.request
     url = f"machines/{box.machine}/test-box"
     roots = [box.root / "tmp" / name for name in ("tmp1z5e8e_r", "tmp.3h4z5A7b9C")]
     for root in roots:
         root.mkdir(mode=0o700, parents=True)
         (root / "artifact").write_bytes(b"old temporary file")
-    run = box.start("temporary")
-    box.record("held")
+    run = request_box(box, "local")
+    box.until(lambda: box.lease() == "held", "the temporary-directory loan")
+    paths = box.h.sql(f"SELECT quote_literal(before->'path') FROM box_leases WHERE run_id='{run}'")
     shutil.rmtree(roots[0])
-    (box.signals / "go").touch()
-    assert box.record("returned", timeout=110)["result"] == "needs_look"
-    box.finished(run)
-    initial = box.handed()["revision"]
+    api(url + "/release", {})
+    box.until(lambda: not box.lease(), "the temporary-directory return")
+    assert box.events().endswith("released:clean:owner"), box.events()
+    box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
+    initial = box.owner()["box"]["revision"]
 
     def reject(revision):
         api(url + "/accept", {"revision": revision}, status=409)
         assert box.owner()["box"]["state"] == "needs_look"
 
-    def review(revision):
-        assert api(url + "/recheck", {"revision": revision}) == {"ok": False}
+    # Only an older host could have recorded these removal-only reviews.
+    # Replay its saved lists against the original paths for the stale-click test.
+    def legacy_review():
+        removed = sorted("path removed: /tmp/" + root.name for root in roots if not root.exists())
+        look = {"reason": "changes", "ending": "released", "residue": removed, "more": 0,
+                "temporary_removals": True, "credentials": []}
+        box.h.sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+            reference=jsonb_set(reference,'{{path}}',{paths}::jsonb),look='{json.dumps(look)}'
+            WHERE machine_id='{box.machine}'""")
         return box.handed()
 
-    reject(initial)
-    first = review(initial)
+    first = legacy_review()
     revision = first["revision"]
     assert revision != initial and first["look"]["residue"] == ["path removed: /tmp/" + roots[0].name]
     reject(initial)
-    roots[0].mkdir(mode=0o700)
-    reject(revision)  # restored empty directory, different contents
-    roots[0].rmdir()
-    extra = box.root / "tmp/tmp9x1e0f3t"
-    extra.mkdir()
-    reject(revision)
-    extra.rmdir()
     credential = box.home / ".netrc"
     credential.write_text("fixture")
     reject(revision)
     credential.unlink()
     shutil.rmtree(roots[1])
-    reject(revision)  # another deletion since the owner looked
-    latest = review(revision)
+    latest = legacy_review()
     assert latest["revision"] != revision and len(latest["look"]["residue"]) == 2
     reject(revision)
     if browser:
         browser("temporary", first=first, latest=latest, machine=box.machine)
     else:
         accept(box, latest)
-    receipt = box.owner()["box"]["cleanup"]
-    assert receipt["result"] == "accepted" and receipt["reviewed_revision"] == latest["revision"]
-    assert receipt["temporary_removals"] == latest["look"]["residue"]
+    assert box.owner()["box"]["cleanup"]["result"] == "accepted"
+    receipt = json.loads(box.h.sql(f"""SELECT detail FROM box_events WHERE machine_id='{box.machine}'
+                                      AND kind='accepted' ORDER BY id DESC LIMIT 1"""))
+    assert receipt["reviewed_revision"] == latest["revision"]
+    assert receipt["lines"] == latest["look"]["residue"]
     assert "cleanup" not in box.view(box.other)
     assert not any(root.name in json.dumps(box.view()) for root in roots)
-    print("✓ Only an exact, freshly reviewed list of vanished temporary directories can be accepted", flush=True)
+    print("✓ A stale removal review is refused and acceptance records the current list", flush=True)
 
 
 def credentials(box):
@@ -695,10 +753,13 @@ def credentials(box):
     assert "test-dummy-value" not in json.dumps(look) and "test-dummy-value" not in box.h.sql("SELECT string_agg(detail::text,'') FROM box_events")
     items = [(i["area"], i["source"]) for i in api("attention")["items"]]
     assert ("server", "test-box-credentials") in items
-    assert api(f"machines/{box.machine}/test-box/accept", {"revision": look["revision"]},
-               status=409)["error"] == "Remove the saved credentials first."
+    url = f"machines/{box.machine}/test-box"
+    refusal = api(url + "/accept", {"revision": look["revision"]}, status=409)["error"]
+    assert "owner" in refusal and look["look"]["credentials"][0] in refusal
     hosts.unlink()
-    accept(box, box.owner()["box"])
+    api(url + "/accept", {"revision": look["revision"]}, status=409)
+    assert api(url + "/recheck", {"revision": look["revision"]})["ok"]
+    assert box.owner()["box"]["state"] == "idle"
     print("✓ A planted credential file blocks reuse until it is gone; its value is never read", flush=True)
 
 
