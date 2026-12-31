@@ -186,7 +186,8 @@ mod tests {
         assert!(needs.user_namespaces && needs.tools.iter().any(|tool| tool == "cargo"));
         assert_eq!(plan.test.iter().filter(|s| s.on == On::TestBox).count(), 2);
         for step in plan.build.iter().chain(&plan.test) {
-            assert!(root.join(&step.run).is_file(), "{}", step.run);
+            let script = step.run.split_whitespace().next().unwrap();
+            assert!(root.join(script).is_file(), "{}", step.run);
         }
     }
 
