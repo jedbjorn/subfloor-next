@@ -4,7 +4,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use sqlx::FromRow;
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::AsyncReadExt,
     sync::watch,
@@ -36,7 +40,8 @@ pub async fn recover(app: &App) -> Result<()> {
                 WHEN argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN 'lost' ELSE 'queued' END,
             finished_at=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN now() END,
             argv=CASE WHEN NOT cancel_requested AND next_crash(crashes,started_at)<$1 THEN argv END,
-            log=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN log ELSE '' END
+            log=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN log ELSE '' END,
+            trouble=NULL,trouble_read=false
          WHERE state='running'",
     )
     .bind(crate::resume::MOST)
@@ -64,9 +69,19 @@ pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
             Ok(Next::Start(task)) => {
                 let (app, stop) = (app.clone(), stop.clone());
                 jobs.spawn(async move {
-                    if let Err(e) = execute(&app, task, stop).await {
-                        eprintln!("Could not record a background job: {e}");
-                    }
+                    let (id, owner) = (task.id, task.owner_login.clone());
+                    // Its own task: a job that breaks off still gets an end.
+                    let run = tokio::spawn({
+                        let (app, stop) = (app.clone(), stop.clone());
+                        async move { execute(&app, task, stop).await }
+                    });
+                    let error = match run.await {
+                        Ok(Ok(())) => return,
+                        Ok(Err(e)) => format!("{e:#}"),
+                        Err(e) => e.to_string(),
+                    };
+                    eprintln!("Could not record a background job: {error}");
+                    lost(&app, id, &owner, stop).await;
                 });
                 continue;
             }
@@ -81,6 +96,28 @@ pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
         }
     }
     while jobs.join_next().await.is_some() {}
+}
+
+/// A job nothing runs any more is over, and whoever waits for it hears so.
+async fn lost(app: &App, id: i64, owner: &str, mut stop: watch::Receiver<bool>) {
+    while !*stop.borrow() {
+        let ended = sqlx::query(
+            "UPDATE background_jobs SET finished_at=now(),argv=NULL,
+                state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'lost' END
+             WHERE id=$1 AND state='running'",
+        )
+        .bind(id)
+        .execute(&app.db)
+        .await;
+        if ended.is_ok() {
+            app.private_changed(owner);
+            return;
+        }
+        tokio::select! {
+            _=stop.changed()=>{},
+            _=sleep(Duration::from_secs(3))=>{},
+        }
+    }
 }
 
 enum Next {
@@ -150,6 +187,9 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
     let mut log = Follow {
         log: crate::full::Log::create(files.as_ref(), &name(task.id), &task.argv.join(" "))?,
         dirty: false,
+        said: false,
+        start: Vec::new(),
+        failing: false,
     };
     let result = crate::vault::detect::within(
         crate::vault::detect::Scope {
@@ -201,19 +241,118 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
 }
 
 /// The name of a job's whole log among the chat's long texts.
-pub(super) fn name(id: i64) -> String {
+pub(crate) fn name(id: i64) -> String {
     format!("job-{id}.log")
 }
+
+/// A line that starts with this says that a part of the job failed, while the
+/// rest goes on: the suite runner prints one the moment a suite fails.
+const FAILED: &[u8] = b"FAILED ";
+/// How long a job shows nothing and does nothing before its agent hears so.
+const STALL: Duration = Duration::from_secs(300);
+/// The part of one processor a command that really works uses.
+const WORKS: f64 = 0.05;
 
 struct Follow {
     log: crate::full::Log,
     dirty: bool,
+    /// Something came since the last look.
+    said: bool,
+    /// The first bytes of the line being written.
+    start: Vec<u8>,
+    failing: bool,
 }
 
 impl Follow {
     fn push(&mut self, chunk: &[u8]) -> Result<()> {
         self.log.push(chunk)?;
         self.dirty = true;
+        self.said = true;
+        self.failing |= failing(&mut self.start, chunk);
+        Ok(())
+    }
+}
+
+/// Whether a line of `chunk`, or the one it goes on with, starts with
+/// `FAILED`. `start` holds what is known of the last line's beginning.
+fn failing(start: &mut Vec<u8>, chunk: &[u8]) -> bool {
+    let mut found = false;
+    for (n, part) in chunk.split(|b| *b == b'\n').enumerate() {
+        if n > 0 {
+            start.clear();
+        }
+        let room = FAILED.len().saturating_sub(start.len());
+        start.extend_from_slice(&part[..part.len().min(room)]);
+        found |= start == FAILED;
+    }
+    found
+}
+
+/// Whether a running job still moves. It is never stopped for standing still.
+struct Watch {
+    pid: u32,
+    stall: Duration,
+    looked: Instant,
+    used: Duration,
+    moved: Instant,
+    stalled: bool,
+    failing: bool,
+}
+
+impl Watch {
+    fn new(pid: u32) -> Self {
+        let now = Instant::now();
+        Self {
+            pid,
+            stall: runner::quiet().min(STALL),
+            looked: now,
+            used: Duration::ZERO,
+            moved: now,
+            stalled: false,
+            failing: false,
+        }
+    }
+
+    /// What one look says: `said` for new output, `used` for the processor
+    /// time so far. Returns whether the job stands still now.
+    fn look(&mut self, now: Instant, said: bool, used: Duration) -> bool {
+        let worked = used.saturating_sub(self.used) >= (now - self.looked).mul_f64(WORKS);
+        if said || worked {
+            self.moved = now;
+        }
+        (self.looked, self.used) = (now, used);
+        now - self.moved >= self.stall
+    }
+
+    /// Keep on record what changed, and tell who waits for the job.
+    async fn note(&mut self, app: &App, task: &Task, log: &mut Follow) -> Result<()> {
+        let mut told = None;
+        if log.failing && !self.failing {
+            self.failing = true;
+            told = Some(Some("failing"));
+        }
+        if self.looked.elapsed() >= self.stall / 6 {
+            let pid = self.pid;
+            let used =
+                tokio::task::spawn_blocking(move || crate::scheduler::memory::processor(&[pid]))
+                    .await?;
+            let stalled = self.look(Instant::now(), std::mem::take(&mut log.said), used);
+            if stalled != self.stalled {
+                self.stalled = stalled;
+                told = Some(stalled.then_some("stalled"));
+            }
+        }
+        if let Some(trouble) = told {
+            sqlx::query(
+                "UPDATE background_jobs SET trouble=$2,trouble_read=false
+                 WHERE id=$1 AND state='running'",
+            )
+            .bind(task.id)
+            .bind(trouble)
+            .execute(&app.db)
+            .await?;
+            app.private_changed(&task.owner_login);
+        }
         Ok(())
     }
 }
@@ -261,7 +400,9 @@ async fn run(
         .stderr(writer)
         .spawn()?;
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
-    let _group = process::ProcessGroup(child.id().context("missing job PID")? as i32);
+    let pid = child.id().context("missing job PID")?;
+    let _group = process::ProcessGroup(pid as i32);
+    let mut watch = Watch::new(pid);
     let mut output = vec![0; 64 * 1024];
     let mut done = false;
     let mut tick = interval(Duration::from_millis(750));
@@ -275,6 +416,7 @@ async fn run(
                         .bind(task.id).bind(log.log.tail(crate::full::WHOLE)?).execute(&app.db).await?;
                     log.dirty=false;
                 }
+                watch.note(app,task,log).await?;
             },
             n=out.read(&mut output)=>{
                 let n=n?; done=n==0; log.push(&output[..n])?;
@@ -285,7 +427,10 @@ async fn run(
     loop {
         tokio::select! {
             _=stop.changed()=>return Ok((STOPPED,None)),
-            _=tick.tick()=>if cancelled(app,task.id).await? {return Ok(("cancelled",None))},
+            _=tick.tick()=>{
+                if cancelled(app,task.id).await? {return Ok(("cancelled",None))}
+                watch.note(app,task,log).await?;
+            },
             result=child.wait()=>{
                 let status=result?;
                 return Ok((if status.success(){"succeeded"}else{"failed"},status.code()))
@@ -304,7 +449,9 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN projects p ON p.id=c.project_id WHERE r.job_wake='pending' AND r.job_follow_up
          AND r.status NOT IN ('running','queued') AND NOT EXISTS (
-            SELECT FROM background_jobs j WHERE j.source_run=r.id AND j.state IN ('running','queued'))
+            SELECT FROM background_jobs j WHERE j.source_run=r.id AND j.state IN ('running','queued')
+                -- One that stands still may never end: its agent looks.
+                AND (j.state='queued' OR j.trouble IS DISTINCT FROM 'stalled'))
          ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p,c,r SKIP LOCKED")
         .fetch_optional(&mut *tx).await? else {return Ok(false)};
     // The agent receives job numbers, labels and states separately as data
@@ -338,4 +485,52 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
         .await?;
     tx.commit().await?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_silence_without_work_is_a_stall() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut watch = Watch {
+            pid: 0,
+            stall: Duration::from_secs(300),
+            looked: start,
+            used: Duration::ZERO,
+            moved: start,
+            stalled: false,
+            failing: false,
+        };
+        // Quiet, and a full processor at work for ten minutes.
+        for n in 1..=10 {
+            assert!(!watch.look(at(n * 60), false, Duration::from_secs(n * 60)));
+        }
+        let used = Duration::from_secs(600);
+        // Then nothing: a stall after five minutes, not before.
+        for n in 11..=14 {
+            assert!(!watch.look(at(n * 60), false, used));
+        }
+        assert!(watch.look(at(15 * 60), false, used));
+        // One line of output ends it.
+        assert!(!watch.look(at(16 * 60), true, used));
+        assert!(!watch.look(at(20 * 60), false, used));
+        assert!(watch.look(at(21 * 60), false, used));
+    }
+
+    #[test]
+    fn a_failed_part_is_seen_while_the_rest_runs() {
+        let seen = |chunks: &[&str]| {
+            let mut start = Vec::new();
+            chunks
+                .iter()
+                .any(|chunk| failing(&mut start, chunk.as_bytes()))
+        };
+        assert!(seen(&["ok     docs (3s)\nFAILED jobs (9s), exit code 1\n"]));
+        assert!(seen(&["ok     docs (3s)\nFAI", "LED jobs (9s)"]));
+        assert!(!seen(&["test posture ... FAILED \n", "not FAILED yet\n"]));
+        assert!(!seen(&["FAILEDx", " FAILED "]));
+    }
 }

@@ -4,14 +4,13 @@ Use background jobs for long-running local commands such as tests and static che
 
 ## Start a job
 
-In any chat or Team sprint, on Codex, Claude Code or OpenCode, ask the agent to run a long command using `sc job`. For example, ask it to start your Python tests as a background job and report the job ID. Subfloor provides the `sc` client in that turn's sandbox. A job starts from a snapshot of the conversation worktree, including non-ignored edits, excluding `.subfloor-outputs`.
+In any chat or Team sprint, on Codex, Claude Code or OpenCode, the agent runs a long command using `sc job` and ends its turn. Subfloor watches the job and brings the agent the result. A command of a minute or two just runs in the turn. Subfloor provides the `sc` client in that turn's sandbox. A job starts from a snapshot of the conversation worktree, including non-ignored edits, excluding `.subfloor-outputs`.
 
 ```sh
 sc job start --label 'Python tests' --timeout 1800 -- python3 -B -m unittest discover
 sc job list
 sc job status 1
 sc job tail 1 --lines 60
-sc job wait 1 --for 30
 sc job kill 1
 ```
 
@@ -28,15 +27,19 @@ As the local server operator, use the packaged CLI directly with the desired pro
 ./scripts/sc job kill 1
 ```
 
-`./scripts/subfloor cli job` also routes to `sc job`. Use `--json` on any job subcommand for machine-readable status. The command timeout defaults to 3,600 seconds and accepts 1–86,400 seconds. Several jobs run at once when memory and processors allow, each in its own copy of the checkout. Up to 50 can be queued or running per server. `wait --for` waits up to 1–3,600 seconds (default 30) and returns exit code 0 on success, 1 on a terminal failure, or 124 if the job is still active at the wait deadline. If a submission response is lost, check `sc job list` before trying another start.
+`./scripts/subfloor cli job` also routes to `sc job`. Use `--json` on any job subcommand for machine-readable status. The command timeout defaults to 3,600 seconds and accepts 1–86,400 seconds. Several jobs run at once when memory and processors allow, each in its own copy of the checkout. Up to 50 can be queued or running per server. `wait --for`, for a person or a script, waits up to 1–3,600 seconds (default 30) and returns exit code 0 on success, 1 on a terminal failure, or 124 if the job is still active at the wait deadline. If a submission response is lost, check `sc job list` before trying another start.
 
 ## Inspect jobs and continue automatically
 
 In **Chats**, choose **Jobs** (Background jobs on small screens) to list your latest 100 jobs in the project. Open a job to view its live log and status. Agent-started jobs also appear below the originating chat response and can link back to its conversation. A sprint with a pending follow-up remains on the running board and offers **View jobs** when the original turn finishes.
 
-When an ordinary Ask, Direct Build or unreviewed Team sprint leaves a job queued or running when it answers, Subfloor queues one **Job follow-up** in the same chat after the turn and all its jobs finish. The follow-up sees a summary of all those results together, can read the job logs and can resume a compatible native session. This also holds when the job ends while the host still runs its own check. Jobs that finished before the answer do not trigger another turn, regardless of how the agent checked them.
+When an ordinary Ask, Direct Build or unreviewed Team sprint leaves a job queued or running when it answers, Subfloor queues one **Job follow-up** in the same chat after the turn and all its jobs finish, or when every job still running [stands still](#when-a-job-stands-still). The follow-up sees a summary of all those results together, can read the job logs and can resume a compatible native session. This also holds when the job ends while the host still runs its own check. Jobs that finished before the answer do not trigger another turn, regardless of how the agent checked them.
 
-Reviewed and integrated work keeps its own continuation and verification flow, including planner handoffs and Live drive. Setup-authorized ADM turns and host-started turns, including automatic follow-ups, do not trigger another turn.
+In reviewed work, a DEV step (a build, a unit or a repair) that leaves a job behind stays open. It shows **Waiting for background jobs**, holds no seat and uses no model. When all its jobs have ended it goes on with the results together. A job that fails, times out, is lost or stands still brings it back at once, while the others run on. A cancelled job counts as ended. The wait survives a server restart, and cancelling the work ends the wait and its jobs. PLN and REV steps have no `sc job`.
+
+The step goes on in its own session while the provider still has that in its cache (25 minutes for Codex, 50 for Claude Code) and it is under 125,000 tokens. Otherwise it goes on in a new session with the request, the changed files, what DEV said, the results and the end of each log, with the path of the whole log. A repair after a review or a failed check follows the same rule.
+
+Setup-authorized ADM turns and host-started turns, including automatic follow-ups, do not trigger another turn.
 
 The board tracks background waits and follow-up steps under the original assignment. Timings for an automatic continuation are separate from the initiating run and excluded from comparable-history estimates. The follow-up is skipped if the source was cancelled, access was revoked, a newer turn superseded it, jobs were cancelled or lost, or the dev settings changed. A failed command or timeout can still trigger the follow-up so the agent can diagnose the result. A reserve-blocked follow-up requires manual continuation.
 
@@ -52,6 +55,12 @@ The board tracks background waits and follow-up steps under the original assignm
 A job that ran when the server went down runs again from the start in its own copy of the files, and its state says **Restarted**. What a job did over the network, it does again. An eligible follow-up receives the final result.
 
 Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs.
+
+## When a job stands still
+
+A running job that prints nothing and uses no processor for five minutes stands still. Subfloor tells its agent and lets the job run on: the agent looks, waits for more or stops it. A quiet command that still works is left alone. The job's own timeout is the only clock that ends it.
+
+A line of output that starts with `FAILED ` says that a part of the job failed. In reviewed work Subfloor brings the first one to the agent while the rest runs. `scripts/release/test-all` prints one the moment a suite fails, with the end of its log.
 
 ## What uses a port or the memory
 

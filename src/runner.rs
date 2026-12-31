@@ -588,6 +588,10 @@ pub fn configure_quiet(seconds: u64) {
     QUIET.store(seconds.max(1), Ordering::Relaxed);
 }
 
+pub(crate) fn quiet() -> Duration {
+    Duration::from_secs(QUIET.load(Ordering::Relaxed))
+}
+
 /// How long a key lease for a step lasts. Dropping the lease, when the run
 /// ends in any way, revokes it. Only a step with a clock ends it sooner.
 pub(crate) fn lease_time(limit: Option<Duration>) -> Duration {
@@ -639,7 +643,7 @@ pub async fn run(
             biased;
             Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
             result = work => result?,
-            _ = progress.silence(Duration::from_secs(QUIET.load(Ordering::Relaxed)), &started) => unreachable!(),
+            _ = progress.silence(quiet(), &started) => unreachable!(),
             _ = progress.expired(job.timeout, waited) => {
                 bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
             }
@@ -847,6 +851,32 @@ pub(crate) async fn change_size(job: &Job, from: &str, tree: &str) -> Result<Str
         stat.trim()
     }
     .to_owned())
+}
+
+/// The files that changed between two trees, a line each, for a session that
+/// did not see the changes being made.
+pub(crate) async fn changed_files(job: &Job, from: &str, tree: &str) -> Result<String> {
+    let stat = git::query(
+        &job.worktree,
+        &[
+            "diff",
+            "--stat=120",
+            "--stat-count=40",
+            "--no-ext-diff",
+            "--no-textconv",
+            from,
+            tree,
+            "--",
+            ".",
+            ":(top,exclude).subfloor-outputs",
+        ],
+    )
+    .await?;
+    Ok(if stat.trim().is_empty() {
+        "nothing yet".into()
+    } else {
+        stat.trim().to_owned()
+    })
 }
 
 pub(crate) async fn review_diff(job: &Job, previous: &str, tree: &str) -> Result<String> {

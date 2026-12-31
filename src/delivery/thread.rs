@@ -1,7 +1,8 @@
 //! DEV's own conversation across a repair. DEV fixes what REV or a check
-//! found in the conversation that built it, while the same model works on;
-//! a switch, a lost session and the first repair of joined units start
-//! fresh from the agreed requirements. REV and PLN always start fresh.
+//! found in the conversation that built it, while the same model works on and
+//! that conversation is small and still in the provider's cache; otherwise,
+//! and for the first repair of joined units, it starts fresh from the agreed
+//! requirements and a brief. REV and PLN always start fresh.
 use super::*;
 
 const GO_ON: &str = "\nContinue this conversation: you built this candidate here.\n";
@@ -14,8 +15,10 @@ impl Sprint<'_> {
             return Ok(None);
         }
         // Only a repair has seen all the independently built units together.
-        let last = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
-            "SELECT s.session_id,s.provider,s.model FROM runs s
+        let last = sqlx::query_as::<_, (Uuid, String, Option<String>, i64, Option<i64>)>(
+            "SELECT s.session_id,s.provider,s.model,
+                extract(epoch FROM now()-coalesce(s.finished_at,now()))::bigint,
+                (s.context_stats->>'context_tokens')::bigint FROM runs s
              LEFT JOIN work_items w ON w.id=s.item_id
              WHERE s.parent_run=$1 AND s.step IN ('develop','unit','repair') AND s.session_id IS NOT NULL
                AND (NOT $2 OR s.step='repair')
@@ -27,7 +30,11 @@ impl Sprint<'_> {
         .fetch_optional(&self.app.db)
         .await?;
         Ok(last
-            .filter(|(_, provider, model)| provider == &lead.provider && model == &lead.model)
+            .filter(|(_, provider, model, idle, tokens)| {
+                provider == &lead.provider
+                    && model == &lead.model
+                    && crate::compaction::same_session(provider, *idle, *tokens)
+            })
             .map(|(session, ..)| session))
     }
 
@@ -73,6 +80,7 @@ impl Sprint<'_> {
             return result;
         };
         if runner::limits::interruption(error).is_some()
+            || error.is::<waiting::Parked>()
             || *stop.borrow()
             || job.inbox.as_ref().is_some_and(|i| i.said())
             || current(self.app, self.id).await.is_err()

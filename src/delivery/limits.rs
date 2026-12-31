@@ -271,6 +271,10 @@ impl Sprint<'_> {
         let Err(error) = result else {
             return Ok(());
         };
+        // It waits for its background jobs, back in the queue.
+        if error.is::<waiting::Parked>() {
+            return Ok(());
+        }
         let Some(at) = self.at.clone() else {
             return Err(error);
         };

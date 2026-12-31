@@ -608,9 +608,14 @@ impl Sprint<'_> {
             None
         };
         let mut fresh = false;
+        if self.waited.is_some() {
+            // `open` takes this step's own session where that is worth it,
+            // else the whole prompt built here.
+            job.session = None;
+        }
         let startup = if report {
             None
-        } else if let Some((prompt, _)) = first {
+        } else if let Some((prompt, _)) = first.filter(|_| self.waited.is_none()) {
             Some(prompt)
         } else if job.session.is_some() {
             None
@@ -673,12 +678,20 @@ impl Sprint<'_> {
         let base = candidate.base.clone();
         self.plan.active_unit = Some(idx + 1);
         let started = millis(self.app).await?;
+        let own = self.own_session(&lead);
         let unit = &mut self.plan.units[idx];
         unit.developer = Some(lead.clone());
         unit.route_reason = reason.clone();
-        unit.before = Some(candidate.tree.clone());
-        unit.resumed = job.session.is_some();
+        if self.waited.is_none() || unit.before.is_none() {
+            unit.before = Some(candidate.tree.clone());
+            unit.resumed = job.session.is_some();
+        }
         unit.base = Some(base.clone());
+        // The session of a step that waited began as its first turn did.
+        if let Some(own) = &own {
+            job.session = Some(*own);
+            fresh = unit.fresh;
+        }
         unit.fresh = fresh;
         // A turn cut off by a restart keeps its unit's start.
         if !self.restarted || unit.started_ms.is_none() {
@@ -709,6 +722,11 @@ impl Sprint<'_> {
         } else {
             self.edit(job, stop).await?
         };
+        if own.is_some() && job.session.is_none() {
+            // It was gone after all.
+            fresh = true;
+            self.plan.units[idx].fresh = true;
+        }
         self.readings_saved &= reply.readings_saved;
         self.plan.readings_lost |= !reply.readings_saved;
         self.keep_liberties(&mut reply.answer).await?;
@@ -721,7 +739,8 @@ impl Sprint<'_> {
                 "The DEV unit reused an unrelated provider session."
             );
         }
-        self.step_session(session, reply.compacted).await?;
+        self.step_session(session, reply.compacted, reply.telemetry.context.context)
+            .await?;
         let telemetry = std::mem::take(&mut reply.telemetry);
         if report {
             // Beside running units an open question goes to the units that
