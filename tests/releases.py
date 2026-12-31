@@ -176,6 +176,15 @@ def exercise(h, project, fresh):
     assert waited == 1 and "unknown field `deploy`" in why, why
     print("✓ Without GitHub, a release file or a right one, the agent and the person read the same one sentence.", flush=True)
 
+    # Two cards with work that is in the release: one is whole, one has a part left.
+    cards = {title: api(path + "/features", {"title": title, "status": "in_progress"})["id"] for title in ("Better addition", "Subtraction")}
+    for (title, card), state in zip(cards.items(), ("built", "left")):
+        sql(f"""WITH r AS (INSERT INTO runs(conversation_id,feature_id,kind,prompt,dev,verify,status,diff,delivery,finished_at)
+                    SELECT conversation_id,'{card}','build','{title}','true','true','verified','','{{"rounds":[]}}',now()
+                    FROM runs WHERE conversation_id IS NOT NULL ORDER BY created_at DESC LIMIT 1 RETURNING id)
+                INSERT INTO delivery_cards(run_id,feature_id,state,remaining)
+                SELECT id,'{card}','{state}',{"'Negative numbers'" if state == "left" else "NULL"} FROM r""")
+
     # The whole way, from a request in a chat.
     tip = commit({".subfloor/release.json": json.dumps(PLAN), "release/build.sh": BUILD, "release/test.sh": TEST}, "Release steps")
     notes = "## Better addition\n\nIt adds now."
@@ -187,6 +196,10 @@ def exercise(h, project, fresh):
     assert "building 1.0.0 from " + tip in log and "tested 1.0.0" in log, log
     assert again == 1 and "published already" in refused, refused
     release, folder = published("1.0.0")
+    whole, part = (next(f for f in api(path + "/plan")["features"] if f["id"] == card) for card in cards.values())
+    assert whole["status"] == "shipped" and whole["release"]["version"] == "1.0.0" and not whole["delivered"], whole
+    assert part["status"] == "in_progress" and part["release"]["version"] == "1.0.0", part
+    assert part["delivered"] == {"left": "Negative numbers"} and "Shipped with it: Feature #1\n" in log, (part, log)
     # Afterwards, on its own, the server clears away what the work left.
     log = Path(h.state) / "releases" / sql("SELECT id FROM releases WHERE version='1.0.0' AND status='published'") / "log"
     end = time.monotonic() + 30

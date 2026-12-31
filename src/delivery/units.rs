@@ -265,6 +265,14 @@ impl Unit {
 }
 
 impl Plan {
+    /// The units the person went on without, for the card: they were agreed
+    /// and are not built.
+    pub(super) fn left_out(&self) -> Option<String> {
+        let out = self.units.iter().filter(|u| u.builds() && u.skipped);
+        let titles: Vec<_> = out.map(|u| u.task.title.as_str()).collect();
+        super::card::left(&titles.join("; "))
+    }
+
     /// The model that built the last unit of joined work.
     pub(super) fn last_builder(&self) -> Option<Lead> {
         self.units
@@ -840,6 +848,28 @@ mod tests {
         };
         assert_eq!(plan(tasks(10)).unwrap().len(), 10);
         assert!(plan(tasks(11)).is_err());
+    }
+
+    #[test]
+    fn what_the_person_went_on_without_is_left_of_the_card() {
+        let mut plan: Plan = serde_json::from_value(json!({
+            "stage":"concluding","reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","fallback":null,"rounds":[],
+            "active_unit":null,"live_drive":null,"planner":null,"planner_workload":null,
+            "planner_fallback":null,"plan":null,"conclusion":null,"repairer":null,
+            "repair_route_reason":null,"legacy":false
+        }))
+        .unwrap();
+        plan.units = schedule(json!([
+            {"title":"Import","task":"do A"},
+            {"title":"Export","task":"do B"},
+            {"title":"Look","task":"read","kind":"report"}
+        ]))
+        .unwrap();
+        assert_eq!(plan.left_out(), None);
+        plan.units[1].skipped = true;
+        plan.units[2].skipped = true;
+        assert_eq!(plan.left_out().as_deref(), Some("Export"));
     }
 
     #[test]

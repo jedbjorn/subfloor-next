@@ -7,7 +7,7 @@
   import Columns3 from '@lucide/svelte/icons/columns-3'
   import Archive from '@lucide/svelte/icons/archive'
   import { workspace as ws } from './workspace.svelte'
-  import { activeDocument, type Feature, type FeatureStatus } from './planning'
+  import { activeDocument, awaits, inRelease, type Feature, type FeatureStatus } from './planning'
   import { message } from './api'
   import { featureFor, openFeature, statuses, stages } from './planView'
   import { featureLabel, reference } from './references'
@@ -112,8 +112,9 @@
                   ondragend={clear} onclick={() => openFeature(feature.id)} aria-label={featureLabel(feature)} aria-describedby={label}>
                   <strong>{reference(feature)}</strong>
                   {#if feature.summary}<p>{feature.summary}</p>{/if}
+                  {#if feature.release}<p class="left">{inRelease(feature)}</p>{/if}
                   {#if feature.delivered?.left}<p class="left">Left: {feature.delivered.left}</p>
-                  {:else if feature.delivered}<p class="left"><Status state="waiting" label="Awaiting verification" size="dense" live={false} embedded written/></p>{/if}
+                  {:else if feature.delivered}<p class="left"><Status state="waiting" label={awaits(feature)} size="dense" live={false} embedded written/></p>{/if}
                   {#each working as work, i (i)}
                     {const at = $derived(teamStages[work.stage])}
                     <span class="row team" title={work.by + ' · ' + at.label}>

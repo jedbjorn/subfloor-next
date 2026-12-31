@@ -9,8 +9,9 @@
   import Lock from '@lucide/svelte/icons/lock'
   import { workspace as ws } from './workspace.svelte'
   import { destinations, featureFor, openDoc, openFeature, scopeIds, stages, statuses } from './planView'
-  import { activeDocument, type Feature, type FeatureStatus } from './planning'
+  import { activeDocument, awaits, inRelease, type Feature, type FeatureStatus } from './planning'
   import { message, timestamp, type Decision } from './api'
+  import CardWaitLink from './CardWaitLink.svelte'
   import Dialog from './Dialog.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
   import Markdown from './Markdown.svelte'
@@ -170,12 +171,14 @@
           {#if feature.changed_by && feature.changed_at}
             <p class="small dim">Changed by {feature.changed_by} · {timestamp(feature.changed_at)}</p>
           {/if}
+          {#if feature.release}<p class="small dim">{inRelease(feature)}</p>{/if}
           {#if feature.delivered}
             <div class="row wrap delivered">
               {#if feature.delivered.left}
                 <p>Delivered in part. Left: {feature.delivered.left}</p>
               {:else}
-                <Status state="waiting" label="Awaiting verification" size="dense" written/>
+                <Status state="waiting" label={awaits(feature)} size="dense" written/>
+                <CardWaitLink wait={feature.delivered.waits}/>
                 <Button size="sm" disabled={busy || ws.stale} onclick={ship}>Ship it</Button>
               {/if}
             </div>

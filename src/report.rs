@@ -596,7 +596,7 @@ fn card(html: &mut String, card: &Value) {
     } else if card["left"].is_string() {
         format!("Card left open · Left: {}", escape(&card["left"]))
     } else if card.is_object() {
-        "Card left open · Not verified".to_owned()
+        "Card built, not shipped yet".to_owned()
     } else {
         return;
     };

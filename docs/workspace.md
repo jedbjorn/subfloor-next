@@ -323,7 +323,7 @@ Every project role looks up the project's records itself when it needs them: str
 
 A fresh session starts with the project rules, then its person's decisions for the stream of its feature, the related ones, the whole-project ones, and their project and global preferences. A chat with no card gets no stream lists and looks them up.
 
-In an Ask, Build or Sprint the agent can update project records with your permissions. It can open and update [flags](#flags), move the card it is working on, add a card, save a document you requested and capture [decisions and preferences](#decisions-and-documents). Changes appear under the turn. In an Ask, changes beyond flags, decisions and preferences require your request. Frozen specs stay read-only. In a reviewed Build or Team sprint, agents only read records and the host records findings. One exception: a step records a decision or preference when you settle it in a live update or an answer.
+In an Ask, Build or Sprint the agent can update project records with your permissions. It can open and update [flags](#flags), move the card it is working on, add a card, save a document you requested and capture [decisions and preferences](#decisions-and-documents). A card is shipped [once its whole spec is built](delivery.md#inspect-and-close), never for a part of it. Where your project publishes its releases here, the release ships it. Changes appear under the turn. In an Ask, changes beyond flags, decisions and preferences require your request. Frozen specs stay read-only. In a reviewed Build or Team sprint, agents only read records and the host records findings. One exception: a step records a decision or preference when you settle it in a live update or an answer.
 
 ### Flags
 

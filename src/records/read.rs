@@ -214,11 +214,15 @@ macro_rules! matching {
     };
 }
 
-/// What approved work left of a card that is still open, after its status.
+/// What approved work left of a card that is still open, and the release it is
+/// in, after its status.
 macro_rules! delivered {
     () => {
-        "||coalesce((SELECT CASE WHEN k.state='left' THEN ' · delivered in part, left: '||k.remaining
-             ELSE ' · delivered, awaiting verification' END FROM open_cards k WHERE k.feature_id=f.id),'')"
+        "||coalesce((SELECT CASE k.state WHEN 'left' THEN ' · delivered in part, left: '||k.remaining
+             WHEN 'built' THEN ' · built, '||coalesce((SELECT lower(left(w,1))||substr(w,2)
+                 FROM (SELECT card_waits(f.id,NULL)->>'text' AS w) x),'ships with the next release')
+             ELSE ' · delivered, awaiting verification' END FROM open_cards k WHERE k.feature_id=f.id),'')
+         ||coalesce(' · in release '||(card_release(f.id)->>'version'),'')"
     };
 }
 

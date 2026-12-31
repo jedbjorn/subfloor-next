@@ -825,16 +825,22 @@ export interface Decision extends ItemRef {
 }
 
 /** What approved work meant for its Roadmap card. */
+/** What keeps a built card out of the next release. The chat only where it is the reader's own. */
+export interface CardWait { text: string; url?: string; run_id?: string; conversation_id?: string }
 export interface DeliveryCard {
-  state: 'shipped' | 'asked' | 'kept' | 'left'
+  state: 'shipped' | 'asked' | 'built' | 'kept' | 'left'
   feature: ItemRef
-  /** What the card still lacks, in PLN's words. */
+  /** What the card still lacks, in PLN's or REV's words. */
   left?: string
+  /** The version of the release with this work in it. */
+  release?: string
+  /** Of a built one: why the next release does not ship it yet. */
+  waits?: CardWait
   /** Its pull request, while that is open. */
   pull_request?: { number: number; url: string }
 }
 
-/** Approved work in Check in: ship its card, or keep it open. */
+/** A whole spec built, in Check in: ship its card, or keep it open. */
 export interface WaitingLaunch {
   run_id: string
   project_id: string

@@ -4,7 +4,7 @@ The [operator checklist](requirements.md) tracks the requests and the [feature g
 
 ## Findings that send work back
 
-The saved dev check and optional scripted Live drive provide evidence before REV. REV judges by reading, with that check and the tests DEV names in its report, and does not repeat them. A live check runs after approval only when REV reads in the request that the person asked for one, or Live drive is selected, in a fresh session on the reviewer’s model. Usage stays a separate verification step, attributed to REV. Earlier DEV checks keep their original attribution.
+The saved dev check and optional scripted Live drive provide evidence before REV. REV judges by reading, with that check and the tests DEV names in its report, and does not repeat them. A live check runs after approval only when REV reads in the request that the person asked for one, or Live drive is selected, in a fresh session on the reviewer’s model. Usage stays a separate verification step, attributed to REV. Earlier DEV checks keep their original attribution. A live check does not ship a card where the app publishes releases: [the release does](delivery.md#make-a-release), once the whole spec is built.
 
 Both checkers decide what they saw. Only a new defect observed on the candidate that breaks agreed behavior or harms someone and that this work can fix goes to DEV. A real problem the work cannot clear, such as a failure on the base or an unavailable check, becomes a public project flag linked to the work. Immaterial or unseen concerns stay as notes in Review and the report. Neither flags nor notes are proof of success.
 

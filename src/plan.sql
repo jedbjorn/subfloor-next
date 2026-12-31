@@ -8,9 +8,13 @@ SELECT jsonb_build_object(
     'number',n.number,
     'changed_by',credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3),
     'changed_at',n.changed_at,
-    -- Delivered and approved, and still open: not verified, or part is left.
-    'delivered',(SELECT jsonb_strip_nulls(jsonb_build_object('left',CASE WHEN k.state='left' THEN k.remaining END))
+    -- Delivered and approved, and still open: part is left, the next release
+    -- ships it unless it waits for something, or it is not verified.
+    'delivered',(SELECT jsonb_strip_nulls(jsonb_build_object('left',CASE WHEN k.state='left' THEN k.remaining END,
+            'built',CASE WHEN k.state='built' THEN true END,
+            'waits',CASE WHEN k.state='built' THEN card_waits(f.id,$2) END))
         FROM open_cards k WHERE k.feature_id=f.id),
+    'release',card_release(f.id),
     'blockers',ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
     'decisions',ARRAY(SELECT decision_id FROM feature_decisions WHERE feature_id=f.id),
     'decision_refs',ARRAY(SELECT jsonb_build_object('id',d.id,'number',dn.number,'title',decision_title(d.body))

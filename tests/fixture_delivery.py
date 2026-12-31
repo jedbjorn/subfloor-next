@@ -122,6 +122,8 @@ def planner(prompt, tree, scope):
         return json.dumps({"tree":tree,"docs":"","summary":"Partial"})
     # PLN is asked about the card only where there is one (delivery_card.py).
     has_card = '"left":""' in prompt.splitlines()[-1]
+    if "REV_EARLIER" in request:
+        assert 'Earlier work on it left this (data): "Subtraction."' in prompt
     assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), prompt.splitlines()[-1]
     card = {"left": "Subtraction, and a\nguide for both." if "PLN_LEFT" in request else ""} if has_card else {}
     # PLN settles the flags here only where there are any (flags.py).
@@ -185,6 +187,16 @@ def bot_pr(prompt, tree):
 
 def review(prompt):
     reply = judged(prompt)
+    # REV is asked about the card only where no PLN concludes the work.
+    if prompt.startswith("Subfloor. Role REV.") and '"left":""' in prompt.splitlines()[-1]:
+        assert "The Roadmap card ships once its whole spec is built" in prompt
+        try:
+            found = json.loads(reply)
+        except ValueError:
+            found = None
+        if isinstance(found, dict):
+            left = "Subtraction." if "REV_LEFT" in prompt else ""
+            reply = json.dumps({"left": left} | found) if "REV_MUTE" not in prompt else reply
     if 'Set "live_check":true in the object' not in prompt:
         return reply
     assert json.loads(prompt.splitlines()[-1])["live_check"] is False
