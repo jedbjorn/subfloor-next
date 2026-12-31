@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { pushes } from './pushes.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
@@ -21,6 +22,7 @@ async function open(origin, path, viewport = { width: 1280, height: 860 }) {
   const page = await browser.newPage({ viewport, reducedMotion: 'reduce' })
   page.setDefaultTimeout(7500)
   page.on('pageerror', e => issues.push(e.message))
+  page.pushes = await pushes(page)
   await page.goto(origin + path)
   return page
 }
@@ -166,8 +168,10 @@ try {
     assert.equal(await row.locator('.signal.running').count(), 1)
     const star = row.locator('.star')
     const before = page.url()
-    let reads = 0
-    page.on('request', r => { if (r.url().includes('/api/')) reads++ })
+    // The host closes finished chats every few seconds, which reads everything again.
+    await page.pushes.hold()
+    const reads = []
+    page.on('request', r => { if (r.url().includes('/api/')) reads.push(new URL(r.url()).pathname) })
     await questions.hover()
     await details.waitFor()
     assert.deepEqual((await details.locator('div').allTextContents()).sort(),
@@ -179,7 +183,8 @@ try {
     await details.getByText(/Feature #.*Files will be deleted/).waitFor()
     assert.equal(page.url(), before)
     assert.equal(await star.getAttribute('aria-pressed'), 'false')
-    assert.equal(reads, 0)
+    assert.deepEqual(reads, [])
+    page.pushes.release()
     for (const width of [1280, 320]) {
       await page.setViewportSize({ width, height: 800 })
       // A narrower list wraps its signs away from the resting pointer, which closes the details.

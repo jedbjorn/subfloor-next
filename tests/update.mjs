@@ -47,7 +47,8 @@ try {
   async function follow(name) {
     await page.locator('#workspace-home').click()
     const entry = page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Global settings' })
-    await entry.waitFor()
+    // The open drawer asks for the notices again, and the mark comes with the answer.
+    await entry.and(page.locator('[aria-describedby]')).waitFor()
     // Marked (other Global settings items may outrank the amber notice).
     assert.match(await described(entry), /^Needs attention/)
     if (name) await shot(page, name + '-drawer')
