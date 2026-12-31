@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { pushes } from './pushes.mjs'
 
 export async function progress(page, url, { project, active, old, recent, release }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -26,6 +27,7 @@ export async function progress(page, url, { project, active, old, recent, releas
     await page.setViewportSize({ width, height })
     await fits()
   }
+  const changes = await pushes(page)
   let requests = 0, reports = 0, sockets = 0
   page.on('request', req => {
     if (req.url().includes('/api/state?')) requests++
@@ -52,10 +54,12 @@ export async function progress(page, url, { project, active, old, recent, releas
   assert.equal(await page.locator('.board article').count(), 14)
   await viewport(1440, 960)
   await shot('progress-board')
+  await changes.hold()
   const before = await working.locator('.labels').innerText()
   const count = requests
   await page.waitForFunction(text => document.querySelector('.board .live .labels').innerText !== text, before)
   assert.equal(requests, count)
+  changes.release()
   assert.equal(reports, 0)
   assert.equal(sockets, 1)
   await filter('Sprints').click()

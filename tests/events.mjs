@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { serve } from './serve.mjs'
+import { pushes } from './pushes.mjs'
 import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -30,6 +31,7 @@ async function open(name, href, phone = false) {
   clients.push(client)
   const page = await browser.newPage({ viewport: phone ? {width:390,height:844} : {width:1366,height:850} })
   page.setDefaultTimeout(7500)
+  client.pushes = await pushes(page)
   page.on('pageerror', e => issues.push(e.message))
   page.on('websocket', socket => {
     client.sockets++
@@ -38,7 +40,7 @@ async function open(name, href, phone = false) {
   page.on('response', res => {
     const path = new URL(res.url()).pathname
     if (path === '/api/state' || path.endsWith('/activity')) {
-      client.reads.push({ state: path === '/api/state', bytes: Number(res.headers()['content-length']) })
+      client.reads.push({ at: Date.now(), state: path === '/api/state', bytes: Number(res.headers()['content-length']) })
     }
   })
   await page.goto(href)
@@ -96,9 +98,9 @@ try {
     desktop.locator('.board .live').getByText(n).waitFor(),
     activity.filter({hasText:n}).waitFor(),
   ])
-  // The last grouped refresh can land up to a second after the steer, so count from the second
-  // sample. Each shows for 0.75 s: a busy machine may only catch the third.
-  await seen(/Private sample [23]\b/)
+  // The steer itself is a change that every page reads. Count the samples after that.
+  await seen(/Private sample [2-5]\b/)
+  await Promise.all(clients.map(c => c.pushes.settled()))
   for (const c of clients) { c.reads = []; c.frames = [] }
   await seen(/Private sample 8\b/)
   for (const c of clients) {
@@ -110,8 +112,8 @@ try {
     assert.equal(c.sockets, 1)
     assert.equal(c.reads.filter(r => r.state).length, 0)
     if (['desktop','phone'].includes(c.name)) {
-      assert(c.frames.length >= 5 && c.frames.every(frame => frame === 'activity'))
-      assert(c.reads.length >= 5 && c.reads.every(r => r.bytes > 0 && r.bytes < 4096))
+      assert(c.frames.length >= 2 && c.frames.every(frame => frame === 'activity'))
+      assert(c.reads.length >= 2 && c.reads.every(r => r.bytes > 0 && r.bytes < 4096))
     } else {
       assert.deepEqual(c.frames, [])
       assert.deepEqual(c.reads, [])
@@ -167,13 +169,16 @@ try {
   const preview = phone.locator('.threads .preview')
   await preview.filter({hasText:'I’m checking'}).waitFor()
   const send = body => api(local, 'runs/' + ask.id + '/steer', {id:crypto.randomUUID(),body})
-  await send('Stream private samples')
-  // As on the board, let the steer's grouped refresh pass before measuring live updates.
-  await preview.filter({hasText:/Private sample [23]\b/}).waitFor()
+  // Other work still ends, on a busy computer seconds later, and reads the state again.
+  await clients[1].pushes.hold()
   clients[1].reads = []
+  const from = Date.now()
+  await send('Stream private samples')
   await preview.filter({hasText:'Private sample 8'}).waitFor()
   assert.equal(new URL(phone.url()).searchParams.get('conversation'), run.conversation_id)
-  assert(clients[1].reads.length > 0 && clients[1].reads.every(r => !r.state))
+  const reads = clients[1].reads.map(r => (r.state ? 'state' : 'activity') + ' at ' + (r.at - from) + ' ms')
+  assert(reads.length > 0 && clients[1].reads.every(r => !r.state), reads.join(', ') || 'no read')
+  clients[1].pushes.release()
   await send('finish now')
   await preview.filter({hasText:'Private sample 8'}).waitFor({state:'hidden'})
   await phone.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))

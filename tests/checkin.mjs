@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
 import { chatMetadata } from './chat_marker.mjs'
+import { pushes } from './pushes.mjs'
 import { pickModel, modelValue, keepUsual } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -79,6 +80,7 @@ const fits = async (width, height = 844) => {
     assert(box && Math.abs(box.x) <= 1 && box.width <= width + 1, 'left drawer at ' + width)
   }
 }
+const changes = await pushes(page)
 let reads = 0, states = 0, badgeReads = 0
 const started = Date.now()
 const posts = [], repositories = []
@@ -160,6 +162,8 @@ async function checkIn() {
   await row(questionText).waitFor()
   assert(await panel.evaluate(el => el.contains(document.activeElement)))
   await button('Close').focus()
+  // A change on the server reads the panel again too.
+  await changes.hold()
   const opened = reads
   await trayCheckIn()
   assert(await button('Close').evaluate(el => el === document.activeElement))
@@ -187,6 +191,7 @@ async function checkIn() {
   assert.equal(page.url(), original)
   // One read by the panel, one by the DevOps screen for its reference.
   assert.equal(reads, opened + 2)
+  changes.release()
   assert.deepEqual(posts, [])
   console.log('✓ Tray check-in preserves the composer, existing drawer, model editor and DevOps view')
   // Both projects are visible to the owner, but their activity belongs to
@@ -340,14 +345,12 @@ async function checkIn() {
   await trigger.click()
   await row('Check the export environment').waitFor()
   const steer = body => api('runs/' + active.id + '/steer', {id:crypto.randomUUID(), body})
-  await steer('Stream private samples')
-  const sample = n => page.locator('.reply .activity').filter({hasText:new RegExp('Private sample ' + n + '\\b')}).waitFor()
-  // The last grouped refresh can land up to a second after the steer, so count from the second
-  // sample. A busy machine may only catch the third.
-  await sample('[23]')
+  await changes.hold()
   const before = [reads, states]
-  await sample(8)
+  await steer('Stream private samples')
+  await page.locator('.reply .activity').filter({hasText:/Private sample 8\b/}).waitFor()
   assert.deepEqual([reads, states], before)
+  changes.release()
   assert.doesNotMatch(await panel.innerText(), /Private sample/)
   writeFileSync(releaseAnswer, 'finish')
   await steer('finish now')
