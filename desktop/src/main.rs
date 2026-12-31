@@ -377,7 +377,7 @@ fn build_tray(
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "show" => show_main(app),
             "check-in" => {
-                if app.get_webview_window("servers").is_some() {
+                if connections.choosing(app) {
                     connections.choose.notify_one();
                     return;
                 }

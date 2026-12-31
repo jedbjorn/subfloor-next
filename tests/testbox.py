@@ -227,12 +227,15 @@ class Box:
         self.h.wait_for(run, "cancelled")
         self.until(lambda: state() == "cancelled", "cancellation of the request")
 
-    def until(self, condition, what, timeout=30):
-        end = time.monotonic() + timeout
+    def until(self, condition, what, timeout=30, progress=lambda: None):
+        """`timeout` seconds in which `progress` stays the same."""
+        end, before = time.monotonic() + timeout, progress()
         while time.monotonic() < end:
             if condition():
                 return
             time.sleep(0.2)
+            if (now := progress()) != before:
+                end, before = time.monotonic() + timeout, now
         raise AssertionError("Timed out waiting for " + what)
 
     def start(self, scenario, project=None):
@@ -254,10 +257,10 @@ class Box:
             time.sleep(0.2)
         raise AssertionError("run did not finish")
 
-    def record(self, name, timeout=40, run=None):
+    def record(self, name, timeout=40, run=None, progress=lambda: None):
         path = self.signals / (name + ".json")
         try:
-            self.until(path.exists, name, timeout)
+            self.until(path.exists, name, timeout, progress)
         except AssertionError:
             error = self.signals / "error.txt"
             if error.exists():

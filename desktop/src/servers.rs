@@ -4,7 +4,10 @@ use super::{browser_url, server_url, DEFAULT_SERVER};
 use std::{
     env, fs,
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, RwLock,
+    },
 };
 use tauri::{
     webview::NewWindowResponse, AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder,
@@ -24,6 +27,8 @@ pub struct Connections {
     file: PathBuf,
     pub choose: Arc<Notify>,
     pub reload: Arc<Notify>,
+    /// The chooser's window shows before Tauri lists it.
+    opening: Arc<AtomicBool>,
 }
 
 impl Connections {
@@ -44,6 +49,7 @@ impl Connections {
             file,
             choose: Arc::new(Notify::new()),
             reload: Arc::new(Notify::new()),
+            opening: Arc::default(),
         })
     }
 
@@ -68,6 +74,11 @@ impl Connections {
         false
     }
 
+    /// The chooser is open, or opens now.
+    pub fn choosing(&self, app: &AppHandle) -> bool {
+        self.opening.load(Ordering::SeqCst) || app.get_webview_window("servers").is_some()
+    }
+
     fn select(&self, url: Url) {
         if let Err(error) = fs::create_dir_all(self.file.parent().unwrap())
             .and_then(|_| fs::write(&self.file, url.as_str()))
@@ -86,6 +97,7 @@ impl Connections {
                 let _ = window.set_focus();
                 continue;
             }
+            self.opening.store(true, Ordering::SeqCst);
             let connections = self.clone();
             let handle = app.clone();
             // Before a Mac has a server, the default address is not one to list.
@@ -139,6 +151,7 @@ impl Connections {
                         bundled_picker(url)
                     })
                     .build();
+            self.opening.store(false, Ordering::SeqCst);
             if let Err(error) = window {
                 eprintln!("Cannot open the server chooser: {error}");
             }

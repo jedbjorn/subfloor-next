@@ -480,8 +480,9 @@ def exercise(executable, window, wait_until):
             hide()
             click(items, "Check in")
             assert window("^Subfloor$") == workspace
-            available = True
+            # The app hides the window after it has handled the click before.
             hide()
+            available = True
             before = requests.count("/")
             click(items, "Reload Subfloor")
             assert window("^Subfloor$") == workspace

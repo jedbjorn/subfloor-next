@@ -533,9 +533,11 @@ def box(h, project, fresh, sf, work, local, configure):
     legacy.write_bytes(os.urandom(2 * MIB))
     legacy.parent.chmod(0o500)
     (held.folder / "slow-send").touch()
+    # 1503 files take their time on a slow machine: wait while they arrive.
+    arrived = lambda: sum(len(files) for _, _, files in os.walk(cache / "subfloor/test-files"))
     run = held.start("testfiles")
     try:
-        first = held.record("first")
+        first = held.record("first", progress=arrived)
     except AssertionError:
         print((h.state.parent / "daemon.log").read_text()[-3000:], flush=True)
         raise
