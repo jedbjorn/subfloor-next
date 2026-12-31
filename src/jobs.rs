@@ -21,7 +21,7 @@ use uuid::Uuid;
 // the terminal question convention only belong on conversational replies.
 pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
 /// What every turn with a shell can do besides, on every harness.
-pub(crate) const WORK: &str = "Jobs run commands. Subagents take assignments. For a long command run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS in a detached sandbox copy of this checkout, keeping only logs and the result. Follow it with sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. It does not count as dev verification.\n";
+pub(crate) const WORK: &str = "Jobs run commands. Subagents take assignments. For a long command run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS in a detached sandbox copy of this checkout, keeping only logs and the result, and end your turn: the app watches it and brings you the result, a failure or a stall. A command of a minute or two you just run. sc job list, tail ID and kill ID show or stop a job. It does not count as dev verification.\n";
 /// How every role works (docs/interaction-posture.md): ordinary turns,
 /// DevOps and each delivery step read the same text. What only some roles
 /// need to hit their own target is given to those alone.
@@ -686,8 +686,9 @@ async fn context(
     if let Some(choices) = &a.helpers {
         instructions += &crate::helpers::consult_guidance(choices);
     }
-    if a.job_follow_up {
-        dynamic += "If you leave background jobs running, Subfloor can continue this chat once after they all finish.\n";
+    if !a.job_follow_up && plan.is_none() {
+        dynamic +=
+            "No job result comes back after this turn: run what it needs yourself, not as a job.\n";
     }
     instructions += &communication();
     instructions += crate::commands::guidance(a.commands);
@@ -1367,6 +1368,9 @@ async fn execute(
         carry: None,
         step: None,
         restarted: false,
+        broke_off: false,
+        restarts: 0,
+        waited: None,
         opening: false,
         probe: None,
         failing: None,

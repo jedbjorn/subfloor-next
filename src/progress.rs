@@ -237,6 +237,7 @@ pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Resul
     }
     let next = sqlx::query_as::<_, (Uuid, bool, bool, bool, Option<Uuid>)>(
         "UPDATE runs SET status='running',progress='Preparing',lane=$2,held=NULL,
+            job_wake=CASE WHEN parent_run IS NOT NULL AND job_wake='pending' THEN 'queued' ELSE job_wake END,
             started_at=CASE WHEN delivery->>'stage' IN ('resuming','continuing') AND started_at IS NOT NULL
                 THEN started_at ELSE statement_timestamp() END
         WHERE id=$1 AND status='queued' AND NOT cancel_requested AND NOT conducted RETURNING id, delivery IS NOT NULL,

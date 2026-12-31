@@ -416,6 +416,7 @@ def main():
             p.add_argument("--timeout", type=int, default=3600, help="command timeout in seconds")
             p.add_argument("argv", nargs=argparse.REMAINDER)
         if action=="wait":
+            # For a person or a script. An agent ends its turn: the app brings the result.
             p.add_argument("--for", type=int, default=30, dest="seconds", help="maximum wait in seconds")
         if action=="tail":
             p.add_argument("--lines", "-n", type=int, default=60)

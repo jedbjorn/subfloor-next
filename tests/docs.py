@@ -175,7 +175,7 @@ def exercise(h, project, fresh):
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
         # An Ask's output folder is its own each turn.
         assert "For shareable outputs, use directory " in prompts(h)[-1]
-        delta = "\n".join(line for line in communication.without_follow_up(prompts(h)[-1]).split("\n")
+        delta = "\n".join(line for line in prompts(h)[-1].split("\n")
                           if not line.startswith("For shareable outputs, use directory ")).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")

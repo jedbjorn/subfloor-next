@@ -667,6 +667,23 @@ if resumed and prompt.startswith(("The person went through your questions", "Hos
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":"Fixed the arithmetic. It fits the answer."})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
+if not readonly and ("JOB_WAIT:" in prompt or resumed and "Background jobs you started. " in prompt):
+    sys.dont_write_bytecode = True
+    import fixture_job_wait
+    fixture_compaction.codex_turn(request, emit, session)
+    answer = fixture_job_wait.back(prompt, resumed, home_dir)
+    if answer is None and not ("REPAIR" in prompt or "\nAssigned unit: " in prompt):
+        import fixture_units
+        answer = fixture_units.apart(request)
+        if answer is None:
+            path = Path("calculator.py")
+            path.write_text(path.read_text().replace("a - b", "a + b"))
+            answer = "Fixed the arithmetic."
+        answer = fixture_job_wait.start(prompt, answer)
+    if answer is not None:
+        emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
+        emit("turn/completed",turn={"id":turn,"status":"completed"})
+        sys.exit(0)
 if "\nAssigned unit: " in prompt:
     import fixture_units
     item=fixture_units.assignment(prompt)
@@ -683,6 +700,8 @@ if "\nAssigned unit: " in prompt:
         emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
              "windowDurationMins":10080,"resetsAt":int(time.time())+600,"usedPercent":96}})
     answer=fixture_units.deliver(prompt,item,readonly,resumed)
+    if not readonly and "JOB_WAIT:" in prompt:
+        answer=fixture_job_wait.start(prompt,answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
@@ -719,6 +738,8 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
         usage_limit()
     answer = fixture_delivery.review(prompt) if reviewing else fixture_delivery.repair(prompt)
+    if not reviewing and "JOB_REPAIR" in prompt:
+        answer = fixture_job_wait.start(prompt, answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)

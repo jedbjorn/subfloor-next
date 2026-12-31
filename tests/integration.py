@@ -2306,6 +2306,10 @@ def exercise(root):
         delivery.exercise(sys.modules[__name__],project)
         context_integrity.stopped_delivery(sys.modules[__name__],project["id"])
         return
+    if '--job-wait' in sys.argv:
+        import job_wait
+        job_wait.exercise(sys.modules[__name__],project)
+        return
     if '--delivery-card' in sys.argv:
         import delivery_card
         delivery_card.exercise(sys.modules[__name__],project)
@@ -2721,6 +2725,8 @@ if __name__=="__main__":
             env["SF_MAX_JOBS"]="3"
         if "--leftovers" in sys.argv:
             env["SF_TIMEOUT"]="2"
+        if "--job-wait" in sys.argv:
+            env["SF_TIMEOUT"]="3"
         if "--resume" in sys.argv:
             # Seconds this computer slept, and the first gap after an unknown reset.
             env.update(SF_TEST_ASLEEP=str(Path(tmp)/"asleep"), SF_LIMIT_RETRY="4")

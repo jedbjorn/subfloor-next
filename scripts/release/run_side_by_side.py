@@ -38,8 +38,13 @@ def one(name, command, logs, env):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
             code = "none, it took too long"
-    print(f"{'ok    ' if code == 0 else 'FAILED'} {name} ({time.monotonic() - start:.0f}s)"
-          + ("" if code == 0 else f", exit code {code}"), flush=True)
+    # A failure says why at once: Subfloor brings a line that starts with
+    # FAILED to the agent that started this run while the other suites go on.
+    line = f"{'ok    ' if code == 0 else 'FAILED'} {name} ({time.monotonic() - start:.0f}s)"
+    if code:
+        line += f", exit code {code}{ending(name, log)}"
+    # One write, so that suites ending together keep their own lines.
+    print(line + "\n", end="", flush=True)
     return name if code else None
 
 
@@ -53,10 +58,9 @@ def run(commands, logs, jobs, env=None):
         return [end.result() for end in ends if end.result()]
 
 
-def tail(name, log):
+def ending(name, log):
     lines = log.read_text(errors="replace").splitlines()
-    print(f"\n--- {name}, the end of {log}")
-    print("\n".join(lines[-30:]))
+    return f"\n--- {name}, the end of {log}\n" + "\n".join(lines[-30:])
 
 
 def finish(failed, commands, logs, env=None):
@@ -73,8 +77,8 @@ def finish(failed, commands, logs, env=None):
 
     for name in failed:
         if failed_twice:
-            tail(name, logs / f"{name}.first.log")
-        tail(name, logs / f"{name}.log")
+            print(ending(name, logs / f"{name}.first.log"))
+        print(ending(name, logs / f"{name}.log"))
     total = len(commands)
     summary = f"{total - len(failed)} of {total} passed."
     if recovered:
