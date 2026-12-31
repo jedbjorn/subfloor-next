@@ -36,6 +36,7 @@
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar:nth-of-type(3) { animation-delay: .16s }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .bar.over { animation-name: qi-over; animation-delay: .26s; animation-duration: .6s }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ram-audit .pop { animation: qi-pop .5s var(--ease-out) .5s both }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-test-audit .duplicate { animation: qi-drop .9s both }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.l { transform: rotate(7deg) }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.r { transform: rotate(-7deg) }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-flag-sweep .fl.m { animation: qi-hop .6s .12s both }

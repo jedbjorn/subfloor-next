@@ -40,6 +40,7 @@ const cards: Record<Role, StarterCard[]> = {
   REV: [
     { key: 'data-leak-audit', label: 'Data Leak Audit', line: 'Signed in and signed out.', workload: 'big', opens: 'now' },
     { key: 'ram-audit', label: 'RAM Audit', line: 'Memory that never comes back.', workload: 'big', opens: 'now' },
+    { key: 'test-audit', label: 'Test Audit', line: 'Tests that repeat, drag or miss something.', workload: 'big', opens: 'now' },
   ],
   ADM: [
     { key: 'flag-sweep', label: 'Flag sweep', line: 'RAM and data flags, to PLN.', workload: 'medium', opens: 'now' },

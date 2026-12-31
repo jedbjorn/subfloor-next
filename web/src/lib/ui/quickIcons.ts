@@ -37,6 +37,10 @@ export const quickIcons = {
     <rect class="b1 bar" x="5.200" y="15.600" width="3.600" height="2.800"/><rect class="b1 bar" x="11.200" y="13.800" width="3.600" height="4.600"/><rect class="b1 bar" x="17.200" y="12.200" width="3.600" height="6.200"/>
     <rect class="b3 bar over" x="23.200" y="5" width="3.600" height="13.400"/>
     <path class="hot pop" d="M21.800 3.200l-1.200-1.200M28.200 3.200l1.200-1.200"/>`,
+  // checks above the plates, with a duplicate that drops out
+  'test-audit': `${base}
+    <path class="fat" d="M7 6l3 3 6-6M7 13l3 3 6-6"/>
+    <path class="hot fat duplicate" d="M16 13l3 3 6-6"/>`,
   // three flags gathered on one plate
   'flag-sweep': `${base}
     <g class="fl l"><path d="M11 21L9.600 8.600"/><path class="b3 edge" d="M9.500 8.200l5.300 1.500-4.900 2.700Z"/></g>

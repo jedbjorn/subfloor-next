@@ -43,6 +43,7 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/triage-issue/SKILL.md"),
     include_str!("../skills/data-leak-audit/SKILL.md"),
     include_str!("../skills/ram-audit/SKILL.md"),
+    include_str!("../skills/test-audit/SKILL.md"),
     include_str!("../skills/flag-sweep/SKILL.md"),
     include_str!("../skills/make-presentation/SKILL.md"),
     include_str!("../skills/make-video/SKILL.md"),
@@ -53,12 +54,12 @@ const BUILTINS: &[&str] = &[
 const ROLES: [&str; 4] = ["PLN", "DEV", "REV", "ADM"];
 
 /// Who a built-in is for. Another role is not offered it, so each reads only
-/// what its own work needs. A person can still name any of them in a request.
+/// what its own work needs. Naming a skill usually overrides this filter.
 fn roles(name: &str) -> &'static [&'static str] {
     match name {
         "plan-feature" => &["PLN"],
         "deliver-sprint" | "delegate-work" | "make-presentation" | "make-video" => &["DEV"],
-        "review-change" | "data-leak-audit" | "ram-audit" => &["REV"],
+        "review-change" | "data-leak-audit" | "ram-audit" | "test-audit" => &["REV"],
         "configure-dev" | "flag-sweep" => &["ADM"],
         "write-project-doc" => &["PLN", "ADM"],
         "inspect-candidate" => &["REV", "ADM"],
@@ -70,7 +71,10 @@ fn roles(name: &str) -> &'static [&'static str] {
 /// Work of its own that only a person starts, in a chat: never a step of a
 /// sprint, and never offered in one.
 pub(crate) fn on_request(name: &str) -> bool {
-    matches!(name, "data-leak-audit" | "ram-audit" | "flag-sweep")
+    matches!(
+        name,
+        "data-leak-audit" | "ram-audit" | "test-audit" | "flag-sweep"
+    )
 }
 
 fn builtin(source: &str) -> (&str, &str, &str) {
@@ -296,6 +300,7 @@ pub async fn context(
         // The docs skill is always part of the role guidance.
         if name == "subfloor-docs"
             || (name == "configure-dev" && !matches!(purpose, Purpose::Setup))
+            || (name == "test-audit" && !roles(name).contains(&role))
         {
             continue;
         }

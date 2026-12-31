@@ -54,7 +54,7 @@ A new chat shows the tasks of its role. A card of PLN or DEV opens a small dialo
 | --- | --- |
 | PLN | **Start a spec**: agree on what to build. **Start a mini-sprint**: something small, from a short spec to finished work once you say go. **Start a sprint**: choose a spec that is ready; without one, PLN writes it with you first. Solo has no sprint card. |
 | DEV | **UI fix or bug**: a Build. A screenshot says most of it. |
-| REV | **Data Leak Audit** and **RAM Audit**: what could go wrong. One click starts them. |
+| REV | **Data Leak Audit**, **RAM Audit** and **Test Audit**. One click starts the [audit](workspace.md#audits-and-the-flag-sweep). |
 | ADM | **Flag sweep**: what went wrong. ADM hands the open flags about memory and data to PLN for one polish spec. **Add a machine**, **Set up this project** and **Admin work** are for project admins and fill the message box. |
 
 You can ignore the cards and just write.

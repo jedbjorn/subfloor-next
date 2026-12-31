@@ -335,15 +335,16 @@ A flag is a problem that outlives the task that met it. Its title says in plain 
 
 ### Audits and the flag sweep
 
-Three skills run only when you ask for them, never as part of a sprint. Name one in a chat with its role.
+These skills run only when you ask for them, never as part of a sprint. Click a card in a new chat or name the skill in a chat with its role.
 
 | Role | Skill | What you get |
 | --- | --- | --- |
 | REV | `$data-leak-audit` | Attacks a throwaway copy with made-up data, first as a stranger, then as an ordinary user, and tries to break the [project rules](#project-rules). With an Ollama Cloud, DeepSeek or OpenRouter key in the Vault, up to three open-weight models attack: Kimi, DeepSeek and GLM. Otherwise REV does it with its own model and says so. |
 | REV | `$ram-audit` | Repeats the same work on a throwaway copy until the memory settles or keeps growing, and names the place in the code. |
+| REV | `$test-audit` | Finds slow, repeated and missing tests. Shows what takes time now, what you could save and which tests would still catch each problem. |
 | ADM | `$flag-sweep` | Gathers the open data leak and memory flags of all streams and hands them to PLN for one spec. |
 
-An audit fixes nothing. It ends in a short report and a flag for each proven finding.
+An audit changes no code. It ends in a short report. Data Leak Audit and RAM Audit open a flag for each proven finding. Test Audit opens one flag with the whole list and a separate flag for each gap that matters.
 
 ## Ask an agent to use the docs
 

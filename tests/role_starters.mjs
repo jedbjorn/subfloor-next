@@ -6,7 +6,7 @@ import { pickPreset, runsOn } from './model_field.mjs'
 const expected = {
   DEV: ['UI fix or bug'],
   PLN: ['Start a spec', 'Start a mini-sprint', 'Start a sprint'],
-  REV: ['Data Leak Audit', 'RAM Audit'],
+  REV: ['Data Leak Audit', 'RAM Audit', 'Test Audit'],
   ADM: ['Flag sweep', 'Add a machine', 'Set up this project', 'Admin work'],
 }
 

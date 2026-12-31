@@ -9,7 +9,7 @@ const keys = (role: 'DEV' | 'PLN' | 'REV' | 'ADM', admin = true, team = true) =>
 test('each role has its own quick starts', () => {
   assert.deepEqual(keys('PLN'), ['start-spec', 'mini-sprint', 'start-sprint'])
   assert.deepEqual(keys('DEV'), ['ui-fix'])
-  assert.deepEqual(keys('REV'), ['data-leak-audit', 'ram-audit'])
+  assert.deepEqual(keys('REV'), ['data-leak-audit', 'ram-audit', 'test-audit'])
   assert.deepEqual(keys('ADM'), ['flag-sweep', 'add-machine', 'set-up-project', 'admin-work'])
   assert.deepEqual(keys('PLN', true, false), ['start-spec', 'mini-sprint'])
 })
@@ -37,11 +37,14 @@ test('one icon per task, and none without one', () => {
 })
 
 test('an audit goes by its skill, also with words', () => {
-  const audit = starterCard('REV', true, 'ram-audit')!
-  assert.equal(withSkill(audit, ''), '')
-  assert.equal(withSkill(audit, 'the import page'), '$ram-audit the import page')
+  for (const audit of starterCards('REV', false)) {
+    assert.equal(audit.workload, 'big')
+    assert.equal(audit.opens, 'now')
+    assert.equal(withSkill(audit, ''), '')
+    assert.equal(withSkill(audit, 'the import page'), '$' + audit.key + ' the import page')
+    assert.equal(openingOf(audit), undefined)
+  }
   assert.equal(withSkill(starterCard('PLN', true, 'start-spec')!, 'a calendar'), 'a calendar')
-  assert.equal(openingOf(audit), undefined)
   assert.match(openingOf(starterCard('ADM', true, 'add-machine'))!, /machine/)
 })
 
