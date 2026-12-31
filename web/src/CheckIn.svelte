@@ -43,7 +43,7 @@
     visit: (item: CheckItem, review?: boolean) => void
     /** Opens a research run's report on the Research page. */
     research: (number: number) => void
-    /** Closes Check in (Rotate opens the vault). */
+    /** Closes Check in (a link in it opens a page). */
     leave?: () => void
   } = $props()
   const groups: { key: CheckGroup; title: string; empty: string }[] = [
@@ -233,7 +233,7 @@
       <h3 class="row"><Status state="blocked" size="heading" decorative written label=""/>
         Exposed secrets <span class="mono dim">{openExposures.length}</span></h3>
       {#each openExposures as finding (finding.id)}
-        <ExposureCard {finding} onrotate={leave} onchange={updateExposure}/>
+        <ExposureCard {finding} {leave} onchange={updateExposure}/>
       {/each}
     </section>
   {/if}

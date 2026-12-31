@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
-const { project, entry } = JSON.parse(json)
+const { project, entry, length } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 
 const browser = await chromium.launch({
@@ -50,7 +50,7 @@ try {
       await section().getByText('Key exposed to an agent. Rotate ' + entry + '.').waitFor()
       await section().getByText(/^Possible GitHub token seen in chat .+ \(written by the agent\)\.$/).first().waitFor()
       assert((await cards.count()) >= 5)
-      assert.equal(await section().getByRole('button', { name: 'Mark handled' }).count(), await cards.count())
+      assert.equal(await section().getByRole('button', { name: 'Dismiss' }).count(), await cards.count())
     } else {
       assert.equal(await section().count(), 0)
       assert.equal(await history().count(), 0)
@@ -70,6 +70,26 @@ try {
   if (phase === 'open') {
     // Rotate goes straight to that entry's Rotate in the vault.
     await page.setViewportSize({ width: 1280, height: 900 })
+    await checkIn()
+    // View opens the flagged line in the card, from the keyboard. No value reaches the page.
+    const job = section().locator('article', { hasText: 'Possible password' })
+    await job.getByRole('button', { name: 'View', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await job.locator('mark').getByText(length + ' characters').waitFor()
+    assert.match(await job.locator('pre').textContent(), /^…\njob_token=/)
+    for (const name of ['Open in chat', 'Open vault', 'Not a secret', 'Dismiss']) await job.getByRole('button', { name }).waitFor()
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await job.scrollIntoViewIfNeeded()
+      assert(await job.evaluate(el => el.scrollWidth <= el.clientWidth), 'the opened card fits at ' + width)
+      await shot('view-' + width)
+    }
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await job.getByRole('button', { name: 'Open in chat' }).focus()
+    await page.keyboard.press('Enter')
+    await panel().waitFor({ state: 'detached' })
+    await page.waitForURL(/conversation=.+turn=|turn=.+conversation=/)
+    await page.goto(local + '/?project=' + project)
     await checkIn()
     const card = section().locator('article', { hasText: 'Rotate ' + entry + '.' })
     // The old key has to go at the provider too: its page, in a new tab.
@@ -109,7 +129,10 @@ try {
     await handled.waitFor({ state: 'detached' })
     await section().getByRole('heading', { name: 'Exposed secrets 1' }).waitFor()
     const reopened = section().locator('article', { hasText: 'Rotate Check key.' })
-    await reopened.getByRole('button', { name: 'Mark handled' }).click()
+    // Its lines went when it was handled, as an older warning never had any.
+    await reopened.getByRole('button', { name: 'View', exact: true }).click()
+    await reopened.getByText('The passage was not kept.').waitFor()
+    await reopened.getByRole('button', { name: 'Dismiss' }).click()
     await section().waitFor({ state: 'detached' })
     await history().locator('article').first().getByText('Key exposed to an agent: Check key.').waitFor()
     await history().getByRole('button', { name: /^\d+ match(es)?$/ }).click()

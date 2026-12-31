@@ -96,6 +96,11 @@ impl Needles {
         self.0.iter().map(|(n, _)| n.len()).max().unwrap_or(0)
     }
 
+    /// Whether `test` holds for any value. It must not keep one.
+    pub(crate) fn any(&self, mut test: impl FnMut(&str) -> bool) -> bool {
+        self.0.iter().any(|(n, _)| test(n.as_str()))
+    }
+
     pub(crate) fn contains(&self, text: &str) -> bool {
         self.0.iter().any(|(n, _)| text.contains(n.as_str()))
     }

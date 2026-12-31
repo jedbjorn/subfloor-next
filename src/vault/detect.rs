@@ -48,11 +48,23 @@ pub(crate) struct Hit {
 // Token shapes. The issuer formats are in `issuers`, the one list.
 
 mod issuers;
+mod passage;
 #[cfg(test)]
 pub(crate) use issuers::tests::samples;
+pub(crate) use passage::Passage;
 
 pub(crate) const PRIVATE_KEY: &str = "private key";
 pub(crate) const ASSIGNMENT: &str = "password or token assignment";
+/// Names whose value may be one.
+const KEYS: [&str; 7] = [
+    "password",
+    "passwd",
+    "secret",
+    "api_key",
+    "apikey",
+    "token",
+    "access_key",
+];
 
 /// Byte offset of a subslice of `text`.
 fn offset(text: &str, part: &str) -> usize {
@@ -105,15 +117,7 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
         }
     }
     let lower = text.to_ascii_lowercase();
-    for key in [
-        "password",
-        "passwd",
-        "secret",
-        "api_key",
-        "apikey",
-        "token",
-        "access_key",
-    ] {
+    for key in KEYS {
         let mut at = 0;
         while let Some(i) = lower[at..].find(key) {
             let after = &text[at + i + key.len()..];
@@ -522,6 +526,8 @@ pub(crate) struct Sighting {
     pub surface: &'static str,
     pub detail: String,
     pub direction: Direction,
+    /// The line it stood in, without it. None when that could not be kept safely.
+    pub passage: Option<Passage>,
 }
 
 /// One sighting per run, place and secret: a value repeated inside one
@@ -706,12 +712,12 @@ async fn scan(app: &crate::App, item: Item) {
     } else {
         clean(&at.detail, 80)
     };
-    drop(text);
     let mut sighting = Sighting {
         pattern: None,
         surface: at.surface,
         detail,
         direction: at.direction,
+        passage: None,
     };
     // Log every exception before repeated warnings collapse. A logging
     // failure must leave the warnings visible.
@@ -739,9 +745,11 @@ async fn scan(app: &crate::App, item: Item) {
         if quiet.contains(&(i as i64)) {
             continue;
         }
-        once.entry(hit.fingerprint).or_insert((hit.kind, pattern));
+        once.entry(hit.fingerprint)
+            .or_insert((hit.kind, pattern, hit.range));
     }
-    for (fingerprint, (kind, pattern)) in once {
+    let mut secrets = None;
+    for (fingerprint, (kind, pattern, range)) in once {
         sighting.pattern = pattern;
         if let Some(run) = at.scope.run
             && !RECENT
@@ -751,6 +759,8 @@ async fn scan(app: &crate::App, item: Item) {
         {
             continue;
         }
+        let secrets = secrets.get_or_insert_with(|| passage::secrets(&text));
+        sighting.passage = passage::around(&text, &range, secrets);
         if let Err(e) = crate::exposure::record(app, at.scope, kind, &fingerprint, &sighting).await
         {
             eprintln!(
@@ -926,6 +936,7 @@ mod tests {
             surface: "shell",
             detail: String::new(),
             direction: Direction::Command,
+            passage: None,
         };
         assert!(!format!("{sighting:?}").contains(&value));
         // Cleaning removes shapes even without needles installed.

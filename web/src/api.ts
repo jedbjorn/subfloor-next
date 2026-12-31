@@ -203,8 +203,14 @@ export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
 export type KeyPage = { at: string; url: string }
 /** No safe shape: only the same value matches. The fingerprint stays on the server. */
 export type ExposurePattern = { rule: string; key?: string; shape?: string }
+/** The lines around a secret. The server masked them; of the value only its length is known. */
+export type ExposurePassage = { before: string; length: number; after: string }
 /** One place a secret was seen. Never the value. */
 export type ExposurePlace = {
+  /** On the newest place of an open warning, when the lines could be kept. */
+  passage?: ExposurePassage
+  /** The chat is the reader's own, so it opens. */
+  own?: boolean
   pattern?: ExposurePattern; excepted?: boolean
   at: number; surface: string; detail?: string; direction: ExposureDirection
   chat?: string; run?: string; role?: string; chat_title?: string
