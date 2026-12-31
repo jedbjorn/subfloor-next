@@ -16,7 +16,7 @@ enum Kind {
 pub(super) struct Task {
     title: String,
     task: String,
-    /// How it is seen working, or that only production can show it.
+    /// The tests that cover it, or that only production can show it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     verify: String,
     #[serde(default)]
@@ -297,7 +297,7 @@ impl Plan {
         if split && self.one_branch() {
             return format!(
                 r#"You may split the build into at most {} DEV work units. Each gets its own worktree and review, and all ready ones run at the same time. An approved unit lands on the sprint's own branch; at the end the whole goes out as one pull request. Cut them so that units side by side touch different code where you can, and so that the branch keeps working after each one. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"The tests that cover it","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are approved, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
 "#,
                 self.max_units
@@ -306,7 +306,7 @@ Use distinct outcomes and titles, and a title up to 240 bytes. requires lists un
         if split {
             return format!(
                 r#"You may split the build into at most {} DEV work units. Each gets its own worktree, pull request and review, and all ready ones run at the same time. Cut them so that each leaves the default branch working when it merges alone, and so that units side by side touch different code where you can. How to split is your call. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"The tests that cover it","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists units by their 1-based position in this array, without cycles: the unit starts once those are merged, so name only what it really builds on. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement.
 "#,
                 self.max_units
@@ -314,7 +314,7 @@ Use distinct outcomes and titles, and a title up to 240 bytes. requires lists un
         }
         format!(
             r#"You may split the build into at most {} DEV work units, as few as make sense. For one DEV turn, omit units. For more, add a top-level "units" array to the same JSON object, each entry in this shape:
-{{"title":"Short name","task":"Concrete outcome","verify":"How it is seen working","kind":"build","requires":[]}}
+{{"title":"Short name","task":"Concrete outcome","verify":"The tests that cover it","kind":"build","requires":[]}}
 Use distinct outcomes and titles, and a title up to 240 bytes. requires lists only essential prerequisites by their 1-based position in this array, without cycles. DEV does one ready unit at a time in this single checkout, earlier entries first. Kind "report" is a read-only investigation that informs later units; at least one unit is a build. The spec still holds every requirement: the host checks and REV judges the cumulative result once per round.
 "#,
             self.max_units

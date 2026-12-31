@@ -4,11 +4,11 @@ The [operator checklist](requirements.md) tracks the requests and the [feature g
 
 ## Findings that send work back
 
-The saved dev check and optional scripted Live drive provide evidence before REV. The live check after approval runs in a fresh session on the reviewer’s model. Usage stays a separate verification step, attributed to REV. Earlier DEV checks keep their original attribution.
+The saved dev check and optional scripted Live drive provide evidence before REV. REV judges by reading, with that check and the tests DEV names in its report, and does not repeat them. A live check runs after approval only when the request asks for one in words or Live drive is selected, in a fresh session on the reviewer’s model. Usage stays a separate verification step, attributed to REV. Earlier DEV checks keep their original attribution.
 
 Both checkers decide what they saw. Only a new defect observed on the candidate that breaks agreed behavior or harms someone and that this work can fix goes to DEV. A real problem the work cannot clear, such as a failure on the base or an unavailable check, becomes a public project flag linked to the work. Immaterial or unseen concerns stay as notes in Review and the report. Neither flags nor notes are proof of success.
 
-The first live check covers the agreed scope. Later checks receive the patch since the last live check and focus on the repair and affected behavior. A focused recheck alone does not establish full coverage for the Roadmap.
+The first live check tries the changed flow and runs no test suites. Later ones receive the patch since the last live check and focus on the repair and affected behavior. A focused recheck alone does not establish full coverage for the Roadmap.
 
 Checkers reuse titles for the same issue and give new defects distinct titles. The host ignores capitalization and spacing, but a matching flag or note blocks a repeat repair only when the checker explicitly settled it as immaterial or outside this work. A suspicion or unavailable check stays open to evidence: if the live check sees the suspected defect and it meets all four conditions, it goes to DEV.
 

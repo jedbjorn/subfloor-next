@@ -14,7 +14,7 @@ use sync::{Moved, Synced};
 pub(super) const FLOW: u8 = 2;
 
 /// Told to REV on the joined work.
-pub(super) const JOINED: &str = "REV approved every unit on its own already. Judge how they fit together and whether the whole meets the assignment; do not repeat the unit reviews. A unit marked left_out was dropped on the person's word: its absence is no finding. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n";
+pub(super) const JOINED: &str = "REV approved every unit on its own already. Judge how they fit together and whether the whole meets the assignment; do not repeat the unit reviews or their tests. A unit marked left_out was dropped on the person's word: its absence is no finding. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n";
 
 impl Plan {
     /// Work of this version: one branch and one pull request, checked and

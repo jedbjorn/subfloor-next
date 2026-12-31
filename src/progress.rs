@@ -487,8 +487,11 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             phases.push(("review", round));
         }
     }
-    // Before the merge the finished work is used on a running copy.
-    if delivery["flow"] == 2 && delivery["part"].is_null() && !apart {
+    // Where it was asked for, the finished work is used on a running copy.
+    let live = delivery["live_check"] == true
+        || !delivery["live_drive"].is_null()
+        || !delivery["rounds"][n - 1]["verified"].is_null();
+    if live && delivery["flow"] == 2 && delivery["part"].is_null() && !apart {
         phases.push(("verifying", n));
     }
     if concluded {

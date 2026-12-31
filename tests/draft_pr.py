@@ -320,6 +320,8 @@ def exercise(h, project, fresh):
     # REV had it on its desk before the first verdict or after DEV left it.
     assert known[-1]["ci"] == {"failing": ["Tests"], "judged": True}, known
     assert "[GitHub Tests=failure base=failure" in known[-1]["evidence"], known
+    # DEV changed nothing: the check of the same tree stands and does not run again.
+    assert len({(r["tree"], r["verification"]) for r in known}) == 1, known
     assert len(commits(pull)) == 1 and len(pulls()) == 6
     print("✓ A check that was red on the base is judged with that in view, and is not repaired over and over.", flush=True)
 
