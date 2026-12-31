@@ -576,3 +576,28 @@ def exercise(h, project, fresh):
     done = h.wait_for(whole, "verified", timeout=120)
     assert done["delivery"]["stage"] == "concluded" and done["delivery"]["max_units"] == 3, done["delivery"]
     print("✓ PLN's sprint, started from its form, runs through review to the end", flush=True)
+
+    # The same two active specs belong to the sprint whether the proposing
+    # turn saved both or just the second, and even if the scope cites them.
+    def feature_sprint(prompt, separate=False, remaining=""):
+        earlier = turn("PLN", "LAUNCH_FORM say First revision.") if separate else None
+        proposal = turn("PLN", opening({**SPRINT, "feature": 3, "request": prompt}),
+                        cid=earlier["conversation_id"] if earlier else None)
+        writers = [(earlier or proposal)["id"], proposal["id"]]
+        for writer, number in zip(writers, (first, second)):
+            sql(f"""INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+                    SELECT '{writer}','{pid}','PLN','document',document_id,'revised','Tax rules'
+                    FROM document_numbers WHERE project_id='{pid}' AND number={number}""")
+        receipts = f"""FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
+                       WHERE u.run_id IN ('{writers[0]}','{writers[1]}') AND u.kind='spec'"""
+        assert sql("SELECT count(*) " + receipts + " AND NOT u.built") == "2"
+        sprint = start(proposal, kind="sprint", role="DEV", conversation_id=None, feature_id=tax, prompt=prompt)
+        h.wait_for(sprint, "verified", timeout=60)
+        assert sql("SELECT count(*) " + receipts) == "2"
+        assert sql("SELECT n.number " + receipts + " AND NOT u.built") == remaining, prompt
+
+    feature_sprint("Show tax.")
+    feature_sprint("Show tax.", separate=True)
+    feature_sprint(f"Show tax as described in Spec #{first} and Spec #{second}.")
+    feature_sprint(f"Build Spec #{first}.", remaining=str(second))
+    print("✓ Whole-feature sprints clear both saves, but a numbered heading narrows the sprint to one", flush=True)

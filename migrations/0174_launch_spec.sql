@@ -6,21 +6,29 @@ CREATE FUNCTION launch_specs(project uuid, feature uuid, assignment text, select
 RETURNS uuid[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
     scope text := split_part(assignment,E'\n\nAcceptance criteria\n',1);
+    mentions_spec boolean := scope ~* '\mspec\s*#\s*[0-9]';
     named text := selected::text;
     saved uuid[];
 BEGIN
-    IF named IS NULL AND scope ~* '\mspec\s*#\s*[0-9]' THEN
+    IF named IS NULL AND mentions_spec THEN
         -- An assignment heading, not a mention in instructions, a quoted
         -- reference or a list of specs. Never guess between two numbers.
         named := substring(scope FROM '(?i)^\s*(?:please\s+)?(?:(?:build|implement|deliver)\s+(?:part\s+[0-9]+\s+of\s+)?)?spec\s*#\s*([1-9][0-9]{0,9})\M');
-        IF named IS NULL OR EXISTS (
+        IF EXISTS (
             SELECT FROM regexp_matches(scope,'\mspec\s*#\s*([0-9]+)','gi') m WHERE m[1]<>named
-        ) THEN RETURN '{}'; END IF;
+        ) THEN named := NULL; END IF;
     END IF;
     IF named IS NOT NULL THEN
         RETURN ARRAY(SELECT d.id FROM document_numbers n JOIN documents d ON d.id=n.document_id
                      WHERE n.project_id=project AND n.number=named::bigint AND d.kind='spec'
                        AND (feature IS NULL OR d.feature_id=feature));
+    ELSIF sprint AND feature IS NOT NULL THEN
+        -- Only an explicit target narrows a feature sprint. Neither prose
+        -- references nor the specs saved on the launching turn define it.
+        RETURN ARRAY(SELECT id FROM documents WHERE project_id=project AND feature_id=feature
+                     AND kind='spec' AND NOT retired AND NOT frozen);
+    ELSIF mentions_spec THEN
+        RETURN '{}';
     END IF;
     -- Keep a direct link to a single save, not to a proposal whose
     -- scope the person replaced in the form.
@@ -34,11 +42,8 @@ BEGIN
           AND w.action IN ('saved','revised') AND d.kind='spec'
           AND (feature IS NULL OR d.feature_id=feature);
         IF cardinality(saved)=1 THEN RETURN saved; END IF;
-        IF cardinality(saved)>1 THEN RETURN '{}'; END IF;
     END IF;
-    -- A whole-feature sprint builds its launch scope. No other work does.
-    RETURN ARRAY(SELECT id FROM documents WHERE sprint AND project_id=project AND feature_id=feature
-                 AND kind='spec' AND NOT retired AND NOT frozen);
+    RETURN '{}';
 END $$;
 
 CREATE OR REPLACE FUNCTION clear_built_results(target_run uuid) RETURNS void LANGUAGE sql AS $$
