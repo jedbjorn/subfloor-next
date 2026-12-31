@@ -3,6 +3,9 @@
 
 Usage: scripts/release/test-all [--jobs N] [--no-build] [SUITE ...]
 
+In a release, what passed in the last try of the same version stays passed while the
+app is the same and nothing the suite uses changed (earlier_results.py).
+
 The unit tests go first, one group at a time: they compile, which takes the memory
 of several suites. Suites run side by side; the timing-sensitive ones run one at a
 time at the end.
@@ -15,6 +18,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
+from earlier_results import UNITS, Tries
 from run_side_by_side import ROOT, finish, run, suite_environment, width
 from suites import flags, listed  # run_side_by_side put tests/ on the path
 
@@ -61,6 +65,12 @@ def main():
     if args.suites:
         together, alone = [s for s in args.suites if s not in alone], [s for s in args.suites if s in alone]
     parts = [{s.replace(" --", "+"): command(s) for s in part} for part in (together, alone)]
+    logs = ROOT / "target/suites"
+    tries = Tries(logs)
+    kept = tries.still_passed({*parts[0], *parts[1], *([] if args.suites else UNITS)})
+    parts = [{name: argv for name, argv in part.items() if name not in kept} for part in parts]
+    if kept:
+        print(f"{len(kept)} passed in an earlier try and use nothing that changed since. They do not run again.", flush=True)
     if not args.no_build:
         env = {**os.environ, "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", str(max(1, (os.cpu_count() or 1) // 2)))}
         for build in (["scripts/build", "--host-only"],
@@ -68,14 +78,15 @@ def main():
                        "--features", "custom-protocol"]):
             if subprocess.run(build, env=env).returncode:
                 sys.exit("The build failed.")
-    logs = ROOT / "target/suites"
-    env = suite_environment(os.environ)
+    # A suite is no step of this release: it leaves nothing in its folders.
+    env = suite_environment({k: v for k, v in os.environ.items() if k not in ("RELEASE_RESULTS", "RELEASE_EARLIER")})
     with TemporaryDirectory() as home:
-        units = {} if args.suites else unit_tests(home)
+        units = {} if args.suites else {n: argv for n, argv in unit_tests(home).items() if n not in kept}
         first = f"{len(units)} groups of unit tests, one at a time, then " if units else ""
-        print(f"{first}{len(parts[0])} suites, {args.jobs} side by side, then {len(alone)} alone. Logs: {logs}", flush=True)
-        results = run(units, logs, 1, env) + run(parts[0], logs, max(1, args.jobs), env) + run(parts[1], logs, 1, env)
-        return finish(results, units | parts[0] | parts[1], logs, env)
+        print(f"{first}{len(parts[0])} suites, {args.jobs} side by side, then {len(parts[1])} alone. Logs: {logs}", flush=True)
+        results = [result for group, jobs in ((units, 1), (parts[0], max(1, args.jobs)), (parts[1], 1))
+                   for result in run(group, logs, jobs, env, tries.ended)]
+        return finish(results, units | parts[0] | parts[1], logs, env, tries.ended, kept, tries.summary)
 
 
 if __name__ == "__main__":

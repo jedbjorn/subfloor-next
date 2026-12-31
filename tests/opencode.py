@@ -9,6 +9,8 @@ import threading
 import time
 import uuid
 
+import suites
+
 
 MODEL = "demo/office-8107"
 SECOND = "demo/office-8108"
@@ -75,7 +77,7 @@ def configure(h):
     is stored through the API after each start."""
     h.state.mkdir(mode=0o700, exist_ok=True)
     fake = h.state / "fixture-opencode"
-    shared = {p.stem: p.read_text() for p in Path(__file__).parent.glob("fixture_*.py")}
+    shared = {p.stem: p.read_text() for p in suites.stand_ins()}
     script = Path(__file__).with_name("opencode_acp.py").read_text()
     fake.write_text(script.replace("FIXTURES = {}", "FIXTURES = " + repr(shared), 1))
     fake.chmod(0o700)

@@ -205,6 +205,11 @@ commit, so commit and merge it first:
   waits for Linux with the build server's CPU architecture, Git and working Bubblewrap namespaces.
   Use linux, macos or windows. Omit arch or give a machine name from uname -m for a specific target.
 - Every step has RELEASE_VERSION, RELEASE_TAG, RELEASE_COMMIT and SOURCE_DATE_EPOCH.
+- A test step can leave text files in $RELEASE_RESULTS, 1 MB in all. They stay with the release when
+  the step fails too. The next try of the version gets them in $RELEASE_EARLIER, with two more files:
+  commit, the one they belong to, and changed, the paths that differ from it now. With them the step
+  can leave out what passed and still counts. A file named summary, one line, is what REV reads.
+  Without an earlier try RELEASE_EARLIER is not set, nor after sc release start --all-tests.
 
 After the last test REV installs what was built and uses it: a turn of its own in this chat, once the
 chat is free, so end your turn then. Its go publishes. What it finds to fix ends the release without
@@ -274,6 +279,8 @@ def release(args):
             body["commit"] = args.commit
         if args.prerelease:
             body["prerelease"] = True
+        if args.all_tests:
+            body["all_tests"] = True
     else:
         body = {} if args.action == "list" else {"version":args.version}
     verb = {"wait":"status"}.get(args.action, args.action)
@@ -496,6 +503,8 @@ def main():
                                help="wait until this sprint or build is merged, and release that")
             where.add_argument("--commit", help="a commit on the default branch instead of its newest")
             p.add_argument("--prerelease", action="store_true", help="mark it as a pre-release")
+            p.add_argument("--all-tests", action="store_true",
+                           help="run every test, also what passed in the last try of this version")
             p.add_argument("--deploys", action="store_true",
                            help="publishing deploys to a server, so a person does that last step")
         elif action not in ("help", "list"):

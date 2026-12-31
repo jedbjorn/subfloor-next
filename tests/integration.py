@@ -13,7 +13,8 @@ import sys
 import time
 import uuid
 import datetime
-import context_integrity
+import suites
+suites.note_files()
 import scratch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2332,6 +2333,7 @@ def exercise(root):
         retries.exercise(sys.modules[__name__], project, fresh["id"], port if browser else None)
         return
     if "--context" in sys.argv or "--browser-only" in sys.argv:
+        import context_integrity
         if "--context" in sys.argv:
             context_integrity.continuity(sys.modules[__name__], project)
         context_integrity.exercise(request, wait_for, sql, pid, fresh["id"], USER, port if browser else None)
@@ -2388,6 +2390,7 @@ def exercise(root):
         sprint_report.exercise(sys.modules[__name__],project)
         return
     if '--delivery' in sys.argv:
+        import context_integrity
         import delivery
         delivery.exercise(sys.modules[__name__],project)
         context_integrity.stopped_delivery(sys.modules[__name__],project["id"])

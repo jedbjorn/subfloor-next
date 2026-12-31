@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import ops_admin
+import suites
 from disk import observe
 
 SOL, ASTRA = "gpt-6.2-sol", "gpt-6.3-astra"
@@ -69,7 +70,7 @@ def install(h):
     ops_admin.provider(h)
     claude = Path(h.env["CLAUDE_CONFIG_DIR"]) / "leads-claude"
     ops_admin.private_copy(h.env["SF_CLAUDE"], claude, "key,prompt = receive_user()", CLAUDE_OPS)
-    for fixture in (h.ROOT / "tests").glob("fixture_*.py"):
+    for fixture in suites.stand_ins():
         for folder in (claude.parent, h.fixture_home):
             (folder / fixture.name).write_bytes(fixture.read_bytes())
     h.env["SF_CLAUDE"] = str(claude)

@@ -952,7 +952,7 @@ impl Caller {
                 if put.outcome != Outcome::Exited(0) {
                     break;
                 }
-                put.outcome = release::beside(&target, self.project, file).await?;
+                put.outcome = release::beside(&target, self.project, release::FILES, file).await?;
             }
             Ok(put)
         }

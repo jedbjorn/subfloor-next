@@ -1,4 +1,5 @@
 """Run commands side by side, each with its own log, and say how each ended."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -38,6 +39,9 @@ def one(name, command, logs, env):
     env = dict(os.environ if env is None else env)
     env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     log = logs / f"{name}.log"
+    # What the suite uses of this checkout (suites.note_files), for a next try.
+    env["SF_SUITE_FILES"] = str((logs / f"{name}.files").resolve())
+    Path(env["SF_SUITE_FILES"]).unlink(missing_ok=True)
     start = time.monotonic()
     with log.open("wb") as out:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
@@ -89,18 +93,23 @@ def watch(ended, seen):
             return
 
 
-def run(commands, logs, jobs, env=None):
-    """First pass: `commands` is {name: argv}, started in that order."""
+def run(commands, logs, jobs, env=None, ended=lambda result: None):
+    """First pass: `commands` is {name: argv}, started in that order. `ended` hears of each result at once."""
+    def noted(name, command):
+        result = one(name, command, logs, env)
+        ended(result)
+        return result
+
     logs.mkdir(parents=True, exist_ok=True)
     for name in commands:
         (logs / f"{name}.first.log").unlink(missing_ok=True)
-    ended, seen = threading.Event(), []
-    watcher = threading.Thread(target=watch, args=(ended, seen), daemon=True)
+    over, seen = threading.Event(), []
+    watcher = threading.Thread(target=watch, args=(over, seen), daemon=True)
     watcher.start()
     with ThreadPoolExecutor(jobs) as pool:
-        ends = [pool.submit(one, name, command, logs, env) for name, command in commands.items()]
+        ends = [pool.submit(noted, name, command) for name, command in commands.items()]
         results = [end.result() for end in ends]
-    ended.set()
+    over.set()
     watcher.join()
     if commands:
         line = f"{jobs} side by side: load up to {max(load for load, _ in seen):.1f}"
@@ -115,8 +124,9 @@ def ending(name, log):
     return f"\n--- {name}, the end of {log}\n" + "\n".join(lines[-30:])
 
 
-def finish(results, commands, logs, env=None):
-    """After all first passes, retry a few failures alone and report the final result."""
+def finish(results, commands, logs, env=None, ended=lambda result: None, kept={}, summarized=lambda text: None):
+    """After all first passes, retry a few failures alone and report the final result.
+    `kept` is {name: commit} for what passed in an earlier try and did not run now."""
     skipped = {r.name: r.skipped for r in results if r.skipped}
     failed = [r.name for r in results if not r.passed and not r.skipped]
     times = {r.name: [r.seconds] for r in results if not r.skipped}
@@ -126,6 +136,7 @@ def finish(results, commands, logs, env=None):
         for name in failed:
             (logs / f"{name}.log").rename(logs / f"{name}.first.log")
             retry = one(name, commands[name], logs, env)
+            ended(retry)
             times[name].append(retry.seconds)
             (recovered if retry.passed else failed_twice).append(name)
         failed = failed_twice
@@ -145,12 +156,16 @@ def finish(results, commands, logs, env=None):
         print("\nSkipped, so not tested on this computer:")
         for name, reason in skipped.items():
             print(f"  {name}: {reason}")
-    total = len(commands)
+    total = len(commands) + len(kept)
     summary = f"{total - len(failed) - len(skipped)} of {total} passed" + (f", {len(skipped)} skipped." if skipped else ".")
     if recovered:
         summary += " Passed on a second run: " + ", ".join(recovered) + "."
     if failed:
         summary += (" Failed twice: " if failed_twice else " Failed: ") + ", ".join(failed) + "."
+    if kept:
+        summary += f" {len(commands)} run now, " + ", ".join(
+            f"{count} passed on {commit[:8]}" for commit, count in Counter(kept.values()).most_common()) + " with the same app."
+    summarized(summary)
     print("\n" + summary)
     return 1 if failed else 0
 

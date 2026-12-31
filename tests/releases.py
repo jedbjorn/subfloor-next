@@ -418,6 +418,8 @@ def exercise(h, project, fresh):
     assert not (root / "testbox/boxes" / testbox.BOX / "home/sf-test/work").exists()
     print("✓ Tests that need a machine ran on a test box with the commit and the files, and gave it back clean.", flush=True)
 
+    earlier_results(h, project, agent, last, until, reaches, commit, api)
+
     # A mixed pool, deliberately in the wrong order. The Linux guest from
     # the previous release has a stale architecture fingerprint.
     pool = root / "testbox"
@@ -595,6 +597,51 @@ def exercise(h, project, fresh):
     assert token not in said and stash not in said
     assert branch == git_push.git("-C", str(repo), "symbolic-ref", "--short", "HEAD")
     print("✓ One signing key for all of them. No token and no vault value in any answer or log.", flush=True)
+
+
+def earlier_results(h, project, agent, last, until, reaches, commit, api):
+    """The next try of a version keeps what passed, with this repository's own suite runner."""
+    runner = ("scripts/release/test-all", "scripts/release/run_side_by_side.py", "scripts/release/earlier_results.py", "tests/suites.py")
+    here = 'cat "${RELEASE_EARLIER:-/none}/note" 2>/dev/null || echo first try; echo "left $RELEASE_COMMIT" > "$RELEASE_RESULTS/note"'
+    suites = "python3 -B scripts/release/test-all --no-build --jobs 1 one two"
+    wrong = "def check():\n    raise SystemExit('wrong sum')\n"
+    first = commit({**{path: (h.ROOT / path).read_text() for path in runner},
+        ".subfloor/release.json": json.dumps({**PLAN, "test": [{"name": "Note", "run": here},
+                                                               {"name": "Suites", "on": "test box", "run": suites}]}),
+        "tests/integration.py": "import sys\nimport suites\nsuites.note_files()\n__import__(sys.argv[1][2:]).check()\n",
+        "tests/suites.txt": "one\ntwo\n[alone]\n[focused]\n",
+        "tests/one.py": "def check():\n    pass\n", "tests/two.py": wrong}, "Suites")
+
+    def attempt(status, *flags):
+        [[code, said]] = agent(["start", "1.7.0", "--notes", "Seventh.", *flags])
+        assert code == 0, said
+        row = reaches(status, 90)
+        until(lambda: h.sql("SELECT count(*) FROM box_leases") == "0", "the box to be handed back")
+        log = api("releases/" + row["id"])["log"]
+        return row, log, [line.split()[1] for line in log.splitlines() if line.startswith(("ok  ", "FAILED "))]
+
+    row, log, ran = attempt("failed")
+    assert ran == ["one", "two", "two"] and "Suites failed (exit 1)" in row["line"] and "first try" in log, log
+    kept = h.state / "releases" / row["id"] / "results/1"
+    assert {p.name for p in kept.iterdir()} == {"suites.jsonl", "summary", "commit"}, list(kept.iterdir())
+    # The app changed: every suite again.
+    second = commit({"sum.py": "from calculator import add\nprint(add(3, 3))\n"}, "Print another sum")
+    _, log, ran = attempt("failed")
+    assert ran == ["one", "two", "two"] and "the app changed since the last try (sum.py)" in log and "run now" not in log, log
+    assert "left " + first in log, log
+    # Nothing changed, but the person wants every test.
+    _, log, ran = attempt("failed", "--all-tests")
+    assert ran == ["one", "two", "two"] and "first try" in log and "run now" not in log, log
+    # Only a test was wrong: it runs alone, and people and REV read where the rest passed.
+    drives = h.state.parent / "fixture-codex-home/drives.jsonl"
+    drives.unlink(missing_ok=True)
+    commit({"tests/two.py": "def check():\n    pass\n"}, "Repair a test")
+    _, log, ran = attempt("published")
+    line = f"2 of 2 passed. 1 run now, 1 passed on {second[:8]} with the same app."
+    assert ran == ["two"] and line in log and "left " + second in log, log
+    [prompt] = [json.loads(turn)["prompt"] for turn in drives.read_text().splitlines()]
+    assert "- Suites: " + line in prompt, prompt
+    print("✓ After a repair in a test, only that suite ran on the test box. A change in the app or --all-tests ran all.", flush=True)
 
 
 def live_drives(h, project, agent, last, until, reaches, commit, github, api, look):

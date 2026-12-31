@@ -33,13 +33,16 @@ impl Copy {
     }
 
     /// One step. `files` are the built files, read-only at `/release`, and
-    /// `tests` the project's test files, for test steps only.
+    /// `tests` the project's test files, for test steps only. So are the
+    /// folder a step leaves its results in and the one with earlier results.
     pub(crate) fn command(
         &self,
         script: &str,
         env: &[(&str, String)],
         files: Option<&Path>,
         tests: Option<&crate::test_files::Set>,
+        results: Option<&Path>,
+        earlier: Option<&Path>,
     ) -> Result<Command> {
         let mut cmd = super::sandbox(&self.dir, &self.scratch, super::Sandbox::Release)?;
         for (name, value) in env {
@@ -52,6 +55,14 @@ impl Copy {
                 "RELEASE_FILES",
                 "/release",
             ]);
+        }
+        for (how, from, to, name) in [
+            ("--bind", results, "/release-results", "RELEASE_RESULTS"),
+            ("--ro-bind", earlier, "/release-earlier", "RELEASE_EARLIER"),
+        ] {
+            if let Some(from) = from {
+                cmd.arg(how).arg(from).args([to, "--setenv", name, to]);
+            }
         }
         if let Some(tests) = tests {
             cmd.args(tests.sandbox_args());
@@ -119,6 +130,15 @@ pub(crate) async fn commit(repo: &Path, name: &str) -> Result<(String, String, i
     let mut words = text.split_whitespace();
     let mut next = || words.next().context("no commit");
     Ok((next()?.to_owned(), next()?.to_owned(), next()?.parse()?))
+}
+
+/// The paths that differ between two commits, one on each line. Git quotes a
+/// name with special characters.
+pub(crate) async fn changed(repo: &Path, from: &str, to: &str) -> Result<String> {
+    let mut cmd = git::git(repo);
+    cmd.args(["diff-tree", "-r", "--no-renames", "--name-only"])
+        .args([from, to, "--"]);
+    process::output(&mut cmd, 4 << 20).await
 }
 
 /// What was merged into the default branch after `from`, up to `to`: a line
