@@ -117,7 +117,7 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
             "Not saved: a shared Fresh image cannot include this project's Test files or checkout. Start from Fresh without staging them.",
         ));
     }
-    if lease::tidy(app, machine, &target, Some(caller.project))
+    if lease::tidy(app, machine, &target, Some(caller.project), None)
         .await?
         .is_some()
     {

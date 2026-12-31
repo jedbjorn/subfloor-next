@@ -130,7 +130,7 @@ pub(super) struct Row {
     pub revision: i64,
     /// The repository the project is connected to now.
     bound: String,
-    path: String,
+    pub path: String,
 }
 
 pub(super) struct Work {
@@ -385,7 +385,10 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
         work.row.step = next.into();
         app.changed();
         if next == "done" {
-            return work.end("published", None, &[]).await;
+            work.end("published", None, &[]).await?;
+            // On its own: the release is over, whatever comes of this.
+            tokio::spawn(super::cleanup::run(work));
+            return Ok(());
         }
     };
     match halt {
@@ -455,7 +458,7 @@ impl Work {
         plan.ok_or(Halt::Back("check"))
     }
 
-    fn log(&self, text: &str) {
+    pub(super) fn log(&self, text: &str) {
         self.log_bytes(text.as_bytes());
     }
 

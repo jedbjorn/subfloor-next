@@ -12,7 +12,7 @@ For example, choose **Use Quality for quick and medium** and save. In a DEV chat
 
 | Choice | What happens |
 | --- | --- |
-| Direct | DEV implements. The host runs any saved check in a fresh copy of the candidate. This is the initial Build setting for each size. |
+| Direct | DEV implements. The host runs any saved check on a copy of the candidate that may [reuse compiled code](jobs.md#compiled-code-that-stays). This is the initial Build setting for each size. |
 | Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
 | Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
 | Subagents | At your direction the lead can [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
@@ -241,7 +241,9 @@ Each candidate has its own results. Open an earlier round to see the failure tha
 
 ## Live drive on dev
 
-A saved check runs against a fresh copy of the candidate. Create any ignored build outputs you need in that check. Files left by an earlier check or present only in DEV’s worktree are unavailable. A command that changes source files invalidates its result. Live drive adds a configured interaction with the running candidate on that same dev target. Configure both under **Admin → Environments → Configure** as a project admin. Save a scenario that launches the dev app, exercises a real behavior, records the observed result and exits nonzero when the result is wrong. The host runs the scenario in a fresh disposable copy of the exact candidate with the selected environment's supported tools. See [Admin](admin.md#live-drive) for setup and a script example.
+A saved check runs on the exact candidate. Local checks can [reuse tagged, ignored build folders](jobs.md#compiled-code-that-stays) from an earlier check or job, but may get a fresh copy. Run the build in the check itself. Other leftovers and files present only in DEV’s worktree are unavailable. A command that changes source files invalidates its result.
+
+Live drive adds a configured interaction with the running candidate on that same dev target. Configure both under **Admin → Environments → Configure** as a project admin. Save a scenario that launches the dev app, exercises a real behavior, records the observed result and exits nonzero when the result is wrong. The host runs the scenario in a fresh disposable copy of the exact candidate with the selected environment's supported tools. See [Admin](admin.md#live-drive) for setup and a script example.
 
 The host saves the exit result for the exact round and tree before attaching any media. A silent exit 0 passes, with a note that there is no transcript or media. That establishes the command succeeded, not what a person saw. Local Linux receipts also report accepted private loopback TCP connections when available. REV judges behavioral evidence against the spec. REV’s verdict and the host’s checks stay separate. An approval cannot override a failed Live drive or a required check that the change broke. If a drive exposes a defect in the requested behavior, REV groups the findings for DEV. The host starts the repair, reruns the checks and Live drive on the new candidate, then returns the evidence to REV. No one needs to watch for the failure or authorize the fix again. REV can stall when the runner is unavailable. Reaching the limit leaves an unresolved defect visible and blocks approval.
 
@@ -350,6 +352,8 @@ The server clears a chat's worktree away without a question or an agent turn. Th
 Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
 
 Files under `shared/` that Git does not have go to `shared/` in the project's own checkout, at the same path. Nothing there is overwritten: a different file of that name gets the start of the chat's ID in its name. They are for a little while, so the server removes each 30 days later unless it was changed.
+
+Cargo's `target` folders in all worktrees together take up to 40 GB. Over that, the server removes those of the chats that were quiet longest, and the next build there starts cold.
 
 A worktree in use is left alone: a turn, a background job or a check, an open terminal in it, or a question that waits for you, for up to seven days. What cannot be removed or saved now is tried again later. The server only touches worktrees and refs it made itself.
 
@@ -462,6 +466,8 @@ What need not hold the release up becomes a flag too and does not stop it. Witho
 The server does what no agent may do. It checks that the commit is on the default branch and the version is new, looks for secrets and private details in the notes, the files and the archives in them, writes `SHA256SUMS`, signs it with a key only the server has, uploads everything as a draft, makes the tag, publishes, downloads every file again and compares it. Nobody sees half a release, and an existing tag never moves.
 
 One line on the project's chat page says where it stands, with **Stop**. When GitHub is away for a moment or asks to wait, the server tries again by itself. After a confirmed failure, **Try again** goes on at the step that failed, except after a live drive found something to fix, and **Clean up** takes the draft away. If a test ended without a result, check what ran before starting a new release. When the code has to change, merge the fix and start the same version again. **Settings → Releases** lists them with their logs. An admin can choose **Allow** there for a value that is safe to publish.
+
+Once a release is published, the server cleans up after the work in the background: Cargo's `target` folders in the project's worktrees and its own checkout, the [kept folders](jobs.md#compiled-code-that-stays) of its checks and jobs, its compiled code on idle test machines, copies an unfinished server update left, and provider session files of reviews and other steps that ended more than 14 days ago. What is in use stays, and so does the session of every chat you can still continue. A checkout this server itself runs from keeps its `target`. One line in the release's log says how much was freed and what could not be cleaned. The release is over by then, whatever comes of it.
 
 Publishing never deploys to a server. If it does in your project, say so under **Settings → Releases → Publishing deploys to a server**. Then everything is made ready and waits for an admin's **Publish**. Until someone answers, the answer for merging counts. A release started by a member who is no admin waits as well.
 

@@ -27,6 +27,7 @@ pub(crate) mod drive;
 pub(crate) mod follow;
 mod git;
 pub(crate) mod keep;
+pub(crate) mod kept;
 mod lead_tools;
 #[cfg(test)]
 pub(crate) use lead_tools::tests::job as test_job;
@@ -1434,30 +1435,29 @@ pub async fn job_tree(cwd: &Path, edits: bool) -> Result<String> {
     timeout(Duration::from_secs(30), git::task_tree(cwd, edits)).await?
 }
 
+/// The command of a job and the folder it runs in, for as long as it runs.
 pub async fn background_command(
     repo: &Path,
     tree: &str,
     argv: &[String],
     scratch: &scratch::Scratch,
     tests: &crate::test_files::Project,
-) -> Result<tokio::process::Command> {
-    let dir = scratch.path().join("checkout");
-    tokio::fs::create_dir(&dir).await?;
+) -> Result<(tokio::process::Command, impl Send + use<>)> {
     let checkout = git::Checkout {
         path: repo.to_owned(),
         base: String::new(),
     };
     let flat = git::flat(&checkout, tree).await?;
-    let (repo, tree) = flat
+    let (checkout, tree) = flat
         .as_ref()
-        .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
-    git::task_copy(repo, tree, &dir).await?;
-    let mut cmd = sandbox(&dir, scratch, Sandbox::Tests)?;
+        .map_or((&checkout, tree), |f| (&f.checkout, f.tree.as_str()));
+    let folder = kept::Folder::new(Some(tests.id), checkout, tree).await?;
+    let mut cmd = sandbox(&folder.dir, scratch, Sandbox::Tests)?;
     if let Some(tests) = tests.all().await? {
         cmd.args(tests.sandbox_args());
     }
     cmd.arg("--").args(argv);
-    Ok(cmd)
+    Ok((cmd, folder))
 }
 
 fn check_setup(packs: &[String]) -> String {
@@ -1560,8 +1560,10 @@ fn local_script(script: &str, bot_pr: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
-// Each check gets a fresh copy. Reconfirm the candidate or access immediately
-// before running the script, after potentially costly Git work.
+// Each check gets a copy of its own: exactly the candidate's files, beside the
+// project's compiled code when it uses a kept folder. Reconfirm the candidate
+// or access immediately before running the script, after potentially costly
+// Git work.
 async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     checkout: &git::Checkout,
     tree: &str,
@@ -1580,24 +1582,22 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         Some(project) => project.checks(&checkout.path, tree).await?,
         None => None,
     };
-    let scratch = process::scratch()?;
-    let dir = scratch.path().join("checkout");
-    tokio::fs::create_dir(&dir).await?;
-    git::task_copy(&checkout.path, tree, &dir).await?;
+    let folder = kept::Folder::new(keep.kept, checkout, tree).await?;
+    let dir = &folder.dir;
     ensure!(
-        checkout.copy_matches(&dir, tree).await?,
+        checkout.copy_matches(dir, tree).await?,
         "The candidate copy changed."
     );
     authorized().await?;
     // A check that failed or was stopped measured what it measured.
     let _left = keep
         .bench
-        .and_then(|bench| Some(bench.reading(crate::benchmarks::folder(&dir)?)));
-    let mut result = check_dev_mode(&dir, script, packs, true, &keep, browser, tests).await?;
+        .and_then(|bench| Some(bench.reading(crate::benchmarks::folder(dir)?)));
+    let mut result = check_dev_mode(dir, script, packs, true, &keep, browser, tests).await?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
-    if !checkout.copy_matches(&dir, tree).await? {
+    if !checkout.copy_matches(dir, tree).await? {
         return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
     }
     Ok(result)
@@ -1618,6 +1618,8 @@ struct Keep<'a> {
     bench: Option<&'a crate::benchmarks::Bench>,
     /// Whose test files the check gets.
     tests: Option<&'a crate::test_files::Project>,
+    /// Whose kept folders the check uses. None: a fresh copy.
+    kept: Option<Uuid>,
 }
 
 impl<'a> Keep<'a> {
@@ -1629,11 +1631,12 @@ impl<'a> Keep<'a> {
             online,
             bench: None,
             tests: None,
+            kept: None,
         }
     }
 
     /// The nth check of a turn. A dependency bot's code is untrusted: its
-    /// checks stay offline.
+    /// checks stay offline and leave nothing for a later one.
     fn check(job: &'a Job, n: usize) -> Self {
         let name = format!("check-{n}.log");
         let files = job.full.as_ref();
@@ -1643,6 +1646,11 @@ impl<'a> Keep<'a> {
             online: !job.bot_pr,
             bench: job.records.as_ref().map(|grant| &grant.bench),
             tests: job.test_files.as_ref().map(|t| &t.project),
+            kept: job
+                .test_files
+                .as_ref()
+                .filter(|_| !job.bot_pr)
+                .map(|t| t.project.id),
         }
     }
 }

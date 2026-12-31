@@ -1602,6 +1602,16 @@ def background(project):
                  "sh",state,other,ROOT/"target/debug/subfloord")
     check(nested,"succeeded")
     print("✓ A job starts a nested sandbox without exposing the server, state or another project",flush=True)
+    # Compiled code of one job is there for the next. Nothing else is.
+    with (repo/".git/info/exclude").open("a") as ignored: ignored.write("target/\n*.left\n")
+    built=start("sh","-ec","mkdir target; echo tag > target/CACHEDIR.TAG; echo compiled > target/object; "
+                "echo x > new; echo x > old.left; echo x >> calculator.py")
+    check(built,"succeeded")
+    warm=start("sh","-ec","test \"$(cat target/object)\" = compiled; test ! -e new; test ! -e old.left; ! grep -qx x calculator.py")
+    check(warm,"succeeded")
+    folder=state/"kept-builds"/pid
+    assert (folder/"1/checkout/target/object").is_file() and folder.parent.stat().st_mode & 0o777==0o700
+    print("✓ The next job of a project finds the compiled code of the last and nothing else it left",flush=True)
     i=start("sh","-ec","test -z \"$SF_STATE$SF_DATABASE_URL\"; test ! -f /etc/shadow; head -c 90000 /dev/zero; echo last-line; exit 7")
     assert sc("wait",i,"--for",8,status=1)["exit_code"]==7
     tail=sc("tail",i,"--lines",1)

@@ -400,6 +400,13 @@ digest() {
                   root_dev = dev; proof_dev[""] = dev; proof_mode[""] = $1; proof_inode[""] = inode
                   next
               }
+              # The host parks the project checkout with its compiled code here
+              # between loans, and takes it away before another project.
+              if ($1 ~ /^d/ && p == h "/.cache/subfloor/kept") next
+              if (index(p, h "/.cache/subfloor/kept/") == 1) {
+                  parked = substr(p, length(h) + 23); sub(/\/.*/, "", parked)
+                  if (length(parked) == 12 && parked !~ /[^0-9a-f]/) next
+              }
               if (index(p, root "/") != 1 || (linux && p ~ /[[:cntrl:]]/)) { invalid=1; next }
               if (config == "empty" && p == h "/.config") next
               if (config != "" && index(p, h "/.config/") == 1) next

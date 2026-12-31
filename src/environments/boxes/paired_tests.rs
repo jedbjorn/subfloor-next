@@ -52,7 +52,7 @@ pub(super) async fn stage(app: &App, machine: Uuid, project: Uuid, home: &Path) 
         account: "sf-test".into(),
     };
     let withheld = async || {
-        lease::tidy(app, machine, &target, None)
+        lease::tidy(app, machine, &target, None, None)
             .await
             .unwrap()
             .is_some()

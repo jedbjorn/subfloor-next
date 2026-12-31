@@ -136,8 +136,8 @@ def exercise(h, project, fresh):
     # An operator edit during a successful check cannot replace the saved patch.
     configure([], verify=h.CHECK + "\nmkdir dist\ntouch dist/checking\nwhile test -e dist/checking; do sleep .1; done")
     pending = api(path+"/runs", {**body, "conversation_id": chat})
-    runner = h.state/"runner-scratch"
-    marker = "work-*/checkout/dist/checking"
+    runner = h.state/"kept-builds"
+    marker = "*/*/checkout/dist/checking"
     h.await_input(pending, lambda _: any(runner.glob(marker)))
     assert work.parent == h.state/"worktrees"
     (work/"calculator.py").write_text("later edit")

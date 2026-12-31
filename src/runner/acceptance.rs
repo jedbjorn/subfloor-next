@@ -256,6 +256,7 @@ impl Snapshot {
         let mut keep = super::Keep::loose(self.remote.is_some() || !self.bot_pr);
         keep.bench = Some(&self.measured);
         keep.tests = self.tests.as_ref();
+        keep.kept = self.tests.as_ref().filter(|_| !self.bot_pr).map(|t| t.id);
         let result = if let Some(remote) = &self.remote {
             remote
                 .verify(&self.checkout, &self.tree, script, &self.packs, mode, &keep)

@@ -359,6 +359,7 @@ async fn rolling_handoff() {
         release(&second).await;
         assert_eq!(disk(), baseline);
     }
+    warm_checkout(&app, a, b, &home).await;
     shared_changes(&app, machine, b, &root).await;
     assert!(looks(&app).await.unwrap().is_empty());
     assert!(!dir.join("libvirt/calls.log").exists());
@@ -516,6 +517,60 @@ async fn returned(app: &App, run: Uuid) -> Value {
         .unwrap()
 }
 
+// Compiled code waits for the same project's next loan, with files that did
+// not change left as they were. Nothing else does, and nobody else gets it.
+async fn warm_checkout(app: &App, a: Uuid, b: Uuid, home: &Path) {
+    let name = a.simple().to_string()[..12].to_owned();
+    let kept = home.join(".cache/subfloor/kept").join(&name);
+    let source = app.cfg.state.join("A");
+    fs::write(source.join(".gitignore"), "/target/\n.env\n").unwrap();
+    fs::write(source.join("same"), "same").unwrap();
+    fs::write(source.join("changed"), "one").unwrap();
+    let build = r#"cd ~/work/*/
+        mkdir -p target/debug; echo tag > target/CACHEDIR.TAG; echo compiled > target/debug/object
+        echo private > .env; echo left > left; touch -d 2020-01-01 same"#;
+
+    let first = turn(app, a).await;
+    borrow(&first, "Pool").await.unwrap();
+    assert_eq!(first.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&first, build).await;
+    fs::write(source.join("changed"), "two").unwrap();
+    let check = r#"cd ~/work/*/
+        test "$(cat target/debug/object)" = compiled && test "$(cat changed)" = two
+        test "$(date -r same +%Y)" = 2020 && test ! -e .env && test ! -e left
+        test -z "$(git status --porcelain)""#;
+    // A second send in the same loan, then one in the next.
+    assert_eq!(first.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&first, check).await;
+    run(&first, build).await;
+    release(&first).await;
+    assert!(kept.join("target/debug/object").exists() && !home.join("work").exists());
+    assert!(!kept.join(".env").exists() && !kept.join("left").exists());
+
+    let next = turn(app, a).await;
+    borrow(&next, "Pool").await.unwrap();
+    assert_eq!(next.handle(Request::Put).await.unwrap()["state"], "put");
+    assert!(!kept.exists());
+    run(&next, check).await;
+    release(&next).await;
+    assert!(kept.exists());
+
+    let other = turn(app, b).await;
+    borrow(&other, "Pool").await.unwrap();
+    assert!(!kept.exists(), "another project's loan found it");
+    release(&other).await;
+
+    let last = turn(app, a).await;
+    borrow(&last, "Pool").await.unwrap();
+    assert_eq!(last.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&last, build).await;
+    // Held: a release that is published now leaves it alone.
+    assert_eq!(lease::clear(app, a).await.unwrap(), (0, vec![]));
+    release(&last).await;
+    let (freed, silent) = lease::clear(app, a).await.unwrap();
+    assert!(freed > 0 && silent.is_empty() && !kept.exists());
+}
+
 async fn shared_changes(app: &App, machine: Uuid, project: Uuid, root: &Path) {
     let caller = turn(app, project).await;
     borrow(&caller, "Pool").await.unwrap();
@@ -604,9 +659,24 @@ async fn moved_and_withheld() {
     let root = app.cfg.state.join("boxes/box.example.ts.net");
     let (stop, listen) = watch::channel(false);
     let agent = tokio::spawn(driver(app.clone(), listen));
+    // Compiled code is no leftover: it is not moved, reported or removed.
+    let kept = root.join("home/sf-test/.cache/subfloor/kept");
+    let object = |owner: Uuid| {
+        let name = &owner.simple().to_string()[..12];
+        kept.join(name).join("target/object")
+    };
+    for source in ["A", "B"] {
+        fs::write(app.cfg.state.join(source).join(".gitignore"), "/target/\n").unwrap();
+    }
+    let compile = async |caller: &Caller| {
+        assert_eq!(caller.handle(Request::Put).await.unwrap()["state"], "put");
+        let build = "cd ~/work/*/; mkdir target; touch target/CACHEDIR.TAG target/object";
+        run(caller, build).await;
+    };
     for owner in [a, b] {
         let caller = turn(&app, owner).await;
         borrow(&caller, "Pool").await.unwrap();
+        compile(&caller).await;
         run(
             &caller,
             r#"
@@ -620,6 +690,7 @@ async fn moved_and_withheld() {
         release(&caller).await;
         let receipt = returned(&app, caller.run).await;
         assert_eq!(receipt["moved"].as_array().unwrap().len(), 4, "{receipt}");
+        assert!(object(owner).exists() && !receipt.to_string().contains(".cache"));
         let (loan, count): (Uuid, i64) = sqlx::query_as(
             "SELECT lease_id,count(*) FROM box_leftovers
             WHERE project_id=$1 AND machine_id=$2 AND outcome='moved' GROUP BY lease_id",
@@ -647,6 +718,9 @@ async fn moved_and_withheld() {
     fs::write(&npm, "original").unwrap();
     let caller = turn(&app, b).await;
     borrow(&caller, "Pool").await.unwrap();
+    // The loan before was the same project's: its compiled code is back.
+    assert_eq!(caller.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&caller, "test -e ~/work/*/target/object").await;
     let free = root.join("fake-state/free");
     fs::write(&free, (rules::ROOM_AFTER_MOVE - 1).to_string()).unwrap();
     run(
@@ -664,6 +738,10 @@ async fn moved_and_withheld() {
     let receipt = returned(&app, caller.run).await;
     assert_eq!(receipt["moved"], json!([]));
     assert!(root.join("home/sf-test/left").exists());
+    assert!(
+        !object(b).exists(),
+        "compiled code took the space to clear up"
+    );
     assert_eq!(fs::read(&npm).unwrap(), b"changed\n");
     let lines: Value = sqlx::query_scalar(
         "SELECT findings->'residue' FROM box_blocks
@@ -684,6 +762,8 @@ async fn moved_and_withheld() {
         assert!(lines.as_array().unwrap().contains(&json!(line)), "{lines}");
     }
     fs::write(&free, rules::ROOM_AFTER_MOVE.to_string()).unwrap();
+    fs::create_dir_all(object(b).parent().unwrap()).unwrap();
+    fs::write(object(b), "").unwrap();
     advance_return(&app, machine, 1).await;
     let changed = withheld(&app, machine).await;
     assert_eq!(changed, revision + 1);
@@ -693,6 +773,7 @@ async fn moved_and_withheld() {
         assert_eq!(withheld(&app, machine).await, changed);
         assert!(!root.join("home/sf-test/left").exists());
     }
+    assert!(object(b).exists(), "a recheck took the compiled code");
     assert!(root.join("etc/sudoers.d/test").exists());
     assert_eq!(fs::read(&npm).unwrap(), b"changed\n");
     stop.send(true).unwrap();

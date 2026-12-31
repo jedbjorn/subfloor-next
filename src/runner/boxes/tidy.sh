@@ -37,12 +37,39 @@ done
 if [ "$mode" = remove ]; then
     rmdir .sf-tests 2>/dev/null || :
 fi
+# Only the project of this or the next loan ($4) finds its compiled code
+# again. A checkout without any goes whole.
+kept=.cache/subfloor/kept
+for old in "$kept"/*; do
+    [ "$old" = "$kept/${4:-}" ] || remove "$old"
+done
+if [ -n "${4:-}" ]; then sf_dir "$kept/$4"; fi
 if [ -n "${2:-}" ]; then
+    # The borrower could have put a link here: nothing goes through one.
+    sf_dir "work/$2"
+    if [ "$2" = "${4:-}" ] && [ -d "work/$2" ] &&
+        (cd "work/$2" && [ -n "$(sf_tagged)" ] && sf_clean) </dev/null >/dev/null 2>&1; then
+        remove "$kept/$2"
+        mkdir -p -m 700 "$kept"
+        mv -- "work/$2" "$kept/$2"
+    fi
     remove "work/$2"
     # Keep an empty work directory if it predated the checkout.
     if [ -d .cache/subfloor/scratch/new-work ]; then rmdir work 2>/dev/null || :; fi
 fi
 remove .cache/subfloor/scratch
+# Compiled code never costs the machine the space to clear up: over $5
+# kilobytes, or with less than $6 free, it goes.
+fits() {
+    if [ -n "${SF_BOX_ROOT:-}" ]; then
+        free=$(($(cat "$SF_BOX_ROOT/fake-state/free") / 1024))
+    else
+        free=$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')
+    fi
+    [ "$free" -ge "$2" ] && [ "$(du -sk "$kept" | cut -f1)" -le "$1" ]
+}
+if [ -n "${4:-}" ] && [ -d "$kept/$4" ] && ! fits "$5" "$6"; then remove "$kept/$4"; fi
+if [ "$mode" = remove ]; then rmdir "$kept" 2>/dev/null || :; fi
 
 # Inspect the actual disk after cleanup, including interrupted transfers,
 # workspaces the paired runner never finished and former accounts. Without
@@ -165,6 +192,11 @@ RUNNER
         for parent in .config .config/subfloor-next .cache .cache/subfloor work; do
             [ ! -L "$home/$parent" ]
         done
+        # A former account borrows no more, so nobody would use this again.
+        if [ "$home" != "$1" ]; then
+            [ "$4" != remove ] || rm -rf -- "$home/.cache/subfloor/kept"
+            [ ! -e "$home/.cache/subfloor/kept" ]
+        fi
         # A disconnected runner may hold its lock before creating .sf-tests.
         state="$home/.config/subfloor-next"
         if [ "$4" = remove ] && [ -n "$3" ] && [ -f "$state/dev-machine" ] &&
