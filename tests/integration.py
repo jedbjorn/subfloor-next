@@ -86,8 +86,11 @@ def earlier_flow(on=True):
            WHEN (NEW.delivery IS NOT NULL) EXECUTE FUNCTION earlier_flow()""")
 
 
-def wait_for(result, expected, project=None, timeout=30):
-    until, seen = time.monotonic() + timeout, None
+def wait_for(result, expected, project=None, timeout=30, limit=None):
+    """With `limit`, `timeout` is how long the run may stand still: each new
+    step starts it again, and `limit` ends the wait however much moves."""
+    start, seen = time.monotonic(), None
+    until = start + timeout
     while time.monotonic() < until:
         found = request(f"state?conversation={result['conversation_id']}" +
                         (f"&project={project}" if project else ""))
@@ -96,6 +99,8 @@ def wait_for(result, expected, project=None, timeout=30):
                 assert item["status"] == expected, item
                 return item
             if item["id"] == result["id"]:
+                if limit and seen != (item["status"], item["progress"]):
+                    until = min(time.monotonic() + timeout, start + limit)
                 seen = item["status"], item["progress"]
         time.sleep(0.15)
     raise AssertionError(f"Run {result} did not reach {expected}: {seen}")
