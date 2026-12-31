@@ -38,7 +38,7 @@ Open one `WS /api/events` connection per page. Refetch selected state on `refres
 
 Optionally send the text `activity` on connection. The server then also sends two kinds of notification. Neither contains identifiers or message content.
 
-- `activity` tells the owner's clients that the active run's text may have changed. Read `GET /api/runs/{id}/activity` for the running assignment, identified by the run itself or the conversation’s `running_id`. This returns only `id`, `conversation_id`, `input_open`, `progress` and `live_message`. The caller must still own the run and belong to the project. Refresh full state on a mismatch or if the run has stopped.
+- `activity` tells the owner's clients that the active run's text may have changed. Read `GET /api/runs/{id}/activity` for the running assignment, identified by the run itself or the conversation’s `running_id`. This returns only `id`, `conversation_id`, `input_open`, `progress` and `live_message`. A run that is waiting, stopping or finished answers `null`. The caller must still own the run and belong to the project; otherwise the answer is 404. Refresh full state on a mismatch or on `null`.
 - `revalidate` signals an access change or a missed event. Discard outstanding reads and request fresh state before displaying newer activity.
 
 ```ts

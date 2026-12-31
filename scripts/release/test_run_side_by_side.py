@@ -164,6 +164,26 @@ class RetryTest(unittest.TestCase):
         self.assertTrue(said.startswith("FAILED broken (0s), exit code 3\n"), said)
         self.assertLess(said.index("first cause"), said.index("ok     slow"))
 
+    def test_a_skip_is_neither_passed_nor_failed(self):
+        def suite(call):
+            return [sys.executable, "-c", f"import sys; sys.path.insert(0, 'tests'); import suites; {call}"]
+
+        tests = {"ok": suite("print('fine')"), "bare": suite("suites.skip('codex is not installed.')")}
+        with chdir(ROOT), redirect_stdout(output := StringIO()):
+            code = finish(run(tests, self.logs, 2), tests, self.logs)
+        said = output.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("skipped bare (0s): codex is not installed.\n", said)
+        self.assertNotIn("Running again", said)
+        self.assertNotIn("s  bare", said)
+        self.assertTrue(said.endswith("on this computer:\n  bare: codex is not installed.\n\n1 of 2 passed, 1 skipped.\n"), said)
+
+    def test_the_skip_code_without_a_reason_fails(self):
+        tests = {"odd": [sys.executable, "-c", "raise SystemExit(77)"]}
+        with redirect_stdout(output := StringIO()):
+            self.assertEqual(finish(run(tests, self.logs, 1), tests, self.logs), 1)
+        self.assertIn("0 of 1 passed. Failed twice: odd.", output.getvalue())
+
     def test_many_failures_do_not_retry(self):
         together = {f"suite-{i}": 1 for i in range(5)}
         code, output = self.run_step(together, {"alone": 1})

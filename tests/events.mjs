@@ -14,7 +14,7 @@ async function api(url, path, body, status = 200) {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   const data = await res.json()
-  assert.equal(res.status, status, path + ' · ' + (data.error || res.status))
+  assert.equal(res.status, status, path + ' · ' + (data?.error || res.status))
   return data
 }
 
@@ -145,11 +145,12 @@ try {
   await releaseActivity()
   await card.getByText('Steer DEV').click()
   await shared.locator('.reply .activity').waitFor()
-  await api(local, endpoint + '/activity', undefined, 404)
+  // Ended: nothing live any more, and no error.
+  assert.equal(await api(local, endpoint + '/activity'), null)
   assert.equal(await activity.count(), 0)
   assert.equal(await draft.inputValue(), 'Keep this draft')
   const former = 'runs/' + second.id + '/activity'
-  await api(teammate, former)
+  assert.equal((await api(teammate, former)).id, second.id)
   const releaseState = await hold(shared, '/api/state?', () => api(teammate, 'preferences', {theme:'Light'}))
   await api(local, base + '/members', {login:member,role:'remove'})
   await shared.locator('.reply .activity').waitFor({state:'hidden',timeout:4000})

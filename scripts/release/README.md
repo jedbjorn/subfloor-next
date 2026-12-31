@@ -14,6 +14,8 @@
 
 After the first pass of **Upgrade** or **All suites**, up to five failures are retried once, one at a time. Suites that passed do not run again. For each retry, `NAME.first.log` holds the first attempt and `NAME.log` the second, under `target/upgrades` or `target/suites`. The summary lists suite times slowest first, splitting out retries, and names tests that passed on retry. If a test fails twice, the step fails and prints the end of both logs. More than five first-pass failures fail the step without a retry.
 
+A suite that needs a tool the computer lacks calls `skip(reason)` from `tests/suites.py`, which ends it with exit code 77. It does not fail the step. The summary counts it apart from those that passed and lists it with its reason. The `native-*` suites skip where Codex, Claude Code or OpenCode is not installed.
+
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
 After the last suite comes the live drive, which `release.json` does not name: REV takes a machine from the pool, installs the archive from step one and uses what changed, in the chat that started the release. Its go publishes. What it finds to fix ends the release: merge the fixes and start the same version again. The suites then run on the new commit, and the live drive covers the fixes.

@@ -47,8 +47,8 @@ def setup(env, root, providers=("codex","claude")):
         name = "SF_"+provider.upper()
         cli = shutil.which(os.environ.get(name,provider))
         if not cli:
-            print(f"Skipped: {provider} is not installed. Install it or set {name}.",flush=True)
-            sys.exit(0)
+            from suites import skip
+            skip(f"{provider} is not installed. Install it or set {name}.")
         home = root/provider
         home.mkdir(mode=0o700)
         # The CLI's own data folder is the one place an Ask turn can write, so the

@@ -16,9 +16,7 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 from run_side_by_side import ROOT, finish, run, suite_environment, width
-
-sys.path.insert(0, str(ROOT / "tests"))
-from suites import flags, listed
+from suites import flags, listed  # run_side_by_side put tests/ on the path
 
 
 def command(suite):

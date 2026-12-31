@@ -34,13 +34,9 @@ def check(h, project, key):
     turn = api(url + "/runs", {"kind": "build", "prompt": "hold for steering VAULT_ECHO"})
     live = None
     for _ in range(120):
-        try:
-            feed = api(f"runs/{turn['id']}/activity")
-        except AssertionError:  # not running yet
-            time.sleep(0.05)
-            continue
+        feed = api(f"runs/{turn['id']}/activity")  # null until it runs
         absent(json.dumps(feed), FIRST, where="live feed")
-        if FIXED in feed["live_message"]:
+        if feed and FIXED in feed["live_message"]:
             live = feed
             break
         time.sleep(0.05)
