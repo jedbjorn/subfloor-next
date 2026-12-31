@@ -466,6 +466,25 @@ def limits(h, submit, row, until, ended, holds, told, url, pages):
     assert sql(f"SELECT session_reason FROM runs WHERE id='{child}'") == "limit_fallback"
     print("✓ A background job's follow-up takes the fallback without a click", flush=True)
 
+    # ADM's own turn waits for a click. One that DEV woke has nobody there.
+    sql(past)
+    api(url + "/presets", {"role": "ADM", "provider": "codex", "workload": "question", "model": "standard",
+                           "fallback": {"provider": "claude", "model": "sonnet", "allow_unknown": True}})
+    limit("codex")
+    own = submit("ask", "LIMIT_ONCE", {"workload": "question"}, role="ADM")
+    assert paused(own)["limited"]["offer"]["provider"] == "claude"
+    api(f"runs/{own['id']}/cancel", {})
+    sql(past)
+    note = {"to": "ADM", "kind": "escalation", "body": "LIMIT_ONCE The box needs a repair.\nROLE_MSG answer"}
+    sender = ended(submit("ask", "ROLE_MSG send " + json.dumps(note), CLAUDE), "complete")
+    woken = until(lambda: sql(f"SELECT woke_run FROM role_messages WHERE from_run='{sender['id']}'"), "ADM was not woken")
+    chat = sql(f"SELECT conversation_id FROM runs WHERE id='{woken}'")
+    done = ended({"id": woken, "conversation_id": chat}, "complete")
+    assert done["provider"] == "claude" and done["route_reason"] == "fallback after limit", done
+    assert sql(f"SELECT setup_grant IS NOT NULL FROM runs WHERE id='{woken}'") == "t"
+    limit("codex", False)
+    print("✓ ADM woken by DEV takes the fallback without a click; the person's own ADM turn waits", flush=True)
+
     # Picking the same model while the offer is open is not a switch.
     sql(past)
     original = {"provider": "codex", "model": "owner-model"}

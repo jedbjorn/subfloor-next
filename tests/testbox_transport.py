@@ -54,6 +54,10 @@ if not home.is_dir():
     print(f'tailscale: tailnet policy does not permit you to SSH as user "{user}"\n'
           "Connection closed by UNKNOWN port 65535", file=sys.stderr)
     sys.exit(255)
+times = root / "connection-times"
+if times.exists():
+    with times.open("a") as log:
+        log.write(str(time.monotonic_ns()) + "\n")
 with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([user, host, command]) + "\n")
 env = {"HOME": str(home), "USER": user, "SF_BOX_ROOT": str(root), "LANG": "C.UTF-8",

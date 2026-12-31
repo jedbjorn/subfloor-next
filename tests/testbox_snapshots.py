@@ -192,7 +192,7 @@ def adopt(box):
             assert box.domain()["state"] == "running"
         # Back on the page while it runs: say so, not that the VM should be shut down.
         assert api(url, {**base, "snapshot": "clean"}, status=409)["error"] == \
-            "The host is already checking this box."
+            "The host is already checking this box. It will be free when that finishes."
         box.until(lambda: box.domain()["state"] == "shut off", "the VM to go off again")
     (box.home / "left-from-before").touch()
     api(url, {**base, "snapshot": "clean"})

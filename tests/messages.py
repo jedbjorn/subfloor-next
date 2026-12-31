@@ -244,32 +244,48 @@ def exercise(h, project, fresh):
     assert len(rows("body='The cache lives in /tmp/calc.'")) == 1
     print("✓ The same message sent again is dropped", flush=True)
 
-    # ---- A long exchange goes on without a person. Only the hourly limit ends
-    # one that never should have started.
+    def replies(first):
+        settle()
+        sent, = rows(f"from_run='{first['id']}'")
+        assert sent["wake"] and sent["woke_run"]
+        back = rows(f"from_run='{sent['woke_run']}' AND to_project IS NOT DISTINCT FROM "
+                    f"(SELECT from_project FROM role_messages WHERE id='{sent['id']}')")
+        assert len(back) == 2 and back[0]["thread_id"] == sent["thread_id"] != back[1]["thread_id"], back
+        assert all(m["kind"] == "info" and not m["wake"] and not m["woke_run"] for m in back)
+        assert sql(f"SELECT answer FROM runs WHERE id='{sent['woke_run']}'").count("Saved as info") == 2
+        return sent["woke_run"]
+
+    woken = replies(turn("ADM", send({"to": "DevOps", "kind": "request", "body": "From ADM\nROLE_MSG reply"}),
+                         cid=adm_cid))
+    other_request, = rows(f"from_run='{woken}' AND to_project='{other}'")
+    assert other_request["woke_run"] and other_request["kind"] == "request"
+    print("✓ Woken DevOps cannot wake ADM back on either thread but wakes another project's ADM", flush=True)
+    replies(ops("ROLE_MSG ops " + json.dumps([
+        {"action": "message", "to": "@Calculator", "kind": "request", "body": "From Ops\nROLE_MSG reply"}]), ops_cid))
+    print("✓ Woken ADM requests back to DevOps become info on the original and new threads", flush=True)
+
     def woken_by(where):
         return int(sql(f"SELECT count(*) FROM role_messages WHERE wake AND created_at>now()-interval '1 hour' AND {where}"))
-    room = 50 - woken_by(f"from_conversation='{adm_cid}'") - 5
+
+    # One wake left for DEV; only the second goes to Check in.
+    cap_chat = turn("DEV", "ROLE_MSG check")["conversation_id"]
+    room = 49 - woken_by(f"from_conversation='{cap_chat}'")
     sql(f"""INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
-              to_role,owner_login,kind,body,wake,held)
-            SELECT gen_random_uuid(),'Earlier',1,'{pid}','ADM','{adm_cid}','OPS','local',
-              'request','Earlier ADM '||n,true,'gone' FROM generate_series(1,{room}) n""")
-    loop = turn("ADM", send({"to": "DevOps", "kind": "request", "body": "Thanks for the image (1)\nROLE_MSG pong 1"}),
-                cid=adm_cid)
-    settle(120)
-    thread = rows(f"from_run='{loop['id']}'")[0]["thread_id"]
-    chain = rows(f"thread_id='{thread}'")
-    assert [m["hops"] for m in chain] == list(range(1, 12)), (chain, sql(f"""SELECT string_agg(status||' '||coalesce(progress,'')||' '||coalesce(answer,''),' | ' ORDER BY created_at)
-        FROM runs WHERE role_message IN (SELECT id FROM role_messages WHERE thread_id='{thread}')"""))
-    assert sum(1 for m in chain if m["woke_run"]) == 10 and chain[-1]["held"] == "hourly" and not chain[-1]["woke_run"]
-    assert [m["from_role"] for m in chain] == ["ADM", "OPS"] * 5 + ["ADM"]
-    last = next(r for r in chat(adm_cid) if r["id"] == chain[-1]["from_run"])
-    assert last["answer"].endswith("DevOps reads it at its next turn: ADM already woke others 50 times this hour.")
-    waits = api("check-in")["messages"]
-    assert len(waits) == 1, waits
-    wait, = waits
-    assert (wait["thread_id"], wait["roles"], wait["limit"], wait["subject"]) == (thread, ["ADM", "OPS"], 50,
-                                                                                 "Thanks for the image (1)")
-    print("✓ Ten exchanges run without a person; the 50th wake in the hour is the last and Check in shows one line", flush=True)
+              to_project,to_role,owner_login,kind,body,wake,held)
+            SELECT gen_random_uuid(),'Earlier',1,'{pid}','DEV','{cap_chat}','{pid}','ADM','local',
+              'request','Earlier DEV '||n,true,'gone' FROM generate_series(1,{room}) n""")
+    def image_request(n):
+        run = turn("DEV", send({"to": "ADM", "kind": "request", "body": f"Image {n}"}), cid=cap_chat)
+        settle()
+        return rows(f"from_run='{run['id']}'")[0]
+
+    first = image_request(50)
+    last = image_request(51)
+    assert first["woke_run"] and last["held"] == "hourly" and not last["woke_run"]
+    thread = last["thread_id"]
+    wait, = api("check-in")["messages"]
+    assert (wait["thread_id"], wait["roles"], wait["limit"], wait["subject"]) == (thread, ["DEV", "ADM"], 50, "Image 51")
+    print("✓ The 50th wake in the hour is the last and Check in shows one line", flush=True)
     api(f"messages/{thread}/set-aside", {})
     assert "messages" not in api("check-in")
     api(f"messages/{thread}/set-aside", {}, status=404)

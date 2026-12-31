@@ -397,10 +397,10 @@ def check(h, project, fresh):
     # ---- A test box needs this run's lease; `test_box` takes one.
     assert sql(f"SELECT count(*) FROM project_environments WHERE machine_id IN ('{box}','{vm}')") == "0"
     turn, answers = go([run("box1", "true"), {"tool": "test_box", "args": {"action": "take", "machine": "box1", "platform": "linux", "why": "try it"}},
-                        run("box1", "echo hi > ~/made; touch screenshot.png; whoami >/dev/null; echo ok; exit 4"),
+                        run("box1", "echo hi > ~/.bash_login; touch screenshot.png; whoami >/dev/null; echo ok; exit 4"),
                         {"tool": "test_box", "args": {"action": "send"}},
                         {"tool": "test_box", "args": {"action": "extend", "minutes": 60}},
-                        {"tool": "test_box", "args": {"action": "release"}}, run("box1", "test ! -e screenshot.png && rm ~/made"),
+                        {"tool": "test_box", "args": {"action": "release"}}, run("box1", "test ! -e screenshot.png && rm ~/.bash_login"),
                         {"tool": "test_box", "args": {"action": "release"}}, run("box1", "true")])
     assert answers[0] == [False, "Take box1 first. This run does not hold it."], answers[0]
     held = json.loads(answers[1][1])

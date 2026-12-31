@@ -103,13 +103,14 @@ impl Session<'_> {
         }
         let name = choice.registration()?.name.clone();
         drop(self.begin(Some(choice)).await?);
-        self.progress(&format!("Cleaning {}", json!(name))).await;
+        self.progress(&format!("Running a command on {}", json!(name)))
+            .await;
         let ran = self
             .guarded(choice, async {
                 Ok(manage::command(self.app, id, revision, self.run, &name, command).await)
             })
             .await?;
-        // Whatever came of it, DevOps reads it and goes on.
+        // Whatever came of it, the role reads it and goes on.
         let said = match ran {
             Ok(Command {
                 how,

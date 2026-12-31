@@ -95,6 +95,76 @@ async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_command_waiters() {
+    let Some((_cluster, app, machine)) = fixture("idle_command_waiters").await else {
+        return;
+    };
+    let project = project(&app, "Waiting").await;
+    let operator = turn(&app, project).await;
+    let borrower = turn(&app, project).await;
+    let target =
+        sqlx::query_as::<_, runner::dev::Machine>("SELECT * FROM dev_machines WHERE id=$1")
+            .bind(machine)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    let revision = sqlx::query_scalar("SELECT revision FROM test_boxes WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let command = tokio::spawn(async move {
+        manage::command(&operator.app, machine, revision, operator.run, "Pool",
+            r#"touch "$SF_BOX_ROOT/started" && timeout 20 sh -c 'until test -e "$SF_BOX_ROOT/done"; do sleep .1; done'"#)
+            .await.unwrap().how
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !root.join("started").exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("command never reached the guest");
+    assert!(looks(&app).await.unwrap().is_empty());
+    let key = Uuid::new_v4();
+    let queued = borrower.handle(request(key)).await.unwrap();
+    assert_eq!(queued["state"], "waiting");
+    assert_eq!(queued["position"], 1);
+    let check = target.wait_for_check(&app, None, || async { Ok(()) });
+    tokio::pin!(check);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut check)
+            .await
+            .is_err()
+    );
+    fs::write(root.join("done"), "").unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(30), command)
+            .await
+            .expect("command did not finish")
+            .unwrap(),
+        "Done."
+    );
+    let guard = tokio::time::timeout(Duration::from_secs(5), check)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(guard);
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    wait_status(&borrower, "held").await;
+    assert_eq!(
+        borrower.handle(request(key)).await.unwrap()["state"],
+        "held"
+    );
+    release(&borrower).await;
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rolling_handoff() {
     let Some((_cluster, app, machine)) = fixture("rolling_handoff").await else {
         return;
@@ -242,7 +312,7 @@ async fn rolling_handoff() {
             let reply = first.release(None).await.unwrap();
             assert_eq!(reply["state"], "cleanup", "{reply}");
             let changes = reply["changes"].as_array().unwrap();
-            assert!(changes.contains(&json!("path added: /etc/run-setting")));
+            assert!(!changes.contains(&json!("path added: /etc/run-setting")));
             assert!(changes.contains(&json!("unit added: temporary.service enabled")));
             run(
                 &first,
@@ -289,9 +359,7 @@ async fn rolling_handoff() {
         release(&second).await;
         assert_eq!(disk(), baseline);
     }
-    application_data(&app, machine, a, b, &root).await;
-    restored_setting(&app, machine, a, &home).await;
-    verified_drift(&app, machine, b, &root).await;
+    shared_changes(&app, machine, b, &root).await;
     assert!(looks(&app).await.unwrap().is_empty());
     assert!(!dir.join("libvirt/calls.log").exists());
     withdrawn(&app, machine, a, &home).await;
@@ -301,6 +369,13 @@ async fn rolling_handoff() {
     automatic_login(&app, machine, &root, a).await;
     super::release::interrupted(&app, a, &dir.join("A")).await;
     let revision = withheld(&app, machine).await;
+    assert!(
+        !manage::recheck(&app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(root.join("fake-state/units-running"), "").unwrap();
     let residue = manage::recheck(&app, machine, revision).await.unwrap();
     assert!(residue.is_empty(), "{residue:?}");
     stop.send(true).unwrap();
@@ -433,176 +508,238 @@ async fn withheld(app: &App, machine: Uuid) -> i64 {
         .unwrap()
 }
 
-async fn application_data(app: &App, machine: Uuid, a: Uuid, b: Uuid, root: &Path) {
-    let cache = root.join("var/cache/demo");
-    let data = root.join("var/lib/demo");
-    let admin = root.join("root/.cache/demo");
-    let tail = root.join("var/lib/tailscale");
-    let clock = root.join("var/lib/systemd/timesync/clock");
-    fs::create_dir_all(&tail).unwrap();
-    fs::create_dir_all(clock.parent().unwrap()).unwrap();
-    fs::create_dir_all(&cache).unwrap();
-    fs::create_dir_all(&data).unwrap();
-    fs::create_dir_all(&admin).unwrap();
-    fs::write(cache.join("shared"), b"keep").unwrap();
-    fs::write(admin.join("shared"), b"keep").unwrap();
-    for cancel in [false, true] {
-        let first = turn(app, a).await;
-        borrow(&first, "Pool").await.unwrap();
-        run(
-            &first,
-            r#"cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/cache/demo/input"
-            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/lib/demo/input"
-            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/lib/tailscale/notes.md"
-            cat "$SF_TEST_FILES/input" > "$SF_BOX_ROOT/var/lib/systemd/timesync/clock"
-            echo activity >> "$SF_BOX_ROOT/var/lib/tailscale/tailscaled.log1.txt"
-            touch "$SF_BOX_ROOT/var/lib/tailscale/tailscaled.log2.txt"
-            cp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/root/.cache/demo/input"
-            cp "$SF_TEST_FILES/input" "$HOME/.cargo/registry/cache/input"
-            cp "$SF_TEST_FILES/input" "$HOME/.npm/_cacache/input"
-            cmp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/root/.cache/demo/input"
-            cmp "$SF_TEST_FILES/input" "$SF_BOX_ROOT/var/cache/demo/input""#,
-        )
-        .await;
-        if cancel {
-            cancel_and_wait(&first).await;
-        } else {
-            assert_eq!(first.release(None).await.unwrap()["state"], "cleanup");
-            assert_eq!(first.release(None).await.unwrap()["result"], "needs_look");
-        }
-        let revision = withheld(app, machine).await;
-        let second = turn(app, b).await;
-        assert_eq!(
-            borrow(&second, "Pool").await.unwrap_err().1,
-            lease::NEEDS_LOOK
-        );
-        let residue = manage::recheck(app, machine, revision).await.unwrap();
-        for path in [
-            "/var/cache/demo",
-            "/var/lib/demo",
-            "/var/lib/tailscale",
-            "/var/lib/systemd",
-            "/root/.cache",
-            "/home/sf-test/.cargo",
-            "/home/sf-test/.npm",
-        ] {
-            assert!(
-                residue.iter().any(|line| line.contains(path)),
-                "{residue:?}"
-            );
-        }
-        // Simulate targeted repair. Even the admin copy alone must block reuse.
-        assert!(manage::accept(app, machine, revision).await.is_err());
-        fs::remove_file(root.join("home/sf-test/.cargo/registry/cache/input")).unwrap();
-        fs::remove_file(root.join("home/sf-test/.npm/_cacache/input")).unwrap();
-        fs::remove_file(data.join("input")).unwrap();
-        fs::remove_file(tail.join("notes.md")).unwrap();
-        // A nonempty clock file is still a change. Rotation and an empty
-        // timestamp must allow the next project through on their own.
-        fs::write(&clock, b"").unwrap();
-        assert!(manage::accept(app, machine, revision).await.is_err());
-        fs::remove_file(cache.join("input")).unwrap();
-        assert!(manage::accept(app, machine, revision).await.is_err());
-        assert!(
-            !manage::recheck(app, machine, revision)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        fs::remove_file(admin.join("input")).unwrap();
-        assert!(
-            manage::recheck(app, machine, revision)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        borrow(&second, "Pool").await.unwrap();
-        run(
-            &second,
-            r#"test ! -e "$SF_BOX_ROOT/var/cache/demo/input"
-            test ! -e "$SF_BOX_ROOT/var/lib/demo/input"
-            test ! -e "$SF_BOX_ROOT/root/.cache/demo/input"
-            test "$(cat "$SF_BOX_ROOT/root/.cache/demo/shared")" = keep
-            test "$(cat "$SF_BOX_ROOT/var/cache/demo/shared")" = keep"#,
-        )
-        .await;
-        release(&second).await;
-    }
+async fn returned(app: &App, run: Uuid) -> Value {
+    sqlx::query_scalar("SELECT detail FROM box_events WHERE kind='released' AND run_id=$1")
+        .bind(run)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
 }
 
-async fn restored_setting(app: &App, machine: Uuid, project: Uuid, home: &Path) {
-    let setting = home.join(".config/setting");
-    let config = home.join(".config/demo/config.json");
-    fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, br#"{"scale":1}"#).unwrap();
-    fs::write(&setting, b"initial").unwrap();
-    fs::set_permissions(&setting, fs::Permissions::from_mode(0o600)).unwrap();
-    let caller = turn(app, project).await;
-    borrow(&caller, "Pool").await.unwrap();
-    run(&caller, r#"printf changed > "$HOME/.config/setting""#).await;
-    assert_eq!(caller.release(None).await.unwrap()["state"], "cleanup");
-    run(
-        &caller,
-        r#"printf initial > "$HOME/.config/setting"
-        chmod 644 "$HOME/.config/setting""#,
-    )
-    .await;
-    assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
-    let revision = withheld(app, machine).await;
-    assert!(
-        !manage::recheck(app, machine, revision)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    fs::set_permissions(&setting, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::write(&config, br#"{"scale":2}"#).unwrap();
-    assert!(
-        !manage::recheck(app, machine, revision)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    fs::write(&config, br#"{"scale":1}"#).unwrap();
-    assert!(
-        manage::recheck(app, machine, revision)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-}
-
-async fn verified_drift(app: &App, machine: Uuid, project: Uuid, root: &Path) {
+async fn shared_changes(app: &App, machine: Uuid, project: Uuid, root: &Path) {
     let caller = turn(app, project).await;
     borrow(&caller, "Pool").await.unwrap();
     run(
         &caller,
-        r#""$SF_BOX_ROOT/fakebin/pacman" -S system
-        touch "$SF_BOX_ROOT/opt/unexplained""#,
+        r#"
+        "$SF_BOX_ROOT/fakebin/pacman" -S system
+        sed -i '/^bash /d' "$SF_BOX_ROOT/fake-state/packages"
+        echo changed >> "$HOME/.cargo/index"
+        mkdir -p "$SF_BOX_ROOT/root/.cache"
+        touch "$SF_BOX_ROOT/root/.cache/data" "$SF_BOX_ROOT/etc/run-setting"
+        : > "$SF_BOX_ROOT/fake-state/units-running"
+    "#,
     )
     .await;
-    cancel_and_wait(&caller).await;
-    let revision = withheld(app, machine).await;
-    for minutes in [1, 5, 15] {
-        advance_return(app, machine, minutes).await;
-        assert_eq!(withheld(app, machine).await, revision);
+    release(&caller).await;
+    let receipt = returned(app, caller.run).await;
+    let drift: Vec<String> = sqlx::query_scalar("SELECT line FROM box_drift WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+    for line in [
+        "package added: system 1",
+        "package removed: bash 5.2.37-1",
+        "path changed: /home/sf-test/.cargo",
+        "path added: /root/.cache",
+        "path added: /etc/run-setting",
+        "unit removed: sshd.service running",
+    ] {
+        assert!(
+            receipt["may_stay"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(line)),
+            "{receipt}"
+        );
+        assert!(drift.iter().any(|entry| entry == line), "{drift:?}");
     }
-    assert!(manage::accept(app, machine, revision).await.is_err());
-    fs::remove_file(root.join("opt/unexplained")).unwrap();
-    manage::accept(app, machine, revision).await.unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM box_blocks WHERE lease_id IN
+        (SELECT lease_id FROM box_events WHERE run_id=$1))"
+        )
+        .bind(caller.run)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    );
     assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 1\n");
-
-    // A verified update of an existing package needs no intervention.
     let next = turn(app, project).await;
     borrow(&next, "Pool").await.unwrap();
     run(
         &next,
         r#""$SF_BOX_ROOT/fakebin/pacman" -S system
-        touch "$SF_BOX_ROOT/etc/ld.so.cache""#,
+        cd "$SF_BOX_ROOT/opt"; seq 501 | xargs touch"#,
     )
     .await;
     release(&next).await;
-    assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 2\n");
+    let detail = returned(app, next.run).await;
+    assert_eq!(detail["may_stay"].as_array().unwrap().len(), 100);
+    assert!(detail["may_stay_more"].as_i64().unwrap() >= 402);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM box_drift WHERE machine_id=$1")
+            .bind(machine)
+            .fetch_one(&app.db)
+            .await
+            .unwrap(),
+        500
+    );
+    assert!(
+        detail["may_stay"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("package changed: system 1 → system 2"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moved_and_withheld() {
+    let Some((_cluster, app, machine)) = fixture("moved_and_withheld").await else {
+        return;
+    };
+    let a = project(&app, "A").await;
+    let b = project(&app, "B").await;
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    for owner in [a, b] {
+        let caller = turn(&app, owner).await;
+        borrow(&caller, "Pool").await.unwrap();
+        run(
+            &caller,
+            r#"
+            mkdir -p "$HOME/a dir" "$HOME/.other" "$SF_BOX_ROOT/tmp"
+            echo left > "$HOME/a dir/output"
+            ln -s "$HOME/.other" "$HOME/link"
+            echo keep > "$SF_BOX_ROOT/tmp/left"
+        "#,
+        )
+        .await;
+        release(&caller).await;
+        let receipt = returned(&app, caller.run).await;
+        assert_eq!(receipt["moved"].as_array().unwrap().len(), 4, "{receipt}");
+        let (loan, count): (Uuid, i64) = sqlx::query_as(
+            "SELECT lease_id,count(*) FROM box_leftovers
+            WHERE project_id=$1 AND machine_id=$2 AND outcome='moved' GROUP BY lease_id",
+        )
+        .bind(owner)
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(count, 4);
+        let folder = root
+            .join("var")
+            .join(transport::RETURN_FOLDER)
+            .join(loan.to_string());
+        assert_eq!(
+            fs::read(folder.join("home/sf-test/a dir/output")).unwrap(),
+            b"left\n"
+        );
+        assert!(folder.join("home/sf-test/link").is_symlink());
+        assert!(folder.join("home/sf-test/.other").is_dir());
+        assert_eq!(fs::read(folder.join("tmp/left")).unwrap(), b"keep\n");
+        assert!(!root.join("tmp/left").exists() && !root.join("home/sf-test/a dir").exists());
+    }
+    let npm = root.join("home/sf-test/.npmrc");
+    fs::write(&npm, "original").unwrap();
+    let caller = turn(&app, b).await;
+    borrow(&caller, "Pool").await.unwrap();
+    let free = root.join("fake-state/free");
+    fs::write(&free, (rules::ROOM_AFTER_MOVE - 1).to_string()).unwrap();
+    run(
+        &caller,
+        r#"
+        echo changed > "$HOME/.npmrc"
+        mkdir -p "$SF_BOX_ROOT/etc/sudoers.d"
+        touch "$SF_BOX_ROOT/etc/sudoers.d/test" "$HOME/left"
+        echo "test.service enabled" >> "$SF_BOX_ROOT/fake-state/units-enabled"
+    "#,
+    )
+    .await;
+    cancel_and_wait(&caller).await;
+    let revision = withheld(&app, machine).await;
+    let receipt = returned(&app, caller.run).await;
+    assert_eq!(receipt["moved"], json!([]));
+    assert!(root.join("home/sf-test/left").exists());
+    assert_eq!(fs::read(&npm).unwrap(), b"changed\n");
+    let lines: Value = sqlx::query_scalar(
+        "SELECT findings->'residue' FROM box_blocks
+        WHERE machine_id=$1 AND closed_at IS NULL AND next_actor='DevOps' AND project_id=$2
+        AND event_id IS NOT NULL AND role='DEV' AND ending='run_ended'",
+    )
+    .bind(machine)
+    .bind(b)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    for line in [
+        "path added: /etc/sudoers.d",
+        "path changed: /home/sf-test/.npmrc",
+        "unit added: test.service enabled",
+        "path added: /home/sf-test/left",
+    ] {
+        assert!(lines.as_array().unwrap().contains(&json!(line)), "{lines}");
+    }
+    fs::write(&free, rules::ROOM_AFTER_MOVE.to_string()).unwrap();
+    advance_return(&app, machine, 1).await;
+    let changed = withheld(&app, machine).await;
+    assert_eq!(changed, revision + 1);
+    assert!(!root.join("home/sf-test/left").exists());
+    for minutes in [5, 15] {
+        advance_return(&app, machine, minutes).await;
+        assert_eq!(withheld(&app, machine).await, changed);
+        assert!(!root.join("home/sf-test/left").exists());
+    }
+    assert!(root.join("etc/sudoers.d/test").exists());
+    assert_eq!(fs::read(&npm).unwrap(), b"changed\n");
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_is_confined_to_a_private_process_namespace() {
+    // A real /proc must never be passed to this test. PID 1 holds the
+    // namespace; a second parent collects both children and the receipt.
+    let mut launch = Command::new("unshare");
+    launch.args(["-U", "--map-current-user", "-pf", "--mount-proc"]);
+    let probe = Command::new("unshare")
+        .args(launch.get_args())
+        .arg("true")
+        .status();
+    if !probe.is_ok_and(|status| status.success()) {
+        eprintln!("stop test skipped: a private process namespace is unavailable");
+        return;
+    }
+    let script = r#"
+import os, signal, subprocess, sys, time
+assert os.getpid() == 1 and os.getuid() != 0
+assert os.readlink('/proc/self') == '1'
+pid = os.fork()
+if pid:
+    assert os.waitpid(pid, 0)[1] == 0
+    sys.exit(0)
+normal = subprocess.Popen(['sleep', '30'])
+stubborn = subprocess.Popen(['sh', '-c', "trap '' TERM; echo ready; exec sleep 30"], stdout=subprocess.PIPE)
+assert stubborn.stdout.readline() == b'ready\n'
+started = time.monotonic()
+reply = subprocess.check_output([sys.executable, '-IS', '-c',
+    "import runpy, os; runpy.run_path('src/runner/boxes/stop.py')['stop'](os.getuid(), 1)"], timeout=5)
+assert reply == b'stopped\n'
+assert time.monotonic() - started >= 1
+assert normal.wait(timeout=1) == -signal.SIGTERM
+assert stubborn.wait(timeout=1) == -signal.SIGKILL
+"#;
+    assert!(
+        launch
+            .args(["python3", "-IS", "-c", script])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 async fn withdrawn(app: &App, machine: Uuid, project: Uuid, home: &Path) {
@@ -895,9 +1032,11 @@ async fn rolling_returns() {
     settle_user_session(&app, project, &root).await;
     retry_return(&app, machine, project, &root).await;
 
+    fs::create_dir_all(root.join("home/sf-test/.cargo")).unwrap();
     let caller = turn(&app, project).await;
     borrow(&caller, "Pool").await.unwrap();
-    let file = root.join("opt/transient");
+    let file = root.join("etc/sudoers");
+    fs::write(root.join("home/sf-test/.cargo/new"), "cache").unwrap();
     fs::write(&file, "fixture").unwrap();
     cancel_and_wait(&caller).await;
     withheld(&app, machine).await;
@@ -912,7 +1051,20 @@ async fn rolling_returns() {
     .await
     .unwrap();
     assert_eq!(receipt["result"], "needs_look");
-    assert_eq!(receipt["residue"], json!(["path added: /opt/transient"]));
+    assert_eq!(receipt["residue"], json!(["path added: /etc/sudoers"]));
+    assert_eq!(
+        receipt["may_stay"],
+        json!(["path changed: /home/sf-test/.cargo"])
+    );
+    let closed: bool = sqlx::query_scalar(
+        "SELECT closed_at IS NOT NULL AND jsonb_array_length(tried)>=4
+        FROM box_blocks WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(closed);
 
     // The owner can take persistent system drift, but not a sign-in or
     // private work, even if it appeared after the return.
@@ -923,8 +1075,20 @@ async fn rolling_returns() {
     fs::write(system.join("state"), "changed").unwrap();
     let placeholder = root.join("home/sf-test/.env");
     fs::write(&placeholder, "fixture only").unwrap();
-    assert_eq!(caller.release(None).await.unwrap()["state"], "cleanup");
+    let leftover = root.join("home/sf-test/leftover");
+    fs::create_dir(&leftover).unwrap();
     assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
+    assert!(leftover.is_dir());
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT next_actor FROM box_blocks WHERE machine_id=$1 AND closed_at IS NULL"
+        )
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap(),
+        "person"
+    );
     let finding: Value = sqlx::query_scalar(
         "SELECT look FROM test_boxes WHERE machine_id=$1 AND state='needs_look'",
     )
@@ -941,7 +1105,7 @@ async fn rolling_returns() {
             .await
             .unwrap_err()
             .1,
-        snapshot::CREDENTIALS
+        "Saved sign-in at /home/sf-test/.env. The server owner must remove it on the machine, then recheck."
     );
     let private = root.join("home/sf-test/work.txt");
     fs::rename(placeholder, &private).unwrap();
@@ -950,38 +1114,13 @@ async fn rolling_returns() {
             .await
             .is_err()
     );
-    fs::remove_file(private).unwrap();
-    manage::recheck(&app, machine, revision).await.unwrap();
-    assert!(manage::accept(&app, machine, revision).await.is_err());
-    // Case 16: the owner sees only the persistent system change on a released box.
-    let look: Value = sqlx::query_scalar("SELECT look FROM test_boxes WHERE machine_id=$1")
-        .bind(machine)
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-    assert_eq!(look["ending"], "released");
-    assert_eq!(look["reason"], "changes");
-    assert_eq!(look["residue"], json!(["path changed: /var/lib/systemd"]));
-    assert_eq!(look["more"], 0);
-    assert_eq!(look["credentials"], json!([]));
-    let Json(reply) = accept(
-        State(app.clone()),
-        Extension(Operator(LOCAL.into())),
-        super::Path(machine),
-        Json(Accept { revision }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(reply["ok"], true);
-    let accepted: bool = sqlx::query_scalar(
-        "SELECT state='idle' AND look IS NULL AND cleanup->>'result'='accepted'
-         FROM test_boxes WHERE machine_id=$1",
-    )
-    .bind(machine)
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    assert!(accepted);
+    assert!(
+        manage::recheck(&app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!private.exists() && !leftover.exists());
     stop.send(true).unwrap();
     agent.await.unwrap();
 }
@@ -1045,25 +1184,17 @@ async fn retry_return(app: &App, machine: Uuid, project: Uuid, root: &Path) {
     assert!(clean);
 }
 
-async fn settle_user_session(app: &App, project: Uuid, root: &Path) {
+fn user_runtime(root: &Path) -> std::path::PathBuf {
     let uid = Command::new("id").arg("-u").output().unwrap();
     assert!(uid.status.success());
-    let runtime = root
-        .join("run/user")
-        .join(String::from_utf8_lossy(&uid.stdout).trim());
+    root.join("run/user")
+        .join(String::from_utf8_lossy(&uid.stdout).trim())
+}
+
+async fn settle_user_session(app: &App, project: Uuid, root: &Path) {
+    let runtime = user_runtime(root);
     fs::create_dir_all(&runtime).unwrap();
     let bus = std::os::unix::net::UnixListener::bind(runtime.join("bus")).unwrap();
-    let ctl = root.join("fakebin/systemctl");
-    let original = fs::read_to_string(&ctl).unwrap();
-    fs::write(
-        &ctl,
-        format!(
-            r#"{original}
-if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
-"#
-        ),
-    )
-    .unwrap();
     let units = root.join("fake-state/user-units");
     fs::write(&units, "").unwrap();
 
@@ -1071,7 +1202,8 @@ if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
     borrow(&caller, "Pool").await.unwrap();
     run(
         &caller,
-        r#"printf '%s\n' 'at-spi-dbus-bus.service loaded active running' \
+        r#"touch "$HOME/quiet"
+        printf '%s\n' 'at-spi-dbus-bus.service loaded active running' \
             'dbus-broker.service loaded active running' > "$SF_BOX_ROOT/fake-state/user-units""#,
     )
     .await;
@@ -1083,6 +1215,9 @@ if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
         .await
         .unwrap();
     assert_eq!(failed["exit_code"], 1);
+    let times = root.join("connection-times");
+    fs::write(&times, "").unwrap();
+    let mut connections = 0;
     tokio::join!(release(&caller), async {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -1103,15 +1238,19 @@ if [ "$1" = --user ]; then exec cat "$SF_BOX_ROOT/fake-state/user-units"; fi
         })
         .await
         .expect("the host should wait once while the lease remains exclusive");
-        let log = app.cfg.state.join("ssh.log");
-        let before = fs::metadata(&log).unwrap().len();
+        assert!(!root.join("home/sf-test/quiet").exists());
+        connections = fs::read_to_string(&times).unwrap().lines().count();
         tokio::time::sleep(Duration::from_secs(10)).await;
-        assert_eq!(fs::metadata(log).unwrap().len(), before);
         fs::write(&units, "").unwrap();
     });
+    let times: Vec<u64> = fs::read_to_string(times)
+        .unwrap()
+        .lines()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    assert!(times[connections] - times[connections - 1] >= 15_000_000_000);
+    assert!(!root.join("fake-state/stops").exists());
 
-    fs::write(ctl, original).unwrap();
-    fs::remove_file(units).unwrap();
     drop(bus);
     fs::remove_file(runtime.join("bus")).unwrap();
 }
@@ -1499,6 +1638,13 @@ async fn recovery(app: &App, machine: Uuid, project: Uuid) {
             .await
             .unwrap();
     assert_eq!(events, ["refused", "taken", "released"]);
+    let blocks: (i64, i64) =
+        sqlx::query_as("SELECT count(*),count(closed_at) FROM box_blocks WHERE machine_id=$1")
+            .bind(machine)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(blocks, (1, 1));
 }
 
 async fn wait_blocker(app: &App, machine: Uuid) {
@@ -1520,4 +1666,222 @@ async fn wait_blocker(app: &App, machine: Uuid) {
     })
     .await
     .expect("host did not record the blocker");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stops_only_headless_work() {
+    let Some((_cluster, app, machine)) = fixture("stops_only_headless_work").await else {
+        return;
+    };
+    let a = project(&app, "A").await;
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let runtime = user_runtime(&root);
+    fs::create_dir_all(&runtime).unwrap();
+    let _bus = std::os::unix::net::UnixListener::bind(runtime.join("bus")).unwrap();
+    let state = root.join("fake-state");
+    let existing = format!("{} running old\n", "a".repeat(64));
+    let added = format!("{existing}{} new test\n", "b".repeat(64));
+    fs::write(state.join("containers"), &existing).unwrap();
+    for desktop in [false, true] {
+        if desktop {
+            fs::write(state.join("desktop"), "sf-test").unwrap();
+            fs::write(
+                state.join("units-running"),
+                "gdm.service loaded active running\n",
+            )
+            .unwrap();
+        }
+        let caller = turn(&app, a).await;
+        borrow(&caller, "Pool").await.unwrap();
+        fs::write(
+            state.join("user-units"),
+            "left.service loaded active running\n",
+        )
+        .unwrap();
+        fs::write(state.join("containers"), &added).unwrap();
+        cancel_and_wait(&caller).await;
+        let receipt = returned(&app, caller.run).await;
+        assert_eq!(
+            fs::read_to_string(state.join("stops")).unwrap(),
+            "stopped\n"
+        );
+        assert_eq!(
+            receipt["ended"],
+            if desktop {
+                json!([])
+            } else {
+                json!([
+                    "container added: new test",
+                    "unit added: user left.service running"
+                ])
+            },
+            "{receipt}"
+        );
+        assert_eq!(
+            fs::read_to_string(state.join("containers")).unwrap(),
+            if desktop { &added } else { &existing }.as_str()
+        );
+        if desktop {
+            withheld(&app, machine).await;
+            assert_eq!(receipt["residue"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                sqlx::query_scalar::<_, String>(
+                    "SELECT look->>'retry_minutes' FROM test_boxes WHERE machine_id=$1"
+                )
+                .bind(machine)
+                .fetch_one(&app.db)
+                .await
+                .unwrap(),
+                "1"
+            );
+        } else {
+            assert_eq!(receipt["result"], "clean");
+        }
+    }
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopped_desktop_run() {
+    let Some((_cluster, app, machine)) = fixture("stopped_desktop_run").await else {
+        return;
+    };
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let state = root.join("fake-state");
+    fs::write(state.join("desktop"), "sf-test").unwrap();
+    fs::write(
+        state.join("units-running"),
+        "gdm.service loaded active running\n",
+    )
+    .unwrap();
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let caller = turn(&app, project(&app, "Desktop").await).await;
+    borrow(&caller, "Pool").await.unwrap();
+    // Drop the command future while its guest process is running. The
+    // transport closes its input, leaving no command completion receipt.
+    let command = caller.handle(Request::Run {
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            r#"touch "$SF_BOX_ROOT/started"; exec sleep 15"#.into(),
+        ],
+        timeout: Some(20),
+    });
+    let started = async {
+        while !root.join("started").exists() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    };
+    tokio::select! {
+        result = command => panic!("command finished before cancellation: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(10), started) => result.unwrap(),
+    }
+    cancel_and_wait(&caller).await;
+    let receipt = returned(&app, caller.run).await;
+    assert_eq!(receipt["ending"], "run_ended");
+    assert_eq!(receipt["uncertain"], true);
+    assert_eq!(receipt["result"], "clean", "{receipt}");
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+
+    // The owner can recover a stopped run withheld by an earlier host.
+    // Other endings still require a human decision on a desktop.
+    for ending in ["expired", "run_ended"] {
+        sqlx::query("UPDATE test_boxes SET state='needs_look',look=$2 WHERE machine_id=$1")
+            .bind(machine)
+            .bind(json!({"reason":"changes","ending":ending,"note":lease::UNKNOWN}))
+            .execute(&app.db)
+            .await
+            .unwrap();
+        let remaining = manage::recheck(&app, machine, withheld(&app, machine).await)
+            .await
+            .unwrap();
+        assert_eq!(remaining.is_empty(), ending == "run_ended", "{remaining:?}");
+    }
+    assert!(!state.join("stops").exists());
+}
+
+#[tokio::test]
+async fn first_setup_rechecks() {
+    let Some((_cluster, app, machine)) = fixture("first_setup_rechecks").await else {
+        return;
+    };
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let sudo = root.join("fakebin/sudo");
+    let working = fs::read(&sudo).unwrap();
+    fs::write(&sudo, "#!/bin/sh\nexit 1\n").unwrap();
+    let revision: i64 = sqlx::query_scalar(
+        "UPDATE test_boxes SET state='needs_look',
+        look='{\"reason\":\"setup\"}',revision=revision+1 WHERE machine_id=$1 RETURNING revision",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        manage::recheck(&app, machine, revision)
+            .await
+            .unwrap_err()
+            .1,
+        snapshot::SUDO
+    );
+    fs::write(sudo, working).unwrap();
+    assert!(
+        manage::recheck(&app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let revision: i64 = sqlx::query_scalar("UPDATE test_boxes SET state='needs_look',reference=NULL,
+        look='{\"reason\":\"capability\",\"residue\":[\"git\"]}',revision=revision+1 WHERE machine_id=$1 RETURNING revision")
+        .bind(machine).fetch_one(&app.db).await.unwrap();
+    let offline = app.cfg.state.join("no-ssh");
+    fs::write(&offline, "").unwrap();
+    assert!(manage::recheck(&app, machine, revision).await.is_err());
+    fs::remove_file(offline).unwrap();
+    let look: Value = sqlx::query_scalar("SELECT look FROM test_boxes WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(look, json!({"reason":"capability","residue":["git"]}));
+
+    // A timed-out first setup has no baseline. Probe the simulated process
+    // tree; do not end account work or adopt the guest while it is active.
+    sqlx::query(
+        "INSERT INTO box_repairs(machine_id,revision,reason,tools,outcome)
+        VALUES($1,$2,'capability',ARRAY['git'],'timed_out')",
+    )
+    .bind(machine)
+    .bind(revision)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    fs::write(root.join("etc/os-release"), "ID=ubuntu\nVERSION_ID=24.04\n").unwrap();
+    let id = root.join("fakebin/id");
+    fs::write(&id, "#!/bin/sh\necho 1000\n").unwrap();
+    fs::set_permissions(id, fs::Permissions::from_mode(0o755)).unwrap();
+    let proc = root.join("proc");
+    fs::create_dir_all(proc.join("1")).unwrap();
+    fs::create_dir(proc.join("2")).unwrap();
+    std::os::unix::fs::symlink("1", proc.join("self")).unwrap();
+    fs::write(proc.join("1/status"), "PPid: 0\nUid: 0\nState: S\n").unwrap();
+    fs::write(proc.join("2/status"), "PPid: 1\nUid: 1000\nState: S\n").unwrap();
+    assert_eq!(
+        manage::recheck(&app, machine, revision).await.unwrap(),
+        [lease::UNKNOWN]
+    );
+    fs::remove_dir_all(proc.join("2")).unwrap();
+    assert!(
+        manage::recheck(&app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!root.join("fake-state/stops").exists());
 }

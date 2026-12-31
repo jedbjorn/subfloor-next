@@ -316,9 +316,10 @@ struct Turn {
 }
 
 /// Only ordinary submissions get job follow-ups (api::enqueue). ADM setup
-/// and DevOps have their own grants. Answer wakes are host-started too.
+/// and DevOps have their own grants. An ADM turn a role's message woke has
+/// the grant without a person. Answer wakes are host-started too.
 const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
-            (r.job_follow_up OR (c.role='ADM' AND r.setup_grant IS NOT NULL)
+            (r.job_follow_up OR (c.role='ADM' AND r.setup_grant IS NOT NULL AND r.role_message IS NULL)
                 OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
                 AND NOT EXISTS(SELECT FROM question_answers WHERE run_id=r.id AND place='woke') AS personal,
             coalesce(r.limited->'declined','[]') || coalesce(nullif(r.limited->'offer','null'),'[]') AS declined,

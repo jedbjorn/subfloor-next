@@ -414,6 +414,10 @@ impl Session<'_> {
             .perform(action.clone(), &inventory, &requests, &handles)
             .await;
         let Err(refusal) = result else { return Ok(()) };
+        // A refresh may introduce findings that nobody reviewed.
+        if action.takes_box() {
+            return Err(refusal);
+        }
         let box_refusal = refusal.1 == manage::REFUSED
             || matches!(action, Action::TestBox { .. })
                 && refusal.1.starts_with("Refresh the test box.");
@@ -473,6 +477,15 @@ impl Session<'_> {
         requests: &[(String, Request)],
         handles: &Handles,
     ) -> Api<()> {
+        if matches!(self.who, Who::Adm { .. }) && action.takes_box() {
+            return Err(conflict(
+                "Only DevOps or the server owner can take a box as it is. ADM can run box_command and recheck.",
+            ));
+        }
+        // A role message never authorizes a change to the project's setup.
+        if matches!(self.who, Who::Adm { .. }) && !self.asked && !action.repairs_box() {
+            return Err(denied());
+        }
         if !action.allowed(self.who) {
             return Err(denied());
         }
@@ -525,6 +538,12 @@ impl Session<'_> {
             .find(|c| c.handle == target)
             .cloned()
             .ok_or_else(|| bad("Choose an available dev target from the current inventory."))?;
+        // Visibility for repairs is not a grant to configure a dev target.
+        if self.who == (Who::Adm { owner: false }) && choice.pooled && choice.settings.is_none() {
+            return Err(conflict(
+                "On an unassigned test box ADM can only run box_command and recheck.",
+            ));
+        }
         if matches!(action, Action::Wait { .. }) {
             return self.wait(&choice).await;
         }

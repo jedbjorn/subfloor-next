@@ -756,6 +756,91 @@ pub async fn fingerprint(target: &Target) -> Result<Fingerprint, Fault> {
     parse(&ran.stdout).ok_or(Fault::NoAnswer)
 }
 
+/// Outside every watched root (including /var/lib and /var/local).
+pub const RETURN_FOLDER: &str = "subfloor-returns";
+
+/// Only indices into the original request are accepted as move receipts.
+pub async fn move_paths(
+    target: &Target,
+    loan: uuid::Uuid,
+    paths: &[String],
+    room: u64,
+) -> (Vec<String>, bool) {
+    let script = quote(include_str!("boxes/move.py"));
+    let cmd = format!(
+        r#"sudo -n /usr/bin/python3 -IS -c {script} "$SF_BOX_ROOT" {RETURN_FOLDER} {loan} {room}"#
+    );
+    let input = serde_json::to_vec(paths).unwrap();
+    let Ok(ran) = exec(target, &cmd, input, 1024 * 1024, Duration::from_secs(180)).await else {
+        return (vec![], false);
+    };
+    let moved = ran
+        .stdout
+        .lines()
+        .filter_map(|line| paths.get(line.parse::<usize>().ok()?).cloned())
+        .collect();
+    let done = ran.outcome == Outcome::Exited(0)
+        && !ran.truncated
+        && ran.stdout.lines().last() == Some("done");
+    (moved, done)
+}
+
+/// Only remove newly observed immutable IDs, on the engine that owns them.
+/// Older pictures have no IDs: never remove a container by name alone.
+pub async fn stop_work(
+    target: &Target,
+    before: &Fingerprint,
+    after: &Fingerprint,
+    grace: u64,
+) -> bool {
+    let mut command = format!(
+        r#"(set -e
+if [ -n "$SF_BOX_ROOT" ]; then
+    "$SF_BOX_ROOT/fakebin/stop-work"
+else
+    sudo -n /usr/bin/python3 -IS - "$(/usr/bin/id -u)" {grace}
+fi
+"#
+    );
+    for row in after.get("container-id").into_iter().flatten() {
+        let mut fields = row.splitn(3, ' ');
+        let (Some(kind), Some(id), Some(item)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || before
+                .get("container")
+                .is_some_and(|old| old.contains(item))
+            || before
+                .get("container-id")
+                .is_some_and(|old| old.iter().any(|r| r.split_whitespace().nth(1) == Some(id)))
+        {
+            continue;
+        }
+        let engine = match kind {
+            "docker" => "sudo -n docker",
+            "podman" => "sudo -n podman",
+            "user-podman" => "podman",
+            _ => continue,
+        };
+        command.push_str(&format!("{engine} rm -f {id} >/dev/null || failed=1\n"));
+    }
+    command.push_str("test -z \"$failed\" )");
+    exec(
+        target,
+        &command,
+        include_bytes!("boxes/stop.py").to_vec(),
+        4096,
+        Duration::from_secs(grace + 90),
+    )
+    .await
+    .is_ok_and(|ran| {
+        ran.outcome == Outcome::Exited(0) && !ran.truncated && ran.stdout.trim() == "stopped"
+    })
+}
+
 /// Credential locations found on the box. Paths only, never contents.
 pub fn credentials(fingerprint: &Fingerprint) -> Vec<String> {
     fingerprint
@@ -823,7 +908,7 @@ fn churn(category: &str, key: &str, home: Option<&str>) -> bool {
             }))
 }
 
-fn home(fingerprint: &Fingerprint) -> Option<&str> {
+pub fn home(fingerprint: &Fingerprint) -> Option<&str> {
     fingerprint
         .get("os")?
         .iter()

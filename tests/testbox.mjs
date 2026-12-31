@@ -62,7 +62,7 @@ try {
     await card.getByText('Needs a look', { exact: true }).waitFor()
     await card.getByText('Box left changes after a run.', { exact: true }).waitFor()
     await card.getByText('Review', { exact: true }).click()
-    await card.getByText('package added: nginx 1.24', { exact: true }).waitFor()
+    await card.getByText('listening port added: tcp 0.0.0.0:8080 nginx', { exact: true }).waitFor()
     await card.getByText("Agent's note: nginx was installed before this run", { exact: true }).waitFor()
     await page.getByRole('button', { name: 'Server' }).locator('.badge').waitFor()
     assert.equal(await card.locator('a').count(), 0, 'no help links in the block')
@@ -113,8 +113,7 @@ try {
     await card.getByText('Idle', { exact: true }).waitFor()
     assert.deepEqual(posts, [{ revision: first.revision }, { revision: latest.revision }])
     await page.reload()
-    await block().getByText('Accepted removals (2)', { exact: true }).click()
-    for (const item of latest.look.residue) await block().getByText(item, { exact: true }).waitFor()
+    await block().getByText(/^Accepted as normal · \d+ min ago$/).waitFor()
     console.log('✓ A stale click refreshes the visible removal list. Only a new click accepts the new revision')
   } else if (phase === 'setup') {
     await page.goto(server)
