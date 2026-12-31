@@ -1879,7 +1879,8 @@ pub(crate) async fn one(app: &App, login: &str, id: Uuid) -> Api<Value> {
 /// the next turn the person started themselves (`own_turns`), never one the
 /// host started for them. Worked out here, from stored times. The receipts
 /// of a backlog of long records show from when its last record had its pass
-/// (`shown_at`), and not before.
+/// (`shown_at`), and not before. All of them: Undo is on the receipt, and a
+/// backlog can leave hundreds at once.
 pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     const BRIEF: &str = "jsonb_build_object('id',x.id,'kind',x.kind,'body',x.body,'current',x.current,
         'revision',x.revision,'number',(SELECT number FROM decision_numbers WHERE decision_id=x.id),
@@ -1905,7 +1906,7 @@ pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) ->
          FROM entry_receipts r
          WHERE r.owner=$1 AND (r.project_id IS NULL OR r.project_id=$2)
            AND r.created_at>clock_timestamp()-interval '30 days' AND r.shown_at<=clock_timestamp()
-         ORDER BY r.created_at DESC,r.id LIMIT 200"
+         ORDER BY r.created_at DESC,r.id"
     ))
     .bind(login)
     .bind(project)

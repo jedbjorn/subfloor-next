@@ -780,4 +780,19 @@ async fn queues_neighbours_and_what_an_interruption_leaves() {
         shown.iter().find(|r| r["action"] == "mark").unwrap()["run_id"],
         serde_json::json!(next)
     );
+    // However many a backlog left, each shows there: Undo is nowhere else.
+    c.exec(
+        "INSERT INTO entry_receipts(owner,project_id,held,action,entry_id,detail,shown_at)
+         SELECT r.owner,r.project_id,r.held,r.action,r.entry_id,r.detail,r.shown_at
+         FROM entry_receipts r,generate_series(1,299) WHERE r.action='mark'",
+    )
+    .await;
+    let shown = store::receipts(db, OWNER, Some(id(P))).await.unwrap();
+    assert_eq!(marks(shown.clone()), 300);
+    assert!(
+        shown
+            .iter()
+            .filter(|r| r["action"] == "mark")
+            .all(|r| r["run_id"] == serde_json::json!(next))
+    );
 }

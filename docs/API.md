@@ -432,7 +432,7 @@ An entry is a decision or a preference. It belongs to one person, is in force wh
 
 - `decisions`: the caller's own decisions of the selected project and, by name, their teammates', in force or proposed by a v1 import.
 - `personal_preferences`: the caller's own preferences in force, this project's first, then the global ones. Nobody else's, ever.
-- `entry_receipts`: the caller's receipts of the last 30 days, newest first, up to 200.
+- `entry_receipts`: the caller's receipts of the last 30 days, newest first.
 
 The separate `preferences` object controls the app’s appearance and rendering. Plan docs use `task_list` for checklists made from v1 tasks.
 
