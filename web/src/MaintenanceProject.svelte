@@ -45,8 +45,8 @@
     if (!source || active(item)) return ''
     if (!samePR(item) || receipt?.result === 'changed') return 'PR changed. Sync and verify the new source.'
     if (source.local) return 'Local repair differs from the PR. Review it separately.'
-    if (receipt?.stale) return 'Outdated snapshot. Refresh in Git handoff if available.'
-    if (receipt?.result === 'match' && !receipt.ready) return 'Required CI unresolved. Refresh in Git handoff.'
+    if (receipt?.stale) return 'The PR or its CI settings changed after this check. Verify it again.'
+    if (receipt?.result === 'match' && !receipt.ready) return 'Required CI has not passed. Check the PR on GitHub.'
     if (item.state === 'blocked') return 'Check the review evidence before retrying.'
     return ''
   }
@@ -103,7 +103,7 @@
     </div>
     <div class="result row wrap">
       <Status state={ready ? 'done' : item.state === 'blocked' ? 'blocked' : active(item) ? 'working' : 'waiting'} live={false} written
-        label={item.state === 'integration' && !ready ? 'Recheck before integration' : states[item.state]}/>
+        label={item.state === 'integration' && !ready ? 'Sync before integration' : states[item.state]}/>
       {#if item.run_id && item.conversation_id}
         <a class="link" href={'?project=' + p.id + '&conversation=' + item.conversation_id + '&review=' + item.run_id}
           onclick={e => {
@@ -114,8 +114,6 @@
         </a>
         {#if active(item)}
           <button class="link" onclick={() => ws.openThread(item.conversation_id!, undefined, p.id)}>Open chat</button>
-        {:else if !alert && ready}
-          <a class="link" href={'?review=' + item.run_id + '&integration=1'}>Check integration</a>
         {/if}
       {/if}
       {#if alert && fixes && item.can_prepare}
@@ -188,7 +186,7 @@
             {#if alerts.availability !== 'ready'}
               <p>{setup[alerts.availability]} <HelpLink page="delivery" section="get-a-private-ntfy-alert" label="How to set up ntfy"/></p>
             {:else if ready}
-              <p>Blocked, ready or marked “Needs my deployment”.{alerts.enabled ? '' : ' ntfy readers see status, hostname and run ID.'}
+              <p>Blocked or ready.{alerts.enabled ? '' : ' ntfy readers see status, hostname and run ID.'}
                 <HelpLink page="delivery" section="get-a-private-ntfy-alert" label="How to set up ntfy"/></p>
             {/if}
             {#if last}

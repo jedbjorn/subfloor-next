@@ -624,14 +624,23 @@ async fn memory_requires_evidence(c: Case) {
         for action in ["record_decision", "record_preference"] {
             for args in [
                 json!({"action":action,"body":"Use one queue"}),
-                json!({"action":action,"body":"Use one queue","words":"Invented quote"}),
-                json!({"action":action,"body":"Use one queue","words":"request","score":1}),
-                json!({"action":action,"body":"Use one queue","words":"request","supersedes":1}),
-                json!({"action":action,"body":"長".repeat(281),"words":"request"}),
+                json!({"action":action,"body":"長".repeat(281)}),
             ] {
                 let r = write(&g, args).await;
                 assert!(!r.ok, "{r:?}");
             }
+        }
+        // A field an action has no use for is refused by its name.
+        for name in ["words", "score", "supersedes", "feature"] {
+            let mut args = json!({"action":"record_decision","body":"Use one queue"});
+            args[name] = json!(1);
+            let r = write(&g, args).await;
+            assert!(
+                !r.ok && r.text.starts_with(&format!(
+                    "Nothing saved: record_decision does not take {name}. It takes body, project."
+                )),
+                "{r:?}"
+            );
         }
         for action in ["accept_decision", "undo_decision", "dismiss_decision"] {
             assert!(!write(&g, json!({"action": action, "number": 2})).await.ok);
@@ -834,7 +843,12 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     let r = write(&g, json!({"action": "add_feature"})).await;
     assert!(!r.ok && r.text == "Send title.", "{r:?}");
     let r = write(&g, json!({"action": "open_flag", "title": "x", "extra": 1})).await;
-    assert!(!r.ok && r.text.starts_with("Send action"), "{r:?}");
+    assert!(
+        !r.ok
+            && r.text
+                .starts_with("Nothing saved: open_flag does not take extra."),
+        "{r:?}"
+    );
     let r = write(
         &g,
         json!({"action": "save_document", "title": "Login spec", "body": "# Login", "document_kind": "spec"}),

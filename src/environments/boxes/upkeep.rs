@@ -31,7 +31,7 @@ pub(crate) async fn schedule(app: &App, id: Uuid, revision: i64, task: Task) -> 
          FROM box_pool p WHERE b.machine_id=$1 AND b.revision=$2 AND p.machine_id=$1
            AND CASE WHEN $3::text IS NULL THEN b.upkeep IS NOT NULL ELSE
              b.live AND NOT p.paused AND b.state='idle' AND b.operation IS NULL AND b.upkeep IS NULL
-             AND (b.online OR b.reset='snapshots')
+             AND (b.online OR b.domain IS NOT NULL)
              AND ($3='prepare' OR b.platform='linux')
              AND ($3<>'reboot' OR b.reset='rolling') END",
     )

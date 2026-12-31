@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 import uuid
@@ -16,6 +17,9 @@ HERE = Path(__file__).resolve().parent
 AGENT = HERE.name == ".subfloor-jobs"
 QUEUE = (HERE / "queue").resolve()
 BOX_WAIT = 7 * 24 * 3600
+# Requests that only read. Of the others the app keeps the answer until it is told.
+READS = ("list", "status", "tail", "programs", "box_list", "box_saved", "box_take", "box_cancel",
+         "release_list", "release_status", "release_log", "test_files_list")
 
 
 def agent(action, body, wait=40):
@@ -28,15 +32,25 @@ def send(request, wait=40):
     result = QUEUE / (key + ".reply")
     with tmp.open("x", encoding="utf-8") as f:
         json.dump(request, f)
-    tmp.rename(QUEUE / (key + ".request"))
+    asked = QUEUE / (key + ".request")
+    tmp.rename(asked)
     until = time.monotonic() + wait
     while time.monotonic() < until:
         if result.is_file():
             data = json.loads(result.read_text())
             result.unlink()
+            # Answers of commands that had stopped waiting for them.
+            for line in data.pop("before", []):
+                print("Answer to an earlier command: " + clean(line), file=sys.stderr)
             return data
         time.sleep(0.06)
-    raise SystemExit("Job service did not reply. Check sc job list before retrying.")
+    try:
+        asked.unlink()
+    except FileNotFoundError:
+        if request.get("action") in READS:
+            raise SystemExit("The app takes longer to answer this. Ask again.")
+        raise SystemExit("This takes longer. The app brings the answer by itself: go on, and do not repeat the command.")
+    raise SystemExit("The app did not take this command, so nothing was done. Give it once more.")
 
 
 def clean(text):
@@ -94,11 +108,14 @@ def box(args):
                 result = ask("box_cancel", {"request_key":request}) if request else {"state":"timed_out"}
                 code = 124
                 break
-            place = (result["state"], result.get("position"))
+            place = (result["state"], result.get("position"), result.get("message"))
             if place != shown and not args.json:
                 shown = place
                 if result["state"] == "waiting":
-                    print(f'Waiting for {result["box"]} · position {result["position"]}', file=sys.stderr, flush=True)
+                    why = f' · {result["message"]}' if result.get("message") else ""
+                    print(f'Waiting for {result["box"]} · position {result["position"]}{why}', file=sys.stderr, flush=True)
+                elif result.get("message"):
+                    print(result["message"], file=sys.stderr, flush=True)
                 else:
                     print(f'Checking {result["box"]} before handing it over', file=sys.stderr, flush=True)
             time.sleep(2)
@@ -307,6 +324,8 @@ def release(args):
     else:
         for r in result.get("releases", [result]):
             print(" · ".join(clean(x) for x in (r["version"], r["line"], r.get("url")) if x))
+            if r.get("note"):
+                print(clean(r["note"]))
             if args.action == "wait" and drives:
                 print("End your turn: REV's live drive needs this chat free. Its go publishes the release.")
             if args.action != "list":
@@ -339,8 +358,27 @@ def question(args):
     return 0
 
 
+# Commands whose first text is a file here, which the host takes a copy of.
+FILES = (["output", "publish"], ["benchmark", "save"])
+
+
+def unread(path, exc):
+    return SystemExit(f"Could not read {path}: {getattr(exc, 'strerror', None) or 'it is not text'}. Nothing was done.")
+
+
 def mark(words):
-    """What this turn decides, in the words the host knows: it answers at once."""
+    """What this turn decides or saves, in the words the host knows: it answers at once."""
+    if words[:2] in FILES and len(words) > 2 and not words[2].startswith("-"):
+        key = str(uuid.uuid4())
+        copy = QUEUE / (key + ".file")
+        try:
+            try:
+                shutil.copyfile(words[2], copy)
+            except OSError as exc:
+                raise unread(words[2], exc)
+            return answer({"mark":words, "file":key})
+        finally:
+            copy.unlink(missing_ok=True)
     texts = []
     while words:
         word = words.pop(0)
@@ -349,10 +387,18 @@ def mark(words):
         elif word == "--file":
             if not words:
                 raise SystemExit("Name the file after --file.")
-            word = Path(words.pop(0)).read_text(encoding="utf-8")
+            path = words.pop(0)
+            try:
+                word = Path(path).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise unread(path, exc)
         texts.append(word)
+    return answer({"mark":texts})
+
+
+def answer(request):
     # What it does can take a while. The same command again waits for the same result.
-    result = send({"mark":texts}, BOX_WAIT)
+    result = send(request, BOX_WAIT)
     if "error" in result:
         raise SystemExit(result["error"])
     print(clean(result["text"]))
@@ -602,6 +648,8 @@ def main():
         # Terminal escapes from project-controlled logs aren't commands.
         print("[log expired]" if result["expired"] else "".join(c for c in result["log"] if c.isprintable() or c in "\n\t"))
     else:
+        if action=="kill" and live:
+            print("Stop requested. The app brings the end by itself.")
         for j in result.get("jobs",[result]):
             detail = "" if j["exit_code"] is None else " (exit " + str(j["exit_code"]) + ")"
             print(f'#{j["id"]}  {j["state"]}{detail}  {j["label"]}  tree {j["tree"][:12]}  wake {j["wake"]}')
@@ -614,4 +662,5 @@ if __name__=="__main__":
     try:
         sys.exit(main())
     except (OSError,ValueError,http.client.HTTPException):
-        sys.exit("Job service unavailable. Check the host and use sc job list before retrying.")
+        sys.exit("The app could not be reached." if AGENT else
+                 "Job service unavailable. Check the host and use sc job list before retrying.")

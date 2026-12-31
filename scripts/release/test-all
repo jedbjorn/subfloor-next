@@ -47,8 +47,10 @@ def unit_tests(home):
     private = ["env", f"HOME={home}", f"CODEX_HOME={home}/.codex", f"CLAUDE_CONFIG_DIR={home}/.claude"]
     cargo = [*private, "CARGO_HOME=" + os.environ.get("CARGO_HOME", os.path.expanduser("~/.cargo")),
              "RUSTUP_HOME=" + os.environ.get("RUSTUP_HOME", os.path.expanduser("~/.rustup"))]
+    # Processors that other work leaves free.
+    threads = max(4, (os.cpu_count() or 1) - int(os.getloadavg()[0]))
     return {
-        "host-unit": [*cargo, "SF_REQUIRE_TEST_DB=1", "cargo", "test", "--locked"],
+        "host-unit": [*cargo, "SF_REQUIRE_TEST_DB=1", f"RUST_TEST_THREADS={threads}", "cargo", "test", "--locked"],
         "desktop-unit": [*cargo, "cargo", "test", "--release", "--locked", "--manifest-path",
                          "desktop/Cargo.toml", "--features", "custom-protocol"],
         "web-unit": [*private, "npm", "--prefix", "web", "test"],

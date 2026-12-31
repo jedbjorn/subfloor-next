@@ -4,12 +4,13 @@
 //! registered, no setup lease is live and no acceptance check is queued or
 //! running; a check is refused while the machine has a lease. One gate
 //! orders both sides inside this server.
-use super::lease;
+use super::{lease, power, snapshot::Stop};
 use crate::{App, runner::boxes::Target};
 use anyhow::{Context, ensure};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
+    time::Instant,
 };
 use tokio::sync::{Mutex as Gate, MutexGuard};
 use uuid::Uuid;
@@ -198,6 +199,12 @@ impl Check {
         self.shared
     }
 
+    /// The guest this check holds, to start its VM.
+    pub(crate) fn guest(&self) -> Option<(Uuid, Target)> {
+        let checks = CHECKS.lock().expect("check registry");
+        Some((self.machine, checks.get(&self.machine)?.target.clone()?))
+    }
+
     pub(crate) async fn windows_runner(&self, app: &App) -> sqlx::Result<bool> {
         sqlx::query_scalar(&format!(
             "SELECT EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=$1 AND b.live
@@ -231,8 +238,12 @@ impl Check {
         }
         let project = project.into();
         let claim = lease::Claim::take(self.machine).context(IN_USE)?;
-        let mut prepared = false;
-        for attempt in 0..2 {
+        if let Some((machine, target)) = self.guest() {
+            power::ready(app, machine, &target).await?;
+        }
+        let until = Instant::now() + power::PATIENCE;
+        let mut repaired = false;
+        loop {
             let id = sqlx::query_scalar::<_, Uuid>(&format!(
                 "INSERT INTO box_leases(machine_id,holder_kind,project_id,why,phase,until,heartbeat_until)
                  SELECT machine_id,'upkeep',$2,'Dev check','preparing',now(),now()
@@ -256,18 +267,20 @@ impl Check {
                 .execute(&app.db)
                 .await?;
             if ready.rows_affected() == 1 {
-                prepared = true;
-                break;
+                return Ok(Some(claim));
             }
-            if attempt != 0 || !super::repair::recover(app, &claim).await? {
-                break;
+            // One with images starts in `prepare`: it waits for memory here.
+            if power::short(app, self.machine).await? {
+                ensure!(Instant::now() < until, Stop::Memory.message());
+                tokio::time::sleep(power::pause()).await;
+                continue;
             }
+            ensure!(
+                !repaired && super::repair::recover(app, &claim).await?,
+                "The test box could not be prepared for the dev check."
+            );
+            repaired = true;
         }
-        ensure!(
-            prepared,
-            "The test box could not be prepared for the dev check."
-        );
-        Ok(Some(claim))
     }
 }
 

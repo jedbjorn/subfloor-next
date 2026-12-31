@@ -55,7 +55,6 @@ pub(crate) struct Entry {
     /// One line of at most 280 characters. Not so for a longer record.
     pub line: bool,
     pub current: bool,
-    pub status: String,
     pub impact: Option<f64>,
     #[sqlx(json)]
     pub sources: Vec<Source>,
@@ -1567,7 +1566,7 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
 pub(crate) async fn retire_own(app: &App, login: &str, id: Uuid, revision: i32) -> Api<()> {
     let mut tx = app.db.begin().await?;
     let e = own(&mut tx, login, id, revision).await?;
-    if !e.current && e.status != "proposed" {
+    if !e.current {
         return Err(conflict("This entry is no longer in force."));
     }
     crate::teammates::acting(&mut tx, login, None).await?;
@@ -1666,60 +1665,8 @@ pub(crate) async fn write(
             cards.iter().map(|(card, _)| (*card, id)).collect()
         })
         .await?;
-        // A proposal from an import to replace the same one has nothing left to replace.
-        sqlx::query("UPDATE decisions SET status='obsolete' WHERE supersedes=$1 AND status='proposed'")
-            .bind(old.id)
-            .execute(&mut **tx)
-            .await?;
     }
     Ok(id)
-}
-
-/// Accept a proposal from a v1 import, as a project admin: it is in force
-/// and the accepter's. Nothing else is ever proposed. A long one has not had
-/// its pass, and may be taken at once.
-pub(crate) async fn accept(tx: &mut Tx<'_>, project: Uuid, id: Uuid, login: &str) -> Api<()> {
-    let parent = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT supersedes FROM decisions WHERE id=$1 AND project_id=$2 AND status='proposed' FOR UPDATE",
-    )
-    .bind(id)
-    .bind(project)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| conflict("This proposal is no longer pending."))?;
-    crate::teammates::acting(tx, login, None).await?;
-    let links: Vec<Uuid> = sqlx::query_scalar("SELECT feature_id FROM decision_features($1)")
-        .bind(id)
-        .fetch_all(&mut **tx)
-        .await?;
-    let on: Vec<_> = links.into_iter().map(|feature| (feature, id)).collect();
-    if let Some(parent) = parent {
-        let old = locked(tx, &[parent]).await?.pop().filter(|old| old.current);
-        let old = old.ok_or_else(|| conflict("The original decision is no longer active."))?;
-        retire_for(tx, &old, "replaced", Some(id), |_| on.clone()).await?;
-        sqlx::query(
-            "UPDATE decisions SET status='obsolete' WHERE supersedes=$1 AND status='proposed' AND id<>$2",
-        )
-        .bind(parent)
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
-    }
-    sqlx::query(
-        "UPDATE decisions SET status='active',accepted_by=$2,revision=revision+1,
-            impact=CASE WHEN memory THEN impact END,
-            distil=CASE WHEN entry_long(body) THEN 'waits' END,
-            distil_from=CASE WHEN entry_long(body) THEN clock_timestamp() END WHERE id=$1",
-    )
-    .bind(id)
-    .bind(login)
-    .execute(&mut **tx)
-    .await?;
-    if parent.is_none() {
-        crate::legacy::link_accepted(tx, project, id).await?;
-        relink(tx, project, &[], &on).await?;
-    }
-    Ok(())
 }
 
 // Reading, for the app and the API.
@@ -1734,11 +1681,8 @@ const DECISION: &str = "jsonb_build_object('id',d.id,'kind','decision','number',
     'revision',d.revision,'created_at',d.created_at,'stream_id',d.stream_id,'supersedes',d.supersedes,
     'mine',coalesce(d.accepted_by,d.author)=$1,
     'author',credit(coalesce(d.accepted_by,d.author),NULL,(SELECT sole_member($3)),$2),
-    'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
-        WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
-    'replaces',coalesce(CASE WHEN d.supersedes IS NOT NULL THEN decision_replaces_refs(d.id) END,'[]'),
-    'features',coalesce(CASE WHEN d.supersedes IS NOT NULL OR EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
-        OR EXISTS(SELECT FROM decision_links WHERE decision_id=d.id) THEN decision_feature_refs(d.id) END,'[]'),
+    'features',coalesce(CASE WHEN EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
+        THEN decision_feature_refs(d.id) END,'[]'),
     'stream',stream_reference(d.stream_id),'made_on',feature_reference(d.project_id,d.made_on),
     'related',coalesce((SELECT jsonb_agg(stream_reference(r.stream_id)||jsonb_build_object('by',r.set_by)
             ORDER BY r.changed_at,r.stream_id)
@@ -1759,12 +1703,12 @@ const PREFERENCE: &str = "jsonb_build_object('id',p.id,'kind','preference','body
     'retired_why',p.retired_why,'retired_at',p.retired_at,'replaced_by',p.replaced_by)";
 
 /// The project's decisions the reader may read: their own, and by the read
-/// rule their teammates', in force or proposed by an import.
+/// rule their teammates', in force.
 pub(crate) async fn decisions(app: &App, login: &str, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     sqlx::query_scalar(&format!(
         "SELECT {DECISION} FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$1
-         WHERE d.project_id=$3 AND d.status IN ('active','proposed')
+         WHERE d.project_id=$3 AND d.status='active'
            AND entry_read_by($1,coalesce(d.accepted_by,d.author),'decision',d.project_id)
          ORDER BY d.created_at DESC,n.number"
     ))
@@ -1975,12 +1919,14 @@ pub(crate) async fn totals(db: &PgPool) -> sqlx::Result<Vec<Value>> {
 /// A new entry from a chat or a step of reviewed work, with its pass queued
 /// in the same transaction. A decision takes the stream of the chat's card.
 /// Where no card gives it one and it was not filed for the whole project,
-/// the pass asks for its stream. Returns it with its number, if it has one.
+/// the pass asks for its stream. Returns it with its number, if it has one,
+/// and whether it is new: the same text in force in the same place, or filed
+/// by this turn before, is that one.
 pub(crate) async fn file(
     tx: &mut Tx<'_>,
     f: &super::Filing<'_>,
     sources: &[Source],
-) -> Api<(Uuid, Option<i32>)> {
+) -> Api<(Uuid, Option<i32>, bool)> {
     let made_on = f.feature.filter(|_| !f.preference);
     let stream: Option<Uuid> = match made_on.filter(|_| !f.wide) {
         Some(card) => sqlx::query_scalar("SELECT stream_id FROM features WHERE id=$1 AND project_id=$2")
@@ -1991,12 +1937,40 @@ pub(crate) async fn file(
             .flatten(),
         None => None,
     };
+    let kind = if f.preference { "preference" } else { "decision" };
+    let project = (!(f.preference && f.wide)).then_some(f.project);
+    let there = sqlx::query_as::<_, (Uuid, Option<i32>)>(
+        "SELECT e.id,n.number FROM entries e LEFT JOIN decision_numbers n ON n.decision_id=e.id
+         WHERE e.owner=$1 AND e.kind=$2 AND e.project_id IS NOT DISTINCT FROM $3 AND e.current AND e.body=$4
+            AND (e.stream_id IS NOT DISTINCT FROM $5
+                OR NOT $7 AND EXISTS(SELECT FROM run_record_writes w WHERE w.run_id=$6 AND w.item_id=e.id))
+         LIMIT 1",
+    )
+    .bind(f.login)
+    .bind(kind)
+    .bind(project)
+    .bind(f.body)
+    .bind(stream)
+    .bind(f.run)
+    .bind(f.wide)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((id, number)) = there {
+        if f.wide {
+            // It holds for the whole project now: no pass looks for its stream.
+            sqlx::query("UPDATE entry_jobs SET unplaced=false WHERE entry_id=$1 AND finished_at IS NULL")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+        }
+        return Ok((id, number, false));
+    }
     let id = insert(
         tx,
         &New {
-            kind: if f.preference { "preference" } else { "decision" },
+            kind,
             owner: f.login,
-            project: (!(f.preference && f.wide)).then_some(f.project),
+            project,
             stream,
             made_on,
             body: f.body,
@@ -2020,5 +1994,5 @@ pub(crate) async fn file(
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?;
-    Ok((id, number))
+    Ok((id, number, true))
 }

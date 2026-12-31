@@ -105,7 +105,9 @@ def install(h):
         script.write_text(f"#!/bin/sh\n[ -e '{folder}/no-ssh' ] && unset HOME XDG_CONFIG_HOME\n"
                           "exec /usr/bin/tailscale \"$@\"\n")
         script.chmod(0o700)
-        h.env.update(SF_VIRSH="/usr/bin/virsh", SF_TAILSCALE=str(script))
+        # This server sees every machine in the pool, also those the installed
+        # one lends out. It never shuts an idle one down.
+        h.env.update(SF_VIRSH="/usr/bin/virsh", SF_TAILSCALE=str(script), SF_BOX_IDLE_SECONDS="31536000")
         return
     script.write_text((h.ROOT / "tests/testbox_transport.py").read_text()
                       .replace("@FIXTURE_DEV@", str(h.ROOT / "tests/fixture-dev")))
@@ -489,6 +491,8 @@ def exercise(h, project, fresh):
     paused(box)
     import testbox_snapshots
     testbox_snapshots.exercise(h, project, fresh)
+    import testbox_power
+    testbox_power.exercise(box)
     withdraw(box)
 
 

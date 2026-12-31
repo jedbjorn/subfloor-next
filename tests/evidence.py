@@ -6,6 +6,7 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
+import before_update
 import test_files
 
 DEV = {"provider": "codex", "workload": "big", "model": "standard"}
@@ -364,107 +365,95 @@ def upgrade(w, h):
         ALTER TABLE outputs DROP COLUMN evidence, DROP COLUMN moved_to;
         DROP FUNCTION evidence_sweep(),benchmark_prune(uuid),benchmark_held(uuid),evidence_pending(uuid);
         DROP VIEW benchmark_current;
-        DROP TABLE evidence_countdowns, benchmark_runs, benchmarks, benchmark_read, benchmark_notes;
-    """ + earlier + "DELETE FROM _sqlx_migrations WHERE version=138; COMMIT;")
+        DROP TABLE evidence_countdowns, benchmark_runs, benchmarks, benchmark_read, agent_notes;
+    """ + earlier + "DELETE FROM _sqlx_migrations WHERE version IN (138,187); COMMIT;")  # 0187 renames what 0138 makes.
     h.launch()
-    assert w.sql("SELECT count(*) FROM _sqlx_migrations WHERE version=138") == "1"
+    assert w.sql("SELECT count(*) FROM _sqlx_migrations WHERE version IN (138,187)") == "2"
 
 
 def capture(w, h):
-    """Results written to the benchmarks folder are read when the turn ends."""
+    """An agent saves each result with a command and hears at once what became of it."""
     sql = w.sql
     totals = w.number("Totals")
     first = "# Search 20,000 families\n\n## p95\n410 ms\n"
-    row, said = w.measure("Totals", {f"feature-{totals}/search.md": first})
-    assert said["folder"] == "/tmp/.subfloor-benchmarks", "Not where the server keeps its state: " + said["folder"]
+    row, said = w.measure("Totals", save=[
+        ["search.md", first], ["search.md", first, "--feature", str(totals)],
+        ["search.md", first, "--feature", "999"], ["search.md", first, "--spec", "999"],
+        ["leak.md", f"# Leak\n\ntoken {SECRET}\n"], ["data.json", "{}"], ["long.md", "# Long\n" + "x" * 16384]])
+    assert said["folder"] is None and said["told"], said
+    number = sql("SELECT number FROM benchmarks WHERE name='search'")
+    assert said["saved"] == [
+        [True, f"Benchmark #{number} recorded: search (Feature #{totals})."],
+        [True, f"Benchmark #{number} reads so already: search (Feature #{totals})."],
+        [False, "search is not recorded: there is no feature 999."],
+        [False, f"search is not recorded: feature {totals} has no spec 999."],
+        [False, "leak is not recorded: it holds a secret."],
+        [False, "data.json is not recorded: it is not a Markdown file."],
+        [False, "long is not recorded: it is over 16 KB."]], said["saved"]
     got = w.benchmarks()["search"]
     assert (got["body"], got["feature"], got["role"], got["runs"], got["by"]) == (first, totals, "DEV", 1, "local"), got
-    # The same file again is not a new run, a changed one is.
     chat = row["conversation_id"]
-    w.measure(chat=chat)
-    assert w.benchmarks()["search"]["runs"] == 1
     second = first.replace("410", "320")
-    w.measure(chat=chat, write={f"Feature_{totals}/search.md": second})
+    _, said = w.measure(chat=chat, save=[["search.md", second]])
     got = w.benchmarks()["search"]
-    assert (got["body"], got["runs"]) == (second, 2), got
-    print("✓ A file in the benchmarks folder is recorded once; written again it is the current result "
-          "and the earlier run stays while the work goes on", flush=True)
+    assert (got["body"], got["runs"]) == (second, 2) and said["notes"] == [], (got, said)
+    print("✓ sc benchmark save answers with the number a result is recorded under, or with why it is not; "
+          "a changed result is the current one and the earlier run stays while the work goes on", flush=True)
 
-    # A build in its own worktree: folders as people type them, and none of it in Git.
+    # A build: with its commit, and nothing of it in the worktree.
     w.card("Worktree")
     built = w.number("Worktree")
-    order = {"write": {f"F{built}/export-time.md": "# Export time\n\n2.4 s\n",
-                       f"{built}-evidence/rows.md": "# Rows\n\n10,000\n", "no-folder.md": "# No folder\n\n1\n"}}
+    order = {"save": [["export-time.md", "# Export time\n\n2.4 s\n"]]}
     run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH " + json.dumps(order),
                                   "feature_id": w.cards["Worktree"]})
     row = h.wait_for(run, "verified", timeout=90)
     got = w.benchmarks()
-    assert {n: got[n]["feature"] for n in ("export-time", "rows", "no-folder")} == \
-        dict.fromkeys(("export-time", "rows", "no-folder"), built), got
-    assert got["export-time"]["commit"], got
-    tree = sql(f"SELECT worktree FROM runs WHERE id='{row['id']}'")
-    status = subprocess.check_output(["git", "-C", tree, "status", "--porcelain", "--untracked-files=all"], text=True)
-    assert "benchmarks" not in status and "benchmarks" not in row["diff"], (status, row["diff"])
-    print("✓ A build's results are read from its worktree, tolerant of how the folder is typed, "
-          "and nothing of the folder reaches Git", flush=True)
+    assert got["export-time"]["feature"] == built and got["export-time"]["commit"], got
+    tree = Path(sql(f"SELECT worktree FROM runs WHERE id='{row['id']}'"))
+    assert not (tree / "benchmarks").exists() and "benchmarks" not in row["diff"], row["diff"]
 
-    # A wrong path is not lost: the next turn hears what is wrong.
-    kept = len(w.benchmarks())
-    order = {"feature-999/nowhere.md": "# Nowhere\n", "loose.md": "# Loose\n",
-             f"feature-{totals}/spec-999/spec.md": "# Spec\n", f"feature-{totals}/data.json": "{}",
-             f"feature-{totals}/leak.md": f"# Leak\n\ntoken {SECRET}\n",
-             f"feature-{totals}/long.md": "# Long\n" + "x" * 16384}
-    row, said = w.measure(write=order)
-    assert said["notes"] == [] and len(w.benchmarks()) == kept, (said, w.benchmarks())
-    assert (h.state / "asides" / row["conversation_id"] / "benchmarks/loose.md").exists()
-    row, said = w.measure(chat=row["conversation_id"])
-    notes = "\n".join(said["notes"])
-    for words in ("feature-999/nowhere.md, there is no feature 999", "loose.md, its path names no feature",
-                  f"feature {totals} has no spec 999", "it is not a Markdown file", "it holds a secret",
-                  "over 16 KB", "/feature-<number>/[spec-<number>/]<name>.md"):
-        assert words in notes, (words, notes)
-    assert SECRET not in notes and len(said["notes"]) == 6, notes
-    row, said = w.measure(chat=row["conversation_id"], write={f"feature-{totals}/loose.md": "# Loose\n"})
-    assert said["notes"] == [] and w.benchmarks()["loose"]["feature"] == totals, (said, w.benchmarks())
-    print("✓ A file in the wrong place stays, the next turn says why in one line, and nothing is guessed",
-          flush=True)
-
-    # A turn that fails or is stopped measured what it measured.
-    w.measure("Totals", {f"feature-{totals}/at-limit.md": "# At the limit\n"}, fail=True, expect="failed")
-    w.until("SELECT count(*) FROM benchmarks WHERE name='at-limit'", "1")
-    order = {"write": {f"feature-{totals}/stopped.md": "# Stopped\n"}}
+    # What a turn saved stays when it fails or is stopped.
+    w.measure("Totals", save=[["at-limit.md", "# At the limit\n"]], fail=True, expect="failed")
+    assert "at-limit" in w.benchmarks()
+    order = {"save": [["stopped.md", "# Stopped\n"]]}
     run = w.api(w.url + "/runs", {"kind": "ask", "role": "DEV", "feature_id": w.cards["Totals"],
                                   "prompt": "Measure\nBENCH " + json.dumps(order) + "\nHOLD: stopped"})
-    end = h.time.monotonic() + 60
-    while not list(h.state.rglob("stopped.md")):
-        assert h.time.monotonic() < end, "The held turn wrote nothing"
-        h.time.sleep(.2)
-    w.api(f"runs/{run['id']}/cancel", {})
     w.until("SELECT count(*) FROM benchmarks WHERE name='stopped'", "1")
-    assert w.ended(run)["status"] == "cancelled"
-    print("✓ A turn that failed or was cancelled is read too", flush=True)
+    w.api(f"runs/{run['id']}/cancel", {})
+    assert w.ended(run)["status"] == "cancelled" and "stopped" in w.benchmarks()
+    print("✓ A build saves the same way, and what a turn saved stays when it fails or is stopped", flush=True)
 
     # Told once in a session: a follow-up is only what was typed, until a
-    # compaction may have dropped it or the chat moves to a worktree.
+    # compaction may have dropped it.
     w.card("Told")
     row, said = w.measure("Told")
-    assert said["told"] and said["folder"] == "/tmp/.subfloor-benchmarks", said
+    assert said["told"], said
     chat = row["conversation_id"]
     assert not w.measure(chat=chat)[1]["told"]
     assert not w.measure(chat=chat, say="native compact")[1]["told"]
     assert w.measure(chat=chat)[1]["told"], "A compaction may have dropped it"
     assert not w.measure(chat=chat)[1]["told"]
-    order = {"write": {f"feature-{w.number('Told')}/after-ask.md": first}}
-    run = w.api(w.url + "/runs", {"kind": "build", "prompt": "Fix arithmetic\nBENCH " + json.dumps(order),
-                                  "conversation_id": chat})
-    built = h.wait_for(run, "verified", timeout=90)
-    said = json.JSONDecoder().raw_decode(built["answer"].split("\nBENCH ", 1)[1])[0]
-    assert built["context_stats"]["resumed"] and said["told"] and said["folder"] == "benchmarks", said
-    assert w.benchmarks()["after-ask"]["body"] == first
-    row, said = w.measure(chat=chat)
-    assert said["folder"] == "benchmarks" and said["told"] != row["context_stats"]["resumed"], (said, row)
-    print("✓ The folder is told to a new session, again after a compaction and in a new working folder, "
-          "and not with a follow-up", flush=True)
+    print("✓ The command is told to a new session and again after a compaction, not with a follow-up", flush=True)
+    older(w, h, totals, first)
+
+
+def older(w, h, totals, first):
+    """Work that was under way at the update was told of a folder: it is read once, when that work ends."""
+    kept = len(w.benchmarks())
+    with before_update.under_way(h):
+        row, said = w.measure(write={
+            f"Feature_{totals}/from-before.md": first, "feature-999/nowhere.md": "# Nowhere\n",
+            "loose.md": "# Loose\n", f"feature-{totals}/data.json": "{}"})
+    assert said["folder"] == "/tmp/.subfloor-benchmarks" and said["saved"] == [], said
+    assert len(w.benchmarks()) == kept + 1 and w.benchmarks()["from-before"]["feature"] == totals, w.benchmarks()
+    # The next turn hears what was not taken, and is told of the command: its session knew only the folder.
+    _, said = w.measure(chat=row["conversation_id"])
+    assert said["folder"] is None and said["told"] and len(said["notes"]) == 1, said
+    for words in ("feature-999/nowhere.md (there is no feature 999)", "loose.md (no feature is named for it)",
+                  f"feature-{totals}/data.json (it is not a Markdown file)"):
+        assert words in said["notes"][0], (words, said["notes"])
+    print("✓ A turn from before the update still leaves results in its folder: they are read once, "
+          "and the next turn is told of the command", flush=True)
 
 
 def checks(w, h):

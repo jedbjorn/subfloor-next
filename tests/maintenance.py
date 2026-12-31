@@ -401,6 +401,9 @@ def exercise(h, project, fresh):
     taken = theirs(endpoint, their_form("set", mode="prepare"))
     assert get(snapshot=taken)["run_by"] is None and get()["run_by"] == h.USER
     call("sync", status=409)
+    # Their work waits behind this turn, so it is still there to be cancelled.
+    block = ask(url+"/runs", {"kind":"ask","prompt":"Long running maintenance blocker"})
+    h.await_input(block)
     bot.scenario(h, repo, [bot.alert(repo, 14, package="dep-14")], [])
     theirs(endpoint, their_form("pickup"))
     owner = h.sql("SELECT c.owner_login FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id "
@@ -410,6 +413,7 @@ def exercise(h, project, fresh):
     assert item(14)["run_id"] is None and item(14)["state"] != "open"
     mine = item(14, snapshot=theirs("maintenance"))
     ask(f"runs/{mine['run_id']}/cancel", {}, remote=h.USER)
+    ask(f"runs/{block['id']}/cancel", {})
     ask(url+"/members", {"login": h.USER, "role": "user"})
     assert get()["mode"] == "off"
     mode("prepare")

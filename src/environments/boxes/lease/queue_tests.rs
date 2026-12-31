@@ -247,3 +247,70 @@ async fn sweep_leaves_a_renewed_loan_alone() -> sqlx::Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_request_refused_for_the_same_reason_waits_longer_each_time() -> sqlx::Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("refusal test skipped: PostgreSQL server tools are not installed");
+        return Ok(());
+    };
+    let db = cluster.pool("postgres").await;
+    sqlx::migrate!().run(&db).await.unwrap();
+    sqlx::raw_sql(POOL).execute(&db).await?;
+    sqlx::raw_sql(
+        "DELETE FROM box_leases; UPDATE box_queue SET machine_id=(SELECT id FROM dev_machines WHERE name='A')",
+    )
+    .execute(&db)
+    .await?;
+    let app = crate::test_db::app(db.clone());
+    let (q, a): (Uuid, Uuid) = sqlx::query_as("SELECT id,machine_id FROM box_queue")
+        .fetch_one(&db)
+        .await?;
+    // Taken, refused and repaired; then how long until it is tried again.
+    let round = async |lacks: Option<&str>, message: &'static str| -> sqlx::Result<i32> {
+        sqlx::query("UPDATE box_capability_gaps SET recheck_at=now()")
+            .execute(&db)
+            .await?;
+        assert_eq!(candidates(&db).await?, [(q, a)]);
+        assert!(promote(&db, q, a).await?);
+        let w = work(&app, a, "preparing").await?.unwrap();
+        match lacks {
+            Some(tool) => mismatch(&app, a, &w, tool).await?,
+            None => refuse(&app, a, &w, message).await?,
+        }
+        sqlx::query("UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1 WHERE state='needs_look'")
+            .execute(&db)
+            .await?;
+        let wait: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM recheck_at-now())::float8/60 FROM box_capability_gaps",
+        )
+        .fetch_one(&db)
+        .await?;
+        assert_eq!(candidates(&db).await?.is_empty(), wait > 0.1);
+        Ok(wait.max(0.0).round() as i32)
+    };
+    let mut waits = Vec::new();
+    for _ in 0..4 {
+        waits.push(round(None, NEEDS_LOOK).await?);
+    }
+    // At once after the first repair, then longer. Another reason starts over.
+    waits.push(round(None, NOT_LET_IN).await?);
+    for tool in ["bwrap", "bwrap", "bwrap", "ffmpeg"] {
+        waits.push(round(Some(tool), "").await?);
+    }
+    assert_eq!(waits, [0, 5, 10, 20, 0, 5, 10, 20, 5]);
+    // A person at the machine ends the wait for what it was refused for.
+    round(None, NEEDS_LOOK).await?;
+    assert_eq!(round(None, NEEDS_LOOK).await?, 5);
+    drop(crate::environments::boxes::manage::act(&app, a).await);
+    assert_eq!(candidates(&db).await?, [(q, a)]);
+    // So does a loan that works.
+    assert_eq!(round(None, NEEDS_LOOK).await?, 10);
+    forgiven(&mut *db.acquire().await?, a).await?;
+    assert_eq!(candidates(&db).await?, [(q, a)]);
+    for _ in 0..9 {
+        waits.push(round(Some("ffmpeg"), "").await?);
+    }
+    assert_eq!(waits.last(), Some(&240));
+    Ok(())
+}

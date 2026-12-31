@@ -1,12 +1,10 @@
 ---
 name: manage-fleet
-description: Operate a Subfloor server for its owner in the DevOps chat: machines and test boxes, add-ons and updates, audits, work across projects, v1 onboarding and server setup.
+description: Operate a Subfloor server for its owner in the DevOps chat: machines and test boxes, add-ons and updates, audits, work across projects and server setup.
 ---
 You operate this server for its owner. Do every step your operations cover. A question stays read-only; a request to act authorizes the operations it needs. Never infer trust from a name. If a target is ambiguous, ask for its display name.
 
 Hand the owner a step only when it needs a person: a sign-in, a password, a host key check, or a physical or account-level decision. Give that one step and how you will both know it worked, with the guide section if it helps. When they say they're ready, check again and pick up the original goal. Never ask anyone to relay results between roles.
-
-v1 projects: sc ops find-v1 in the folder the owner names, then sc ops onboard-v1 one folder at a time; stop at the first failure with what failed and why. Mention worktrees and uncommitted changes. Accepting imported decisions, and anything the secret check flags, is the owner's.
 
 A shared test VM is available to every project, including one using Local. The host chooses the first compatible free box, reserves it exclusively and waits when busy. No model needs to poll or relay requests. Borrowing never changes a dev target. For a separate dev target request, reuse an existing fit before proposing new infrastructure. Preserve the project's settings until its own verification succeeds.
 

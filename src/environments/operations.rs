@@ -6,6 +6,7 @@ mod audit;
 mod command;
 mod context;
 mod fleet;
+mod folders;
 mod machines;
 mod message;
 mod pool;
@@ -13,7 +14,6 @@ mod server;
 #[cfg(test)]
 mod tests;
 mod upkeep;
-mod v1;
 mod work;
 
 use super::boxes::manage;
@@ -656,10 +656,9 @@ impl Session<'_> {
         {
             return self.message(to, kind, body, thread, handles).await;
         }
-        let action = match self.server(action, &handles.projects).await {
-            Ok(done) => return done,
-            Err(action) => *action,
-        };
+        if let Action::AddProject { folder } = action {
+            return self.add_project(&folder, &handles.projects).await;
+        }
         let action = match self.fleet(action, inventory, handles).await {
             Ok(done) => return done,
             Err(action) => *action,

@@ -576,6 +576,19 @@ pub(crate) fn models(facts: &Facts, pick: Pick) -> Vec<Value> {
     }
 }
 
+/// The lead for a text of a fixed form: only a harness that holds its model
+/// to the schema. OpenCode over ACP passes none on, so it is no lead here.
+pub(crate) async fn formed(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
+    let choice = choice(app, login).await?.filter(|c| c.lead != Pick::Flash);
+    let picks = choice
+        .as_ref()
+        .map_or(vec![Pick::Sol, Pick::Sonnet], |c| vec![c.lead]);
+    let facts = facts(app, login, &picks).await?;
+    let mut statuses = known(app, login, choice.as_ref(), &facts).await?;
+    statuses.retain(|s| s.pick != Pick::Flash);
+    Ok(select(&statuses, choice.as_ref()))
+}
+
 /// The lead a research run for `login` uses now.
 pub(crate) async fn dispatch(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
     let choice = choice(app, login).await?;

@@ -164,6 +164,32 @@ impl Task {
     pub(super) fn title(&self) -> &str {
         &self.title
     }
+
+    pub(super) fn after(&self, id: usize) -> bool {
+        self.requires.contains(&id)
+    }
+}
+
+/// What is left of the units PLN gave, counted from 1 without the ones it
+/// dropped. Until then each keeps the number it was given.
+pub(super) fn numbered(given: &[Option<Task>]) -> Result<Vec<Task>, String> {
+    let place = |id: usize| {
+        let unit = id.checked_sub(1).and_then(|at| given.get(at));
+        unit.is_some_and(Option::is_some)
+            .then(|| given[..id].iter().flatten().count())
+    };
+    let mut tasks = Vec::new();
+    for (i, task) in given.iter().enumerate() {
+        let Some(task) = task else { continue };
+        let mut task = task.clone();
+        for id in &mut task.requires {
+            *id = place(*id).ok_or_else(|| {
+                format!("Unit {} comes after unit {id}, which is not there.", i + 1)
+            })?;
+        }
+        tasks.push(task);
+    }
+    Ok(tasks)
 }
 
 /// The units of a plan in the order they can run, or what does not fit. One

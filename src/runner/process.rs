@@ -230,24 +230,34 @@ pub(super) fn read_only(
     }
 }
 
-/// Let an Ask write the folder it leaves files for the person in.
+/// Show an Ask without a checkout what the host puts there for it.
 pub(super) fn hand_out(job: &super::Job, view: &mut super::confine::ReadOnly) {
-    // Results are left there by every role, in a turn that changes nothing too.
-    if let Some(grant) = &job.records {
-        let folders = grant.bench.folders();
-        match aside(job) {
-            Some(_) => view.copies.extend(
-                folders
-                    .into_iter()
-                    .map(|f| (f, crate::benchmarks::ASIDE.into())),
-            ),
-            None => view.writable.extend(folders),
-        }
+    view.aside = aside(job).and_then(|tree| crate::outputs::shelf(&tree));
+    if let Some(grant) = job.records.as_ref().filter(|g| g.bench.older()) {
+        older(job, grant.bench.folders(), view);
     }
-    if let Some(folder) = handout(job) {
-        match aside(job) {
-            Some(_) => view.aside = folder.parent().map(Path::to_owned),
-            None => view.writable.push(folder),
+}
+
+/// Let a turn from before `sc output publish` and `sc benchmark save` write
+/// the folders it was told about. Goes with `outputs::older`.
+fn older(job: &super::Job, results: Vec<PathBuf>, view: &mut super::confine::ReadOnly) {
+    let outputs = |tree: &Path| {
+        let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
+        crate::outputs::prepare(tree, files.run)
+    };
+    match aside(job) {
+        Some(tree) => {
+            let results = results.into_iter();
+            view.copies
+                .extend(results.map(|f| (f, crate::benchmarks::ASIDE.into())));
+            view.copies.extend(outputs(&tree).and_then(|folder| {
+                let at = Path::new(crate::full::ASIDE).join(folder.file_name()?);
+                Some((folder, at))
+            }));
+        }
+        None => {
+            view.writable.extend(results);
+            view.writable.extend(outputs(&job.worktree));
         }
     }
 }
@@ -267,16 +277,8 @@ pub(super) fn aside(job: &super::Job) -> Option<PathBuf> {
     made.ok().map(|()| folder)
 }
 
-/// The folder an Ask leaves files for the person in.
-pub(super) fn handout(job: &super::Job) -> Option<PathBuf> {
-    let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
-    match aside(job) {
-        Some(tree) => crate::outputs::prepare(&tree, files.run),
-        None => crate::outputs::prepare(&job.worktree, files.run),
-    }
-}
-
-/// What the host put in a review's folder to judge: all but its work copy.
+/// What the host put in a review's folder to judge: all but its work copy,
+/// and the benchmarks folder of one from before `sc benchmark save`.
 pub(super) fn supplied(cwd: &Path) -> Result<Vec<std::path::PathBuf>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(cwd)? {

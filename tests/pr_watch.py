@@ -308,6 +308,11 @@ def exercise(h, project, fresh):
     ask(run, lambda v: v["checks"] == {"state": "red", "total": 1, "done": 1, "failing": ["Tests"]}, "required red")
     assert not [r for _, r in reads()[count:] if "/statuses" in r]
     assert icon(run, "checks", "head_moved") == [{"state": "red", "total": 1, "done": 1, "failing": ["Tests"]}, True]
+    # What was seen is what an admin chooses from; a source not read keeps what it had.
+    offered = lambda **kw: h.request(f"projects/{project['id']}/github/checks", **kw)
+    listed = offered()["checks"]
+    assert all({"issuer": 15368, "name": n, "source": "check"} in listed for n in ("Lint", "Tests")), listed
+    offered(remote=h.USER, status=403)
     policy("advisory")
     script(number, [{"head": moved, "checks": [run_check("Tests", conclusion="cancelled", id=5), run_check("Tests", id=9)],
                      "statuses": [{"context": "Lint", "state": "error"}]}])

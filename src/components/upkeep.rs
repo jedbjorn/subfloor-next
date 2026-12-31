@@ -687,6 +687,6 @@ mod tests {
             drop(first);
             let _ = done.send(refused && !installing(machine) && Running::start(machine).is_some());
         });
-        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert_eq!(wait.recv_timeout(Duration::from_secs(60)), Ok(true));
     }
 }

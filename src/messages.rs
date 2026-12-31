@@ -25,7 +25,8 @@
 //! never wakes; an identical body on a thread, or one already open to the
 //! same role, is dropped; each sender may wake others at most [`PER_HOUR`]
 //! times an hour. Past that a message waits for the receiver's next turn and
-//! Check in shows it until then.
+//! Check in shows it until then. So does one whose receiver could not be woken
+//! after a few tries ([`failed`]).
 //!
 //! A woken turn is a read-only Ask: a message grants no authority the
 //! receiver's role and the operator did not already give. DevOps may do what
@@ -36,6 +37,7 @@ use crate::{
     bad,
     marks::{self, Acting, Args},
     missing,
+    receipt::MASKED,
 };
 use anyhow::Result;
 use axum::{
@@ -292,17 +294,20 @@ pub(crate) struct Sent {
     pub thread: Uuid,
     pub to_role: String,
     pub line: Option<String>,
+    /// A secret in it was masked.
+    masked: bool,
 }
 
 impl Sent {
     /// What the sender reads: `to` names the receiver.
     pub(crate) fn receipt(&self, to: &str) -> String {
         let line = self.line.as_deref().map(|l| format!(" {l}"));
-        format!(
+        let said = format!(
             "Sent to {to} on thread {}.{}",
             self.thread,
             line.unwrap_or_default()
-        )
+        );
+        crate::receipt::and(said, if self.masked { MASKED } else { "" })
     }
 }
 
@@ -365,7 +370,10 @@ pub(crate) async fn send(
     if body.is_empty() || body.len() > BODY || body.contains('\0') {
         return Err("Not sent: write a body of at most 16 KiB.".into());
     }
-    let body = crate::vault::scrub::scrub_owned(body.to_owned());
+    if m.seat.is_some_and(|n| !(1..=8).contains(&n)) {
+        return Err("Not sent: a seat is a number from 1 to 8.".into());
+    }
+    let (body, masked) = crate::receipt::masked(body.to_owned());
     let id = Uuid::new_v4();
     // The thread and its other party: an explicit thread, or the message
     // that woke this turn when it writes back to that sender.
@@ -585,7 +593,7 @@ pub(crate) async fn send(
     .bind(s.run)
     .bind(to_project)
     .bind(&to_role)
-    .bind(m.seat.filter(|n| (1..=8).contains(n)))
+    .bind(m.seat)
     .bind(to_conversation)
     .bind(&owner)
     .bind(kind)
@@ -618,6 +626,7 @@ pub(crate) async fn send(
         thread,
         to_role,
         line,
+        masked,
     })
 }
 
@@ -643,7 +652,13 @@ async fn transact(app: &App, sender: &Sender, message: Message) -> Result<Sent, 
         .bind(&sender.owner)
         .execute(&app.db)
         .await;
-        noted.map_err(|_| UNSAVED)?;
+        // The message itself is sent or refused: that is the answer.
+        if let Err(e) = noted {
+            eprintln!(
+                "Could not note what became of a message of {}: {e}",
+                sender.run
+            );
+        }
     }
     app.changed();
     sent
@@ -682,7 +697,8 @@ pub(crate) async fn answered(app: &App, run: Uuid, answer: &str) {
         return;
     }
     let mut body = answer[..answer.floor_char_boundary(BODY - '…'.len_utf8())].to_owned();
-    if body.len() < answer.len() {
+    let cut = body.len() < answer.len();
+    if cut {
         body.push('…');
     }
     let message = Message {
@@ -693,8 +709,16 @@ pub(crate) async fn answered(app: &App, run: Uuid, answer: &str) {
         body,
         thread: Some(thread),
     };
-    if let Err(line) = transact(app, &sender, message).await {
-        eprintln!("A woken turn's answer did not go back on its thread: {line}");
+    match transact(app, &sender, message).await {
+        Ok(_) if !cut => {}
+        Ok(_) => {
+            let note = "Your last answer was too long for its thread: the first 16 KiB went there.";
+            crate::receipt::later(&app.db, run, Some(&sender.role), note).await;
+        }
+        Err(line) => {
+            let note = format!("Your last answer did not go back on thread {thread}. {line}");
+            crate::receipt::later(&app.db, run, Some(&sender.role), &note).await;
+        }
     }
     wake_soon(app);
 }
@@ -851,7 +875,7 @@ struct Due {
 pub(crate) async fn deliver(app: &App) -> Result<bool> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL
-         ORDER BY created_at LIMIT 20",
+           AND (retry_at IS NULL OR retry_at<=now()) ORDER BY created_at LIMIT 20",
     )
     .fetch_all(&app.db)
     .await?;
@@ -860,7 +884,10 @@ pub(crate) async fn deliver(app: &App) -> Result<bool> {
         match wake_one(app, id).await {
             Ok(true) => woke = true,
             Ok(false) => {}
-            Err(e) => eprintln!("Could not wake the receiver of a role message: {e:#}"),
+            Err(e) => {
+                eprintln!("Could not wake the receiver of a role message: {e:#}");
+                failed(app, id).await?;
+            }
         }
     }
     if woke {
@@ -868,6 +895,32 @@ pub(crate) async fn deliver(app: &App) -> Result<bool> {
         crate::scheduler::wake();
     }
     Ok(woke)
+}
+
+/// Try this message again later. After the last try it waits for the
+/// receiver's next turn, as one past the hourly limit does: Check in shows it
+/// to the person, and the sender's next turn reads that it woke nobody.
+async fn failed(app: &App, id: Uuid) -> sqlx::Result<()> {
+    use crate::resume::{TRIES, later};
+    if !later(&app.db, "role_messages", id, Some(TRIES), None).await? {
+        let held = sqlx::query_as::<_, (Option<Uuid>, String, Uuid, String, String)>(
+            "UPDATE role_messages SET held='failed' WHERE id=$1 AND woke_run IS NULL
+             RETURNING from_run,from_role,thread_id,to_role,subject",
+        )
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+        if let Some((Some(run), role, thread, to, subject)) = held {
+            let note = format!(
+                "Your message {} on thread {thread} woke nobody: the server could not start a turn for {to}, and the person sees that in Check in. {to} reads it at its next turn. Do not send it again.",
+                json!(subject),
+                to = name(&to),
+            );
+            crate::receipt::later(&app.db, run, Some(&role), &note).await;
+        }
+        app.changed();
+    }
+    Ok(())
 }
 
 async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
@@ -1062,14 +1115,15 @@ pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
 
 // ---------- What the person sees ----------
 
-/// Threads with a message that woke no one because its sender reached the
-/// hourly limit and that no turn has read yet, for Check in.
+/// Threads with a message that woke no one, because its sender reached the
+/// hourly limit or its receiver could not be woken, and that no turn has read
+/// yet, for Check in.
 pub(crate) async fn waiting_on(db: &sqlx::PgPool, login: &str) -> sqlx::Result<Value> {
     sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(item ORDER BY at DESC),'[]'::jsonb) FROM (
             SELECT DISTINCT ON (m.thread_id) m.created_at AS at,jsonb_strip_nulls(jsonb_build_object(
                 'thread_id',m.thread_id,'subject',m.subject,
-                'roles',jsonb_build_array(m.from_role,m.to_role),'limit',$2::bigint,
+                'roles',jsonb_build_array(m.from_role,m.to_role),'held',m.held,'limit',$2::bigint,
                 'project_id',coalesce(m.from_project,m.to_project),'project_name',p.name,
                 'conversation_id',CASE WHEN role_message_visible(m.id,$1) AND
                     (m.owner_login=$1 OR m.to_role='OPS') THEN m.to_conversation END,
@@ -1078,7 +1132,7 @@ pub(crate) async fn waiting_on(db: &sqlx::PgPool, login: &str) -> sqlx::Result<V
                 'created_at',m.created_at)) AS item
             FROM role_messages m
             LEFT JOIN projects p ON p.id=coalesce(m.from_project,m.to_project)
-            WHERE m.held IN ('hops','hourly') AND m.delivered_run IS NULL AND NOT m.set_aside AND role_message_visible(m.id,$1)
+            WHERE m.held IN ('hops','hourly','failed') AND m.delivered_run IS NULL AND NOT m.set_aside AND role_message_visible(m.id,$1)
             ORDER BY m.thread_id,m.created_at DESC LIMIT 50) t",
     )
     .bind(login)
@@ -1117,7 +1171,7 @@ async fn set_aside(
     Path(thread): Path<Uuid>,
 ) -> Api {
     let changed = sqlx::query(
-        "UPDATE role_messages SET set_aside=true WHERE thread_id=$1 AND held IN ('hops','hourly')
+        "UPDATE role_messages SET set_aside=true WHERE thread_id=$1 AND held IN ('hops','hourly','failed')
            AND NOT set_aside AND role_message_visible(id,$2)",
     )
     .bind(thread)
@@ -1175,6 +1229,74 @@ async fn allow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_receiver_that_cannot_be_woken_is_tried_a_few_times() -> Result<()> {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("message test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::raw_sql(
+            "INSERT INTO projects(path,name,mode,dev,verify) VALUES ('/nowhere','one','small','Local','');
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+             INSERT INTO operators(login) VALUES ('tester');
+             INSERT INTO members(project_id,login,role) SELECT id,'tester','admin' FROM projects;
+             INSERT INTO conversations(project_id,owner_login,role,title) SELECT id,'tester','DEV','work' FROM projects;
+             INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+                SELECT id,'ask','test','Local','','running' FROM conversations;
+             INSERT INTO role_messages(thread_id,hops,kind,subject,body,from_role,from_project,from_conversation,from_run,
+                    owner_login,to_role,to_project,wake)
+                SELECT gen_random_uuid(),1,'escalation','The box','It is down.','DEV',c.project_id,c.id,r.id,
+                    'tester','ADM',c.project_id,true FROM runs r JOIN conversations c ON c.id=r.conversation_id;
+             CREATE FUNCTION broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'no turn'; END $$;
+             CREATE TRIGGER broken BEFORE INSERT ON runs EXECUTE FUNCTION broken();",
+        )
+        .execute(&db)
+        .await?;
+        let app = crate::test_db::app(db.clone());
+        let row = || {
+            sqlx::query_as::<_, (i32, Option<String>, f64)>(
+                "SELECT tries,held,extract(epoch FROM retry_at-now())::float8 FROM role_messages",
+            )
+            .fetch_one(&db)
+        };
+        let mut waits = Vec::new();
+        for tries in 1..=crate::resume::TRIES {
+            deliver(&app).await?;
+            // Not again before its time.
+            deliver(&app).await?;
+            let now = row().await?;
+            assert_eq!((now.0, now.1), (tries, None));
+            waits.push(now.2);
+            sqlx::query("UPDATE role_messages SET retry_at=now()")
+                .execute(&db)
+                .await?;
+        }
+        assert!(waits.windows(2).all(|w| w[1] > w[0] * 1.5), "{waits:?}");
+        for _ in 0..2 {
+            deliver(&app).await?;
+            let now = row().await?;
+            assert_eq!(
+                (now.0, now.1.as_deref()),
+                (crate::resume::TRIES, Some("failed"))
+            );
+        }
+        // One line for the person, and one for the sender's agent.
+        let waiting = waiting_on(&db, "tester").await?;
+        assert_eq!(waiting.as_array().map(Vec::len), Some(1), "{waiting}");
+        assert_eq!(waiting[0]["held"], "failed");
+        let run = sqlx::query_scalar("SELECT id FROM runs")
+            .fetch_one(&db)
+            .await?;
+        let told = crate::receipt::due(&db, run, "DEV").await;
+        assert!(
+            told.len() == 1 && told[0].contains("woke nobody"),
+            "{told:?}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn the_chain() {

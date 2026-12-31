@@ -73,7 +73,6 @@ launch-form
 native-steering --native-helpers --native-units
 cleanup
 check-in-ui
-ops-onboard
 opencode
 components
 maintenance-pr-ui
@@ -119,7 +118,6 @@ fleet
 role-handoff-ui
 specs-ui
 work-labels
-legacy-ui
 maintenance
 evidence
 evidence-ui
@@ -164,7 +162,6 @@ bridge-ui
 packs-ui
 specs
 starters
-legacy
 steering
 steering-ui
 vault-ui

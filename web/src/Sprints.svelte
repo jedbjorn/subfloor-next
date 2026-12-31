@@ -219,7 +219,7 @@
                 {#if delivery}<PRChip runId={item.id}/>{/if}
                 {#if item.git_handoff}<MergeChip runId={item.id}/>{/if}
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
-                {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
+                {#if latest.job_wake === 'pending' || latest.job_wake === 'skipped'}<small>{wakeLabel[latest.job_wake]}</small>{/if}
                 {#if item.board && state.status !== 'cancelled'}<small class="warn">Unverified</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
                 {#if item.spec_changed}<small><Status state="warning" label="Spec changed since launch" size="dense" written/></small>{/if}
@@ -254,7 +254,7 @@
                   <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>
                 {:else if item.question && delivery?.stage !== 'escalated' && delivery?.stage !== 'limited'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Reply in chat</button>
-                {:else if pending || item.job_wake === 'pending'}
+                {:else if pending || latest.job_wake === 'pending'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>View jobs</button>
                 {:else if concluded(item)}
                   <a class="link" href={'/api/runs/' + item.id + '/report'} target="_blank" rel="noreferrer">Open report</a>

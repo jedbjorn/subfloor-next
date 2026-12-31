@@ -6,8 +6,6 @@ import os
 import subprocess
 import uuid
 
-import legacy_export
-
 
 def key():
     return str(uuid.uuid4())
@@ -18,11 +16,8 @@ def migration(h, project, fresh):
     path = "projects/" + project["id"]
     other = "projects/" + fresh["id"]
     first = api(path + "/features", {"title": "Calculation", "status": "next", "number": 42})["id"]
-    source = legacy_export.export_fixture(h.state.parent / "old")
-    legacy = other + "/legacy/"
-    token = api(legacy + "preview", source)["token"]
-    receipt = api(legacy + "import", source, headers={"x-legacy-preview": token})
-    assert receipt["can_undo"]
+    for name in ("Streams", "Filters", "Exports", "Totals"):
+        api(other + "/features", {"title": name, "status": "next"})
 
     def numbers(url):
         return {f["number"]: f["id"] for f in api(url + "/plan")["features"]}
@@ -33,19 +28,17 @@ def migration(h, project, fresh):
     api(path + "/docs", {**prior, "title": "Revised guide", "body": "Revised", "retired": True})
     changed = api(path + "/flags", {"title": "Initial issue", "feature_id": first})
     api(path + "/flags", {**changed, "title": "Resolved issue", "revision": 1, "resolved": True})
-    # Simulate the upgrade with existing features and an untouched import in
-    # this private cluster. Leave every source row and its xmin in place.
+    # Simulate the upgrade with existing features in this private cluster.
     h.stop()
     migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
     sql("""
         BEGIN;
-        DROP VIEW legacy_number_sources;
         DROP TRIGGER assign_document_number ON documents;
         DROP TRIGGER assign_stream_number ON streams;
         DROP TRIGGER assign_flag_number ON flags;
         DROP TRIGGER assign_decision_number ON decisions;
         DROP FUNCTION assign_planning_number(),decision_title(text),feature_reference(uuid,uuid);
-        DROP TABLE planning_counters,stream_numbers,document_numbers,flag_numbers,decision_numbers,legacy_numbers;
+        DROP TABLE planning_counters,stream_numbers,document_numbers,flag_numbers,decision_numbers;
         ALTER TABLE documents DROP CONSTRAINT documents_project_id_id_key;
         ALTER TABLE flags DROP CONSTRAINT flags_project_id_id_key;
         ALTER TABLE decisions DROP CONSTRAINT decisions_project_id_id_key;
@@ -60,28 +53,17 @@ def migration(h, project, fresh):
         + (migrations / "0048_planning_numbers.sql").read_text()
         # Who changed each record last sits beside its number: later columns.
         + "".join(line + "\n" for line in (migrations / "0093_who_changed.sql").read_text().splitlines()
-                  if line.startswith("ALTER TABLE") and "_numbers " in line) + "COMMIT;")
+                  if line.startswith("ALTER TABLE") and "_numbers " in line)
+        # 0189 dropped what 0048 kept for an import.
+        + "DROP VIEW legacy_number_sources; DROP TABLE legacy_numbers; COMMIT;")
     h.launch()
-    imported = numbers(other)
-    assert sorted(imported) == [1, 2, 3, 4] and numbers(path) == {1: first}
-    upgraded = api(legacy + "report")["receipt"]
-    # This fixture replays both migrations. Initial numbers are assigned
-    # deterministically by stored timestamps and IDs, not upload order.
-    def original(report):
-        return {**report, "items": [{k: v for k, v in row.items() if k != "next"} for row in report["items"]]}
-
-    assert original(receipt) == original(upgraded) and upgraded["can_undo"]
-    assert all(row["next"]["number"] > 0 and row["next"]["title"] for row in upgraded["items"])
-    assert all(imported[row["next"]["number"]] == row["id"] for row in upgraded["items"] if row["kind"] == "feature")
+    carried = numbers(other)
+    assert sorted(carried) == [1, 2, 3, 4] and numbers(path) == {1: first}
     assert sql(f"SELECT original_title FROM document_numbers WHERE document_id='{prior['id']}'") == "Original guide"
     assert sql(f"SELECT original_title IS NULL FROM flag_numbers WHERE flag_id='{changed['id']}'") == "t"
     archived = api(path + "/docs/" + prior["id"] + "/history/1")
     assert archived["number"] == 1 and archived["feature_id"] == first and archived["feature_ref"] is None
     api(other + "/plan", remote=h.USER, status=404)
-    api(legacy + "undo", {"id": receipt["id"]})
-    second_token = api(legacy + "preview", source)["token"]
-    second = api(legacy + "import", source, headers={"x-legacy-preview": second_token})
-    assert sorted(numbers(other)) == [5, 6, 7, 8] and second["can_undo"]
 
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda i: api(path + "/features", {"title": f"Work {i}", "status": "next"}), range(7)))
@@ -94,7 +76,7 @@ def migration(h, project, fresh):
     h.launch()
     assert numbers(path) == saved
     assert {f["number"]: f["id"] for f in h.cli("features", project["id"])} == saved
-    print("✓ Upgrade, exact legacy undo, reimport, concurrent cards, deletion and restart", flush=True)
+    print("✓ Upgrade, concurrent cards, deletion and restart", flush=True)
     return saved
 
 

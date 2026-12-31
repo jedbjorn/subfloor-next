@@ -549,7 +549,8 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
 type Note<'a> = std::pin::Pin<Box<dyn Future<Output = Option<(String, String)>> + Send + 'a>>;
 
 /// One short text by the lead research would use now, without tools or web:
-/// its name and what it wrote, as JSON of `schema` if there is one. None when no lead can run or it fails.
+/// its name and what it wrote, as JSON of `schema` if there is one, which its
+/// harness then enforces. None when no lead can run or it fails.
 ///
 /// Boxed: a check inside a turn asks for one, which is itself a small turn.
 pub(crate) fn note<'a>(
@@ -569,7 +570,11 @@ async fn written(
     schema: Option<serde_json::Value>,
     patience: std::time::Duration,
 ) -> Option<(String, String)> {
-    let lead = lead::dispatch(app, login).await.ok()?.ok()?;
+    let lead = match &schema {
+        Some(_) => lead::formed(app, login).await,
+        None => lead::dispatch(app, login).await,
+    };
+    let lead = lead.ok()?.ok()?;
     let lead = Lead {
         provider: lead.provider,
         model: lead.model,

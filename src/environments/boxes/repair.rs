@@ -1,7 +1,7 @@
 //! Host-run server DevOps. A finding keeps the machine out of circulation.
 //! Only a fixed guest operation can run here, under the same reservation
 //! as a grant. Periodic observations never repeat an interrupted command.
-use super::{images, lease, manage, snapshot, upkeep};
+use super::{images, lease, manage, power, snapshot, upkeep};
 use crate::{
     App,
     runner::boxes::{self as transport, Fingerprint, Outcome, Target},
@@ -124,7 +124,8 @@ pub(super) async fn poll(app: &App) -> sqlx::Result<()> {
                AND (b.look->>'at')::bigint + 60*(b.look->>'retry_minutes')::int <= extract(epoch FROM now())) OR
              (b.state='needs_look' AND b.look->>'reason' IN ('access','setup','capability')
                AND NOT b.look ? 'devops' AND b.look->>'ending' IS NULL
-               AND (r.machine_id IS NULL OR r.observed_at IS NULL OR r.next_probe<=now() AND b.online)))
+               AND (r.machine_id IS NULL OR r.observed_at IS NULL OR r.next_probe<=now()
+                 AND (b.online OR b.domain IS NOT NULL AND r.observed_at<=now()-interval '1 hour'))))
          ORDER BY r.opened_at NULLS FIRST,b.machine_id",
     )
     .fetch_all(&app.db)
@@ -250,6 +251,11 @@ pub(crate) async fn recover(app: &App, claim: &lease::Claim) -> sqlx::Result<boo
     let mut tx = app.db.begin().await?;
     let ok = result.is_ok();
     let mut changed = true;
+    // Nothing was started, so an image can be tried again too.
+    let short = result
+        .as_ref()
+        .err()
+        .is_some_and(|note| note == snapshot::Stop::Memory.message());
     match result {
         Ok(after) => {
             let saved = sqlx::query(
@@ -265,7 +271,10 @@ pub(crate) async fn recover(app: &App, claim: &lease::Claim) -> sqlx::Result<boo
                 return Ok(false);
             }
             sqlx::query(
-                "UPDATE box_queue SET problem=NULL WHERE last_machine=$1 AND status='blocked'",
+                "UPDATE box_queue q SET problem=NULL WHERE last_machine=$1 AND status='blocked'
+                    -- One refused for this again and again waits (`lease::refuse`).
+                    AND NOT EXISTS(SELECT FROM box_capability_gaps g WHERE g.queue_id=q.id
+                        AND g.machine_id=$1 AND g.cause IS NOT NULL AND g.recheck_at>now())",
             )
             .bind(machine)
             .execute(&mut *tx)
@@ -291,12 +300,14 @@ pub(crate) async fn recover(app: &App, claim: &lease::Claim) -> sqlx::Result<boo
             .await?;
         }
     }
+    // The longer it lasts, the longer until the next look: a quarter of that.
     sqlx::query(
         "UPDATE box_repairs SET observed_at=now(),verified_at=CASE WHEN $3 THEN now() END,
             next_probe=CASE WHEN $3 OR outcome IN ('uncertain','timed_out') OR $4 THEN NULL
-                WHEN reason='access' THEN now()+interval '10 seconds' ELSE now()+interval '1 minute' END
+                ELSE now()+greatest(CASE reason WHEN 'access' THEN interval '10 seconds' ELSE interval '1 minute' END,
+                    least((now()-opened_at)/4,interval '15 minutes')) END
          WHERE machine_id=$1 AND revision=$2",
-    ).bind(machine).bind(finding.revision).bind(ok).bind(finding.managed).execute(&mut *tx).await?;
+    ).bind(machine).bind(finding.revision).bind(ok).bind(finding.managed && !short).execute(&mut *tx).await?;
     tx.commit().await?;
     if changed {
         app.changed();
@@ -327,13 +338,20 @@ impl Finding {
             snapshot::boot(app, &vm, target, None)
                 .await
                 .map_err(|_| IMAGE)?
-                .map_err(|_| IMAGE)?;
+                .map_err(|stop| match stop {
+                    snapshot::Stop::Memory => stop.message(),
+                    _ => IMAGE,
+                })?;
             Some(vm)
         } else {
-            if !online {
-                return Err(OFFLINE.into());
+            match power::wake(app, self.machine, target)
+                .await
+                .map_err(|_| OFFLINE)?
+            {
+                Ok(started) if online || started => None,
+                Ok(_) => return Err(OFFLINE.into()),
+                Err(stop) => return Err(stop.message().into()),
             }
-            None
         };
         let before = self.observe().await?;
         let mut actions = self.actions(&before).await?;

@@ -160,9 +160,11 @@ impl Caller {
             ended: bool,
             fits: bool,
             must_yield: bool,
+            starting: bool,
         }
         let row = sqlx::query_as::<_,Existing>(&format!(
             "SELECT q.id,q.request_key,l.machine_id,d.name AS label,l.phase,q.problem,q.finished_at IS NOT NULL AS ended,
+               coalesce((SELECT power='starting' FROM test_boxes b WHERE b.machine_id=l.machine_id),false) AS starting,
                (q.id IS NULL OR (q.image IS NOT DISTINCT FROM $4 AND q.platform IS NOT DISTINCT FROM $5
                  AND q.capabilities=$6))
                AND (($3::text IS NULL AND q.machine_id IS NULL) OR EXISTS(
@@ -192,8 +194,9 @@ impl Caller {
             return Err(conflict(Self::YIELD));
         }
         if row.phase.as_deref() == Some("preparing") {
+            let message = row.starting.then(|| format!("Starting {label}"));
             return Ok(Some(
-                json!({"state":"preparing","box":label,"request_key":row.request_key}),
+                json!({"state":"preparing","box":label,"message":message,"request_key":row.request_key}),
             ));
         }
         if let Some(machine) = row.machine_id {

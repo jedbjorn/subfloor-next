@@ -39,6 +39,9 @@ pub(super) struct Observation {
     tcp: Option<u64>,
     files: Vec<(String, String)>,
     omitted: bool,
+    /// The files left out, `[name, reason]`. None from older runners.
+    #[serde(default)]
+    skipped: Vec<(String, String)>,
     /// Benchmarks the scenario left, `[path, base64]`. None from older runners.
     #[serde(default)]
     benchmarks: Vec<(String, String)>,
@@ -318,9 +321,12 @@ pub(super) async fn record(
         ));
     }
     let transcript = observed.log.replace('\0', "�");
-    let result = |proofs: Vec<Proof>, omitted| {
+    let result = |proofs: Vec<Proof>, omitted: bool, skipped: &[(String, String)]| {
         let mut log = log.clone();
-        if omitted {
+        if !skipped.is_empty() {
+            let skipped = crate::receipt::refused(skipped).replace(char::is_control, " ");
+            log.push_str(&format!("\nNot taken as proof: {skipped}."));
+        } else if omitted {
             log.push_str("\nSome proof files could not be saved.");
         }
         if !transcript.trim().is_empty() {
@@ -338,7 +344,9 @@ pub(super) async fn record(
     };
     // A restart from here must not repeat the scenario. Publish any files
     // and their links in one later transaction, never one without the other.
-    let exit = result(Vec::new(), observed.omitted || !observed.files.is_empty());
+    let mut skipped = observed.skipped;
+    let omitted = observed.omitted || !skipped.is_empty();
+    let exit = result(Vec::new(), omitted || !observed.files.is_empty(), &skipped);
     exit.save(&app.db, run, round, tree, acceptance).await?;
     let measured = crate::benchmarks::Bench::default();
     measured.sent(&observed.benchmarks);
@@ -347,17 +355,24 @@ pub(super) async fn record(
         return Ok(exit);
     }
     let mut tx = app.db.begin().await?;
-    let count = observed.files.len();
-    let files = observed
-        .files
-        .into_iter()
-        .filter_map(|(name, data)| STANDARD.decode(data).ok().map(|bytes| (name, bytes)));
-    let proofs = match outputs::proofs(&mut tx, run, round, files.collect(), acceptance).await {
-        Ok(saved) => saved,
-        Err(_) => return Ok(exit),
+    let mut files = Vec::new();
+    for (name, data) in observed.files {
+        match STANDARD.decode(data) {
+            Ok(bytes) => files.push((name, bytes)),
+            Err(_) => skipped.push((name, "it did not arrive whole".into())),
+        }
+    }
+    let proofs = match outputs::proofs(&mut tx, run, round, files, acceptance).await {
+        Ok((saved, refused)) => {
+            skipped.extend(refused);
+            saved
+        }
+        Err(e) => {
+            eprintln!("Could not save the proof files of {run}: {e:#}");
+            return Ok(exit);
+        }
     };
-    let omitted = observed.omitted || count != proofs.len();
-    let receipt = result(proofs, omitted);
+    let receipt = result(proofs, omitted || !skipped.is_empty(), &skipped);
     receipt.save(&mut *tx, run, round, tree, acceptance).await?;
     tx.commit().await?;
     Ok(receipt)

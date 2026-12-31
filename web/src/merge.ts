@@ -123,7 +123,7 @@ export function mergedLine(view: MergeView): { parts: Line[]; note?: string } | 
 }
 
 /** The merge in the compact chip beside the PR chip, or nothing. */
-export function mergeChip(view: MergeView | undefined): Line | undefined {
+export function mergeChip(view: MergeView | null | undefined): Line | undefined {
   if (!view) return
   if (view.merge?.state === 'merged') return { state: 'done', label: 'Merged' }
   if (view.merge?.state === 'merging') return { state: 'working', label: 'Merging' }

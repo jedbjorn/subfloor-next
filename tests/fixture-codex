@@ -6,8 +6,10 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -581,6 +583,10 @@ if "MACHINES {" in request or "CONSULT " in request:
     else:
         lead_research += fixture_machines.lead(request, machine_call,
             lambda tool, args: machine_call(tool, args, turn_id=str(uuid.uuid4())))
+if readonly and "\nBackground jobs you started." in prompt:
+    # For tests/job_wait.py: what the chat was told of its jobs.
+    with (home_dir / "told.jsonl").open("a") as out:
+        out.write(json.dumps(prompt) + "\n")
 if readonly and ("ASK_JOB" in request or request.startswith("Check the background job results")):
     sys.dont_write_bytecode = True
     import fixture_jobs
@@ -673,7 +679,9 @@ if resumed and prompt.startswith(("The person went through your questions", "Hos
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":"Fixed the arithmetic. It fits the answer."})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
-if not readonly and ("JOB_WAIT:" in prompt or resumed and "Background jobs you started. " in prompt):
+# A chat's own turn is told of its jobs too, above its request.
+if not readonly and ("JOB_WAIT:" in prompt or resumed and "Background jobs you started. " in prompt
+                     and "Current operator request:" not in prompt):
     sys.dont_write_bytecode = True
     import fixture_job_wait
     fixture_compaction.codex_turn(request, emit, session)
@@ -902,19 +910,24 @@ if readonly:
             raise AssertionError("an Ask changed a project file")
         except OSError:
             pass
-        # In the project's own folder there is nothing to write to.
+        # In the project's own folder there is nothing to write to, and no folder for outputs.
         assert not Path(".subfloor-outputs").exists()
-        dest = Path(re.search(r"/tmp/\.subfloor-outputs/[0-9a-f-]+", prompt).group())
-        for n in range(30):
-            (dest / f"total-{n}.md").write_text(f"# Total {n}\n")
+        assert not list(Path("/tmp/.subfloor-outputs").glob("????????-*"))
+        import fixture_marks
+        with tempfile.TemporaryDirectory() as made:
+            for n in range(30):
+                Path(made, f"total-{n}.md").write_text(f"# Total {n}\n")
+            assert not fixture_marks.publish(made)
         answer = "Here they are: [Total 0](total-0.md)."
     elif "Draft the totals and ask me" in request:
-        dest = Path(re.search(r"/tmp/\.subfloor-outputs/[0-9a-f-]+", prompt).group())
+        # As a turn from before `sc output publish` does it: in the folder made for it.
+        dest = max(Path("/tmp/.subfloor-outputs").glob("????????-*"), key=lambda p: p.stat().st_ctime)
         (dest / "draft.md").write_text("# Draft totals\n")
         (dest / "rates.csv").write_text("rate\n5\n")
         answer = "Question for you: Which currency?"
     elif "Are the drafts still there" in request:
         kept = sorted(p.name for p in Path("/tmp/.subfloor-outputs").glob("*/*") if p.is_file())
+        assert "Not published for the person last time: rates.csv (it is not a standalone HTML deck" in prompt
         answer = "Kept: " + ", ".join(kept)
     elif "Which program uses port" in request:
         port = re.search(r"port (\d+)", request).group(1)
@@ -939,8 +952,7 @@ elif request.startswith("Show the calculator fix in a deck and a short demo"):
     import media
     assert "sc media pack-deck" in prompt and "sc media video" in prompt
     Path("calculator.py").write_text(Path("calculator.py").read_text().replace("a - b", "a + b"))
-    dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
-    answer = media.publish(dest, Path(os.environ["CODEX_HOME"]))
+    answer = media.publish(Path(os.environ["CODEX_HOME"]))
 else:
     if "TESTFILES " in request:
         sys.dont_write_bytecode = True
@@ -1001,15 +1013,15 @@ else:
             receipts = fixture_jobs.receipts(prompt)
             assert len(receipts) == len(jobs) == 5
             for number, (receipt, result) in enumerate(zip(receipts, reversed(jobs)), 1):
-                assert receipt == {"number":result["id"], "title":f"Staggered check {number}", "state":result["state"]}
+                how = "failed with exit code 1" if number % 2 else "passed"
+                assert receipt == (result["id"], f"Staggered check {number}", how, f"result-{number}"), receipt
                 log = job("tail", str(result["id"]))["log"]
                 assert log == f"result-{number}", log
             job("start","--label","From the automatic follow-up","--","true")
-        else:
+        elif "From the automatic follow-up" not in prompt:
             assert "calculation finished" in job("tail",str(jobs[-1]["id"]))["log"]
             assert "calculation finished" not in request
-    dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
-    dest.mkdir(parents=True)
+    dest = Path(tempfile.mkdtemp())
     (dest / "notes.md").write_text("# Calculation results\n\n**Two plus three** is five.\n\n<script>alert(1)</script>"
                                    + ("\n\nkey " + vault_echo()[0] if "VAULT_OUTPUT" in request else ""))
     (dest / "slides.html").write_text("""<!doctype html><meta charset="utf-8"><h1>Slide one</h1>
@@ -1020,7 +1032,7 @@ else:
     subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x96:r=10:d=2",
                     "-c:v","libvpx","-threads","1",str(dest/"clip.webm")],check=True)
     if "forbidden link" in request:
-        (dest / "invalid.md").symlink_to("/etc/hosts")
+        (dest / "invalid.csv").write_text("total\n5\n")
     if "BROKEN_MARKDOWN" in request:
         # Refused by MD Converter, converted differently, and a boot document.
         (dest / "broken.md").write_bytes(b"# Broken\n\n\xff\n")
@@ -1028,6 +1040,11 @@ else:
         (dest / "AGENTS.md").write_text("# Agent rules\n\n- Run `make test` before you finish.\n")
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
+    import fixture_marks
+    refused = fixture_marks.publish(dest)
+    shutil.rmtree(dest)
+    if refused:
+        answer += "\n\n" + "\n".join(refused)
 if "CHECK_REUSE" in request:
     assert "sc work added PATH" in prompt
     Path("new total.py").write_text("# Add totals.\ndef total(a, b): return a + b\n")

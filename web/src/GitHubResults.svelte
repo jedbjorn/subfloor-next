@@ -21,7 +21,7 @@
   <p class="dim">CI reads require a matching PR.</p>
 {:else if r.ci !== 'off'}
   {#if r.ci === 'incomplete'}
-    <p class="warn">CI results are incomplete. Check access and the result limits, then check again.</p>
+    <p class="warn">The CI results were incomplete.</p>
   {:else if !r.checks.length}
     <p class="dim">No checks or statuses reported.</p>
   {/if}

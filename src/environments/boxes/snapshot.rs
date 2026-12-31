@@ -50,33 +50,51 @@ pub const REREGISTER: &str = "This box already has a managed reset image.";
 pub const CHECKING: &str = "A check is running on this machine. Try again shortly.";
 pub const NO_IMAGE: &str = "This test box has no image yet. Ask the owner.";
 
-/// The VM behind one snapshot box, from owner-onboarded records only.
+/// The VM behind one test box, from the recorded link only.
 pub struct Vm {
     pub machine: Uuid,
+    /// Reset to an image at every take and release.
+    pub managed: bool,
+    /// Someone works on it by hand.
+    pub paused: bool,
+    windows: bool,
+    pub to_clear: Vec<Uuid>,
     pub provider: Provider,
     pub domain: Domain,
+    uuid: Option<Uuid>,
 }
 
 impl Vm {
     pub async fn load(app: &App, machine: Uuid) -> sqlx::Result<Option<Self>> {
-        let row = sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT hypervisor_id,domain FROM test_boxes WHERE machine_id=$1 AND reset='snapshots'",
+        type Row = (Uuid, String, Option<Uuid>, bool, bool, bool, Vec<Uuid>);
+        let row = sqlx::query_as::<_, Row>(
+            "SELECT hypervisor_id,domain,domain_uuid,b.reset='snapshots',p.paused,b.platform='windows',to_clear
+             FROM test_boxes b JOIN box_pool p USING(machine_id)
+             WHERE machine_id=$1 AND domain IS NOT NULL",
         )
         .bind(machine)
         .fetch_optional(&app.db)
         .await?;
-        Ok(row.and_then(|(hypervisor, domain)| {
-            Some(Self {
-                machine,
-                provider: Provider::for_box(hypervisor)?,
-                domain: Domain::parse(&domain)?,
-            })
-        }))
+        Ok(row.and_then(
+            |(hypervisor, domain, uuid, managed, paused, windows, to_clear)| {
+                Some(Self {
+                    machine,
+                    managed,
+                    paused,
+                    windows,
+                    to_clear,
+                    provider: Provider::for_box(hypervisor)?,
+                    domain: Domain::parse(&domain)?,
+                    uuid,
+                })
+            },
+        ))
     }
 
-    // A powered-off peer can be offline, but must still be a test box.
-    // Recheck even during adoption, before saving a VM binding.
-    async fn change<T>(
+    // A powered-off peer can be offline, but must still be a test box, and
+    // the VM of this name must still be the one that was linked. Recheck
+    // even during adoption, before saving a VM binding.
+    pub(super) async fn change<T>(
         &self,
         app: &App,
         call: impl std::future::Future<Output = Outcome<T>>,
@@ -84,7 +102,36 @@ impl Vm {
         if super::manage::qualifies(app, self.machine).await.is_err() {
             return Outcome::Refused;
         }
+        let Outcome::Done(facts) = self.provider.facts(&self.domain).await else {
+            return Outcome::Refused;
+        };
+        if self.uuid.is_some_and(|uuid| uuid != facts.uuid) {
+            return Outcome::Refused;
+        }
+        if self.uuid.is_none() {
+            // Linked before the server kept the ID.
+            let saved = sqlx::query(
+                "UPDATE test_boxes SET domain_uuid=$3
+                 WHERE machine_id=$1 AND domain=$2 AND domain_uuid IS NULL",
+            )
+            .bind(self.machine)
+            .bind(self.domain.as_str())
+            .bind(facts.uuid)
+            .execute(&app.db)
+            .await;
+            if saved.is_err() {
+                return Outcome::Refused;
+            }
+        }
         call.await
+    }
+
+    /// Wait for the started guest. Windows has no shell to ask: there it is
+    /// up when the tailnet sees it.
+    pub(super) async fn answers(&self, target: &Target, wait: Duration) -> Result<(), Stop> {
+        until(target, wait, !self.windows)
+            .await
+            .map_err(Stop::Unreached)
     }
 }
 
@@ -110,13 +157,15 @@ pub enum Stop {
     Refused(&'static str),
     /// The box booted but the host could not run a command there in time.
     Unreached(Fault),
+    /// The server cannot carry the VM now. Nothing was started.
+    Memory,
 }
 
 impl Stop {
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Unknown(_) => "unknown",
-            Self::Refused(_) => "reset_failed",
+            Self::Refused(_) | Self::Memory => "reset_failed",
             Self::Unreached(Fault::Client) => "no_client",
             Self::Unreached(Fault::Refused) => "not_let_in",
             Self::Unreached(Fault::NoAnswer) => "no_answer",
@@ -125,7 +174,17 @@ impl Stop {
     fn operation(&self) -> &'static str {
         match self {
             Self::Unknown(op) | Self::Refused(op) => op,
-            Self::Unreached(_) => "start",
+            Self::Unreached(_) | Self::Memory => "start",
+        }
+    }
+    /// Why a start failed, for whoever waits for the machine.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Memory => "The server has too little free memory to start this machine now.",
+            Self::Unreached(fault) => {
+                lease::unreached(*fault, "The machine started but did not answer in time.")
+            }
+            _ => "The machine did not start.",
         }
     }
 }
@@ -247,13 +306,47 @@ pub async fn boot(
     target: &Target,
     lease: Option<Uuid>,
 ) -> sqlx::Result<Result<(), Stop>> {
-    match guarded(app, vm, "start", None, lease, vm.provider.start(&vm.domain)).await? {
+    let p = &vm.provider;
+    if let Outcome::Done(facts) = p.facts(&vm.domain).await
+        && !crate::scheduler::carry(facts.memory_mb)
+    {
+        return Ok(Err(Stop::Memory));
+    }
+    super::power::starting(app, vm.machine).await?;
+    let mut outcome = launch(app, vm, lease).await?;
+    if outcome == Outcome::Refused {
+        // One more try, for whoever starts it.
+        tokio::time::sleep((boot_wait() / 5).min(Duration::from_secs(10))).await;
+        outcome = launch(app, vm, lease).await?;
+    }
+    match outcome {
         Outcome::Done(()) => {}
-        Outcome::Refused => return Ok(Err(Stop::Refused("start"))),
+        Outcome::Refused => {
+            power(app, vm.machine, Power::Off).await?;
+            return Ok(Err(Stop::Refused("start")));
+        }
         Outcome::Unknown => return Ok(Err(Stop::Unknown("start"))),
     }
+    let ready = vm.answers(target, boot_wait()).await;
     power(app, vm.machine, Power::Running).await?;
-    Ok(answer(target, boot_wait()).await.map_err(Stop::Unreached))
+    Ok(ready)
+}
+
+/// Only a box with images counts on what a start leaves behind. Another is
+/// just looked at again.
+async fn launch(app: &App, vm: &Vm, lease: Option<Uuid>) -> sqlx::Result<Outcome<()>> {
+    let p = &vm.provider;
+    let start = p.start(&vm.domain);
+    if vm.managed {
+        return guarded(app, vm, "start", None, lease, start).await;
+    }
+    Ok(match vm.change(app, start).await {
+        Outcome::Unknown if p.state(&vm.domain).await == Outcome::Done(Power::Running) => {
+            Outcome::Done(())
+        }
+        Outcome::Unknown => Outcome::Refused,
+        known => known,
+    })
 }
 
 /// How long the same fault may go on before more waiting is no use: a box
@@ -269,7 +362,11 @@ fn patience(fault: Fault, wait: Duration) -> Duration {
 
 /// Poll the tailnet and then the box itself until it runs a command.
 pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
-    let until = tokio::time::Instant::now() + wait;
+    until(target, wait, true).await
+}
+
+async fn until(target: &Target, wait: Duration, shell: bool) -> Result<(), Fault> {
+    let end = tokio::time::Instant::now() + wait;
     let mut fault = Fault::NoAnswer;
     let mut since = tokio::time::Instant::now();
     loop {
@@ -277,6 +374,9 @@ pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
             Ok(status) => transport::authorize(&status, target) == Ok(true),
             Err(_) => false,
         };
+        if online && !shell {
+            return Ok(());
+        }
         if online
             && let Ok(ran) =
                 transport::exec(target, "true", vec![], 1024, Duration::from_secs(20)).await
@@ -289,7 +389,7 @@ pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
                 since = tokio::time::Instant::now();
             }
         }
-        if since.elapsed() >= patience(fault, wait) || tokio::time::Instant::now() >= until {
+        if since.elapsed() >= patience(fault, wait) || tokio::time::Instant::now() >= end {
             return Err(fault);
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -413,6 +513,7 @@ fn adoption_stop(stop: Stop) -> crate::ApiError {
     match stop {
         Stop::Unknown(_) => conflict(RESET_UNKNOWN),
         Stop::Refused(_) => conflict(RESET_REFUSED),
+        Stop::Memory => conflict(stop.message()),
         Stop::Unreached(fault) => bad(lease::unreached(fault, NO_ANSWER)),
     }
 }
@@ -473,10 +574,21 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         .unwrap_or(0)
         + 1;
     let fresh = Owned::fresh(generation);
+    let Outcome::Done(facts) = provider.facts(&domain).await else {
+        return Err(conflict(NO_VMS));
+    };
+    if !crate::scheduler::carry(facts.memory_mb) {
+        return Err(conflict(Stop::Memory.message()));
+    }
     let vm = Vm {
         machine: a.machine,
+        managed: true,
+        paused: false,
+        windows: false,
+        to_clear: vec![],
         provider,
         domain,
+        uuid: Some(facts.uuid),
     };
     // Keep an interrupted adoption out of the rolling pool even when
     // the host died between changing the VM and saving the new binding.
@@ -486,7 +598,8 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     let marker = sqlx::query(
         "UPDATE test_boxes SET operation=jsonb_build_object('op','adopt','domain',$2::text)
          WHERE machine_id=$1 AND reset='rolling' AND operation IS NULL AND live
-           AND NOT EXISTS(SELECT FROM test_boxes WHERE domain=$2 OR operation->>'domain'=$2)",
+           AND NOT EXISTS(SELECT FROM test_boxes o WHERE o.machine_id<>$1
+             AND (o.domain=$2 OR o.operation->>'domain'=$2))",
     )
     .bind(a.machine)
     .bind(vm.domain.as_str())
@@ -551,10 +664,10 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     }
     let mut tx = app.db.begin().await?;
     let saved = sqlx::query(
-        "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power)
-         VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off')
+        "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power,domain_uuid)
+         VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off',$6)
          ON CONFLICT (machine_id) DO UPDATE SET reset='snapshots',account=$2,os=$3,checked_at=now(),
-            hypervisor_id=$4,domain=$5,power='off',reference=NULL,cleanup=NULL,operation=NULL,revision=test_boxes.revision+1
+            hypervisor_id=$4,domain=$5,power='off',domain_uuid=$6,reference=NULL,cleanup=NULL,operation=NULL,revision=test_boxes.revision+1
          WHERE test_boxes.reset='rolling' AND test_boxes.state='idle'
             AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
     )
@@ -563,6 +676,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     .bind(json!(fingerprint.get("os")))
     .bind(crate::environments::HERE)
     .bind(vm.domain.as_str())
+    .bind(vm.uuid)
     .execute(&mut *tx)
     .await?;
     if saved.rows_affected() == 0 {

@@ -307,11 +307,27 @@ def exercise(h, project, fresh):
     pull.update(state="closed", merged=True, merge_commit_sha=squash, draft=False, merged_at="2026-12-22T10:00:00Z")
     (root / "pulls.json").write_text(json.dumps(pulls))
     tidy(outside)
-    assert sql(f"SELECT count(*) FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.run_id='{outside['id']}'") == "0"
+    followed = """SELECT m.by_host,m.grant_id IS NULL,m.merge_sha,m.integration IS NOT NULL FROM merges m
+        JOIN pull_requests p ON p.id=m.pull_request WHERE m.followed_at IS NOT NULL AND p.run_id="""
+    assert until(lambda: sql(followed + f"'{outside['id']}'"), what="the follow-up") == f"f|t|{squash}|f"
     ask(outside)
     assert git("rev-parse", "HEAD", at=folder(outside)) == later
     git("merge", "-q", "--ff-only", later)
     print("✓ A pull request merged on GitHub counts too; its next worktree starts from what is there now.", flush=True)
+
+    # ---- Merged there as the last commit: the check on it starts by itself
+    direct = built({"direct.txt": "direct\n"})
+    until(lambda: watch(direct) and watch(direct)["reviewed"], what="its pull request")
+    pulls = json.loads((root / "pulls.json").read_text())
+    pull = next(p for p in pulls if p["number"] == watch(direct)["number"])
+    squash = merge.git(remote, "commit-tree", git_push.git(*bare, "rev-parse", pull["head"]["sha"] + "^{tree}"), "-p", "main", "-m", "On GitHub")
+    git_push.git(*bare, "update-ref", "refs/heads/main", squash)
+    pull.update(state="closed", merged=True, merge_commit_sha=squash, draft=False, merged_at="2026-12-22T10:00:00Z")
+    (root / "pulls.json").write_text(json.dumps(pulls))
+    assert until(lambda: sql(followed + f"'{direct['id']}'"), timeout=60, what="its check") == f"f|t|{squash}|t"
+    assert git("rev-parse", "HEAD") == squash
+    tidy(direct)
+    print("✓ One merged on GitHub without a word in the app is followed like the server's own: checkout, then the check.", flush=True)
 
     # ---- It cannot be removed now: later it can, and the work is not failed
     stuck = built({"stuck.txt": "stuck\n"})

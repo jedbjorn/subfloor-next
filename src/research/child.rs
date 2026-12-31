@@ -202,6 +202,7 @@ impl Child {
         let (Some(n), Some(url), Some(title)) = (n, url, args["title"].as_str()) else {
             return Err(bad.into());
         };
+        crate::receipt::fits(title.trim(), MAX_TARGET, "the title")?;
         let listed = Listed {
             n: n as u32,
             title: clip(title),

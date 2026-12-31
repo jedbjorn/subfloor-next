@@ -58,9 +58,10 @@ def exercise(h, project, fresh):
     first, last = sprint["delivery"]["rounds"]
     assert first["tree"] != last["tree"] and last["drive"]["passed"]
     acceptance.integrate(h, project, sprint)
+    acceptance.start(h, sprint)
+    result = acceptance.wait(h, sprint)
     browser("review", old=old["id"], direct=direct["id"], blocked=blocked["id"], build=build["id"], sprint=sprint["id"],
             original=first["tree"], repaired=last["tree"])
-    result = acceptance.wait(h, sprint)
     assert result["drive"]["passed"] and [c["label"] for c in result["checks"]] == [
         "Verification", *(c["label"] for c in extra)]
     assert not saved()["named_checks"]

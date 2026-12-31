@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.7.2"
+RUNNER_VERSION = "1.7.3"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -300,34 +300,47 @@ def free_room(room):
 
 
 def capture(folder, left):
-    """Only flat, regular media. The daemon checks format and capacity again."""
+    """Only flat, regular media, and [name, reason] of what is left out. The
+    daemon checks format and capacity again."""
     files = []
-    omitted = False
+    skipped = []
     if not stat.S_ISDIR(folder.lstat().st_mode):
-        return [], True
+        return [], [["$SF_PROOF_DIR", "it is no folder any more"]]
     with os.scandir(folder) as entries:
         for item in entries:
+            name = item.name.encode(errors="replace").decode()
             try:
-                if (not item.is_file(follow_symlinks=False) or item.name.startswith(".")
-                        or len(item.name.encode()) > 160 or Path(item.name).suffix.lower()
+                if not item.is_file(follow_symlinks=False) or item.name.startswith("."):
+                    skipped.append([name, "not a plain file"])
+                    continue
+                if len(item.name.encode()) > 160:
+                    skipped.append([name, "its name is over 160 bytes"])
+                    continue
+                if (Path(item.name).suffix.lower()
                         not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".webm", ".mp4")):
-                    omitted = True
+                    skipped.append([name, "no PNG, GIF, JPEG, WebP, MP4 or WebM"])
                     continue
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                 with os.fdopen(os.open(item.path, flags | getattr(os, "O_BINARY", 0)), "rb") as f:
                     st = os.fstat(f.fileno())
-                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not 0 < st.st_size <= left:
-                        omitted = True
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                        skipped.append([name, "not a plain file"])
+                        continue
+                    if not 0 < st.st_size <= left:
+                        skipped.append([name, "too large" if st.st_size else "empty"])
                         continue
                     payload = f.read(st.st_size + 1)
                     if len(payload) != st.st_size:
-                        omitted = True
+                        skipped.append([name, "still being written"])
                         continue
                 files.append([item.name, base64.b64encode(payload).decode("ascii")])
                 left -= len(payload)
             except (OSError, UnicodeError):
-                omitted = True
-    return files, omitted
+                skipped.append([name, "could not be read"])
+    # The reply is small beside the files: a flood of names is counted.
+    if len(skipped) > 100:
+        skipped[99:] = [[f"{len(skipped) - 99} more files", "not taken"]]
+    return files, skipped
 
 
 BENCHMARKS_MARK = "# Subfloor keeps this folder out of Git.\n*\n"
@@ -359,7 +372,8 @@ def benchmarks(folder, below="", found=None):
         return found
     with contextlib.suppress(OSError), os.scandir(folder) as entries:
         for item in sorted(entries, key=lambda e: e.name):
-            if len(found) >= 100 or item.name.startswith(".") or item.name.lower() == "readme.md":
+            # One more than the server takes shows it there were more.
+            if len(found) > 100 or item.name.startswith(".") or item.name.lower() == "readme.md":
                 continue
             with contextlib.suppress(OSError, UnicodeError):
                 path = below + item.name
@@ -391,8 +405,8 @@ def observe(command, repo, env, root, room):
     before = private_connections()
     code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)), timeout=None)
     after = private_connections()
-    files, omitted = capture(folder, room)
-    return dict(code=code, log=log, files=files, omitted=omitted, benchmarks=benchmarks(measured),
+    files, skipped = capture(folder, room)
+    return dict(code=code, log=log, files=files, omitted=bool(skipped), skipped=skipped, benchmarks=benchmarks(measured),
                 tcp=after-before if before is not None and after is not None else None)
 
 

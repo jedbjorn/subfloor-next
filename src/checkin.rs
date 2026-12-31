@@ -14,6 +14,9 @@ use uuid::Uuid;
 
 pub const WAITING: &str = "Stopped for your decision.";
 
+/// The longest question to the person, in characters.
+pub const LINE: usize = 360;
+
 /// What the person is asked, as one line of `runs.question`.
 pub fn line(text: &str) -> Option<String> {
     let text = text.trim();
@@ -24,7 +27,7 @@ pub fn line(text: &str) -> Option<String> {
     {
         return None;
     }
-    let mut line: String = text.chars().take(360).collect();
+    let mut line: String = text.chars().take(LINE).collect();
     if line.len() < text.len() {
         line.pop();
         line.push('…');
@@ -81,7 +84,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         -- Reviewed work shows the seat of the step it is running (src/conductor).
         LEFT JOIN LATERAL (SELECT s.seat,s.lane FROM runs s WHERE s.parent_run=t.id
             AND s.status='running' AND s.seat IS NOT NULL LIMIT 1) st ON true
-        LEFT JOIN work_references w ON w.run_id=coalesce(t.job_parent,t.id)
+        LEFT JOIN work_references w ON w.run_id=coalesce(work_of(t.job_parent),t.id)
             AND w.conversation_id=r.conversation_id AND w.project_id=r.project_id AND w.owner_login=r.owner_login
         GROUP BY bucket",
     )

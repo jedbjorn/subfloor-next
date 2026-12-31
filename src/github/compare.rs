@@ -7,45 +7,6 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(PartialEq)]
-struct Pull<'a> {
-    id: u64,
-    head: &'a str,
-    base: &'a str,
-    head_ref: &'a str,
-    base_ref: &'a str,
-    state: &'static str,
-}
-
-fn pull<'a>(repo: &Repository<'_>, number: i32, pr: &'a Value) -> Result<Pull<'a>> {
-    let same_repo = |branch: &str| {
-        pr[branch]["repo"]["full_name"]
-            .as_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case(repo.name))
-    };
-    ensure!(pr["number"] == number && same_repo("base"));
-    let state = match (
-        pr["state"].as_str(),
-        pr["merged"].as_bool(),
-        pr["draft"].as_bool(),
-    ) {
-        (Some("closed"), Some(true), _) => "merged",
-        (Some("closed"), Some(false), _) => "closed",
-        (Some("open"), Some(false), Some(true)) => "draft",
-        (Some("open"), Some(false), Some(false)) if !same_repo("head") => "fork",
-        (Some("open"), Some(false), Some(false)) => "open",
-        _ => anyhow::bail!("Incomplete PR"),
-    };
-    Ok(Pull {
-        id: pr["id"].as_u64().context("missing ID")?,
-        head: sha(&pr["head"]["sha"])?,
-        base: sha(&pr["base"]["sha"])?,
-        head_ref: pr["head"]["ref"].as_str().context("missing head")?,
-        base_ref: pr["base"]["ref"].as_str().context("missing base")?,
-        state,
-    })
-}
-
 #[derive(Serialize)]
 pub(super) struct Snapshot {
     result: &'static str,
@@ -87,8 +48,8 @@ impl Snapshot {
 }
 
 /// The tree and parents of the commit at a PR's head, as GitHub reports it
-/// for exactly that commit in the bound repository. Check PR and the merge
-/// gate both judge a PR by this tree, never by a test merge or a patch.
+/// for exactly that commit in the bound repository. A Dependabot PR and the
+/// merge gate are both judged by this tree, never by a test merge or a patch.
 pub(super) async fn head_commit(
     repo: &Repository<'_>,
     head: &str,
@@ -107,72 +68,35 @@ pub(super) async fn head_commit(
     Ok((tree, parents))
 }
 
-/// The reviewed change sits on the base: one commit on it, or the commits the
-/// host itself made for the work's rounds, each on the one before, with the
-/// default branch merged in where the work was synced with it.
-async fn own_branch(
-    repo: &Repository<'_>,
-    base: &str,
-    tree: &str,
-    head: &str,
-    parents: &[String],
-) -> Result<bool> {
-    Ok(matches!(parents, [parent] if parent == base)
-        || super::draft::recorded_parents(repo.db, repo.project, base, tree, head)
-            .await?
-            .as_deref()
-            == Some(parents))
-}
-
+/// Read a Dependabot PR again and compare it with the source that was
+/// assessed. Anything else than that exact update is `changed`.
 pub(super) async fn compare(
     repo: &Repository<'_>,
-    number: i32,
-    base: &str,
-    tree: &str,
+    pin: Pin<'_>,
     ci: bool,
     required: &[Key],
-    pin: Option<Pin<'_>>,
 ) -> Result<Snapshot> {
-    ensure!(base.len() == 40 && tree.len() == 40);
-    let first = repo.get(Read::Pull(number)).await?;
-    if let Some(pin) = pin {
-        let source = pin.source;
-        if source.number != number
-            || source.base != base
-            || source.tree != tree
-            || !pin.matches(repo.name, &first)
-        {
-            return Ok(Snapshot::empty("changed", ci));
-        }
-        repo.confirm_identity(source.repository_id).await?;
-    }
-    let pr = pull(repo, number, &first)?;
-    let mut snapshot = Snapshot::empty(pr.state, ci);
-    snapshot.head = Some(pr.head.into());
-    snapshot.base = Some(pr.base.into());
-    if pr.state == "open" {
-        // Compare the PR head directly. A GitHub test merge or a patch with
-        // the same content on a different parent isn't the reviewed change.
-        let (remote, parents) = head_commit(repo, pr.head).await?;
-        let remote = remote.as_str();
-        snapshot.tree = Some(remote.into());
-        snapshot.result = if pr.base != base {
-            "base_moved"
-        } else if !own_branch(repo, base, tree, pr.head, &parents).await? {
-            "wrong_parent"
-        } else if remote != tree {
-            "wrong_tree"
-        } else {
-            if ci {
-                (snapshot.ci, snapshot.checks) = checks::collect(repo, pr.head, required).await;
-            }
-            "match"
-        };
-    }
-    let last = repo.get(Read::Pull(number)).await?;
-    if pr != pull(repo, number, &last)? || pin.is_some_and(|p| !p.matches(repo.name, &last)) {
+    let source = pin.source;
+    let first = repo.get(Read::Pull(source.number)).await?;
+    if !pin.matches(repo.name, &first) {
         return Ok(Snapshot::empty("changed", ci));
     }
-    snapshot.ready = snapshot.result == "match" && snapshot.checks.iter().all(Check::satisfied);
+    repo.confirm_identity(source.repository_id).await?;
+    // Compare the PR head directly. A GitHub test merge or a patch with
+    // the same content on a different parent isn't the reviewed change.
+    let (tree, parents) = head_commit(repo, &source.head).await?;
+    ensure!(tree == source.tree && parents == [source.base.as_str()]);
+    let mut snapshot = Snapshot::empty("match", ci);
+    snapshot.head = Some(source.head.clone());
+    snapshot.base = Some(source.base.clone());
+    snapshot.tree = Some(tree);
+    if ci {
+        (snapshot.ci, snapshot.checks) = checks::collect(repo, &source.head, required).await;
+    }
+    let last = repo.get(Read::Pull(source.number)).await?;
+    if !pin.matches(repo.name, &last) {
+        return Ok(Snapshot::empty("changed", ci));
+    }
+    snapshot.ready = snapshot.checks.iter().all(Check::satisfied);
     Ok(snapshot)
 }

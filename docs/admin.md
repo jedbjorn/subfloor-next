@@ -37,11 +37,11 @@ The server owner can use **DevOps** on the welcome screen before adding the firs
 
 The host prepares, lends and cleans shared test machines without starting a DevOps chat. The owner sees requests for a separate dev target in **Server machines**. They also cost no model turns. An explicit message to DevOps can also start a repair. When it has a question, **DevOps** in the project drawer shows it, and your phone gets “DevOps has a question” if you turned on [ntfy alerts](delivery.md#get-a-private-ntfy-alert) for a project.
 
-Each step it sees the server as you do in the app: projects with their folder, mode, dev machine, open flags and imports; work that is queued, running, stopped or waiting on a person, with the host's reason; tailnet devices, test boxes and their leases, add-on versions; sign-ins, remote access, updates; and what needs attention. It never sees other people's chats or prompts, secret values or connection details. Its conversation is private and it has no project working directory. To configure one project's tests, use that project's ADM conversation.
+Each step it sees the server as you do in the app: projects with their folder, mode, dev machine and open flags; work that is queued, running, stopped or waiting on a person, with the host's reason; tailnet devices, test boxes and their leases, add-on versions; sign-ins, remote access, updates; and what needs attention. It never sees other people's chats or prompts, secret values or connection details. Its conversation is private and it has no project working directory. To configure one project's tests, use that project's ADM conversation.
 
 | What the owner asks | What DevOps does |
 | --- | --- |
-| “Onboard my v1 projects in ~/Repos.” | Lists the Git folders and v1 data there, then for each v1 folder in turn adds the project, exports its v1 knowledge, checks the export for secrets and imports it. It stops at the first failure and says what failed. |
+| “Add the project in ~/Repos/my-project.” | Checks that it is a Git folder it may use, adds it as a project and shows its settings. |
 | “Help me connect a private Linux dev machine.” | Walks you through the [one-time steps](tailscale.md#let-devops-enroll-a-trusted-dev-machine) only a person can do, asks you to **Approve** the connection, then sets up and checks the machine by itself. |
 | “Enroll Builder and check it.” | Use the approved connection, register the machine once, install and pair the Linux runner when authorized, then inspect the result. |
 | “Offer Builder to the project asking for a Linux VM.” | Match a pending request, check the selected machine and offer the assignment. The project keeps its current active target until ADM proves the new one. |
@@ -138,7 +138,7 @@ The release that brings this changes existing entries once and ends no session:
 - A decision from chat that was waiting for an approval is in force for its author.
 - A short decision made on a feature holds for that feature's stream. A long one stays in force as it is and is [distilled](workspace.md#long-records) once Jev is on.
 - Every preference is global, since it applied in all of that person's projects before.
-- Proposals from a v1 import stay proposals. Retired and replaced entries stay readable.
+- A proposal from a v1 import that nobody accepted is retired, never in force. Retired and replaced entries stay readable.
 
 **In a project with several members** every member's agents were given each decision in force. Afterwards only its owner's agents are, and the others read it by name. Put what everyone's agents must follow in a [project rule](workspace.md#project-rules). For a project with one person nothing changes.
 
@@ -234,7 +234,7 @@ Assignments keep their original target. A project can remain in this view after 
 All projects, including those using only **Local**, can borrow from **Admin → Environments → Shared test boxes**. Borrowing leaves the active dev target, saved checks and project settings alone.
 
 1. **Designate a guest.** The server discovers the live Tailscale `tag:sf-test` and uses [Tailscale SSH](tailscale.md#test-boxes) with the guest’s test account. The host excludes itself and production devices. Removing the tag withdraws access. There is no separate registration, project assignment or backup check.
-2. **Ask for a capability.** The `test_box` tool takes a platform and required tools. The host reserves the first compatible free guest. If all matches are busy, it waits. One batch has the machine at a time. A waiting project gets its turn before the current borrower starts another batch. Other projects see only **Another project** and the remaining time.
+2. **Ask for a capability.** The `test_box` tool takes a platform and required tools. The host reserves the first compatible free guest. If all matches are busy, it waits. A request that a machine refused goes back to it after the reason changed, and for the same reason after a wait that doubles from 5 minutes up to four hours. One batch has the machine at a time. A waiting project gets its turn before the current borrower starts another batch. Other projects see only **Another project** and the remaining time.
 3. **Run the checks.** The host checks unattended access, guest administration and basic tools. A graphical guest also needs automatic login. When the machine is a dev target, check its runner and add-ons separately. Only the saved verification on the intended candidate and settings proves the project passed.
 4. **Keep the evidence.** The tool’s **send** operation brings a Git checkout with the current changes, and no connection credentials, to `~/work`. A later send writes only the files that differ and keeps ignored folders tagged with `CACHEDIR.TAG`, such as Cargo's `target`; other files not in Git go. Over 15 GB, or if that fails, the checkout starts over. Use the loan’s scratch directory or `$TMPDIR` for screenshots, recordings and notes. Save results in the project before release. Never put credentials on a shared guest.
 5. **Return the machine.** The host also handles return on cancellation, failure, expiry or loss of the borrower. It checks for private inputs and workspace files left behind, including those of a paired runner. On a rolling guest a checkout with compiled code waits in `~/.cache/subfloor/kept` for the same project's next loan, unless it takes more than 15 GB or leaves less than 2 GB free. The host removes it before another project gets the machine. Server originals stay in Test files. An uncertain operation is never replayed automatically.
@@ -242,6 +242,13 @@ All projects, including those using only **Local**, can borrow from **Admin → 
 **Rolling** is the default. Keep working tools and OS updates across projects. Try installed versions first and isolate any temporary dependencies. Clean up the run’s own files, processes and settings. The next borrower does not need a reset or a new image. A recovery snapshot is a fallback. The owner manages external backups independently. Subfloor never asks for confirmation.
 
 **Managed reset** is an explicit choice on a box the server can control. In **Admin → Server → Configure test box**, select **Snapshots** and a powered-off libvirt image. Subfloor checks the guest and saves a separate **Fresh** image, leaving the original untouched. It resets automatically on return and withholds the machine if the reset fails. A shared Fresh image contains system tools only. An optional **Ready** image is private to its project and tied to a Fresh generation. Each image costs disk space. Keep restricted inputs out of shared images.
+
+**Virtual machines run while they are used.** A shared machine that is a VM of this server is shut down properly within 15 minutes after its last loan and clean-up. A loan, a dev check or maintenance starts it and waits until it answers. The loan shows **Starting**, and the machine shows **Off, starts when needed**. That also goes for one you started by hand. **Pause** the machine to work on it yourself: the server then neither starts it nor shuts it down. Real computers, machines the server only reaches over the network and VMs that are no test machine are never started or shut down.
+
+- The server recognizes a running Linux guest by its machine ID. For any other machine, choose **Is this a VM on this server?** on its card in **Admin → Server** and pick the VM. **Not this VM** takes the link back.
+- When the server is short of memory, the VM is not started. The request waits and says why.
+- If a VM does not start on the second try or does not answer, the next free machine is used and the machine shows **The machine did not start**. The server tries again every hour. Use **Check again** or **Reset now** after repairing it.
+- The guest has to follow a normal shutdown request. A desktop that asks first stays on, and the server asks again later. The QEMU guest agent avoids that. The server never cuts the power of a rolling guest.
 
 **When something fails**, the host first checks the guest and attempts supported repairs. Other suitable machines can still serve the queue. An application assertion stays with the project. Open the machine on **Admin → Server** to see a remaining problem.
 
@@ -356,7 +363,7 @@ Each step starts from its own clean copy of the same candidate, with its own tem
 
 Use plain names such as **Lint** or **Build**. Project members can see them. Keep credentials out of names, commands and output. For a paired target, update [the runner](tailscale.md#4-pair-the-dev-runner) before adding checks. Older runners support their existing single check. To remove the main verification command, clear the additional checks too.
 
-In **Review**, read **Verification results** on the relevant round. Open **Verification log** for the combined output. On a repaired candidate, compare the new results with the earlier round. After a merge, **Git handoff → Integration** runs the selected dev checks again on the integrated revision and keeps separate results.
+In **Review**, read **Verification results** on the relevant round. Open **Verification log** for the combined output. On a repaired candidate, compare the new results with the earlier round. After a merge the server runs the selected dev checks again on the merged revision. **Git handoff** keeps those results apart.
 
 ## Live drive
 
@@ -521,77 +528,15 @@ Open **Admin → Services → Production health** on the host. Subfloor can show
 
 Summaries expire 24 hours after observation. To discard both earlier, choose **Clear summary** and confirm, or use the latest revision and `./scripts/subfloor cli diagnostics clear PROJECT_ID --revision REVISION`. Any text you sent to a chat persists with that chat. Remove the external export yourself when you finish with it.
 
-## Transfer v1 project knowledge
+## Bring a v1 project in
 
 See [switch an existing project](workspace.md#switch-an-existing-project) for the order of work and how to return to the original runtime.
 
-When v1 runs on this server, ask DevOps: “Onboard my v1 projects in ~/Repos.” It runs the bundled exporter into Subfloor's private state, checks the export for likely secrets, and imports it with decisions as proposals. Accepting them stays with you, and so does anything the secret check flags: DevOps shows where and what kind, never the value. Undo works as below.
+1. Pause the project's work in v1. Keep its repository and make a backup of its database there.
+2. Add the repository as a project, or ask DevOps to add it by its folder.
+3. Put the backup, or an export of what you want to keep, in a chat with the project's planner. Take secrets out first. Ask it to read the streams, features, specs, decisions and flags and to save what still counts. It writes them with its own tools, as it does any other day, and you see each record in the project at once.
+4. Look at **Roadmap**, **Docs**, **Decisions** and **Flags** with the planner, and leave out what is finished or outdated.
 
-From another machine, transfer it yourself. The server owner can transfer reviewed knowledge from a v1 project into a fresh personal Next project. Pause the v1 project's work. On the machine that runs v1, run the exporter from the Next folder, naming the v1 project folder (the one with `.super-coder`):
+Chats, sessions, jobs, settings, logins and credentials stay in v1. Use one owning runtime per project.
 
-```sh
-./scripts/subfloor-v1-export --from ~/Repos/my-project v1-backup.db --output knowledge.json
-```
-
-The exporter finds the project's v1 database, copies it to the new private file `v1-backup.db` with SQLite's online backup, checks the copy and writes `knowledge.json`. Keep the backup for recovery. To use a backup you already have, such as a file from v1's `db_backups` folder, pass it instead: `./scripts/subfloor-v1-export BACKUP --output knowledge.json`. Without `--output` it only checks and prints counts. The supplied backup must be a standalone regular file. An empty `-wal` or `-shm` file beside it is fine; one with data is refused. The export is bounded to 16 MiB and retains original content and source IDs from supported knowledge tables. v1 put no limits on its records, so a value Next can't hold as it is gets changed without losing text: a title over 240 bytes is shortened with the full title at the top of the record's text, an empty one is named by its v1 number, and line breaks in a title become spaces. The exporter lists each change by record, and so does the preview. If the export still stops, the message names the v1 record and field to fix, and nothing is left behind, so run the same command again. Remove secrets and outdated instructions from the reviewable copy. **Choose JSON** reads the file from the computer running your browser, so copy `knowledge.json` there first if that is a different machine.
-
-1. Open the desired Git repository in a clean Next project before work chats, jobs, invitations, sharing, skills or planning records exist. Its **ADM** chat can walk you through the transfer without blocking it. Keep v1's runtime paused for the project during transfer.
-2. Open **Admin → Import from v1 → Choose JSON**. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.
-3. Current legacy decisions import as proposals by default. To enable them immediately, explicitly select **Activate all current decisions** after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. Imports skip Jev scoring. The preview flags features with more than 20 active decisions. Review these before activating them. Choose **Import records** and confirm the preview. The import is atomic and saves a receipt. If a response is lost, **Refresh** the receipt before attempting a new import. Exact retries are deduplicated.
-4. On the finish screen, **Review decisions** opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so **Undo import** is gone afterward. An accepted decision is in force and yours. A long one is then [distilled](workspace.md#long-records) like any long record. **Docs** hides the checklists made from v1 tasks behind a count and a **Show** switch. Flags keep the v1 open or resolved state and their priority, so nothing needs sorting there. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use **Environments** to check your separately selected dev setup.
-5. The receipt offers **Undo import** only before later activity, sharing or changes. Confirm to remove the imported records, with any later update from v1, while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.
-
-### Bring in newer v1 records
-
-If v1 changed after the import, export again and choose the new file under **Admin → Import from v1 → Bring in a newer export**, or ask DevOps to export and import the project again. The project can be shared and at work by now. The preview counts what is new, updated, kept and unchanged:
-
-- A record that is new in v1 is added. New decisions always arrive as proposals.
-- A record that changed in v1 is updated only if nobody changed it in Next. Otherwise Next's version is kept and listed. A decision you approved, rejected or retired is always kept.
-- Nothing is deleted or added twice, and the same file again changes nothing. An export of another v1 project is refused.
-
-Undo covers the whole import. A project that was still pristine can undo the import and its updates together. A project already in use has no undo, so read the preview first.
-
-The server owner can do the same in a terminal on the server. The first command saves nothing and prints counts, never record text. The second imports exactly that preview:
-
-```sh
-./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json
-./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json --confirm TOKEN
-```
-
-### Start without the old decisions
-
-The server owner can remove the decisions an import brought, one project at a time, to start with none. The first command saves nothing and counts what would go. The second removes exactly that:
-
-```sh
-./scripts/subfloor cli clear-v1-decisions PROJECT_ID
-./scripts/subfloor cli clear-v1-decisions PROJECT_ID --confirm TOKEN
-```
-
-- Only untouched v1 decisions still proposed or superseded can go. Approved, rejected or retired decisions stay, along with every decision made in Next.
-- Streams, features, documents, flags, tasks and skills stay. That includes a doc named "V1 decision #…", which holds the full text of a decision over 16 KiB. The preview names these, so you can retire them in **Docs**.
-- The feature each removed decision named in v1 is no longer linked by accepting it. Its number in Next isn't used again.
-- Nothing counts as turned down, so what Jev learns from is unchanged.
-
-There is no undo in Next. The decisions stay in v1, and a newer export doesn't bring them back. To propose them again, add `--decisions-again` to both `import-v1` steps. The last export file works too.
-
-### Start without the old flags
-
-The server owner can remove the flags an import brought too, one project at a time. Name the ones to keep by their number in Next. The first command saves nothing, counts what would go and lists the ones you keep. The second removes exactly that, with the same `--keep`:
-
-```sh
-./scripts/subfloor cli clear-v1-flags PROJECT_ID --keep 12,34
-./scripts/subfloor cli clear-v1-flags PROJECT_ID --keep 12,34 --confirm TOKEN
-```
-
-- Every flag from v1 goes, open or resolved, also one you moved, resolved or added to in Next. The preview counts these.
-- The flags you keep stay exactly as they are, and so does every flag made in Next. Leave `--keep` out to keep none from v1. A number the project doesn't have stops the command.
-- Features, documents and everything else stay. That includes a doc named "V1 flag #…", which holds the full text of a flag over 16 KiB. The preview names these, so you can retire them in **Docs**.
-- Remaining flags keep their numbers, and a removed one's number isn't used again. Work under way goes on, and the preview names its features.
-
-There is no undo in Next. The flags stay in v1, and a newer export doesn't bring them back, so back up first if you may want them.
-
-### Project skills
-
-The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills**, choose with **Edit** which roles it is for, and **Enable** it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.
-
-Conversations, sessions, old shell identities, jobs, wakes, operational settings, logins and credentials stay in the legacy archive. No legacy work is launched by the import. The [v1 transfer notes](research/v1-transfer.md) describe field mapping, supported backup shapes, validation limits and test evidence.
+Earlier releases had an import. The records it brought in stay as they are and read like any others. A decision it proposed that nobody accepted is under **Retired** and was never in force. **Docs** keeps the checklists made from v1 tasks behind a count and a **Show** switch.

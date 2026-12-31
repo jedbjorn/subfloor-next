@@ -659,6 +659,8 @@ fn continuation(steps: &mut Vec<Value>, run: &Value, clock: &Value) {
     if wake != "off" {
         let state = match follow["status"].as_str() {
             Some("running") => "active",
+            // Its own jobs bring the next one.
+            Some("complete" | "verified") if follow["job_wake"] == "pending" => "active",
             Some("complete" | "verified") => "done",
             Some("queued") => "pending",
             None if wake == "pending" => "pending",

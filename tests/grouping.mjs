@@ -106,7 +106,7 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await page.setViewportSize({ width: 1366, height: 850 })
 
   // A decision sits with its own stream, or with the whole project. The cards that link a longer
-  // record do not place it. What an import proposed is listed with the import only.
+  // record do not place it.
   const first = (await (await page.request.get(origin + '/api/state?project=' + grouped)).json()).decisions.find(d => d.number === 1)
   const stream = (await plan()).streams.find(s => s.name === 'Billing')
   assert((await page.request.post(origin + '/api/entries/' + first.id,
@@ -120,16 +120,8 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   assert.deepEqual(await labels(group(list, 'Whole project'), 4), ['Decision #3 · Keep one currency per account',
     'Decision #2 · Exports are CSV first'])
   await group(list, 'Whole project').getByText('Feature #1 · Export invoices, Feature #2 · Saved views', { exact: true }).waitFor()
-  assert.equal(await list.locator('article input[type=checkbox]').count(), 0)
   assert.equal(await list.getByRole('button', { name: 'Approve', exact: true }).count(), 0)
   await shot(page, 'grouped-decisions')
-  await page.getByLabel('Decision status').selectOption('imported')
-  await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 2)
-  assert.deepEqual(await labels(list, 2), ['Project rules', 'Imported from v1'])
-  assert.deepEqual(await labels(list, 4), ['Decision #5 · Round to two places', 'Decision #4 · Charge tax by delivery address'])
-  // Only what an import proposed is accepted, in one pass.
-  assert.equal(await list.locator('article input[type=checkbox]').count(), 2)
-  await page.getByLabel('Decision status').selectOption('')
   await page.getByLabel('Search decisions', { exact: true }).fill('CSV')
   await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 1)
   assert.deepEqual(await labels(list, 2), ['Project rules', 'My decisions'])

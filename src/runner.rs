@@ -129,7 +129,8 @@ pub struct Job {
     /// The project's test files (test_files.rs).
     pub test_files: Option<crate::test_files::Turn>,
     /// A model used as a function: its whole answer is JSON of this schema.
-    /// Codex and Claude Code hold it to that; OpenCode has its prompt alone.
+    /// Codex and Claude Code hold it to that. OpenCode has no way to, so it
+    /// gets no such work (`research::lead::formed`).
     pub schema: Option<serde_json::Value>,
 }
 
@@ -154,6 +155,14 @@ impl Job {
             Some(rules) => rules.opening(&prompt),
             None => prompt,
         }
+    }
+
+    /// Whose turn this is: its seat in reviewed work, else the chat's role.
+    pub(crate) fn role(&self) -> &str {
+        let seat = self.rules.as_ref().map(|rules| rules.seat());
+        seat.filter(|s| !s.is_empty())
+            .or(self.records.as_ref().map(|grant| grant.role()))
+            .unwrap_or_default()
     }
 
     /// All project rules, for the harness's system slot, and for the same
@@ -700,10 +709,17 @@ pub async fn run(
     .await;
     // However the turn ended, what it measured is read.
     if let Some(grant) = job.records.as_ref().filter(|g| !g.delegated()) {
-        let seat = job.rules.as_ref().map(|rules| rules.seat());
-        let role = seat.filter(|s| !s.is_empty()).unwrap_or(grant.role());
-        let db = &grant.reader().0.db;
+        let (db, role) = (&grant.reader().0.db, job.role());
         crate::benchmarks::store(db, &grant.bench, grant.run(), role).await;
+        if done.is_err() {
+            for note in grant.bench.unheard() {
+                crate::receipt::later(db, grant.run(), Some(role), &note).await;
+            }
+        }
+    }
+    // An answer it did not get comes when this seat starts again.
+    if let Some(marks) = &job.marks {
+        marks.leave(job.role()).await;
     }
     let mut out = done?;
     // Whatever a provider, check or remote runner returned, nothing readable
@@ -737,8 +753,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     } else {
         None
     };
-    // Where this turn's results are left: the folder it works in, and a
-    // review's own copy. Never the project's own folder. Read when this ends.
+    // What it is told about benchmarks. A turn from before `sc benchmark save`
+    // left them in the folder it works in and a review's own copy, never in
+    // the project's own folder: they are read when this ends.
     let _bench = match &job.records {
         Some(grant)
             if job.shell()
@@ -757,10 +774,10 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
                 crate::benchmarks::open(
                     db,
                     &grant.bench,
-                    run,
+                    (run, job.role()),
                     job.session,
                     &places,
-                    aside.is_some(),
+                    job.marks.as_ref().is_some_and(|m| m.has("benchmark")),
                     lasting,
                 )
                 .await,

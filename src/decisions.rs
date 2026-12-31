@@ -74,13 +74,16 @@ pub(crate) struct Filing<'a> {
 
 /// File an entry. It is in force when this returns, with the person's own
 /// messages of the turn as its evidence. No model is asked and nothing waits.
-/// The answer tells the lead what to say.
-pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<&'static str, String> {
+/// The answer says what was saved, and what the lead has to say about it.
+pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<String, String> {
     // Line breaks are the model's layout, never a reason to lose the entry.
     let body = f.body.split_whitespace().collect::<Vec<_>>().join(" ");
     let f = &Filing { body: &body, ..*f };
     if !store::one_line(f.body) {
-        return Err("Nothing recorded yet. Send it again as one line of at most 280 characters.".into());
+        return Err(format!(
+            "Not recorded. Send it as one line of at most 280 characters. It has {}.",
+            f.body.chars().count()
+        ));
     }
     let sources = said(&app.db, f.run).await.map_err(failed)?;
     if sources.is_empty() {
@@ -88,24 +91,32 @@ pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<&'static str, Stri
     }
     let refused = |e: crate::ApiError| crate::records::refusal(&e);
     let mut tx = app.db.begin().await.map_err(|e| refused(e.into()))?;
-    let (id, number) = store::file(&mut tx, f, &sources).await.map_err(refused)?;
-    let (kind, title, answer) = match (f.preference, f.wide) {
+    let (id, number, new) = store::file(&mut tx, f, &sources).await.map_err(refused)?;
+    let (kind, title, what, say) = match (f.preference, f.wide) {
         (false, _) => (
             "decision",
             "Decision recorded",
-            "Recorded and in force. Do not repeat it.",
+            format!("Decision #{}", number.unwrap_or_default()),
+            "",
         ),
         (true, false) => (
             "preference",
             "Project preference recorded",
-            "Recorded for this project and in force. Say in one sentence that it is recorded for this project and can hold in all their projects if they say so. Do not ask and do not wait.",
+            "Preference for this project".into(),
+            " Say in one sentence that it is recorded for this project and can hold in all their projects if they say so. Do not ask and do not wait.",
         ),
         (true, true) => (
             "preference",
             "Global preference recorded",
-            "Recorded for all their projects and in force. Say so in one sentence.",
+            "Preference for all their projects".into(),
+            " Say so in one sentence.",
         ),
     };
+    // The same words again, as after an answer that got lost: recorded once.
+    if !new {
+        tx.commit().await.map_err(|e| refused(e.into()))?;
+        return Ok(format!("{what} is recorded already, in force: {body}"));
+    }
     // The line under the reply. It never holds the statement or the chat.
     sqlx::query(
         "INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title,number)
@@ -127,7 +138,7 @@ pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<&'static str, Stri
     } else {
         app.changed();
     }
-    Ok(answer)
+    Ok(format!("{what} recorded, in force: {body}{say}"))
 }
 
 /// Something the person wrote in this chat.

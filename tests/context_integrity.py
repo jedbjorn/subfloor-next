@@ -12,11 +12,6 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     def publish(body, prior=None, remote=None):
         return request(url + "/decisions", {"body": body, "supersedes": prior}, remote=remote)["id"]
 
-    def propose(body, prior):
-        """A proposal to replace a decision, as a v1 import leaves one. Nothing else is ever proposed."""
-        return sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
-                       VALUES('{pid}','{user}','{body}','proposed','{prior}') RETURNING id""").split()[0]
-
     def feature():
         return next(f for f in request(url + "/plan")["features"] if f["id"] == fid)
 
@@ -32,28 +27,18 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     unrelated = publish("Different question", remote=user)
     request(url + "/decisions", {"body": "Not mine to replace", "supersedes": original}, remote=user, status=403)
     prior = original
-    for via_proposal, rule in [(False, "Keep grapheme clusters"), (True, "Store normalized clusters")]:
+    for rule in ("Keep grapheme clusters", "Store normalized clusters"):
         before = feature()
         revision = plan_revision()
-        competing = propose("Discarded alternative", prior)
-        if via_proposal:
-            current = propose(rule, prior)
-            assert feature() == before and plan_revision() == revision
-            request(url + "/features", {**before, "decisions": [current]}, status=400)
-            request("decisions/" + current + "/accept", {}, remote=user, status=404)
-            request("decisions/" + current + "/accept", {})
-        else:
-            current = publish(rule, prior)
+        current = publish(rule, prior)
         after = feature()
         assert after["revision"] == before["revision"] + 1 and plan_revision() == revision + 1
         assert after["decisions"] == [current]
         assert next(f for f in request(url + "/plan")["features"] if f["id"] == second)["decisions"] == [current]
         request(url + "/features", before, status=409)
         request(url + "/features", {**after, "decisions": [prior]}, status=400)
-        request("decisions/" + competing + "/accept", {}, status=409)
         states = {d["id"]: d["status"] for d in request("state?project=" + pid)["decisions"]}
-        assert prior not in states and competing not in states and states[unrelated] == "active"
-        assert sql(f"SELECT status FROM decisions WHERE id='{competing}'") == "obsolete"
+        assert prior not in states and states[unrelated] == "active"
         # More relevant, more recent candidates would crowd out an unlinked replacement.
         sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
                 SELECT '{pid}','local','Repeat context filler '||n,'active','local'
@@ -61,26 +46,21 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
         item = request(url + "/runs", {"kind": "ask", "prompt": "repeat context",
                                        "feature_id": fid, "selection": selection})
         answer = wait_for(item, "complete")["answer"]
-        assert rule in answer and "Discarded alternative" not in answer and "Original grapheme" not in answer
-        if via_proposal:
-            assert "Keep grapheme clusters" not in answer
+        assert rule in answer and "Original grapheme" not in answer
+        assert rule == "Keep grapheme clusters" or "Keep grapheme clusters" not in answer
         prior = current
 
-    # Competing accept operations serialize with edits and cannot publish twice.
-    options = [propose("Option " + n, prior) for n in ("A", "B")]
-
-    def accept(candidate):
+    # Competing replacements serialize with edits and cannot publish twice.
+    def replace(name):
         try:
-            request("decisions/" + candidate + "/accept", {})
+            return publish("Option " + name, prior)
         except AssertionError as error:
             assert error.args[0][2] == 409, error
-            return None
-        return candidate
 
     with ThreadPoolExecutor(2) as pool:
-        winners = list(filter(None, pool.map(accept, options)))
+        winners = list(filter(None, pool.map(replace, ("A", "B"))))
     assert len(winners) == 1 and feature()["decisions"] == winners
-    print("✓ Direct and accepted replacements preserve linked instructions under 21 newer rules, stale edits and competing acceptances", flush=True)
+    print("✓ Replacements preserve linked instructions under 21 newer rules, stale edits and competing writes", flush=True)
 
     # Real fixture output and patch, then enough completed turns to cross
     # both page limits without hundreds of model calls.
@@ -138,12 +118,11 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     print("✓ Authorized historical links across 501 newer chats and 105 turns, expiry and private cross-project denial", flush=True)
 
     if browser_port:
-        candidates = [propose(name, winners[0]) for name in ("Selected Unicode proposal", "Competing Unicode proposal")]
         # A fresh workspace legitimately selects the most recent chat.
         # Use a different valid chat for the mismatched output link.
         wrong = next(c["id"] for c in recent["conversations"] if c["id"] != recent["conversation_id"])
         fixture = {"project": pid, "conversation": cid, "review": rid, "outputs": outputs, "feature": fid,
-                   "winner": candidates[0], "wrong": wrong}
+                   "replaced": winners[0], "wrong": wrong}
         subprocess.run(["node", "tests/browser.mjs", str(browser_port), "--context", json.dumps(fixture)], check=True)
 
 

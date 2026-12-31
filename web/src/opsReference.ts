@@ -214,7 +214,6 @@ export function examples(machines: ServerMachine[], rows: MachineRow[]): Example
     tagged ? { label: 'Add ' + short(tagged.name), text: 'Add ' + tagged.name + ' as a dev machine and check it.' }
       : { label: 'Add a dev machine', text: 'Help me connect a dev machine.' },
     { label: 'Make a test box', text: 'Help me set up a test box.' },
-    { label: 'Bring in v1 projects', text: 'Onboard my v1 projects in ~/Repos.' },
     { label: 'What is waiting on me?', text: 'What is blocked, and what is waiting on me?' },
     { label: 'Audit the server', text: 'Audit the server.' },
     { label: 'Update the server', text: 'Update the server when it’s idle.' },

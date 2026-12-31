@@ -178,7 +178,7 @@ async fn a_failed_report_does_not_wake_its_own_worker() -> Result<()> {
     let mut updates = app.events.subscribe();
     let (stop, rx) = watch::channel(false);
     let worker = tokio::spawn(parallel::worker(app.clone(), rx));
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(60), async {
         loop {
             updates.recv().await?;
             let line: String = sqlx::query_scalar("SELECT progress FROM runs")

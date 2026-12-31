@@ -150,10 +150,10 @@ def contents(tree):
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
         assert (tree / name).is_file()
     assert {p.name for p in (tree / "docs/research").iterdir()} == {
-        "v1-feature-parity.md", "v1-transfer.md", "role-posture.md"}
+        "v1-feature-parity.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
         assert (web / "licenses" / (notice + ".txt")).is_file()
-    for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/uninstall", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
+    for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/uninstall", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner",
                  "bin/sf", "bin/subfloord", "bin/subfloor-desktop"):
         assert os.access(tree / name, os.X_OK), name
     assert (tree / "sc").is_symlink() and (tree / "sc").resolve() == tree / "scripts/sc"
@@ -223,7 +223,7 @@ def verify(archive, args):
             suites.extend([[], ["--context", "--browser"], ["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
                            ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
-                           ["--legacy"], ["--legacy-ui"], ["--starters"], ["--role-starters"], ["--attach"], ["--attach-ui"], ["--families"], ["--families-ui"],
+                           ["--starters"], ["--role-starters"], ["--attach"], ["--attach-ui"], ["--families"], ["--families-ui"],
                            ["--check-in"], ["--check-in-ui"], ["--compaction"], ["--compaction-ui"], ["--vault"], ["--vault-ui"], ["--research-ui"], ["--research-views"],
                            ["--role-handoff-ui"],
                            ["--units"], ["--units-ui"], ["--git-handoff"], ["--git-handoff-ui"],
@@ -241,7 +241,7 @@ def verify(archive, args):
                            ["--checks"], ["--checks-ui"],
                            ["--event-intake"], ["--event-intake-ui"],
                            ["--sprint-go"], ["--sprint-go-ui"],
-                           ["--ops-admin"], ["--ops-server"], ["--ops-ui"], ["--ops-onboard"], ["--ops-fleet"], ["--ops-limits"], ["--ops-limits-ui"],
+                           ["--ops-admin"], ["--ops-server"], ["--ops-ui"], ["--ops-fleet"], ["--ops-limits"], ["--ops-limits-ui"],
                            ["--defaults"], ["--defaults-ui"], ["--select-model"], ["--model-list"],
                            ["--communication"], ["--communication-ui"], ["--docs"],
                            ["--questions"], ["--questions-ui"], ["--questions-cli"],
@@ -265,7 +265,6 @@ def verify(archive, args):
             (tree / "web/node_modules").symlink_to(ROOT / "web/node_modules", target_is_directory=True)
         if args.exercise:
             subprocess.run([sys.executable, "-B", "tests/pilot.py"], cwd=tree, env=env, check=True)
-            subprocess.run([sys.executable, "-B", "tests/legacy_export.py"], cwd=tree, env=env, check=True)
             subprocess.run([sys.executable, "-B", "tests/media.py", str(tree / "sc")],
                            cwd=tree, env=env, check=True)
         if args.desktop:

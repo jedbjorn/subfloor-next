@@ -114,7 +114,6 @@ def exercise(h, project, fresh):
     # and only they change it: a teammate reads it.
     proposed, proposed_number = decide("Sessions last a week", remote=h.USER)
     assert sql(f"SELECT status||' '||coalesce(accepted_by,'-') FROM decisions WHERE id='{proposed}'") == "active -"
-    api(f"decisions/{proposed}/accept", {}, status=409)
     seen = {d["id"]: d for d in api("state?project=" + pid, remote=h.USER)["decisions"]}
     assert seen[new]["author"] == h.OWNER and not seen[new]["mine"] and "accepted_by" not in seen[new], seen[new]
     assert seen[proposed]["author"] == h.USER and seen[proposed]["mine"], seen[proposed]

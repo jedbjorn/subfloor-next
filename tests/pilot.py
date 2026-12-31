@@ -9,7 +9,6 @@ import uuid
 import defaults
 import integration as host
 import launcher
-import legacy_export
 
 
 def repository(path):
@@ -66,12 +65,9 @@ def pilot(home):
         team = repository(home / "Existing app")
         one, two = solo["id"], team["id"]
         solo_path, team_path = "projects/" + one, "projects/" + two
-        knowledge = legacy_export.export_fixture(home / "transfer")
-        transfer = team_path + "/legacy/"
-        preview = host.request(transfer + "preview?activate=true", knowledge)
-        receipt = host.request(transfer + "import?activate=true", knowledge,
-                               headers={"X-Legacy-Preview": preview["token"]})
-        assert receipt["can_undo"] and len(snapshot(two)["decisions"]) == 2
+        for body in ("Use whole numbers.", "Keep negative inputs working."):
+            host.request(team_path + "/decisions", {"body": body})
+        assert len(snapshot(two)["decisions"]) == 2
         assert not snapshot(one)["decisions"] and not snapshot(two)["runs"]
         host.request("preferences", {"theme": "Light", "converter_style": "terminal"})
         plan = snapshot(one)
@@ -120,7 +116,6 @@ def pilot(home):
         assert snapshot(one)["delivery_defaults"] == saved and not snapshot(one)["decisions"]
         assert snapshot(two)["delivery_defaults"]["quick"] == defaults.DIRECT
         assert len(snapshot(two)["decisions"]) == 2
-        assert not host.request(transfer + "report")["receipt"]["can_undo"]
         for pid, turn, name in [(one, quick, "Quick fixes"), (two, sprint, "Existing app")]:
             state = snapshot(pid)
             assert state["preferences"]["converter_style"] == "terminal"
@@ -131,7 +126,7 @@ def pilot(home):
             assert saved_run.get("feature_ref") == original.get("feature_ref")
             assert b"a - b" in (home / name / "calculator.py").read_bytes()
             assert (home / name / "local.txt").read_text().startswith("Local notes")
-        print("✓ Trial restart kept v1 decisions, private settings and identical HTML. Neither checkout changed", flush=True)
+        print("✓ Trial restart kept decisions, private settings and identical HTML. Neither checkout changed", flush=True)
 
     finally:
         launch("stop")

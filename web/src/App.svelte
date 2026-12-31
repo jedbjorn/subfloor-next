@@ -327,10 +327,6 @@
           <Deferred label="test files" load={() => import('./TestFiles.svelte')}>
             {#snippet children(TestFiles)}<TestFiles/>{/snippet}
           </Deferred>
-        {:else if ws.route.admin === 'Import from v1' && ws.data.is_owner}
-          <Deferred label="the importer" load={() => import('./LegacyImport.svelte')}>
-            {#snippet children(LegacyImport)}<LegacyImport/>{/snippet}
-          </Deferred>
         {:else if ws.route.admin === 'Worktrees' || ws.route.admin === 'Dependencies' || ws.route.admin === 'Services'}
           {const view = $derived(ws.route.admin)}
           <Deferred label="Admin" load={() => import('./Admin.svelte')}>

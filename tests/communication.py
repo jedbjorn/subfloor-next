@@ -7,6 +7,8 @@ import uuid
 from doc_urls import docs_url
 import ops_admin
 
+GIVE = "A file for the person: "
+
 
 def install(h):
     # Keep both providers' ordinary sandbox and protocol checks. The capture
@@ -113,10 +115,10 @@ def exercise(h, project, fresh):
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta
-            delta = "For shareable outputs, " + delta.split("For shareable outputs, ")[-1]
-        # The one other thing each turn needs: its own output folder.
+            delta = GIVE + delta.split(GIVE)[-1]
+        # The one other thing each turn needs: how it gives the person a file.
         folder, _, delta = delta.partition("\n\n")
-        assert folder.startswith("For shareable outputs, use directory /tmp/.subfloor-outputs/") and "\n" not in folder
+        assert folder.startswith(GIVE) and "sc output publish FILE" in folder and "\n" not in folder
         assert delta == "Current operator request:\nWhat should pass?", delta
 
     switched = turn("Continue with the saved command.", conversation_id=first["conversation_id"],

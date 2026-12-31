@@ -1,7 +1,11 @@
 import type { JobSummary, Run, Status } from './api'
 
 export function sprintStatus(sprint: Run): Status {
-  if (sprint.job_followup) return sprint.job_followup.status
+  if (sprint.job_followup) {
+    const { status, job_wake } = sprint.job_followup
+    if (status !== 'complete' && status !== 'verified') return status
+    return job_wake === 'pending' ? 'running' : job_wake === 'skipped' ? 'blocked' : status
+  }
   if (sprint.status === 'queued' || sprint.status === 'running') return sprint.status
   if (sprint.job_wake === 'pending' || sprint.timing?.steps.some(s => s.stage === 'jobs' && s.state === 'active')) return 'running'
   if (sprint.job_wake === 'skipped' && (sprint.status === 'complete' || sprint.status === 'verified')) return 'blocked'
@@ -25,5 +29,5 @@ export const wakeLabel = {
   off: undefined,
   pending: 'Continues once this turn and its jobs finish.',
   queued: 'Automatic follow-up',
-  skipped: 'Follow-up skipped. Check the results before continuing.',
+  skipped: 'The agent gets the results with your next message.',
 }

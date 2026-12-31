@@ -33,15 +33,15 @@ As the local server operator, use the packaged CLI directly with the desired pro
 
 In **Chats**, choose **Jobs** (Background jobs on small screens) to list your latest 100 jobs in the project. Open a job to view its live log and status. Agent-started jobs also appear below the originating chat response and can link back to its conversation. A sprint with a pending follow-up remains on the running board and offers **View jobs** when the original turn finishes.
 
-When an ordinary Ask, Direct Build or unreviewed Team sprint answers while a job is queued or running, or before it was given the result of one that ended, Subfloor queues one **Job follow-up** in the same chat after the turn and all its jobs finish, or when every job still running [stands still](#when-a-job-stands-still). The follow-up sees a summary of all those results together, can read the job logs and can resume a compatible native session. Jobs whose end the agent already saw with `sc job list`, `status`, `tail` or `wait` do not trigger another turn.
+Every result reaches the chat once: with its next turn, or with a turn it starts by itself. When an ordinary Ask, Direct Build or unreviewed Team sprint answers while a job is queued or running, or before it was given the result of one that ended, Subfloor queues a **Job follow-up** in the same chat once no turn of it runs and all jobs of that turn have ended, or when every job still running [stands still](#when-a-job-stands-still). The follow-up gets every result the chat was not told yet, with the end of each log and the path of the whole one, and can resume a compatible native session. A job that a follow-up starts brings its result back the same way. Jobs whose end the agent already saw with `sc job list`, `status`, `tail` or `wait` do not trigger another turn.
 
 In reviewed work, a DEV step (a build, a unit or a repair) that leaves a job behind stays open. It shows **Waiting for background jobs**, holds no seat and uses no model. When all its jobs have ended it goes on with the results together. A job that fails, times out, is lost or stands still brings it back at once, while the others run on. It goes on with its own developer when that one is free, else with any free developer, in the same worktree. A cancelled job counts as ended. The wait survives a server restart, and cancelling the work ends the wait and its jobs. PLN and REV steps have no `sc job`.
 
 The step goes on in its own session while the provider still has that in its cache (25 minutes for Codex, 50 for Claude Code) and it is under 125,000 tokens. Otherwise it goes on in a new session with the request, the changed files, what DEV said, the results and the end of each log, with the path of the whole log. A repair after a review or a failed check follows the same rule.
 
-Setup-authorized ADM turns and host-started turns, including automatic follow-ups, do not trigger another turn.
+Jobs of setup-authorized ADM turns and of turns another role or an answer woke do not start a turn. Their results come with the chat's next one.
 
-The board tracks background waits and follow-up steps under the original assignment. Timings for an automatic continuation are separate from the initiating run and excluded from comparable-history estimates. The follow-up is skipped if the source was cancelled, access was revoked, a newer turn superseded it, jobs were cancelled or lost, or the dev settings changed. A failed command or timeout can still trigger the follow-up so the agent can diagnose the result. A reserve-blocked follow-up requires manual continuation.
+The board tracks background waits and follow-up steps under the original assignment. Timings for an automatic continuation are separate from the initiating run and excluded from comparable-history estimates. No follow-up starts if the chat's last turn was cancelled or waits for an answer, access was revoked, the dev settings changed, or the only results are of jobs you stopped. The results then come with your next message. A failed, lost or timed-out job starts the follow-up so the agent can diagnose it. A follow-up that fails is not started again by itself. After 20 follow-ups in an hour without a message of yours the chat stops waking, Check in says so, and the results come with the next turn. A reserve-blocked follow-up requires manual continuation.
 
 | Job state | Meaning |
 | --- | --- |
@@ -54,11 +54,11 @@ The board tracks background waits and follow-up steps under the original assignm
 
 A job that ran when the server went down runs again from the start in its own copy of the files, and its state says **Restarted**. What a job did over the network, it does again. An eligible follow-up receives the final result.
 
-Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs.
+Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. For an agent `sc job kill` answers with the job's end. An end that takes longer comes by itself. A separate chat/sprint cancel applies to the lead and its associated active jobs.
 
 ## When a job stands still
 
-A running job that prints nothing and uses no processor for five minutes stands still. Subfloor tells its agent and lets the job run on: the agent looks, waits for more or stops it. A quiet command that still works is left alone. The job's own timeout is the only clock that ends it.
+A running job that prints nothing and uses no processor for five minutes stands still. Subfloor tells its agent and lets the job run on: the agent looks, waits for more or stops it. A quiet command that still works is left alone. When it goes on after all, the next stall takes twice as long. The job's own timeout is the only clock that ends it.
 
 A line of output that starts with `FAILED ` says that a part of the job failed. In reviewed work Subfloor brings the first one to the agent while the rest runs. `scripts/release/test-all` prints one the moment a suite fails, with the end of its log.
 

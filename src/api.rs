@@ -17,7 +17,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{Acquire, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::team::is_team as team;
@@ -393,12 +393,12 @@ async fn chat_index(
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             -- After a release's live drive the chat keeps the work of the turn before.
             LEFT JOIN LATERAL (
-                SELECT coalesce(job_parent,id) AS work,kind AS asked_as FROM runs
+                SELECT coalesce(work_of(job_parent),id) AS work,kind AS asked_as FROM runs
                 WHERE r.live_drive IS NOT NULL AND conversation_id=c.id AND live_drive IS NULL
                 ORDER BY created_at DESC,id DESC LIMIT 1
             ) before ON true
             LEFT JOIN LATERAL (
-                SELECT * FROM work_references WHERE run_id=coalesce(before.work,r.job_parent,r.id) LIMIT 1
+                SELECT * FROM work_references WHERE run_id=coalesce(before.work,work_of(r.job_parent),r.id) LIMIT 1
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
             LEFT JOIN (
                 SELECT coalesce(source.conversation_id,e.conversation_id) AS chat,sum(a.running) AS subagents
@@ -1635,14 +1635,6 @@ pub async fn decide(
 ) -> Api {
     let mut tx = app.db.begin().await?;
     let id = crate::decisions::store::write(&mut tx, pid, &login, &d.body, d.supersedes).await?;
-    decision_receipt(&app, tx, id).await
-}
-
-pub(crate) async fn decision_receipt(
-    app: &App,
-    mut tx: Transaction<'_, Postgres>,
-    id: Uuid,
-) -> Api {
     let receipt = sqlx::query_scalar(
         "SELECT jsonb_build_object('ok',true,'id',d.id,'number',n.number,'title',decision_title(d.body))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$1",
@@ -1653,85 +1645,6 @@ pub(crate) async fn decision_receipt(
     tx.commit().await?;
     app.changed();
     Ok(Json(receipt))
-}
-
-/// Accept a proposal from a v1 import. Nothing else is proposed.
-pub async fn accept(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(id): Path<Uuid>,
-) -> Api {
-    let mut tx = app.db.begin().await?;
-    let pid = sqlx::query_scalar::<_, Uuid>(
-        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
-         JOIN decisions d ON d.project_id=p.id
-         WHERE d.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p FOR SHARE OF m",
-    )
-    .bind(id)
-    .bind(&login)
-    .fetch_one(&mut *tx)
-    .await?;
-    crate::decisions::store::accept(&mut tx, pid, id, &login).await?;
-    decision_receipt(&app, tx, id).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Batch {
-    ids: Vec<Uuid>,
-}
-const BATCH_LIMIT: usize = 500;
-
-// The workspace lists at most 500 decisions, so one batch never needs more.
-fn batch_ids(ids: Vec<Uuid>) -> Api<Vec<Uuid>> {
-    if ids.is_empty() || ids.len() > BATCH_LIMIT {
-        return Err(bad("Choose 1 to 500 decisions."));
-    }
-    let mut seen = std::collections::HashSet::new();
-    Ok(ids.into_iter().filter(|id| seen.insert(*id)).collect())
-}
-
-/// Accept many proposals in one request, with the single action's admin check.
-/// Each proposal commits or rolls back by itself: one that is no longer
-/// pending (or is not in this project) is reported in `skipped`, the rest land.
-pub async fn accept_many(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(pid): Path<Uuid>,
-    Json(batch): Json<Batch>,
-) -> Api {
-    let ids = batch_ids(batch.ids)?;
-    let mut tx = app.db.begin().await?;
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
-         WHERE p.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p FOR SHARE OF m",
-    )
-    .bind(pid)
-    .bind(&login)
-    .fetch_one(&mut *tx)
-    .await?;
-    let (mut accepted, mut skipped) = (Vec::new(), Vec::new());
-    for id in ids {
-        let mut item = tx.begin().await?;
-        match crate::decisions::store::accept(&mut item, pid, id, &login).await {
-            Ok(()) => {
-                item.commit().await?;
-                accepted.push(id);
-            }
-            Err(ApiError(StatusCode::CONFLICT, error)) => {
-                item.rollback().await?;
-                skipped.push(json!({"id":id,"error":error}));
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    tx.commit().await?;
-    if !accepted.is_empty() {
-        app.changed();
-    }
-    Ok(Json(
-        json!({"ok":true,"accepted":accepted,"skipped":skipped}),
-    ))
 }
 
 #[derive(Deserialize)]
@@ -1853,30 +1766,6 @@ mod batch_tests {
             wish(turn(json!(false))),
             (Some(Some(false)), Some(json!(false)))
         );
-    }
-
-    #[test]
-    fn batch_size_is_one_to_five_hundred() {
-        assert!(batch_ids(vec![]).is_err());
-        assert_eq!(
-            batch_ids((0..500).map(|_| Uuid::new_v4()).collect())
-                .ok()
-                .map(|ids| ids.len()),
-            Some(500)
-        );
-        assert!(batch_ids((0..501).map(|_| Uuid::new_v4()).collect()).is_err());
-    }
-
-    #[test]
-    fn repeated_ids_count_once_and_keep_order() {
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        assert_eq!(batch_ids(vec![b, a, b, a]).ok(), Some(vec![b, a]));
-    }
-
-    #[test]
-    fn unknown_fields_are_rejected() {
-        assert!(serde_json::from_str::<Batch>(r#"{"ids":[],"all":true}"#).is_err());
-        assert!(serde_json::from_str::<Batch>(r#"{"ids":["nope"]}"#).is_err());
     }
 }
 

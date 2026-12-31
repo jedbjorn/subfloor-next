@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -1097,17 +1098,18 @@ while True:
     elif "probe the network" in request:
         answer = probe(request)
     elif "Hand me the totals as files" in request:
-        # The one folder an Ask can write: its own beside the project, or in the chat's checkout.
-        folder = re.search(r"use directory (\S+/[0-9a-f-]{36})", prompt).group(1)
-        assert folder.startswith("/tmp/") is not Path(".subfloor-outputs").exists(), folder
+        import fixture_marks
+        fixture_marks.in_shell(config["shell"])
         for path in ("calculator.py", ".subfloor-outputs/stray.md"):
             try:
                 Path(path).write_text("changed")
                 raise AssertionError("an Ask wrote " + path)
             except OSError:
                 pass
-        for n in range(3):
-            Path(folder, f"total-{n}.md").write_text(f"# Total {n}\n")
+        with tempfile.TemporaryDirectory() as made:
+            for n in range(3):
+                Path(made, f"total-{n}.md").write_text(f"# Total {n}\n")
+            assert not fixture_marks.publish(made)
         answer = "Here they are: [Total 0](total-0.md)."
     elif "ask for decision" in request:
         answer = "Question for you: Which currency?"

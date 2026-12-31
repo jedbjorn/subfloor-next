@@ -76,13 +76,12 @@ def example(root):
     return video
 
 
-def publish(dest, home):
+def publish(home):
     """Scripted Codex edit, using the chat-local installed helper."""
     assert home.name == "fixture-codex-home"
     assert Path(shutil.which("sc")).parent.name == ".subfloor-jobs"
-    dest.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(dir=".") as name:
-        dist = Path(name)
+    with tempfile.TemporaryDirectory(dir=".") as name, tempfile.TemporaryDirectory() as out:
+        dist, dest = Path(name), Path(out)
         supplied = home / "media-sample"
         if supplied.exists():
             shutil.copytree(supplied, dist, dirs_exist_ok=True, symlinks=True)
@@ -93,6 +92,8 @@ def publish(dest, home):
         for args in (["check"], ["pack-deck", dist, "--output", dest/"slides.html"],
                      ["video", video, "--output", dest/output]):
             subprocess.run(["sc", "media", *args], stdout=subprocess.PIPE, check=True)
+        for made in sorted(dest.iterdir()):
+            subprocess.run(["sc", "output", "publish", made], stdout=subprocess.PIPE, check=True)
     return ("The calculator now returns five for two plus three.\n\n"
             f"[Open slides](slides.html) · [Watch demo]({output})")
 

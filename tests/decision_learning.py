@@ -2,6 +2,7 @@
 a loopback Jev: each is the person's own and in force at once, whatever Jev
 does. No provider account or real key is used."""
 import json
+import re
 import secrets
 import subprocess
 import time
@@ -155,7 +156,7 @@ def exercise(h, project, fresh, fake, key, submit):
         assert not set(said.lower().rstrip(".").split()) & set(rule.lower().rstrip(".").split())
         row = file(said, {"body": rule}, {"action": "record_preference", "body": habit, "global": n == 1})
         assert row["took"] < 10 and all(ok for ok, _ in row["answers"]), row
-        assert "in force" in row["answers"][0][1] and "Do not repeat it" in row["answers"][0][1], row["answers"]
+        assert row["answers"][0][1].endswith(" recorded, in force: " + rule), row["answers"]
         assert ("all their projects" if n == 1 else "this project") in row["answers"][1][1], row["answers"]
         decision, preference = row["records"]
         assert (decision["kind"], decision["action"], decision["title"]) == ("decision", "noted", "Decision recorded")
@@ -220,10 +221,13 @@ def exercise(h, project, fresh, fake, key, submit):
     card = next(f for f in api(url + "/plan")["features"] if f["id"] == feature["id"])
     api(url + "/features", {**card, "stream_id": stream["id"]})
 
-    # A session from before still sends words or a feature number: accepted, and ignored.
+    # A field it has no use for is refused by name. The same line again is the same decision.
     old = "Totals carry two decimals."
-    row = file("Two decimals on totals.", {"body": old, "words": "Not what was said", "feature": 99999})
-    assert row["answers"][0][0] and shown()[old]["status"] == "active", row
+    row = file("Two decimals on totals.", {"body": old, "words": "Not what was said"}, {"body": old}, {"body": old})
+    assert row["answers"][0] == [False, "Nothing saved: record_decision does not take words. It takes body, project."]
+    assert re.fullmatch(r"Decision #\d+ recorded, in force: " + re.escape(old), row["answers"][1][1]), row["answers"]
+    assert row["answers"][2] == [True, row["answers"][1][1].replace("recorded,", "is recorded already,")], row["answers"]
+    assert len(row["records"]) == 1 and shown()[old]["status"] == "active", row
     assert entry(row["records"][0])["evidence"] == ["Two decimals on totals.\n\nDECIDE_SUBMIT"]
 
     # Refused, and nothing saved: more than 280 characters, an
@@ -234,7 +238,7 @@ def exercise(h, project, fresh, fake, key, submit):
     row = file("Go on.", {"body": "é" * 281}, {"body": "Trust me", "score": 1},
                {"action": "accept_decision", "number": 1}, {"body": "The key is " + held}, {"body": " "})
     assert not any(ok for ok, _ in row["answers"]) and not row["records"] and stored() == before, row["answers"]
-    assert "Nothing recorded yet" in row["answers"][0][1], row["answers"]
+    assert row["answers"][0][1] == "Not recorded. Send it as one line of at most 280 characters. It has 281.", row["answers"]
     # Where the person said nothing, nothing is recorded: a turn of files alone.
     (home / "submit.json").write_text(json.dumps([{"body": "Nobody said this."}]))
     sent = put(h, f"projects/{pid}/files?name=DECIDE_SUBMIT.txt", b"a file and no words")
@@ -242,7 +246,7 @@ def exercise(h, project, fresh, fake, key, submit):
     (ok, why), = json.loads(silent["answer"].rsplit("\n", 1)[1])
     assert not ok and why == "Only what the person said in this chat can be recorded." and stored() == before, why
     assert not silent.get("records") and "Nobody said this." not in shown() and not fake.seen
-    print("✓ Stream, whole project and no stream. Earlier arguments are accepted. A line that is not one, "
+    print("✓ Stream, whole project and no stream. The same line again is recorded once. A line that is not one, "
           "a secret and a turn without the person's words save nothing.", flush=True)
 
     # A member's filing is theirs and in force. Teammates read the line and
@@ -274,10 +278,9 @@ def exercise(h, project, fresh, fake, key, submit):
 
     # What approval and feedback were is gone.
     for path, sent in ((f"decisions/{theirs['id']}/defer", {}), (f"decisions/{theirs['id']}/feedback", {"positive": True}),
-                       (f"preferences/{private['id']}/feedback", {"positive": True})):
+                       (f"decisions/{theirs['id']}/accept", {}), (f"preferences/{private['id']}/feedback", {"positive": True})):
         api(path, sent, status=404)
         api(path, sent, remote=h.USER, status=404)
-    api(f"decisions/{theirs['id']}/accept", {}, status=409)
     assert not api("check-in").get("decisions") and "deferred" not in seen and "positive" not in seen
     print("✓ A member's filing is in force and theirs, read by teammates without its evidence. "
           "The approval and feedback routes answer not found.", flush=True)
@@ -351,6 +354,8 @@ def exercise(h, project, fresh, fake, key, submit):
     row = file("Guests get no texts. Keep answers short.", {"body": mine}, {"action": "record_preference", "body": pref},
                {"action": "record_preference", "body": "Write dates as day, month, year.", "global": True},
                {"body": "Skip the changelog entry."})
+    # An agent does not repeat the receipts, which hold the text; the stand-in did, for this test.
+    h.sql(f"UPDATE runs SET answer='Both are recorded.' WHERE id='{row['id']}'")
     data = {"project": pid, "conversation": row["conversation_id"], "member": theirs["id"], "user": h.USER,
             "private": [word, taste], "billing": stream["id"], "reports": other["id"], "feature": feature["id"],
             "scoped": shown()[scoped]["id"]}

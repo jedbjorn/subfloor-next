@@ -92,9 +92,18 @@ fn clip(text: &str) -> String {
     out
 }
 
-/// The liberties of one step, marked with `sc liberty`.
+/// A text of an agent on one line, or how much too long it is.
+fn field(text: Option<String>, what: &str) -> Result<String, String> {
+    let text = text.unwrap_or_default();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::receipt::fits(&text, FIELD, what)?;
+    Ok(text)
+}
+
+/// The liberties of one step, marked with `sc liberty`. Each keeps its
+/// number: a dropped one leaves its place empty.
 #[derive(Serialize, Deserialize, Default)]
-pub(super) struct Took(Vec<Liberty>);
+pub(super) struct Took(Vec<Option<Liberty>>);
 
 impl Mark for Took {
     const WORD: &'static str = "liberty";
@@ -108,10 +117,8 @@ sc liberty drop NUMBER"#;
     fn take(&mut self, args: &mut Args) -> Result<String, String> {
         match args.text("what to mark")?.as_str() {
             "took" => {
-                let mut option = |name| {
-                    args.option(name)
-                        .map(|text| clip(&text.unwrap_or_default()))
-                };
+                let mut option =
+                    |name| (args.option(name)).and_then(|text| field(text, &format!("--{name}")));
                 let mut liberty = Liberty {
                     what: String::new(),
                     place: option("where")?,
@@ -119,23 +126,34 @@ sc liberty drop NUMBER"#;
                     decision: option("decision")?,
                     variance: option("variance")?,
                 };
-                liberty.what = clip(&args.text("what you chose")?);
-                self.0.retain(|l| l.what != liberty.what);
-                if self.0.len() == PER_STEP {
+                liberty.what = field(Some(args.text("what you chose")?), "what you chose")?;
+                let same = |l: &Option<Liberty>| l.as_ref().is_some_and(|l| l.what == liberty.what);
+                let at = self.0.iter().position(same).unwrap_or(self.0.len());
+                if at == self.0.len() && self.0.iter().flatten().count() == PER_STEP {
                     return Err(format!(
                         "{PER_STEP} is the most. Drop one that matters less."
                     ));
                 }
-                self.0.push(liberty);
-                Ok(format!("Liberty {} saved.", self.0.len()))
+                self.0.resize(self.0.len().max(at + 1), None);
+                self.0[at] = Some(liberty);
+                Ok(format!("Liberty {} saved.", at + 1))
             }
             "drop" => {
                 let at = args.number("the liberty’s number", self.0.len())?;
-                self.0.remove(at - 1);
-                Ok("Dropped.".into())
+                match self.0[at - 1].take() {
+                    Some(liberty) => Ok(format!("Liberty {at} dropped: {}", liberty.what)),
+                    None => Err(format!("Liberty {at} is dropped already.")),
+                }
             }
             other => Err(format!("sc liberty has no “{other}”.")),
         }
+    }
+
+    fn given(&self) -> String {
+        let took = self.0.iter().enumerate();
+        took.filter_map(|(i, l)| Some(format!("{} {}", i + 1, l.as_ref()?.what)))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -200,14 +218,14 @@ Mark every declared liberty. Marking one again replaces it."#;
                 let at = args.number("the liberty’s number", self.items.len())?;
                 self.items[at - 1] = Some(Verdict {
                     mark: if word == "missing" { "not_found" } else { word }.into(),
-                    note: clip(&args.next().unwrap_or_default()),
+                    note: field(args.next(), "the note")?,
                 });
                 Ok(self.missing().unwrap_or("All are marked.".into()))
             }
             "undeclared" => {
-                let place = clip(&args.option("where")?.unwrap_or_default());
-                let why = clip(&args.option("why")?.unwrap_or_default());
-                let what = clip(&args.text("what was not declared")?);
+                let place = field(args.option("where")?, "--where")?;
+                let why = field(args.option("why")?, "--why")?;
+                let what = field(Some(args.text("what was not declared")?), "it")?;
                 self.undeclared.retain(|l| l.what != what);
                 if self.undeclared.len() == UNDECLARED {
                     return Err(format!("{UNDECLARED} is the most."));
@@ -390,7 +408,7 @@ impl Sprint<'_> {
             let took: Took = marks.read().await?;
             sqlx::query("UPDATE runs SET liberties=$2 WHERE id=$1 AND $2<>'[]'")
                 .bind(step)
-                .bind(Json(&took.0))
+                .bind(Json(took.0.iter().flatten().collect::<Vec<_>>()))
                 .execute(&self.app.db)
                 .await?;
         }
@@ -607,10 +625,22 @@ mod tests {
             &["took", "Rounded  to cents", "--where", "calc.py"],
         )
         .unwrap();
-        mark(&mut took, &["took", &"a".repeat(900)]).unwrap();
+        let long = mark(&mut took, &["took", &"a".repeat(900)]).unwrap_err();
+        assert!(long.contains("400 characters. It has 900."));
+        mark(&mut took, &["took", "Kept the old name"]).unwrap();
+        mark(&mut took, &["took", "Left the log"]).unwrap();
         mark(&mut took, &["took", "Rounded to cents", "--why", "unsaid"]).unwrap();
-        assert!(took.0.len() == 2 && took.0[1].why == "unsaid" && took.0[1].place.is_empty());
-        assert_eq!(took.0[0].what.chars().count(), FIELD);
+        let first = took.0[0].clone().unwrap();
+        assert!(took.0.len() == 3 && first.why == "unsaid" && first.place.is_empty());
+        // Each keeps its number, so two drops in a row take the right ones.
+        assert!(mark(&mut took, &["drop", "1"]).unwrap().contains("Rounded"));
+        assert!(
+            mark(&mut took, &["drop", "2"])
+                .unwrap()
+                .contains("the old name")
+        );
+        assert!(mark(&mut took, &["drop", "2"]).is_err());
+        assert_eq!(took.given(), "3 Left the log");
 
         let mut check = Verdicts {
             items: vec![None; 2],

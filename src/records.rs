@@ -40,6 +40,7 @@ pub(crate) const MAX_TEXT: usize = 16 * 1024;
 
 const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
+const UNSAVED: &str = "Not saved: the app could not save it now. Try once more.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
 
 /// What every role knows about flags. Closing them is in PLN's own texts.
@@ -84,7 +85,7 @@ pub(crate) struct Grant {
     feature: Option<Uuid>,
     /// A step of reviewed work, which only reads.
     step: bool,
-    /// This turn's benchmarks folder, and what was found in it.
+    /// What this turn is told about benchmarks, and what its checks left.
     pub(crate) bench: crate::benchmarks::Bench,
 }
 
@@ -267,7 +268,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
-            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open, resolved, reported (fixed or duplicate, waiting for PLN) or unfiled (no stream) for flags; current, frozen, retired, spec or doc for documents; running or finished for work."},
+            "status":{"type":"string","description":"Filter: a roadmap status; active, later, superseded or obsolete for decisions; open, resolved, reported (fixed or duplicate, waiting for PLN) or unfiled (no stream) for flags; current, frozen, retired, spec or doc for documents; running or finished for work."},
             "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
         },"additionalProperties":false}),
     }];
@@ -423,7 +424,8 @@ pub(crate) fn refusal(e: &crate::ApiError) -> String {
     } else if e.0.is_client_error() {
         e.1.clone()
     } else {
-        UNAVAILABLE.to_owned()
+        eprintln!("Could not save a project record: {}", e.1);
+        UNSAVED.to_owned()
     }
 }
 

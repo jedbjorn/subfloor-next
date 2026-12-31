@@ -61,9 +61,9 @@ def check(h, project, key):
     assert blocked["progress"] == BLOCKED and not blocked.get("diff"), blocked["progress"]
     absent(rows(blocked), SECOND, where="blocked row")
 
-    # Markdown output with a vault value is not stored; the run says why.
+    # Markdown output with a vault value is not stored; the command says why.
     held = h.wait_for(api(url + "/runs", {"kind": "build", "prompt": "VAULT_OUTPUT"}), "verified")
-    assert BLOCKED in held["progress"]
+    assert "notes.md is not published: it holds a secret." in held["answer"], held["answer"]
     assert sql(f"SELECT count(*) FROM outputs WHERE run_id='{held['id']}' AND kind='markdown'") == "0"
     absent(rows(held), SECOND, where="held row")
     print("✓ A candidate diff or text output with a vault value is blocked with a fixed message", flush=True)

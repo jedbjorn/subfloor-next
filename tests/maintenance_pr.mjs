@@ -7,7 +7,7 @@ import { collaborator } from './sharing.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
 const { project, repo, owner, member, repoId, installation, repository, item, head, base, tree,
-  required, run, work, commit } = JSON.parse(payload)
+  required, run, work } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const admin = '/?project=' + project + '&tab=admin&admin=Maintenance'
 const endpoint = origin + '/api/projects/' + project
@@ -43,8 +43,6 @@ const action = events.getByLabel('On import')
 const evidence = row.getByRole('link', {name:'View evidence'})
 const ready = row.getByText('Ready for integration', {exact:true})
 const review = page.getByRole('region', {name:'Build review'})
-const start = button('Check integration on dev', dialog)
-const merged = dialog.getByLabel('Merged PR number')
 const align = locator => locator.evaluate(el => el.scrollIntoView({block:'start'}))
 
 async function shot(name, anchor, view = page) {
@@ -152,8 +150,10 @@ async function openReview() {
 
 async function github() {
   await button('Git handoff').click()
-  await button('Existing PR', dialog).click()
-  await dialog.getByRole('region', {name:'Pull request'}).waitFor()
+  const receipt = dialog.getByRole('region', {name:'PR #42'})
+  await receipt.getByRole('link', {name:'PR #42 · ' + repository}).waitFor()
+  await receipt.getByText(/matched the approved result/).waitFor()
+  assert.equal(await dialog.locator('input, textarea, select').count(), 0)
 }
 
 async function manual() {
@@ -177,8 +177,7 @@ async function manual() {
     await r.fulfill({response, json:data})
   })
   await button('Reload').click()
-  await row.getByText('Recheck before integration').waitFor()
-  assert.equal(await row.getByRole('link', {name:'Check integration'}).count(), 0)
+  await row.getByText('Sync before integration').waitFor()
   await page.unroute(origin + '/api/maintenance')
   await button('Reload').click()
   await ready.waitFor()
@@ -193,11 +192,6 @@ async function manual() {
   for (const value of [base, head, tree]) await review.getByText(value, {exact:true}).first().waitFor()
   await shot('evidence-dark', review)
   await github()
-  await dialog.getByText(/Handoff ready/).waitFor()
-  assert.equal(await button('Switch PR', dialog).count(), 0)
-  await button('Integration', dialog).click()
-  await dialog.getByText(/Integrate the change first/).waitFor()
-  assert(await start.isDisabled())
   await shot()
   assert.equal(posts.filter(p => p.operation === 'verify_pr').length, 1)
   for (const login of [member, owner]) {
@@ -222,20 +216,11 @@ async function manual() {
 }
 
 async function advisory() {
-  await row.getByText('Outdated snapshot', {exact:false}).waitFor()
-  await openReview()
-  await github()
-  await dialog.getByText('Outdated snapshot', {exact:false}).waitFor()
-  await button('Refresh PR', dialog).click()
-  await dialog.getByText(/Handoff ready/).waitFor()
-  await dialog.getByText('failure', {exact:true}).waitFor()
-  await page.goto(origin + admin)
-  await row.getByText('Recheck before integration').waitFor()
+  await row.getByText(/changed after this check|Sync before integration/).first().waitFor()
   assert.equal(await ready.count(), 0)
-  assert.equal(await row.getByRole('link', {name:'Check integration'}).count(), 0)
   await page.getByLabel('Filter projects').selectOption('integration')
   assert.equal(await calc.count(), 0)
-  assert.deepEqual(posts.map(p => p.number), [42])
+  assert.equal(posts.length, 0)
 }
 
 async function drift() {
@@ -248,12 +233,9 @@ async function drift() {
   await shot('changed-320-dark', calc.locator('.coverage'))
   await openReview()
   await github()
-  await dialog.getByText(/Outdated snapshot/).waitFor()
-  await button('Refresh PR', dialog).click()
-  await button('Refresh PR', dialog).waitFor()
-  assert.equal(await dialog.getByText(/Handoff ready/).count(), 0)
-  assert.equal(posts.filter(p => p.operation).length, 0)
-  console.log('✓ Explicit GitHub recheck, informational failures, incomplete PR scan and changed head')
+  await dialog.getByText(/changed after this check/).waitFor()
+  assert.equal(posts.length, 0)
+  console.log('✓ A changed policy or head makes the reading historical')
 }
 
 async function repair() {
@@ -268,27 +250,8 @@ async function repair() {
   await review.getByText(/Live drive · Failed/).waitFor()
   await review.getByText(/Live drive · Passed/).waitFor()
   await shot('review-320-light', review)
-  await github()
-  const number = dialog.getByLabel('PR number')
-  assert.equal(await number.inputValue(), '')
-  await number.fill('42')
-  assert(await button('Check PR', dialog).isDisabled())
-  await dialog.getByText(/original PR excludes/).waitFor()
-  await button('Integration', dialog).click()
-  assert.equal(await merged.inputValue(), '')
-  await merged.fill('42')
-  assert(await start.isDisabled())
-  await merged.fill('43')
-  assert(await start.isEnabled())
-  await button('Existing PR', dialog).click()
-  await number.fill('43')
-  await button('Check PR', dialog).click()
-  await dialog.getByText(/Handoff ready/).waitFor()
-  await dialog.getByText('PR #43 · ' + repository).waitFor()
-  assert.deepEqual(posts.map(p => p.number), [43])
-  await page.setViewportSize(phone)
-  await shot('separate-phone-light')
-  console.log('✓ Live drive repair has its own evidence, handoff and PR number')
+  assert.equal(posts.length, 0)
+  console.log('✓ Live drive repair has its own evidence')
 }
 
 async function optin() {
@@ -329,7 +292,7 @@ async function optin() {
   console.log('✓ Separate authorization for PRs alone and combined with alert fixes')
 }
 
-async function integration() {
+async function verified() {
   const last = calc.getByRole('status').filter({hasText:'Last import'})
   await events.getByText(/today .*1/).waitFor()
   await last.getByRole('link', {name:'PR #42 · minimist (npm)', exact:true}).waitFor()
@@ -339,27 +302,11 @@ async function integration() {
   await row.getByText(/CI · Required/).waitFor()
   await row.getByText(/2 of 2 passed/).waitFor()
   await shot('automatic-320-light', events)
-  await page.setViewportSize(phone)
-  const link = row.getByRole('link', {name:'Check integration'})
-  assert.equal(await link.getAttribute('href'), '?review=' + run + '&integration=1')
-  await link.click()
-  assert.equal(await merged.inputValue(), '42')
-  await merged.fill('43')
-  assert(await start.isDisabled())
-  await merged.fill('')
-  assert(await start.isDisabled())
-  await button('Use PR #42 · minimist (npm)').click()
-  await dialog.getByText(head, {exact:true}).waitFor()
-  await shot('integration-phone-light')
-  await start.click()
-  const latest = dialog.getByRole('region', {name:'Latest check'})
-  await latest.getByText('Dev check passed').waitFor({timeout:30000})
-  await latest.getByText(/merged PR matches the integrated commit/).waitFor()
-  assert.equal(posts.length, 1)
-  assert.equal(posts[0].number, 42)
-  assert.equal(posts[0].commit, commit)
-  await shot('passed-phone-light', latest)
-  await page.goto(origin + admin)
+  assert.equal(posts.length, 0)
+  console.log('✓ Signed import links and the verified PR')
+}
+
+async function closed() {
   await events.locator('summary').click()
   await button('Turn off events', events).click()
   await events.locator('summary').getByText('Off', {exact:true}).waitFor()
@@ -369,13 +316,13 @@ async function integration() {
   assert.equal(await verify.count(), 0)
   assert.equal(await ready.count(), 0)
   await evidence.waitFor()
-  console.log('✓ Signed import links, original merged PR, integrated CI and preserved closed evidence')
+  console.log('✓ A merged PR leaves the list and keeps its evidence')
 }
 
 try {
   await page.goto(origin + admin)
   await row.waitFor()
-  await ({guest, hold, manual, advisory, drift, repair, optin, integration})[phase]()
+  await ({guest, hold, manual, advisory, drift, repair, optin, ready:verified, closed})[phase]()
   assert.deepEqual(issues, [])
 } catch (error) {
   console.error(phase, issues, (await page.locator('body').innerText()).slice(-1200))

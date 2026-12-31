@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 const INTERRUPTED: &str = "The server went down three times in a row during this dev check.";
-const STALE: &str = "Access, approval, GitHub or dev settings changed. Refresh and check again.";
+const STALE: &str = "Access, approval, GitHub or dev settings changed during the check.";
 
 /// Reauthorize interrupted checks on the same commit. A saved drive
 /// needs only the final decision, not a second run.
@@ -125,7 +125,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
     if let Err(e) = result {
         // Only our own operator-facing messages cross this boundary.
         let detail = if e.is::<sqlx::Error>() {
-            "Could not save dev evidence. Check again.".to_string()
+            "Could not save the dev evidence.".to_string()
         } else {
             e.to_string()
         };

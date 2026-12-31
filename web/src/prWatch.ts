@@ -17,7 +17,8 @@ export type PullWatch = {
   checked_at: number | null
   next_check_at: number | null
   problem: { kind: 'unreachable' | 'rate_limited' | 'access_lost'; since: number } | null
-  merge?: MergeView
+  /** Null while a pull request the host did not open is open: it is merged on GitHub. */
+  merge?: MergeView | null
 }
 
 /** One line: a status state (none for plain words) and its words. */

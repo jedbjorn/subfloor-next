@@ -58,6 +58,7 @@ sc work clear                forget what was marked here"#;
             }
             "stop" => {
                 let what = args.text("what the person has to enter")?;
+                crate::receipt::fits(&what, crate::checkin::LINE, "it")?;
                 self.stop = Some(crate::checkin::line(&what).ok_or("Say it in one line.")?);
                 Ok("Saved. Finish what does not need it, then end your turn: the work stops there and asks the person.".into())
             }
@@ -71,6 +72,15 @@ sc work clear                forget what was marked here"#;
 
     fn stops(&self) -> Option<String> {
         self.stop.clone()
+    }
+
+    fn given(&self) -> String {
+        let tested = self.tested.iter().map(|t| format!("tested {}", t.name));
+        let added = self.added.iter().map(|a| format!("added {}", a.path));
+        let keep = self.keeps.iter().map(|why| format!("keep {why}"));
+        let stop = self.stop.iter().map(|what| format!("stop {what}"));
+        let all: Vec<_> = tested.chain(added).chain(keep).chain(stop).collect();
+        all.join("; ")
     }
 }
 
@@ -86,7 +96,10 @@ impl Sprint<'_> {
             let grant = Grant::new(self.app, step);
             grant.take_over::<Work>("").await?;
             let grant = grant.may(Work::default(), "").await?;
-            job.marks = Some(grant.may(yolo::Took::default(), "").await?);
+            let grant = grant.may(yolo::Took::default(), "").await?;
+            // Of a turn of this step that was cut off.
+            job.prompt += &grant.so_far().await?;
+            job.marks = Some(grant.saves(self.id, "DEV"));
         }
         Ok(())
     }

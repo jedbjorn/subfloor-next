@@ -61,7 +61,7 @@ async function optIn() {
   assert.equal(await page.locator('summary').filter({hasText: 'Private ntfy alerts'}).count(), 1)
   await summary.click()
   await alerts.getByText(/ntfy readers see status, hostname and run ID/).waitFor()
-  await alerts.getByText(/marked “Needs my deployment”/).waitFor()
+  await alerts.getByText(/^Blocked or ready\./).waitFor()
   const guide = await openHelp(page, alerts.getByRole('link', {name:'How to set up ntfy'}), 'delivery.html#get-a-private-ntfy-alert')
   await guide.getByText(/server hostname and an opaque run ID/).waitFor()
   await guide.close()

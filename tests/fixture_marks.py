@@ -9,6 +9,7 @@ import json
 import re
 import shlex
 import subprocess
+from pathlib import Path
 
 ASKED = "The app reads nothing in your message: only the command counts."
 unmarked = False
@@ -43,6 +44,17 @@ def sc(*words, text=None):
     ok, said = run([str(w) for w in words], text)
     assert ok, (words, said)
     return said
+
+
+def publish(folder):
+    """Give the person every file in it. Returns what the app did not take, in its words."""
+    refused = []
+    for path in sorted(Path(folder).iterdir()):
+        ok, said = run(["output", "publish", str(path)], None)
+        assert said.startswith(("Published " if ok else "") + path.name), said
+        if not ok:
+            refused.append(said)
+    return refused
 
 
 def judge(reply):

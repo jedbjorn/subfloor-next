@@ -17,8 +17,6 @@ def grouping(h):
     own, shared = (api(url + "/decisions", {"body": body})["id"]
                    for body in ("Invoices are numbered per customer", "Exports are CSV first"))
     api(url + "/decisions", {"body": "Keep one currency per account"})
-    for body in ("Charge tax by delivery address", "Round to two places"):
-        h.sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','local','{body}','proposed')")
 
     # Numbered as listed. The plan lists the last change first, so the list order is not the page's.
     cards = [api(url + "/features", {"title": title, "stream_id": stream, "status": status, "decisions": linked})["id"]

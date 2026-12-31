@@ -25,7 +25,7 @@ pub(crate) fn claim(state: &Path) -> Result<Claim> {
     bind(&name(state, asked(), default_state().as_deref()))
 }
 
-fn asked() -> bool {
+pub(crate) fn asked() -> bool {
     std::env::var_os(SCRATCH).is_some_and(|v| v == "1")
 }
 

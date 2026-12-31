@@ -83,7 +83,7 @@ impl Judgment {
     fn approve(&mut self, args: &mut Args) -> Result<String, String> {
         let live = args.flag("live-check");
         let built = args.flag("built");
-        let left = args.option("left")?;
+        let left = args.option("left")?.map(card::kept).transpose()?;
         let title = args.option("unrelated")?;
         let why = args.option("why")?;
         let open = self.blocking();

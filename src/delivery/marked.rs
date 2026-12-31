@@ -43,6 +43,10 @@ impl Sprint<'_> {
         if self.plan.yolo && turn.seat == "PLN" {
             grant = grant.may(yolo::Took::default(), "").await?;
         }
+        // A turn on a Dependabot PR has no shell, so no files.
+        if self.plan.bot_pr.is_none() {
+            grant = grant.saves(self.id, turn.seat);
+        }
         let mut mark = grant.read::<M>().await?;
         let accepted = first && self.plan.takes(self.at.as_ref());
         let before = grant.before().await?;

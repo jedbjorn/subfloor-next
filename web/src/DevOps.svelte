@@ -303,7 +303,7 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>{owner ? 'What does this server need?' : 'What do this project’s machines need?'}</h2>
-          <p>{owner ? 'Ask DevOps to set up this server, bring in v1 projects or add dev machines.'
+          <p>{owner ? 'Ask DevOps to set up this server, add projects or add dev machines.'
             : 'Ask DevOps to check a machine, reset a test box or get another one.'}</p>
           {#if owner && !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>

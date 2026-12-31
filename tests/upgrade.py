@@ -103,7 +103,7 @@ def check(previous, candidate, base):
         previous_decision = call(f"projects/{p}/decisions",{"body":"Previous decision"})["id"]
         # From a release where a decision waited for approval: one a person
         # wrote and another accepted, a chat proposal that waits on its card,
-        # a proposal from a v1 import, two preferences, a short line captured
+        # a proposal and a checklist from a v1 import, two preferences, a short line captured
         # on a feature, and three long decisions in force, one of which rules
         # six matters. They belong to a project of their own, so the checks
         # on the others hold.
@@ -127,7 +127,11 @@ def check(previous, candidate, base):
                     INSERT INTO legacy_imports(id,project_id,token,summary,project_stamp,fingerprint) VALUES
                         ('00000000-0000-0000-0000-0000000000e1','{third}','t','{{}}','','');
                     INSERT INTO legacy_items(import_id,kind,source_id,id,details) VALUES
-                        ('00000000-0000-0000-0000-0000000000e1','decision',1,'00000000-0000-0000-0000-0000000000d4','{{}}');
+                        ('00000000-0000-0000-0000-0000000000e1','decision',1,'00000000-0000-0000-0000-0000000000d4','{{}}'),
+                        ('00000000-0000-0000-0000-0000000000e1','task',1,'00000000-0000-0000-0000-0000000000a4','{{}}');
+                    INSERT INTO documents(id,project_id,title,body,kind) VALUES
+                        ('00000000-0000-0000-0000-0000000000a4','{third}','Tasks from v1','- [ ] Totals','doc'),
+                        ('00000000-0000-0000-0000-0000000000a5','{third}','Guide','About totals.','doc');
                     INSERT INTO decisions(id,project_id,author,accepted_by,body,status,memory,memory_feature,impact) VALUES
                         ('00000000-0000-0000-0000-0000000000d6','{third}','local','local','Lists load 50 rows at a time.','active',true,
                          '00000000-0000-0000-0000-0000000000f1',0.7);
@@ -239,12 +243,12 @@ With its reasons.$long$,'active',now()-interval '1 day');
             if owned:
                 # Every entry is its person's: the accepter's, the author's in
                 # force in the stream of its card and queued, the import's
-                # still a proposal, both preferences global, the limit 20.
+                # proposal retired, both preferences global, the limit 20.
                 # The short line holds for its feature's stream, with that
                 # feature as where it was made.
                 assert value(f"""SELECT string_agg(concat_ws(' ',right(id::text,2),owner,status,right(stream_id::text,2),right(made_on::text,2)),
                                      ',' ORDER BY id) FROM entries WHERE project_id='{third}'""") == \
-                    ("d1 local active,d2 other@example.test active 51 f1,d4 local proposed,d6 local active 51 f1,"
+                    ("d1 local active,d2 other@example.test active 51 f1,d4 local obsolete,d6 local active 51 f1,"
                      "d7 local active,d8 local active,d9 local active")
                 # All three long decisions are in force and unchanged, and
                 # each has not had its pass, the oldest first. No other
@@ -260,12 +264,16 @@ With its reasons.$long$,'active',now()-interval '1 day');
                     == "local t t,other@example.test t t"
                 assert value("SELECT entry_limit FROM decision_settings") == "20"
                 shown = {d["id"][-2:]: (d["status"], d["mine"], d["distil"]) for d in call("state?project="+third)["decisions"]}
-                assert shown == {"d1": ("active", True, None), "d2": ("active", False, None), "d4": ("proposed", True, None),
+                assert shown == {"d1": ("active", True, None), "d2": ("active", False, None),
                                  "d6": ("active", True, None), "d7": ("active", True, "waits"), "d8": ("active", True, "waits"),
                                  "d9": ("active", True, "waits")}, shown
+                out = call(f"projects/{third}/entries/retired")["decisions"]
+                assert [(d["id"][-2:], d["body"], d["status"]) for d in out] == [("d4", "From v1.", "obsolete")], out
+                docs = {d["title"]: d["task_list"] for d in call(f"projects/{third}/plan")["docs"]}
+                assert docs == {"Tasks from v1": True, "Guide": False}, docs
                 if i:
                     print("✓ Each decision and preference is its person's: the accepter's, a waiting chat proposal in force "
-                          "and queued, the import's still a proposal, both preferences global, the limit 20. A short line "
+                          "and queued, the import's proposal retired and readable, its checklist still marked, both preferences global, the limit 20. A short line "
                           "holds for its feature's stream. Three long decisions are in force, unchanged and wait for their pass.")
             if backfill:
                 assert migration(146) == review

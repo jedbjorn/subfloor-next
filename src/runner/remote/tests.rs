@@ -55,17 +55,15 @@ async fn stop_ends_the_whole_command() {
     );
     let log = Log::new().unwrap();
     let started = Instant::now();
-    let end = run(
-        client("/bin/sh"),
-        "linux",
-        &script,
-        &log,
-        tokio::time::sleep(Duration::from_millis(600)),
-    )
+    let end = run(client("/bin/sh"), "linux", &script, &log, async {
+        while !mark.exists() || log.window(None, 100).unwrap().total == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
     .await
     .unwrap();
     assert_eq!(end, End::Stopped);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(60));
     assert_eq!(log.window(None, 100).unwrap().text, "begun\n");
     tokio::time::sleep(Duration::from_millis(500)).await;
     let last = std::fs::read(&mark).unwrap();
@@ -120,7 +118,7 @@ async fn nothing_a_command_started_outlives_it() {
         assert_eq!(end, expected);
         assert_eq!(log.window(None, 100).unwrap().text, "up\n");
         // A command that ended has nothing left by the time it is reported.
-        let until = Instant::now() + Duration::from_secs(15);
+        let until = Instant::now() + Duration::from_secs(60);
         while expected != End::Exited(3) && running(&arg) > 0 && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

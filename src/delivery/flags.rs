@@ -7,8 +7,8 @@ use crate::vault::scrub;
 
 /// Lines of the list. The rest are counted.
 const LINES: i64 = 40;
-/// Characters kept of one proof.
-const PROOF: usize = 2000;
+/// The longest proof, in characters.
+pub(super) const PROOF: usize = 2000;
 
 const ASK: &str = r#"This is the one look at them before the work ends. A flag is a claim: check it in the delivered code. Close what is done with sc conclude flag 12 --closed "THE PROOF, FIT FOR THE WHOLE PROJECT TO READ" and move what belongs elsewhere with --feature 4 or --stream 2 instead. Leave out what is still real. If the stream is left with many, offer in summary to clear them in mini-sprints.
 "#;
@@ -79,14 +79,15 @@ pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, Vec<i32>)
 }
 
 /// Write what PLN settled. One that names a flag closed meanwhile changes
-/// nothing: the rest still counts.
+/// nothing and is returned: the rest still counts.
 pub(crate) async fn settle(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
     settled: &[Settled],
-) -> Result<()> {
+) -> Result<Vec<(String, String)>> {
+    let mut left = Vec::new();
     if settled.is_empty() {
-        return Ok(());
+        return Ok(left);
     }
     let (project, _) = planner_records::scope(tx, run, "PLN").await?;
     let mut any = false;
@@ -95,8 +96,7 @@ pub(crate) async fn settle(
         let (action, detail) = if proof.is_empty() {
             ("edited", String::from("moved"))
         } else {
-            let proof: String = scrub::scrub(proof).chars().take(PROOF).collect();
-            ("resolved", proof)
+            ("resolved", scrub::scrub(proof).into_owned())
         };
         let done = if action == "resolved" {
             sqlx::query_as::<_, (Uuid, String)>(
@@ -131,6 +131,8 @@ pub(crate) async fn settle(
             .await?
         };
         let Some((id, title)) = done else {
+            let why = "it or its new place was closed or removed meanwhile";
+            left.push((format!("Flag #{}", item.number), why.into()));
             continue;
         };
         any = true;
@@ -152,5 +154,5 @@ pub(crate) async fn settle(
     if any {
         planner_records::changed(tx, project).await?;
     }
-    Ok(())
+    Ok(left)
 }

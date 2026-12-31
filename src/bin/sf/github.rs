@@ -50,19 +50,3 @@ impl Settings {
         })))
     }
 }
-
-pub(super) async fn pull(
-    client: &Client,
-    base: &str,
-    run: Uuid,
-    number: Option<i32>,
-) -> Result<RequestBuilder> {
-    let url = format!("{base}/runs/{run}/github");
-    let Some(number) = number else {
-        return Ok(client.get(url));
-    };
-    let saved = request(client.get(&url)).await?.json::<Value>().await?;
-    Ok(client.post(url).json(&json!({
-        "number":number, "expected":saved["receipt"]["id"], "revision":saved["settings"]["revision"]
-    })))
-}

@@ -9,7 +9,7 @@
   // One line per piece of work: branch, PR, dev check, CI, review round and
   // who said to merge; then what the merge waits on, or what happened.
   let { runId, watch, branch, url, round, rounds, onchange }: {
-    runId: string; watch: PullWatch; branch: string; url: string
+    runId: string; watch: PullWatch; branch: string | null; url: string
     round?: DeliveryRound; rounds?: number; onchange: (merge: MergeView) => void
   } = $props()
   let merge = $derived(watch.merge)
@@ -32,7 +32,7 @@
 <div class="merge" aria-label="Merge">
   <p class="row wrap facts">
     <a href={url} target="_blank" rel="noopener noreferrer">PR #{watch.number}<ExternalLink size={13}/></a>
-    {#if watch.state === 'open'}<span class="dim">· {stands(watch)} · </span>{:else}<span class="dim">· </span>{/if}<code>{branch}</code>
+    {#if watch.state === 'open'}<span class="dim">· {stands(watch)}</span>{/if}{#if branch}<span class="dim">·</span><code>{branch}</code>{/if}
     {#if dev}<span class="sep">·</span>{@render part(dev)}{/if}
     <span class="sep">·</span>{@render part(ci)}
     {#if rounds}<span class="sep">·</span><span>REV round {rounds}</span>{/if}

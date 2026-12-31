@@ -321,7 +321,12 @@ async fn handoff(app: &App, a: Uuid, b: Uuid) {
     // A real update alongside project data must not bless the entire disk.
     // An owned file with modified contents isn't a verified update either.
     let calls = app.cfg.state.join("libvirt/calls.log");
-    let before = fs::read(&calls).unwrap();
+    // The server looks at the power of its VMs all the time.
+    let changes = || {
+        let calls = fs::read_to_string(&calls).unwrap();
+        calls.matches('\n').count() - calls.matches("domstate").count()
+    };
+    let before = changes();
     for path in [
         "root/.cache/demo/input",
         "srv/test-db",
@@ -337,7 +342,7 @@ async fn handoff(app: &App, a: Uuid, b: Uuid) {
         assert!(refused_fresh(&maintainer).await.contains("Fresh"));
         fs::remove_file(root.join(path)).unwrap();
     }
-    assert_eq!(fs::read(calls).unwrap(), before);
+    assert_eq!(changes(), before);
     fs::write(root.join("opt/system"), "updated 1\n").unwrap();
     save(&maintainer, "fresh").await;
     assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 1\n");

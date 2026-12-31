@@ -218,12 +218,16 @@ def exercise(h, project, fresh):
     h.stop()
     team = (migrations / "0065_team.sql").read_text()
     size = team[team.index("CREATE FUNCTION team_size"):team.index("-- A seat is a numbered lane")]
+    # Reads a column the earlier schema has not, so it does without until the update is through.
+    follow_ups = sql("SELECT pg_get_viewdef('eligible_job_follow_ups'::regclass)")
+    assert "NOT j.result_read" in follow_ups, follow_ups
     # The earlier schema, and what an earlier DEV chat proposed there.
     sql("BEGIN;" + size.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1) + f"""
         SELECT resize_team(id) FROM projects;
         UPDATE launch_proposals SET proposal=jsonb_build_object('kind','mini-sprint','request','Add both inputs')
             WHERE run_id='{before["id"]}';
         UPDATE runs SET delivery=NULL WHERE delivery->>'agreed'='true';
+        CREATE OR REPLACE VIEW eligible_job_follow_ups AS {follow_ups.replace("NOT j.result_read", "true")}
         ALTER TABLE runs RENAME COLUMN job_follow_up TO wake_on_jobs;
         ALTER TABLE background_jobs DROP COLUMN result_read;
         ALTER TABLE runs DROP CONSTRAINT reviewed_delivery;
@@ -241,6 +245,7 @@ def exercise(h, project, fresh):
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
+    sql("CREATE OR REPLACE VIEW eligible_job_follow_ups AS " + follow_ups)
     assert count("_sqlx_migrations", "version BETWEEN 106 AND 108") == 3
     assert count("_sqlx_migrations", "version=145") == 1
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1

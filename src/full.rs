@@ -86,7 +86,7 @@ fn clear_interrupted(root: &Path, chats: &std::collections::HashSet<Uuid>) -> io
     Ok(())
 }
 
-/// Where an Ask in the project's own folder has its output folder and its
+/// Where an Ask in the project's own folder has the person's files and its
 /// long texts: in its sandbox's own temporary folder, never in the project.
 pub(crate) const ASIDE: &str = "/tmp/.subfloor-outputs";
 
@@ -121,7 +121,13 @@ fn plain(name: &str) -> String {
 
 /// The path of a kept text as the agent sees it.
 pub(crate) fn path(name: &str) -> String {
-    format!("{PARENT}/{FOLDER}/{name}")
+    place(name, false)
+}
+
+/// The same for a turn that may work `aside`.
+pub(crate) fn place(name: &str, aside: bool) -> String {
+    let parent = if aside { ASIDE } else { PARENT };
+    format!("{parent}/{FOLDER}/{name}")
 }
 
 pub(crate) fn size(bytes: u64) -> String {
@@ -223,11 +229,7 @@ impl Files {
         let saved = keep(self.chat, &name, text)
             .inspect_err(|e| eprintln!("Could not keep a long text: {e}"))
             .is_ok();
-        let place = if self.aside {
-            format!("{ASIDE}/{FOLDER}/{name}")
-        } else {
-            path(&name)
-        };
+        let place = place(&name, self.aside);
         ends(text, saved.then_some(place.as_str()), limit)
     }
 
@@ -237,7 +239,7 @@ impl Files {
             return log.to_owned();
         }
         let from = format!("The whole text is in {}:", path(name));
-        let to = format!("The whole text is in {ASIDE}/{FOLDER}/{name}:");
+        let to = format!("The whole text is in {}:", place(name, true));
         log.replacen(&from, &to, 1)
     }
 
@@ -358,7 +360,7 @@ pub(crate) async fn expire(app: &App) -> Result<()> {
     .fetch_all(&app.db)
     .await?;
     tokio::task::spawn_blocking(move || sweep(&root, &busy)).await?;
-    // Files an Ask could not hand over stay for its chat's next turn.
+    // What a chat still in use left there stays for its next turn.
     let recent: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT conversation_id FROM runs WHERE conversation_id IS NOT NULL
            AND (status IN ('queued','running') OR finished_at>now()-$1*interval '1 second')",

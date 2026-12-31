@@ -353,9 +353,11 @@ def exact(h, p):
     p.save()
     p.call("sync")
     assert p.item()["state"] == "blocked" and p.item()["bot_pr"]["receipt"]["stale"]
-    fresh = h.request(f"runs/{run['id']}/github", {
-        "revision": p.board()["github_revision"], "number": 42, "expected": receipt["id"]})
-    assert fresh["receipt"]["ready"] and fresh["receipt"]["id"] != receipt["id"]
+    # Open again, it is verified again: nobody checks one by hand.
+    run = p.verify()
+    p.notice(run, "integration")
+    fresh = h.request(f"runs/{run['id']}/github")["receipt"]
+    assert fresh["ready"] and fresh["id"] != receipt["id"]
     assert p.item()["state"] == "integration" and p.item()["run_id"] == run["id"]
     p.pr["head"]["sha"] = "a"*40
     p.save()
@@ -480,8 +482,6 @@ def repair(h, p):
     assert p.item()["state"] == "blocked" and p.item()["bot_pr"]["local"]
     receipt = p.item()["bot_pr"]["receipt"]
     assert receipt["tree"] == p.tree and not receipt["ready"]
-    path = f"runs/{run['id']}/github"
-    h.request(path, {"revision": p.board()["github_revision"], "number": 42}, status=400)
     assert b"a - b" in (h.repo/"calculator.py").read_bytes()
     print("✓ Failed Live drive leads to one verified local repair, separate from the source PR", flush=True)
     p.ci("off")
@@ -610,4 +610,5 @@ def exercise(h, project, fresh):
     repair(h, p)
     run = automatic(h, p)
     assert p.item()["state"] == "integration" and p.item()["bot_pr"]["receipt"]["ci"] == "complete"
-    handoff.exercise(h, project, p, run)
+    handoff.receipt(h, p, run)
+    handoff.merged(h, project, p, run)

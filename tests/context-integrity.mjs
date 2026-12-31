@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 
 export async function contextIntegrity(browser, page, url, fixture) {
-  const { project, conversation, review, outputs, feature, winner, wrong } = fixture
+  const { project, conversation, review, outputs, feature, replaced, wrong } = fixture
   const chat = url + '/?tab=chats&project=' + project + '&conversation=' + conversation
   const button = name => page.getByRole('button', { name, exact: true })
   const image = () => page.waitForFunction(() => document.querySelector('dialog img')?.naturalWidth === 1)
@@ -102,16 +102,12 @@ export async function contextIntegrity(browser, page, url, fixture) {
   const second = await browser.newPage()
   second.setDefaultTimeout(7500)
   try {
-    // A proposal only comes from an import, and is accepted there.
-    await second.goto(decisions + '&filter=imported')
-    const record = name => second.locator('article.record').filter({ hasText: name })
-    const selected = record('Selected Unicode proposal')
-    await selected.getByRole('checkbox').check()
-    await second.getByRole('button', { name: 'Accept 1', exact: true }).click()
-    await second.getByRole('dialog').getByRole('button', { name: 'Accept 1', exact: true }).click()
-    await second.getByLabel('Decision status').selectOption('')
+    await second.goto(decisions)
+    const receipt = await second.request.post(url + '/api/projects/' + project + '/decisions',
+      { data: { body: 'Selected Unicode rule', supersedes: replaced } })
+    const { id: winner } = await receipt.json()
+    const selected = second.locator('article.record').filter({ hasText: 'Selected Unicode rule' })
     await selected.getByText('Active').waitFor()
-    assert.equal(await record('Competing Unicode proposal').count(), 0)
     await dialog.getByRole('button', { name: 'Save changes' }).click()
     await dialog.getByRole('alert').filter({ hasText: 'Reopen' }).waitFor()
     await page.goto(board)
@@ -127,7 +123,7 @@ export async function contextIntegrity(browser, page, url, fixture) {
     const plan = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
     assert(!plan.features.find(f => f.id === feature).decisions.includes(winner))
   } finally { await second.close() }
-  console.log('✓ Two browser tabs observe replacement, obsolete proposal removal, stale editor rejection and live feature refresh on Retire')
+  console.log('✓ Two browser tabs observe replacement, stale editor rejection and live feature refresh on Retire')
 
   // One person's agents can save in bursts. An open screen shows the end of
   // it without reloading for every save.

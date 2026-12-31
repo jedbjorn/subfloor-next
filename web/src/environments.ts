@@ -4,7 +4,7 @@ export const requestKinds = { vm: 'VM', tailscale: 'Machine' }
 export const platforms = { linux: 'Linux', windows: 'Windows', macos: 'macOS', unknown: 'Setup required' }
 export type Platform = keyof typeof platforms
 export type Kind = keyof typeof kinds
-export const adminViews = ['Environments', 'Test files', 'Add-ons', 'Worktrees', 'Dependencies', 'Services', 'Server', 'Maintenance', 'Import from v1'] as const
+export const adminViews = ['Environments', 'Test files', 'Add-ons', 'Worktrees', 'Dependencies', 'Services', 'Server', 'Maintenance'] as const
 export type AdminView = typeof adminViews[number]
 export type EnvironmentView = Extract<AdminView, 'Environments' | 'Add-ons' | 'Server'>
 export interface Registration {
@@ -62,8 +62,9 @@ export type TestBox = {
   /** The owner can correct the guessed account before the first loan. */
   first_login?: boolean
   account?: string
-  /** Snapshot boxes only: last seen power and the image a take starts from. */
+  /** A VM of this server only: last seen power. Off between loans is normal. */
   power?: keyof typeof powerWords
+  /** Snapshot boxes only: the image a take starts from. */
   images?: { kind: 'fresh' | 'ready'; gen: number | null; since: number | null; project?: string }[]
   /** Owner only: the VM and the adopted snapshot kept for recovery. */
   vm?: string
@@ -83,6 +84,7 @@ export function setupIssue(box: TestBox) {
 export function boxState(box: TestBox) {
   if (box.live === false) return 'Test tag not verified'
   const h = box.holder
+  if (box.state === 'in_use' && box.power === 'starting') return ['Starting', !h?.other && h?.role, !h?.other && h?.title].filter(Boolean).join(' · ')
   if (box.state === 'in_use' && h) {
     return h.other ? 'Another project · ' + h.minutes_left + ' min left'
       : ['In use', h.role, h.title, h.minutes_left + ' min left'].filter(Boolean).join(' · ')
@@ -93,6 +95,7 @@ export function boxState(box: TestBox) {
   if (box.look?.upkeep && box.devops) return guestTasks[box.look.upkeep] + ' in progress'
   if (setupIssue(box)) return box.devops ? 'Preparing test box' : 'Setup needs attention'
   if (box.state === 'needs_look' && box.devops) return 'Cleanup pending'
+  if (box.state === 'idle' && box.power === 'off') return 'Off, starts when needed'
   return { idle: 'Idle', offline: 'Offline', needs_look: 'Needs a look', paused: 'Paused', in_use: 'In use' }[box.state]
 }
 
@@ -107,7 +110,9 @@ export const lookWords = { access: 'Check the test box connection.', capability:
   reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.',
   no_client: 'The server could not start its connection to the box. The server log has the reason.',
   not_let_in: 'The box refused the connection after a reset. Check its Tailscale SSH rule and account.' } as const
-export const powerWords = { off: 'Off', running: 'On', paused: 'Paused', unknown: 'Power unknown' } as const
+export const powerWords = { off: 'Off', starting: 'Starting', running: 'On', paused: 'Paused', unknown: 'Power unknown' } as const
+/** The VM itself did not start or answer, in any mode. */
+export const notStarted = (look: TestBox['look']) => look?.operation === 'start' && ['reset_failed', 'no_answer'].includes(look.reason)
 /** Reasons a snapshot box waits for the owner's Reset now. */
 export const resetReasons = ['unknown', 'reset_failed', 'no_answer', 'no_client', 'not_let_in', 'access', 'setup', 'capability'] as const
 
@@ -141,7 +146,7 @@ export function sharedRunner(m: Machine) {
 /** A saved runner observation can outlive the boot that produced it. */
 export function offBetweenRuns(m: Machine) {
   const b = m.box
-  return !!b?.live && b.mode === 'snapshots' && b.state === 'idle' && b.power === 'off'
+  return !!b?.live && b.state === 'idle' && b.power === 'off'
 }
 
 /** Before the first probe, an explicit SSH alias already sets has_runner.

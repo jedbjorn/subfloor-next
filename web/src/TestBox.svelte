@@ -3,7 +3,7 @@
   import { boxStatus } from './statusMap'
   import { api, ApiError, message } from './api'
   import { ops } from './ops.svelte'
-  import { boxModes, boxState, boxCleanup, boxImages, guestTasks, lookWords, powerWords, resetReasons, setupIssue, type Machine } from './environments'
+  import { boxModes, boxState, boxCleanup, boxImages, guestTasks, lookWords, notStarted, powerWords, resetReasons, setupIssue, type Machine } from './environments'
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.
@@ -23,6 +23,10 @@
   let vm = $state('')
   let snapshots = $state<{ name: string; created: number | null }[] | null>(null)
   let snapshot = $state('')
+  let linking = $state(false)
+  // The state line already says that an idle machine is off.
+  let facts = $derived(box ? [box.mode === 'snapshots' && boxImages(box, now),
+    box.power && !(box.state === 'idle' && box.power === 'off') && powerWords[box.power]].filter(Boolean).join(' · ') : '')
   let resettable = $derived(box?.mode === 'snapshots' && box.look && (resetReasons as readonly string[]).includes(box.look.reason))
 
   async function act(path: string, body: object = {}) {
@@ -33,7 +37,7 @@
       // Adopting a snapshot boots the VM and checks it: allow a few minutes.
       const result = await api<{ ok: boolean }>('/machines/' + machine.id + '/test-box' + path, body, AbortSignal.timeout(900_000))
       if (path === '/recheck' && !result.ok) error = 'The box still needs attention. Review the remaining changes.'
-      joining = false
+      joining = linking = false
       changed()
     } catch (e) {
       error = message(e)
@@ -55,12 +59,17 @@
     snapshots = null
     if (name) snapshots = (await load<{ snapshots: { name: string; created: number | null }[] }>('/snapshots?vm=' + encodeURIComponent(name)))?.snapshots ?? null
   }
+  async function pickVm() {
+    linking = true
+    vm = ''
+    vms = (await load<{ vms: { name: string; power: string }[] }>('/vms'))?.vms ?? null
+  }
   function save() {
     const body = { revision: machine.revision, reset, account: account.trim() }
     void act('', reset === 'snapshots' ? { ...body, vm, snapshot } : body)
   }
   function cleanUp() {
-    ops.start(box?.mode === 'snapshots'
+    ops.start(notStarted(box?.look ?? null) ? 'Test machine ' + machine.name + ' did not start. Help me check its VM.' : box?.mode === 'snapshots'
       ? 'Test box ' + machine.name + ' could not be reset. Help me check its VM.'
       : 'Test box ' + machine.name + ' has changes left after a run. Help me clean it up.')
   }
@@ -74,14 +83,14 @@
       <strong><Status state={boxStatus(box)} label={boxState(box)} live={false} written/></strong>
       {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
     </div>
-    {#if box.mode === 'snapshots'}
-      <div class="small dim">{[boxImages(box, now), box.power && powerWords[box.power]].filter(Boolean).join(' · ')}</div>
+    {#if facts}
+      <div class="small dim">{facts}</div>
     {/if}
     {#if box.holder && !box.holder.other}
       <div class="small dim">{[box.holder.project, box.holder.login, box.holder.why].filter(Boolean).join(' · ')}</div>
     {/if}
     {#if box.state === 'needs_look' && box.look && box.live !== false}
-      {#if !box.devops || box.cleanup_status}<p class="small bad">{lookWords[box.look.reason]}</p>{/if}
+      {#if !box.devops || box.cleanup_status}<p class="small bad">{notStarted(box.look) ? 'The machine did not start.' : lookWords[box.look.reason]}</p>{/if}
       {#if owner && setupIssue(box) && box.look.note}
         <p class="small detail">{box.look.note}</p>
       {/if}
@@ -130,7 +139,26 @@
       <p class="small dim">Resolve the reported changes on {machine.name}, then choose Check again.</p>
     {/if}
     {#if owner && box.vm}
-      <div class="small dim">VM {box.vm}{box.recovery ? ' · recovery ' + box.recovery : ''}</div>
+      <div class="row wrap small dim">
+        <span>VM {box.vm}{box.recovery ? ' · recovery ' + box.recovery : ''}</span>
+        {#if box.mode === 'rolling' && box.state !== 'in_use'}
+          <button class="link dim" disabled={busy || working} onclick={() => act('/vm', { vm: '' })}>Not this VM</button>
+        {/if}
+      </div>
+    {:else if owner && box.mode === 'rolling' && box.state !== 'in_use' && !linking}
+      <div class="small"><button class="link dim" disabled={busy || working} onclick={pickVm}>Is this a VM on this server?</button></div>
+    {:else if owner && box.mode === 'rolling' && linking}
+      <div class="row wrap">
+        <Field dense label="VM" class="grow">
+          <select aria-label="This machine's VM" bind:value={vm} disabled={!vms}>
+            <option value="" disabled>{vms ? (vms.length ? 'Choose a VM' : 'No VMs on this server') : 'Loading…'}</option>
+            {#each vms ?? [] as v}<option value={v.name}>{v.name} · {powerWords[v.power as keyof typeof powerWords] ?? v.power}</option>{/each}
+          </select>
+        </Field>
+        <Button disabled={working} onclick={() => linking = false}>Cancel</Button>
+        <Button variant="primary" disabled={busy || working || !vm} onclick={() => act('/vm', { vm })}>{working ? 'Checking…' : 'Save'}</Button>
+      </div>
+      <p class="small dim">The server then starts it for a loan and shuts it down after. Pause the machine to work on it yourself.</p>
     {/if}
     {#if owner && box.missing?.length}
       <p class="small bad">A request is waiting. Other tests can still use this box.</p>
@@ -186,7 +214,9 @@
           <Button variant={setupIssue(box) ? 'primary' : 'default'} disabled={busy || working} onclick={() => act('/recheck', { revision: box.revision })}>
             {working ? 'Checking…' : 'Check again'}
           </Button>
-          {#if !removals && !setupIssue(box) && box.look?.reason !== 'credentials'}
+          {#if !removals && !setupIssue(box) && notStarted(box.look)}
+            {#if !globalPool}<Button disabled={busy || working} onclick={cleanUp}>Check with DevOps</Button>{/if}
+          {:else if !removals && !setupIssue(box) && box.look?.reason !== 'credentials'}
             <Button disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
               {working ? 'Checking…' : 'Accept as normal'}
             </Button>

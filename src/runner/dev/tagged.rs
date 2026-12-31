@@ -3,7 +3,7 @@
 use super::{Machine, enroll};
 use crate::{
     App,
-    environments::boxes::{exclusion, lease, repair},
+    environments::boxes::{exclusion, lease, power, repair},
     runner::boxes::{self as transport, Outcome, Target},
 };
 use anyhow::{Result, ensure};
@@ -113,6 +113,9 @@ impl Machine {
         let mut loan = if managed {
             check.paired(app, project).await?
         } else {
+            if let Some((machine, target)) = check.guest() {
+                power::ready(app, machine, &target).await?;
+            }
             None
         };
         let state = &app.cfg.state;

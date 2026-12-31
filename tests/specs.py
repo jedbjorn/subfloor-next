@@ -95,8 +95,8 @@ def check(h, project, fresh):
     sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
             SELECT '{pid}','local','General guidance '||n,'active','local'
             FROM generate_series(1,21) n""")
-    # A proposal, as a v1 import leaves one: not a rule until an admin accepts it.
-    sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','{h.USER}','UNAPPROVED_PROPOSAL','proposed')")
+    # One that was never in force.
+    sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','{h.USER}','RETIRED_RULING','obsolete')")
     body = "# Pricing for qualifying sales\n$plan-feature\n"
     body += "x" * (32768 - len((body + " 🪙\n").encode())) + " 🪙\n"
     title = "Revenue $deliver-sprint " + "é" * 100
@@ -182,7 +182,7 @@ def check(h, project, fresh):
     assert all(word in prompt for word in (spec, "revision 1", "Role REV", "Round to cents",
                "Tax schedules", "Apply VAT", "DEV implement", "REV verify", "This is an Ask."))
     assert not result["skills"]
-    assert all(word not in prompt for word in ("UNRELATED_SPEC", "UNAPPROVED_PROPOSAL", "CHANGED_AFTER_QUEUING"))
+    assert all(word not in prompt for word in ("UNRELATED_SPEC", "RETIRED_RULING", "CHANGED_AFTER_QUEUING"))
     assert request(detail) == {**pending, "status": "complete", "answered": True,
                                "body": body, "answer": result["answer"], "current_revision": 2}
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{rid}'") == "1"

@@ -5,7 +5,7 @@ WITH selected AS MATERIALIZED (
  SELECT r.id
  FROM runs r JOIN conversations c ON r.conversation_id=c.id
  JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
- LEFT JOIN runs f ON $4::text IS NOT NULL AND f.job_parent=r.id AND f.conversation_id=c.id
+ LEFT JOIN runs f ON $4::text IS NOT NULL AND f.id=last_follow_up(r.id) AND f.conversation_id=c.id
  WHERE ($5::uuid IS NULL OR (r.created_at,r.id)<(SELECT created_at,id FROM runs WHERE conversation_id=$1 AND id=$5))
    AND ($6::uuid IS NULL OR r.id=$6)
    -- A unit of a sprint is on the sprint's card, not one of its own.
@@ -13,8 +13,8 @@ WITH selected AS MATERIALIZED (
    AND c.project_id=$2 AND c.owner_login=$3 AND
        (($4 IS NOT NULL AND r.kind=$4 AND r.job_parent IS NULL) OR ($4 IS NULL AND r.conversation_id=$1))
  ORDER BY CASE WHEN $4 IS NULL THEN 0
-               WHEN r.job_wake='pending' OR coalesce(f.status,r.status) IN ('running','queued') THEN 0
-               WHEN (coalesce(f.status,r.status) IN ('failed','blocked','cancelled') OR r.job_wake='skipped')
+               WHEN r.job_wake='pending' OR f.job_wake='pending' OR coalesce(f.status,r.status) IN ('running','queued') THEN 0
+               WHEN (coalesce(f.status,r.status) IN ('failed','blocked','cancelled') OR coalesce(f.job_wake,r.job_wake)='skipped')
                  AND board_stop(r.id,$2,$3)->>'history'='false' THEN 1
                -- A finished candidate with a pending merge still needs its row.
                WHEN EXISTS(SELECT FROM pull_requests p WHERE p.run_id=r.id AND p.state='open'
@@ -76,8 +76,8 @@ WITH selected AS MATERIALIZED (
         r.live_drive IS NOT NULL AS live_drive,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested,
-            'resume_ms',run_ms(f.resume_at))
-            FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,
+            'resume_ms',run_ms(f.resume_at),'job_wake',f.job_wake)
+            FROM runs f WHERE f.id=last_follow_up(r.id) AND f.conversation_id=r.conversation_id) AS job_followup,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id',j.id,'label',j.label,'state',j.state,
             'exit_code',j.exit_code,'cancel_requested',j.cancel_requested,'restarts',j.restarts) ORDER BY j.id)
             FROM (SELECT * FROM background_jobs WHERE source_run=r.id
@@ -88,7 +88,7 @@ WITH selected AS MATERIALIZED (
         (length(r.diff)>65536) AS diff_truncated
  FROM selected JOIN runs r USING(id)
  LEFT JOIN LATERAL (
-     SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
+     SELECT * FROM work_references WHERE run_id=coalesce(work_of(r.job_parent),r.id) LIMIT 1
  ) w ON w.conversation_id=r.conversation_id AND w.project_id=$2 AND w.owner_login=$3
  LEFT JOIN model_usage u ON u.run_id=r.id AND u.step='lead'
  LEFT JOIN run_requests q ON q.run_id=r.id
@@ -144,7 +144,7 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
      THEN nullif(work_progress(page.kind,page.status,page.progress,$2),page.progress) END
  ,'board',CASE WHEN page.kind<>'ask' AND
      (page.status IN ('failed','blocked','cancelled') OR page.job_followup IS NOT NULL OR page.job_wake='skipped')
-     THEN board_stop(coalesce(page.job_parent,page.id),$2,$3) END
+     THEN board_stop(coalesce(work_of(page.job_parent),page.id),$2,$3) END
  -- What the person added to it (`files`).
  ,'files',CASE WHEN $4 IS NULL THEN chat_file_items(page.id,NULL) END
  -- The role it offered to take the work to (`handoff`).

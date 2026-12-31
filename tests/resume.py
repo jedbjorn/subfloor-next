@@ -462,7 +462,7 @@ def limits(h, submit, row, until, ended, holds, told, url, pages):
     sql(f"UPDATE background_jobs SET label='LIMIT_DEV_CODEX_MID' WHERE source_run='{parent['id']}'")
     child = until(lambda: sql(f"SELECT id FROM runs WHERE job_parent='{parent['id']}'"), "no job follow-up")
     done = ended({"id": child, "conversation_id": parent["conversation_id"]}, "verified")
-    assert done["provider"] == "claude" and done["route_reason"] == "fallback after limit"
+    assert done["provider"] == "claude" and done["route_reason"] == "fallback after limit", done
     assert sql(f"SELECT session_reason FROM runs WHERE id='{child}'") == "limit_fallback"
     print("✓ A background job's follow-up takes the fallback without a click", flush=True)
 

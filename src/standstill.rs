@@ -57,6 +57,13 @@ pub(crate) const CHAT: Kind = Kind {
     buttons: [Some("Keep waiting"), None, Some("Stop")],
     wait: Some(CHAT_STALL),
 };
+/// Jobs and the turns they wake went round in a circle (`background::worker`).
+/// The chat's next turn closes it.
+pub(crate) const FOLLOW_UPS: Kind = Kind {
+    name: "job_follow_ups",
+    buttons: [None, None, Some("Set aside")],
+    wait: None,
+};
 
 pub(crate) struct Card<'a> {
     kind: &'a Kind,
@@ -309,7 +316,7 @@ mod tests {
 
     #[test]
     fn every_kind_needs_words_and_a_way_out() {
-        for kind in [&STOPPED_UNIT, &HOST_FAILURE, &CHAT] {
+        for kind in [&STOPPED_UNIT, &HOST_FAILURE, &CHAT, &FOLLOW_UPS] {
             example(kind).validate().unwrap();
             let mut card = example(kind);
             card.what = "";

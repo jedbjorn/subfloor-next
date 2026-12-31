@@ -10,7 +10,6 @@ import uuid
 
 from fixture_marks import STOPPED, halted
 import ops_admin
-import ops_onboard
 import testbox
 
 # A scripted lead in the disposable Codex copy. Each plan is a list of steps
@@ -65,6 +64,20 @@ if plans.exists() and request in json.loads(plans.read_text()):
     emit("turn/completed", turn={"id":turn,"status":"completed"})
     sys.exit(0)
 '''
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                                    "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args], text=True)
+
+
+def repository(path):
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", "main")
+    (path / "README.md").write_text(f"# {path.name}\n")
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "fixture")
+    return path
 
 
 def install(h):
@@ -206,10 +219,10 @@ def exercise(h, root):
                 refused["answer"]
     assert sql("SELECT count(*) FROM test_boxes") == "2"
     # ADM needs the harness marker from the start. Keep the two-commit history checked below.
-    alpha = ops_onboard.repository(repos / "alpha")
+    alpha = repository(repos / "alpha")
     (alpha / ".test-repository").write_text("Subfloor integration test")
-    ops_onboard.git(alpha, "add", ".test-repository")
-    ops_onboard.git(alpha, "commit", "-q", "--amend", "--no-edit")
+    git(alpha, "add", ".test-repository")
+    git(alpha, "commit", "-q", "--amend", "--no-edit")
     pid = api("projects", {"name": "alpha", "path": str(alpha), "verify": h.CHECK})["id"]
     # Save another field after ADM saw the settings but before its proposal.
     check = "Change the Local verification check"
@@ -277,10 +290,10 @@ def exercise(h, root):
           flush=True)
 
     # --- Two projects with work stopped or waiting, and a flag.
-    ops_onboard.git(alpha, "commit", "-q", "--allow-empty", "-m", "Add the parser")
+    git(alpha, "commit", "-q", "--allow-empty", "-m", "Add the parser")
     (alpha / "README.md").write_text("# alpha\n\nchanged\n")
     (alpha / "scratch.txt").write_text("untracked\n")
-    beta = api("projects", {"name": "beta", "path": str(ops_onboard.repository(repos / "beta")),
+    beta = api("projects", {"name": "beta", "path": str(repository(repos / "beta")),
                             "verify": h.CHECK})["id"]
 
     def turn(project, prompt):
@@ -368,8 +381,14 @@ def exercise(h, root):
     assert repo.startswith('Repository of "alpha" at ~/Repos/alpha: on main, no upstream, '
                            "1 changed file, 1 untracked file and 0 conflicts.\nRecent commits:\n- "), repo
     assert ": Add the parser\n- " in repo and repo.count("\n- ") == 2 and "changed\n" not in repo
-    gamma = api("projects", {"name": "gamma", "path": str(ops_onboard.repository(repos / "gamma")),
-                             "verify": h.CHECK})["id"]
+    repository(repos / "gamma")
+    plan("Add gamma", [{"action": "add_project", "folder": "~/Repos/gamma"}, "Added."])
+    added = ask("Add gamma")["answer"]
+    assert 'Added project "gamma" from ~/Repos/gamma: ' in added, added
+    gamma = sql("SELECT id FROM projects WHERE name='gamma'")
+    repository(repos.parent / ".hidden-repo")
+    plan("Add the hidden repo", [{"action": "add_project", "folder": "~/.hidden-repo"}, "unreachable"])
+    assert ask("Add the hidden repo", "refused")["answer"].endswith("credential stores.")
     subprocess.run(["rm", "-rf", str(repos / "gamma")], check=True)
     (repos / "gamma").symlink_to("/usr/share")
     plan("Show gamma's repository", [{"action": "read_repo", "project": "$gamma"}, "unreachable"])
@@ -380,7 +399,7 @@ def exercise(h, root):
     plan("Show gamma's repository again", [{"action": "read_repo", "project": "$gamma"}, "unreachable"])
     refused = ask("Show gamma's repository again", "refused")["answer"]
     assert refused.endswith("credential stores."), refused
-    print("✓ The repository read names branch, changes and recent subjects; links out and state are refused",
+    print("✓ DevOps adds a project from its folder, never a hidden one. The repository read names branch, changes and recent subjects; links out and state are refused",
           flush=True)
 
     # --- Updates: a check from a server that can't reach releases says so.

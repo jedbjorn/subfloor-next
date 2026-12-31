@@ -1,7 +1,8 @@
 //! Bringing what the person sent back to an agent. It is saved already
 //! (`person`), so nothing here can lose it: a turn that asked and still runs
 //! gets it live, reviewed work at the end of the step that waits for it, and
-//! otherwise the chat is woken with it. A failed try is repeated.
+//! otherwise the chat is woken with it. A failed try is repeated, each time
+//! after a longer wait.
 use crate::{
     App,
     api::{Turn, enqueue},
@@ -111,12 +112,8 @@ async fn deliver(app: &App) -> Result<()> {
         };
         if let Err(e) = result {
             eprintln!("Could not bring an answer to its agent: {e:#}");
-            sqlx::query(
-                "UPDATE question_answers SET retry_at=now()+interval '30 seconds' WHERE id=$1",
-            )
-            .bind(due.id)
-            .execute(&app.db)
-            .await?;
+            // The person's own words are never given up.
+            crate::resume::later(&app.db, "question_answers", due.id, None, None).await?;
         }
     }
     Ok(())

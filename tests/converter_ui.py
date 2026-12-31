@@ -97,9 +97,8 @@ def check(request, sql, wait, project, port, root):
                   "verified")
     named = {o["name"]: o["id"] for o in marked["outputs"]}
     assert {"broken.md", "fence.md", "AGENTS.md"} <= set(named), named
-    assert "Output warning: broken.md won't open in MD Converter. MD Converter needs UTF-8 text without NUL bytes." \
-        in marked["progress"], marked["progress"]
-    assert "AGENTS.md" not in marked["progress"] and "fence.md" not in marked["progress"]
+    # The agent hears it from the command; an older turn's folder is swept with a warning.
+    assert "Output warning" not in marked["progress"], marked["progress"]
     fixture = {"project": pid, "other": other, "second": second, "doc": doc, "feature": feature,
                "chat": job["conversation_id"], "output": output,
                "marked": marked["conversation_id"], "broken": named["broken.md"],

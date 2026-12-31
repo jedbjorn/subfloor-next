@@ -20,17 +20,16 @@
 use crate::{
     App,
     models::Lead,
+    receipt,
     research::tool::{Pending, Reply},
     runner::Job,
-    vault::{
-        detect::{self, At, Direction, Scope},
-        scrub::scrub_owned,
-    },
+    vault::detect::{self, At, Direction, Scope},
 };
 use anyhow::Result;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
 use std::{
     collections::{HashMap, VecDeque},
     pin::Pin,
@@ -42,7 +41,7 @@ use std::{
 use uuid::Uuid;
 
 /// One thing an agent marks.
-pub(crate) trait Mark: Serialize + DeserializeOwned + 'static {
+pub(crate) trait Mark: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// The word after `sc`.
     const WORD: &'static str;
     /// The commands, for `sc WORD help`.
@@ -52,6 +51,13 @@ pub(crate) trait Mark: Serialize + DeserializeOwned + 'static {
 
     /// One command. An error is told to the agent and changes nothing.
     fn take(&mut self, args: &mut Args) -> Result<String, String>;
+
+    /// What the records say to the command just taken, before it is saved:
+    /// more of the answer, or why it is refused. What belongs in the records
+    /// at once is written here, in the same transaction.
+    fn land<'a>(&'a mut self, _db: &'a mut PgConnection, _run: Uuid) -> Landing<'a> {
+        Box::pin(async { Ok(Ok(String::new())) })
+    }
 
     /// What the turn still has to mark, as the host asks for it. None: enough
     /// is marked.
@@ -76,6 +82,10 @@ pub(crate) trait Mark: Serialize + DeserializeOwned + 'static {
     }
 }
 
+/// What the records add to an answer, or why they refuse it.
+pub(crate) type Landing<'a> =
+    Pin<Box<dyn Future<Output = sqlx::Result<Result<String, String>>> + Send + 'a>>;
+
 /// What a command does, or why it did not.
 pub(crate) type Acting<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
 
@@ -88,6 +98,11 @@ pub(crate) trait Act: Send + Sync {
     fn help(&self) -> String;
     /// Whether these words only read, so running them again does no harm.
     fn reads(&self, _words: &[String]) -> bool {
+        false
+    }
+    /// The same words again do the same once more and leave nothing twice, as
+    /// with a file that is saved under its name. So they always run.
+    fn repeats(&self) -> bool {
         false
     }
     /// Where the person reads what it did.
@@ -110,12 +125,12 @@ pub(crate) enum Place {
     Receipts,
 }
 
-/// The words after `sc WORD`.
-pub(crate) struct Args(VecDeque<String>);
+/// The words after `sc WORD`, and the file that came with them.
+pub(crate) struct Args(VecDeque<String>, pub(crate) Option<std::fs::File>);
 
 impl Args {
     pub(crate) fn new(words: impl IntoIterator<Item = String>) -> Self {
-        Self(words.into_iter().collect())
+        Self(words.into_iter().collect(), None)
     }
 
     /// Whether `--name` is there.
@@ -228,7 +243,9 @@ pub(crate) fn unclear(why: String, word: &str) -> String {
     format!("{why} Nothing was done. See sc {word} help.")
 }
 
-type Change = fn(Value, &mut Args) -> Result<(Value, String), String>;
+type Changed<'a> =
+    Pin<Box<dyn Future<Output = sqlx::Result<Result<(Value, String), String>>> + Send + 'a>>;
+type Change = for<'a> fn(Value, Args, &'a mut PgConnection, Uuid) -> Changed<'a>;
 
 /// A `Mark` without its type.
 #[derive(Clone, Copy)]
@@ -246,16 +263,29 @@ fn typed<M: Mark>(value: &Value) -> Option<M> {
     serde_json::from_value(value.clone()).ok()
 }
 
+fn change<M: Mark>(value: Value, mut args: Args, db: &mut PgConnection, run: Uuid) -> Changed<'_> {
+    Box::pin(async move {
+        let Some(mut mark) = typed::<M>(&value) else {
+            return Ok(Err(UNAVAILABLE.into()));
+        };
+        let taken = mark.take(&mut args).and_then(|said| {
+            args.end()?;
+            Ok(said)
+        });
+        let said = match taken {
+            Ok(said) => said,
+            Err(why) => return Ok(Err(why)),
+        };
+        let landed = mark.land(db, run).await?;
+        Ok(landed.map(|more| (json!(mark), receipt::and(said, &more))))
+    })
+}
+
 fn kind<M: Mark>() -> Kind {
     Kind {
         word: M::WORD,
         help: M::HELP,
-        take: |value, args| {
-            let mut mark = typed::<M>(&value).ok_or(UNAVAILABLE)?;
-            let said = mark.take(args)?;
-            args.end()?;
-            Ok((json!(mark), said))
-        },
+        take: change::<M>,
         missing: |value| typed::<M>(value)?.missing(),
         given: |value| typed::<M>(value).map_or(String::new(), |m| m.given()),
         stops: |value| typed::<M>(value)?.stops(),
@@ -269,7 +299,7 @@ const HELP: [&str; 3] = ["help", "--help", "-h"];
 /// Runs the same words once more in one turn.
 const AGAIN: &str = "again";
 const DONE_BEFORE: &str = "Not run a second time: you gave the same command before in this turn. To run it once more, add --again. Its answer was:";
-const CUT_OFF: &str = "The same command was cut off before it answered. Check what it did. To run it once more, add --again.";
+const CUT_OFF: &str = "The server stopped while this command ran, so whether it took effect is not known. To run it once more, add --again.";
 
 /// One act of a turn, as its row keeps it: no answer while it runs.
 #[derive(Serialize, serde::Deserialize)]
@@ -293,6 +323,8 @@ pub(crate) struct Grant {
     /// It was asked for what is missing, and what it had said by then.
     asked: Arc<AtomicBool>,
     said: Arc<Mutex<String>>,
+    /// What its commands answered, until the agent has it.
+    pub(crate) answers: receipt::Answers,
 }
 
 impl Grant {
@@ -307,6 +339,7 @@ impl Grant {
             order: Arc::default(),
             asked: Arc::default(),
             said: Arc::default(),
+            answers: Default::default(),
         }
     }
 
@@ -403,21 +436,104 @@ impl Grant {
         Ok(serde_json::from_value(value)?)
     }
 
+    /// What this turn did so far, for one that goes on after a cut.
+    pub(crate) async fn so_far(&self) -> Result<String> {
+        let marks = self.all().await?;
+        let mut did = self.did(true).await?;
+        did.extend(self.kinds.iter().filter_map(|kind| {
+            let given = (kind.given)(&marks[kind.word]["mark"]);
+            (!given.is_empty()).then(|| format!("Marked with sc {}: {given}", kind.word))
+        }));
+        // What it wrote with its records tool.
+        did.extend(
+            sqlx::query_scalar::<_, String>(
+                "SELECT concat_ws(' ',initcap(kind),'#'||number,action)||' · '||title
+                 FROM run_record_writes WHERE run_id=$1 ORDER BY id",
+            )
+            .bind(self.run)
+            .fetch_all(&self.app.db)
+            .await?,
+        );
+        Ok(match did.is_empty() {
+            true => String::new(),
+            false => format!("\nDone in this turn already:\n{}\n", did.join("\n")),
+        })
+    }
+
+    /// The turn is over: keep the answers it did not get for the next one.
+    pub(crate) async fn leave(&self, role: &str) {
+        self.answers.leave(&self.app.db, self.run, role).await;
+    }
+
+    /// Whether the turn has the act `word`.
+    pub(crate) fn has(&self, word: &str) -> bool {
+        self.acts.iter().any(|act| act.word() == word)
+    }
+
+    /// The files a turn saves: for the person, and what it measured. `run` is
+    /// the row the person sees them on.
+    pub(crate) fn saves(self, run: Uuid, role: &str) -> Self {
+        let app = self.app.clone();
+        self.can(crate::outputs::Publish {
+            app: app.clone(),
+            run,
+        })
+        .can(crate::benchmarks::Save {
+            app,
+            run,
+            role: role.to_owned(),
+        })
+    }
+
+    /// Whether these words after `sc` change nothing.
+    pub(crate) fn reads(&self, words: &[String]) -> bool {
+        let [word, rest @ ..] = words else {
+            return true;
+        };
+        let mut acts = self.acts.iter();
+        rest.first().is_none_or(|w| HELP.contains(&w.as_str()))
+            || acts.any(|act| act.word() == word && act.reads(rest))
+    }
+
     /// One command, as the agent typed it after `sc`.
     pub(crate) async fn run(&self, words: Vec<String>) -> Result<String, String> {
+        self.with(words, None).await
+    }
+
+    /// The same, with the file it names.
+    pub(crate) async fn with(
+        &self,
+        words: Vec<String>,
+        file: Option<std::fs::File>,
+    ) -> Result<String, String> {
         let at = At::new("sc command", Direction::Model).scope(Scope::run(self.run));
         detect::seen(at, &words.join("\n"));
-        let mut words: VecDeque<_> = words
-            .into_iter()
-            .map(|w| scrub_owned(w.replace('\0', "")))
-            .collect();
+        let mut masked = false;
+        let words = words.into_iter().map(|w| {
+            let (word, secret) = receipt::masked(w.replace('\0', ""));
+            masked |= secret;
+            word
+        });
+        let words: VecDeque<_> = words.collect();
+        let said = self.answer(words, file).await?;
+        Ok(receipt::and(
+            said,
+            if masked { receipt::MASKED } else { "" },
+        ))
+    }
+
+    async fn answer(
+        &self,
+        mut words: VecDeque<String>,
+        file: Option<std::fs::File>,
+    ) -> Result<String, String> {
         let word = words.pop_front().unwrap_or_default();
         if let Some(act) = self.acts.iter().find(|a| a.word() == word) {
             // Its own task: a harness that stops waiting for the answer, or a
             // turn that is stopped, never leaves it half done.
             let (grant, act) = (self.clone(), act.clone());
             let run = self.run;
-            let done = tokio::spawn(async move { grant.perform(&*act, words.into()).await });
+            let done = tokio::spawn(async move { grant.perform(&*act, words.into(), file).await });
             let failed = |e: anyhow::Error| {
                 eprintln!("A command of {run} failed: {e:#}");
                 Err(UNAVAILABLE.into())
@@ -443,7 +559,12 @@ impl Grant {
     }
 
     /// Run one act, or answer a repeated one with what it did.
-    async fn perform(&self, act: &dyn Act, words: Vec<String>) -> Result<Result<String, String>> {
+    async fn perform(
+        &self,
+        act: &dyn Act,
+        words: Vec<String>,
+        file: Option<std::fs::File>,
+    ) -> Result<Result<String, String>> {
         let _turn = self.order.lock().await;
         let live = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM runs WHERE id=$1 AND status='running' AND NOT cancel_requested)",
@@ -455,11 +576,11 @@ impl Grant {
             return Ok(Ok(format!("{}\n{INPUT}", act.help())));
         }
         let reads = act.reads(&words);
-        let mut args = Args::new(words);
+        let mut args = Args(words.into(), file);
         if reads {
             return Ok(act.act(args).await);
         }
-        let again = args.flag(AGAIN);
+        let again = args.flag(AGAIN) || act.repeats();
         let key = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(act.word(), &args.0))?)
@@ -529,8 +650,8 @@ impl Grant {
             };
             return Ok(Ok(format!("{}\n{INPUT}\n\n{so_far}", kind.help)));
         }
-        let mut args = Args::new(std::mem::take(&mut words));
-        let (value, said) = match (kind.take)(value, &mut args) {
+        let args = Args::new(std::mem::take(&mut words));
+        let (value, said) = match (kind.take)(value, args, &mut tx, self.run).await? {
             Ok(done) => done,
             Err(why) => {
                 return Ok(Err(format!(

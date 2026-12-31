@@ -6,22 +6,35 @@
   import { workspace as ws } from './workspace.svelte'
   import { Button, Field, Segmented } from './lib/ui'
 
-  let { settings, checks = [], saved, cancel }: {
-    settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
+  let { settings, saved }: {
+    settings: GitHubSettings; saved: (next: GitHubSettings) => void
   } = $props()
   // The parent keys this editor by the saved revision.
   const original = untrack(() => settings)
   let ci = $state(original.ci)
   let required = $state.raw(original.required)
   let name = $state('')
-  let issuer = $state('')
-  let source = $state<CheckKey['source']>('check')
-  let manual = $derived({ source, name, issuer: Number(issuer) })
+  // The app that reports what GitHub Actions runs.
+  let manual = $derived<CheckKey>({ source: 'check', name, issuer: 15368 })
   let busy = $state(false)
   let error = $state('')
   let changed = $derived(ci !== original.ci || (ci === 'required' &&
     (required.length !== original.required.length || !original.required.every(selected))))
   let tooLong = $derived(new TextEncoder().encode(name).length > 160)
+
+  // What GitHub reported here. Typing a name is only for a project without any yet.
+  let seen = $state.raw<CheckKey[]>()
+  let unread = $state('')
+  let offered = $derived(seen?.filter(key => !selected(key)) ?? [])
+  $effect(() => {
+    ws.receivedAt
+    if (ci !== 'required') return
+    const controller = new AbortController()
+    api<{ checks: CheckKey[] }>('/projects/' + ws.project!.id + '/github/checks', undefined, controller.signal)
+      .then(next => { if (!controller.signal.aborted) { seen = next.checks; unread = '' } })
+      .catch(e => { if (!controller.signal.aborted) unread = message(e) })
+    return () => controller.abort()
+  })
 
   function selected(key: CheckKey) {
     return required.some(r => r.source === key.source && r.name === key.name && r.issuer === key.issuer)
@@ -52,7 +65,7 @@
     </Segmented>
   </div>
   {#if ci === 'off'}
-    <p>Skip CI when checking PRs.</p>
+    <p>Skip CI after a merge and on Dependabot PRs.</p>
   {:else if ci === 'advisory'}
     <p>Show CI results without blocking handoff.</p>
   {:else}
@@ -66,46 +79,40 @@
             disabled={busy} onclick={() => required = required.filter(r => r !== key)}><X size={15}/></button>
         </div>
       {/each}
-      {#if checks.length}
-        {#each checks.filter(key => !selected(key)) as key}
+    </div>
+    {#if offered.length}
+      <div>
+        <h3>Seen on GitHub</h3>
+        {#each offered as key}
           <div class="row item">
             <div class="grow"><bdi>{key.name}</bdi> <small class="dim">· {sourceLabel(key)}</small></div>
-            <button class="link" aria-label={'Require ' + key.name + ' · ' + sourceLabel(key)}
-              disabled={busy || required.length >= 16} onclick={() => add(key)}>Require</button>
+            <Button size="sm" aria-label={'Require ' + key.name + ' · ' + sourceLabel(key)}
+              disabled={busy || required.length >= 16} onclick={() => add(key)}>Require</Button>
           </div>
         {/each}
-      {:else}
-        <p>{original.ci === 'off' ? 'Save Advisory, then check a PR.' : 'Check a PR to list checks.'}</p>
-      {/if}
-    </div>
-    <details>
-      <summary>Add a check manually</summary>
+      </div>
+    {/if}
+    {#if seen?.length === 0}<details>
+      <summary>Add a check by name</summary>
       <div class="manual">
-        <Field label="Source">
-          <select bind:value={source}><option value="check">Check run</option><option value="status">Commit status</option></select>
-        </Field>
-        <Field label={source === 'check' ? 'GitHub App ID' : 'Creator ID'}>
-          <input inputmode="numeric" bind:value={issuer}/>
-        </Field>
-        <Field label={source === 'check' ? 'Check name' : 'Status context'} class="full">
+        <Field label="GitHub Actions job">
           <input bind:value={name} spellcheck="false"/>
           {#if tooLong}<span class="warn">Use a name up to 160 UTF-8 bytes.</span>{/if}
         </Field>
-        <div class="actions full">
-          <Button disabled={busy || required.length >= 16 || !name || tooLong || name !== name.trim() ||
-            !/^[1-9]\d*$/.test(issuer) || !Number.isSafeInteger(manual.issuer) || selected(manual)}
-            onclick={() => { add(manual); name = issuer = '' }}>Add check</Button>
+        <div class="actions">
+          <Button disabled={busy || required.length >= 16 || !name || tooLong || name !== name.trim() || selected(manual)}
+            onclick={() => { add(manual); name = '' }}>Add check</Button>
         </div>
       </div>
-    </details>
+    </details>{/if}
   {/if}
   {#if changed}
     {#if ci !== 'off'}<p>Members see names, IDs and results.</p>{/if}
-    <p class="warn">Saving invalidates PR and integration checks and queued or running fixes.</p>
+    <p class="warn">Saving stops queued or running fixes and checks after a merge.</p>
   {/if}
+  {#if ci === 'required' && unread}<p class="alert" role="alert">{unread}</p>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   <div class="actions">
-    {#if cancel}<Button disabled={busy} onclick={cancel}>Cancel</Button>{/if}
     <Button variant="primary" disabled={busy || ws.stale || !changed || (ci === 'required' && !required.length)}
       onclick={save}>{busy ? 'Saving…' : 'Save project CI'}</Button>
   </div>
@@ -114,11 +121,9 @@
 <style>
   .fields { font-size: 13px; gap: 14px; color: var(--soft) }
   h3 { color: var(--ink); min-width: max-content }
-  h3 + p { margin-top: 6px }
   .item { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px }
   .item button { min-height: 32px }
-  .manual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px }
-  .full, .manual :global(.full) { grid-column: 1 / -1 }
+  .manual { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px }
   summary { cursor: pointer; color: var(--accent) }
   @media (max-width: 600px) {
     .fields :global(.mode) { width: 100% }

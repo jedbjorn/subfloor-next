@@ -17,7 +17,7 @@ const receipt = (action: EntryReceipt['action'], entry: EntryBrief, more: Partia
 const decision = (id: string, more: Partial<Decision> = {}): Decision => ({
   id, kind: 'decision', number: 3, title: 'Prices in euros', body: 'Prices in euros', project_id: 'p', status: 'active',
   memory: true, later: false, mark: null, by_hand: false, revision: 4, created_at: '2026-12-30T09:00:00Z', stream_id: null,
-  supersedes: null, mine: true, author: null, imported: false, replaces: [], features: [], stream: null, made_on: null,
+  supersedes: null, mine: true, author: null, features: [], stream: null, made_on: null,
   related: [], retired_why: null, retired_at: null, replaced_by: null, distil: null, distil_why: null,
   distilled_from: null, distilled_into: [], ...more,
 })
@@ -126,8 +126,8 @@ test('a card shows the decisions of its stream and the related ones, also from a
   const related = decision('related', { stream: ref('b'), related: [{ ...ref('a'), by: 'engine' }] })
   const other = decision('other', { stream: ref('b') })
   const whole = decision('whole')
-  const proposed = decision('proposed', { stream: ref('a1'), status: 'proposed' })
-  const all = [own, parent, related, other, whole, proposed]
+  const retired = decision('retired', { stream: ref('a1'), status: 'obsolete' })
+  const all = [own, parent, related, other, whole, retired]
   assert.deepEqual([...splitFrom(streams, 'a1')], ['a1', 'a'])
   assert.deepEqual(streamLists(all, streams, 'a1'), { own: [own, parent], related: [related] })
   assert.deepEqual(streamLists(all, streams, 'a'), { own: [parent], related: [related] })

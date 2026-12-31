@@ -73,7 +73,7 @@ async fn ended(app: &App, id: Uuid, parent: Uuid, result: anyhow::Result<()>, st
         .await
         .unwrap_or(false)
     {
-        crate::maintenance::notify::finished(app, parent, None);
+        crate::maintenance::notify::finished(app, parent);
     }
     app.changed();
 }

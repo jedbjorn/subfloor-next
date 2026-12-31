@@ -6,7 +6,7 @@ Settle the audience and the decision the deck serves, then the outline. Keep obs
 
 On this computer run `sc media check`. Add `--plugins ROOT` only for an operator-selected ai-plugins checkout or its plugins/arch-linux folder. With trusted presentation-pipeline tools, let TOOLS be its tools folder and DECK the workspace folder containing deck.json. Run `python3 -B TOOLS/deck.py check`, `python3 -B TOOLS/deck.py build DECK` and `python3 -B TOOLS/check.py all DECK/dist --out DECK/review`. For a simpler deck, author standalone HTML with inline styles and navigation and no remote resources. Report missing capabilities.
 
-For a trusted built deck run `sc media pack-deck DECK/dist --output OUT/slides.html`, OUT being this turn's .subfloor-outputs directory. The viewer allows inline scripts and embedded media, not external links or a separate presenter window. Check the packed copy offline in a sandboxed browser at audience sizes: keys, controls, legibility and clips.
+For a trusted built deck run `sc media pack-deck DECK/dist --output OUT/slides.html`, OUT being a temporary directory. The viewer allows inline scripts and embedded media, not external links or a separate presenter window. Check the packed copy offline in a sandboxed browser at audience sizes: keys, controls, legibility and clips. Give it to the person with `sc output publish OUT/slides.html`.
 
 Keep the pipeline’s `Family-OFL.txt` beside each font in `assets/fonts/`. For DM Mono, Instrument Sans, Instrument Serif and Manrope the packer embeds each recognized notice; search the packed HTML for `data-sc-font-notice` to see them. Add the text for custom fonts yourself.
 

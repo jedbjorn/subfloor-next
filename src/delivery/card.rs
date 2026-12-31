@@ -23,6 +23,12 @@ pub(super) fn left(text: &str) -> Option<String> {
     Some(line.chars().take(LEFT - 1).chain(['…']).collect())
 }
 
+/// The same as an agent writes it, refused instead of cut.
+pub(super) fn kept(text: String) -> Result<String, String> {
+    crate::receipt::fits(&text, LEFT, "what is not built")?;
+    Ok(text)
+}
+
 impl Plan {
     /// Whether what was approved was seen working, by Live drive or in the
     /// verification. Units side by side

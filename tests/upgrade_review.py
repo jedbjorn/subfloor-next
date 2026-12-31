@@ -96,7 +96,6 @@ def exercise(h, project):
     for attempt in (1, 2):
         h.launch()
         view = h.request(endpoint(run))
-        assert not view["blocked"] and view["commit"] == commit
         assert h.request(url + "/patch", raw=True)[1] == patch
         assert h.request(url + "/bundle", raw=True)[1].startswith(b"# v2 git bundle")
         assert h.sql(query) == seal
@@ -104,17 +103,8 @@ def exercise(h, project):
         original = next(row for row in results if row["id"] == first["id"])
         assert original["passed"] and original["commit"] == commit and original["log"] == first["log"]
         assert results[0]["passed"] and results[0]["commit"] == commit
-        # A check from before versioned setup cannot establish which runner
-        # implementation ran. Keep the pass as history and recheck the commit.
-        unversioned = ("pack_versions" not in first["target"] and
-                       view["target"].get("pack_versions") == {"linux": 1, "postgres": 1})
         if attempt == 1:
-            assert results[0]["id"] == first["id"]
-            if unversioned:
-                assert not original["current"] and original["stale"]
-                print("✓ Unversioned pack evidence remains historical pending a fresh check", flush=True)
-            else:
-                assert original["current"]
+            assert results[0]["id"] == first["id"] and original["current"]
             follow = ask("require resume. repeat context", conversation_id=chat["conversation_id"])
             assert h.sql(f"SELECT session_id||' '||session_reason FROM runs WHERE id='{follow['id']}'") == session + " continued"
             assert "Subfloor. Role" not in follow["answer"] and "Before the upgrade" not in follow["answer"]

@@ -7,7 +7,7 @@
 1. From the extracted Linux package, run `./scripts/subfloor setup` and open the address it prints, or the [Linux tray app](#use-the-linux-tray). See [Operate and upgrade the host](#operate-and-upgrade-the-host).
 2. Open **Check connections**, sign in on the server and choose **Refresh**. Then choose **Ask DevOps** on Welcome. DevOps walks you through the rest of setup and can take over supported machine setup once Codex or Claude Code is connected.
 3. Choose **Existing repo** and enter its absolute path on the server. For **New project**, enter a new folder name under an existing parent. Subfloor creates the initial Git commit.
-4. Start with **Solo** and **Local · this server**. Enter a trusted verification command if you have one. Choose **Add project** or **Create project**. If you’re bringing over records from v1, [transfer them](#transfer-v1-knowledge) before starting a chat.
+4. Start with **Solo** and **Local · this server**. Enter a trusted verification command if you have one. Choose **Add project** or **Create project**. Coming from v1? See [bring a v1 project in](#bring-a-v1-project-in).
 
 Checks I01 I02 A01 D01 U04 U05
 
@@ -72,7 +72,7 @@ Checks U01 U02 U03 U07 P03
 2. On another project, choose the actual dev environment. Look at availability, the add-ons the project needs and a passing project check. Your two projects can use the same machine and still keep different settings.
 3. Switch projects while DEV works. Check the active agent in another tab or on a paired phone. On a Team project, try a numbered sprint. Compare review, automatic repairs, the report and the final handoff with the original workflow.
 4. Use the original Subfloor comparison from the documentation index to see the remaining differences. If something slows you down, keep a short example with the goal, the result and the missing step. Keep secrets out of the example.
-5. For original Subfloor, [transfer project knowledge](#transfer-v1-knowledge) before starting a chat in each destination. For a previous Next build, use the [backup and upgrade procedure](#operate-and-upgrade-the-host).
+5. For original Subfloor, [bring each project in](#bring-a-v1-project-in). For a previous Next build, use the [backup and upgrade procedure](#operate-and-upgrade-the-host).
 
 Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 
@@ -213,7 +213,7 @@ Checks W16 W13 W01 U09
 1. A single verification command works on its own. For separate results, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a command, then **Save changes**. Update older paired runners first.
 2. **Verification** always runs first. Add up to 12 checks. Move them into the order you want. Each starts from its own copy of the same candidate. A failed or blocked step skips those after it, unless it fails without the change too: then the next ones still run, and REV judges it.
 3. In **Review → Verification results**, compare individual checks on the original and the repaired candidates. Each shows its time and outcome. Open **Verification log** for the combined output.
-4. The sprint report keeps the results for each round. After integration, **Git handoff → Integration** checks the actual commit and keeps a separate record.
+4. The sprint report keeps the results for each round. After a merge the server checks the actual commit too. **Git handoff** keeps that result apart.
 
 Checks V07 D12 D14 V05 V19
 
@@ -399,8 +399,8 @@ Example sprint-sample
 
 1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. With GitHub connected, the draft PR is usually there already: it opens when the work goes to review. If not, choose **Open pull request**. Otherwise select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
 2. In a trusted local copy of the repository, use the commands in the panel. Set the path to your actual download. Git verifies that this repository has the required base and creates a new local branch. It leaves your checked-out files in place. If the branch name already exists, choose another.
-3. Compare the tree and parent with the two recorded IDs. If your destination has moved on, verify the integrated result again on dev. Your usual process handles PRs, CI, merge and release.
-4. For a PR Subfloor opened, choose **Merge when ready** or type `merge #12` in the project's chat. It merges once REV's tree is the PR head, the checks allow it and GitHub agrees. The line under the PR says what it waits on. Afterwards a clean checkout on the default branch moves forward and the integration check runs by itself.
+3. Compare the tree and parent with the two recorded IDs. If your destination has moved on, run your checks again on the integrated result. Your usual process handles PRs, CI, merge and release.
+4. For a PR Subfloor opened, choose **Merge when ready** or type `merge #12` in the project's chat. It merges once REV's tree is the PR head, the checks allow it and GitHub agrees. The line under the PR says what it waits on. Afterwards, also when you merged it on GitHub, a clean checkout on the default branch moves forward and the integration check runs by itself.
 5. An unreviewed Build still offers **Download patch**. Keep the patch, bundle and report private. The host needs the original base to reconstruct a bundle.
 
 Checks V07 V09 D14 D15 D16
@@ -443,43 +443,30 @@ Checks U04 U07 U08 U11 W07
 ![Questions on a phone](preview/question-phone.png)
 ![A deferred question answered from its flag](preview/question-flag.png)
 
-## Check a pull request and CI
+## Connect GitHub and choose CI
 
 1. **Optional.** CI starts **Off**. A project whose folder has a GitHub `origin` the server may push to [connects by itself](delivery.md#how-a-project-connects). Otherwise the server owner opens **Settings → GitHub** locally, enters `owner/repo` and chooses **Connect repository**. Review the access this gives every member. GitHub reads use the server owner’s CLI account.
-2. Open **Review → Git handoff → Existing PR** for an approved change. Enter the number of the PR you, your tools or Subfloor created. Choose **Check PR**. Subfloor compares the PR head’s tree and its place on the base with the reviewed tree and base, then checks that the PR stayed still.
-3. For CI, a project admin can switch to **Advisory** first and choose **Save project CI**. Check a PR. Under **Edit project CI → Required**, choose **Require** beside each needed result. Check the source and issuing app or creator. Save the settings and choose **Refresh PR**.
-4. Read the timestamp and any blockers. Required checks can prevent a ready handoff. Advisory checks remain visible. Refresh after changes. A matching snapshot grants no merge authority. Verify the merged result on dev.
+2. For CI, a project admin can choose **Advisory**, which shows results, or **Required**, which holds a merge until the named checks pass. Choose **Require** beside each check seen on the project's pull requests, then **Save project CI**.
+3. The pull requests Subfloor opens then show their checks in the chat, in **Check in** and in **Git handoff**.
 
 Checks D13 D14 V09 P10
 
 ![Repository access](preview/github-connect.png)
-![Select checks](preview/github-select.png)
-![Matched tree](preview/github-ready-light.png)
-![Missing evidence](preview/github-incomplete-phone.png)
-![PR changed](preview/github-changed-light-phone.png)
 
 ## Verify the integrated commit
 
-1. Integrate the reviewed change through your usual Git process. Make that commit the server repository’s HEAD. In the approved run, open **Review → Git handoff → Integration**. Compare HEAD, the approved tree, target, saved dev check and any Live drive scenario.
-2. Choose **Check integration on dev**. A local check works without GitHub. Include the merged PR number for a GitHub comparison before and after the check. **Required** CI needs a PR and the selected checks on the integrated commit. **Advisory** shows failures and lets the dev check proceed.
-3. Inspect the log, optional proofs and timestamp. Use **Cancel check** to stop. If HEAD or the target changes, review the new preview and **Check again**. Earlier receipts stay visible.
-4. After a current pass, choose **Needs my deployment**, **No deployment needed** or **Released externally** under **Operator record** if useful. **Confirm record** saves your decision on this commit. You handle the production rollout.
+1. After Subfloor merges a PR, a clean checkout moves to the merge commit and the saved dev check runs on it by itself, with any Live drive scenario.
+2. Open **Review → Git handoff** for the result, the log, optional proofs and the time. **Cancel check** stops a running one. With CI on, the checks of the merged commit are shown too; **Required** ones must have passed.
+3. If the checkout or the target changes later, the result stays as history.
 
-Checks D15 D16 V09 R03 R04 R05
-
-![Before integration](preview/integration-before-phone-dark.png)
-![Check merged PR](preview/integration-required-preview-light.png)
-![Advisory CI](preview/integration-advisory-phone-light.png)
-![Required CI](preview/integration-required-failed-phone-light.png)
-![Operator record](preview/integration-maintenance-decision-dark.png)
-![Deployment reminder](preview/integration-maintenance-tap-phone-dark.png)
+Checks D15 D16 V09 R03 R04
 
 ## Handle dependency updates
 
 1. On the server, connect a repository under **Settings → GitHub**. Open **Admin → Maintenance** and change the project's mode from **Off** to **Track only**. Choose **Sync GitHub**. Review coverage for alerts and PRs. Incomplete results can miss open items.
 2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At the usage reserve, DEV goes on with the lead's fallback, or stops without one and you can let it go over. Unknown usage still allows work.
 3. Choose **Pick up one** for a new eligible alert or **Prepare fix** for a specific item. If the bot already opened a PR, [check the proposed update](#verify-a-dependabot-pr). Pickup skips an alert whose package an open Dependabot PR already updates. Confirm one Build with up to one repair. Ordinary sync and opening this screen never start the model.
-4. Use **Open run** to steer or **View evidence** to inspect the result. **Ready for integration** means the local candidate passed. After merging, [verify the integrated commit](#verify-the-integrated-commit). You handle any production rollout.
+4. Use **Open run** to steer or **View evidence** to inspect the result. **Ready for integration** means the local candidate passed. You merge it and handle any production rollout.
 
 Checks R01 R02 R03 R04 D15 M05
 
@@ -494,8 +481,8 @@ Checks R01 R02 R03 R04 D15 M05
 
 1. On **Local** Linux, use a clean checkout at the PR’s base commit. Save a dev check. The PR can be for npm, Python, Cargo, GitHub Actions or any other ecosystem Dependabot knows. A change to a link or a submodule waits for you.
 2. Open **Admin → Maintenance**. Set a lead and a reviewed mode for the project. After **Sync GitHub**, choose **Verify PR** on the update. The check uses your provider accounts.
-3. Check the package, its versions or files, verification and REV judgment. If Live drive needs a fix, one repair and another review are included. A different tree belongs to the local repair. It needs its own integration path.
-4. Use **Git handoff** to refresh the comparison. Required CI must match the selected commit. After merging outside Subfloor, [check the integrated result](#verify-the-integrated-commit). You control production.
+3. Check the package, its versions or files, verification and REV judgment. If Live drive needs a fix, one repair and another review are included. A different tree belongs to the local repair. It needs its own PR.
+4. **Git handoff** shows what was read of the PR. Required CI must have passed on its commit. Merge the PR on GitHub. You control production.
 
 Checks R01 R02 R03 R04 R05 V09 D12 D13
 
@@ -503,8 +490,6 @@ Checks R01 R02 R03 R04 R05 V09 D12 D13
 ![Required CI](preview/maintenance-pr-held-320-dark.png)
 ![Approved update](preview/maintenance-pr-owner-phone-dark.png)
 ![Repair review](preview/maintenance-pr-review-320-light.png)
-![Separate PR](preview/maintenance-pr-separate-phone-light.png)
-![Check integration](preview/maintenance-pr-integration-phone-light.png)
 
 ## Receive a GitHub update
 
@@ -527,7 +512,7 @@ Checks R01 R02 R03 R05 D16
 
 1. Pair the server owner's phone through Tailscale. Open the same Subfloor server there. Subscribe to an owner-only topic on a trusted HTTPS ntfy server. The server and subscribers can see the outcome, your private hostname and an opaque run ID.
 2. Follow **Get a private ntfy alert** in `docs/delivery.md` for the private host profile. On the host, go to **Admin → Maintenance**, enable reviewed fixes for this project and choose **Private ntfy alerts → Turn on alerts**. Only new runs qualify.
-3. Keep the subscription connected. Tap a blocked or integration alert to open the exact run. The review requires your account. No project names or patch text travel in the message. Mark a successful integrated fix **Needs my deployment** to send a separate reminder. Tap it to inspect the operator record.
+3. Keep the subscription connected. Tap a blocked or integration alert to open the exact run. The review requires your account. No project names or patch text travel in the message.
 4. **Accepted by ntfy** confirms server receipt. If you see **Unconfirmed**, check **View evidence** directly. After changing the profile or pairing, review your settings and turn alerts off and on again.
 
 Checks R05 R03 U07
@@ -834,21 +819,14 @@ Checks D16 D17 D08
 ![Missing coverage](preview/phone-diagnostics-coverage.png)
 ![Review the draft](preview/diagnostics-draft.png)
 
-## Transfer v1 knowledge
+## Bring a v1 project in
 
-When v1 runs on this server, ask DevOps “Onboard my v1 projects in ~/Repos.” In one request it adds each v1 folder as a project, exports, checks for secrets and imports, and stops at the first failure with the reason. Accepting the imported decisions, and anything the secret check flags, stays with you. From another machine:
+1. Pause the project in v1 and back up its database there.
+2. Add the repository as a project, or ask DevOps to add its folder.
+3. Give a planner chat the backup or an export without secrets. Ask it to save the streams, features, specs, decisions and flags that still count.
+4. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. Keep only one runtime active for the project.
 
-1. Pause the original project. Run `./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json` to take a private online backup and export it, or pass an existing completed backup as `BACKUP`. Keep the backup intact. Inspect the file and remove secrets and obsolete instructions.
-2. As server owner, open **Existing repo** in a clean personal Next project. Before any chat, job, edit or invitation, use **Admin → Import from v1 → Choose JSON**. Check the server, source, destination, counts and linked records.
-3. Current decisions become proposals unless you select **Activate all current decisions**. Choose **Import records** and confirm. If the response is lost, **Refresh** the receipt. Inspect Docs, Roadmap, task checklists, Decisions and Flags.
-4. **Undo import** is available only before further activity, changes or sharing. Leave chats, sessions, jobs, wakes and credentials in v1. The project's own skills arrive switched off: read and enable them under **Settings → Skills**. Review machines and unfinished work separately. Switch runtime ownership manually and keep only one runtime active for this project.
-5. If v1 changed later, export again and choose **Bring in a newer export**. It adds new records, updates those nobody changed in Next, and lists the rest as kept.
-
-Checks I03 I04 Q01
-
-![Preview](preview/legacy-preview.png)
-![Receipt](preview/legacy-receipt.png)
-![Phone receipt](preview/legacy-receipt-phone.png)
+Checks I03 I04
 
 ## Check the reasoning behind an agent handoff
 

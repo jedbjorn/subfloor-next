@@ -1,10 +1,10 @@
-//! Optional, operator-owned evidence for an independently integrated commit.
+//! The saved dev check on the commit the host merged, started by the merge.
 //! No changes to the approval, chat, report, model budget or job wake state.
 mod worker;
 use crate::{
     Api, App,
     auth::Operator,
-    bad, conflict, missing,
+    conflict, missing,
     runner::{
         acceptance::{self, Head},
         checks,
@@ -13,20 +13,19 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
+    http::StatusCode,
     routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 pub(crate) use worker::{authorized, next, recover};
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/api/runs/{id}/acceptance", get(show).post(start))
+        .route("/api/runs/{id}/acceptance", get(show))
         .route("/api/runs/{id}/acceptance/cancel", post(cancel))
-        .route("/api/runs/{id}/acceptance/decision", post(decide))
 }
 
 const CHANGED: &str =
@@ -41,7 +40,6 @@ struct Source {
     source: Value,
     paused: bool,
     paired: bool,
-    maintenance: bool,
 }
 
 fn mismatch(head: Option<&Head>, source: &Value) -> Option<&'static str> {
@@ -76,11 +74,13 @@ async fn lock(db: &mut PgConnection, run: Uuid, login: &str) -> sqlx::Result<()>
 struct Preview<'a> {
     tx: Transaction<'a, Postgres>,
     binding: Source,
-    view: Value,
+    commit: Option<String>,
+    blocked: Option<&'static str>,
+    checks: Vec<Value>,
 }
 
 // Keep the full script binding for comparisons and replay. Only the names
-// of the additional commands belong in the operator's preview and history.
+// of the additional commands belong in the history a person reads.
 fn show_labels(target: &mut Value) -> Option<&'static str> {
     let named = target.as_object_mut()?.remove("named_checks")?;
     let verify = target["verify"].as_str().unwrap_or_default();
@@ -118,8 +118,7 @@ impl<'a> Preview<'a> {
         }
         let commit = head.as_ref().map(|h| &h.commit);
         let target = &source["target"];
-        let mut preview = target.clone();
-        let invalid = show_labels(&mut preview);
+        let invalid = show_labels(&mut target.clone());
         let github = &source["github"];
         let unavailable = mismatch(head.as_ref(), source).or_else(|| {
             if source.get("bot_pr").is_some() && binding.machine_id != crate::environments::HERE {
@@ -184,46 +183,24 @@ impl<'a> Preview<'a> {
             if c["current"] != true && c["merge"]["ready"] == true {
                 c["merge"]["ready"] = json!(false);
                 c["merge"]["result"] = json!(if passed {
-                    "Earlier GitHub result. Check the integrated commit again."
+                    "Earlier GitHub result."
                 } else {
                     "The final integration check is unconfirmed."
                 });
             }
         }
-        let latest = checks.first().unwrap_or(&Value::Null);
-        let revision = format!(
-            "{:x}",
-            Sha256::digest(
-                json!([
-                    run,
-                    source,
-                    commit,
-                    latest["id"],
-                    latest["status"],
-                    latest["decisions"][0]["id"]
-                ])
-                .to_string()
-            )
-        );
-        let view = json!({"maintenance":binding.maintenance,"revision":revision,"commit":commit,"head_tree":head.as_ref().map(|h|&h.tree),
-            "base":base,"tree":source["tree"],"target":preview,"github":github,
-            "blocked":unavailable.or(busy.then_some(BUSY)),"checks":checks});
-        Ok(Self { tx, binding, view })
-    }
-
-    async fn expect(&self, revision: &str, commit: &str) -> Api<()> {
-        if self.view["revision"] != revision
-            || self.view["commit"] != commit
-            || !acceptance::still_head(&self.binding.path, commit).await
-        {
-            return Err(conflict(CHANGED));
-        }
-        Ok(())
+        Ok(Self {
+            tx,
+            binding,
+            commit: head.map(|h| h.commit),
+            blocked: unavailable.or(busy.then_some(BUSY)),
+            checks,
+        })
     }
 
     async fn finish(self) -> Api {
         self.tx.commit().await?;
-        Ok(Json(self.view))
+        Ok(Json(json!({ "checks": self.checks })))
     }
 }
 
@@ -252,79 +229,6 @@ async fn show(
     Preview::read(&app, run, &login).await?.finish().await
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Start {
-    request_id: Uuid,
-    revision: String,
-    commit: String,
-    number: Option<i32>,
-}
-
-async fn start(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Path(run): Path<Uuid>,
-    Json(r): Json<Start>,
-) -> Api {
-    let mut p = Preview::read(&app, run, &login).await?;
-    let replay = sqlx::query_scalar::<_, bool>(
-        "SELECT revision=$3 AND commit_id=$4 AND number IS NOT DISTINCT FROM $5
-        FROM acceptance_checks WHERE request_id=$1 AND run_id=$2 AND login=$6",
-    )
-    .bind(r.request_id)
-    .bind(run)
-    .bind(&r.revision)
-    .bind(&r.commit)
-    .bind(r.number)
-    .bind(&login)
-    .fetch_optional(&mut *p.tx)
-    .await?;
-    match replay {
-        Some(true) => return p.finish().await,
-        Some(false) => return Err(conflict("Request ID already used for a different check.")),
-        None => {}
-    }
-    p.expect(&r.revision, &r.commit).await?;
-    if let Some(reason) = p.view["blocked"].as_str() {
-        return Err(conflict(reason));
-    }
-    if r.number
-        .is_some_and(|n| n < 1 || p.view["github"]["repository"] == "")
-        || (r.number.is_none() && p.view["github"]["ci"] == "required")
-    {
-        return Err(bad(
-            "Use a positive PR number in the connected repository. Required CI needs a merged PR.",
-        ));
-    }
-    if let (Some(number), Some(source)) = (r.number, p.binding.source.get("bot_pr")) {
-        let source: crate::github::bot_pr::Source =
-            serde_json::from_value(source.clone()).map_err(|_| conflict(CHANGED))?;
-        source.allow(
-            number,
-            p.view["tree"].as_str().ok_or_else(|| conflict(CHANGED))?,
-        )?;
-    }
-    // Serialize local work admission with background jobs. The shared FIFO
-    // worker holds the sole execution slot through cleanup.
-    if p.binding.machine_id == crate::environments::HERE {
-        sqlx::query("SELECT pg_advisory_xact_lock(1820103371)")
-            .execute(&mut *p.tx)
-            .await?;
-    }
-    if busy(&mut p.tx, p.binding.machine_id).await? {
-        return Err(conflict(BUSY));
-    }
-    let id = sqlx::query_scalar("INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id")
-        .bind(run).bind(p.binding.project_id).bind(&login).bind(p.binding.machine_id)
-        .bind(r.request_id).bind(r.revision).bind(p.binding.source).bind(r.commit).bind(r.number)
-        .fetch_one(&mut *p.tx).await?;
-    p.tx.commit().await?;
-    queue_changed(&app, &login, Some(id)).await?;
-    Preview::read(&app, run, &login).await?.finish().await
-}
-
 /// Why the host's own integration check for a merge did not start.
 pub(crate) enum NotQueued {
     /// Other work holds the dev machine: try again later.
@@ -334,9 +238,8 @@ pub(crate) enum NotQueued {
 }
 
 /// Queue the integration check for the commit the host merged and moved the
-/// checkout to, as if the run's operator clicked Integration: the same
-/// preview, rules and queue, with the merge as the request and the PR
-/// number. Asking again with the same request returns the same check.
+/// checkout to, with the merge as the request and the PR number. Asking again
+/// with the same request returns the same check.
 pub(crate) async fn queue_merged(
     app: &App,
     run: Uuid,
@@ -346,7 +249,14 @@ pub(crate) async fn queue_merged(
     request: Uuid,
 ) -> Result<Uuid, NotQueued> {
     let blocked = |e: crate::ApiError| NotQueued::Blocked(e.1);
-    let mut p = Preview::read(app, run, login).await.map_err(blocked)?;
+    let mut p = Preview::read(app, run, login).await.map_err(|e| {
+        // A person can merge on GitHub before REV is through.
+        NotQueued::Blocked(if e.0 == StatusCode::NOT_FOUND {
+            "REV has not approved this work.".into()
+        } else {
+            e.1
+        })
+    })?;
     if let Some(id) = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM acceptance_checks WHERE request_id=$1 AND run_id=$2 AND login=$3",
     )
@@ -359,17 +269,16 @@ pub(crate) async fn queue_merged(
     {
         return Ok(id);
     }
-    if p.view["commit"] != commit {
+    if p.commit.as_deref() != Some(commit) {
         return Err(NotQueued::Blocked(
             "The server checkout moved after the merge.".into(),
         ));
     }
-    match p.view["blocked"].as_str() {
+    match p.blocked {
         Some(BUSY) => return Err(NotQueued::Busy),
         Some(reason) => return Err(NotQueued::Blocked(reason.into())),
         None => {}
     }
-    let revision = p.view["revision"].as_str().unwrap_or_default().to_owned();
     let result: sqlx::Result<Option<Uuid>> = async {
         if p.binding.machine_id == crate::environments::HERE {
             sqlx::query("SELECT pg_advisory_xact_lock(1820103371)")
@@ -380,9 +289,9 @@ pub(crate) async fn queue_merged(
             return Ok(None);
         }
         let id = sqlx::query_scalar("INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id")
+            VALUES ($1,$2,$3,$4,$5,'',$6,$7,$8) RETURNING id")
             .bind(run).bind(p.binding.project_id).bind(login).bind(p.binding.machine_id)
-            .bind(request).bind(&revision).bind(&p.binding.source).bind(commit).bind(number)
+            .bind(request).bind(&p.binding.source).bind(commit).bind(number)
             .fetch_one(&mut *p.tx).await?;
         Ok(Some(id))
     }
@@ -455,68 +364,5 @@ async fn cancel(
     } else {
         app.private_changed(&login);
     }
-    Preview::read(&app, run, &login).await?.finish().await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Decision {
-    id: Uuid,
-    request_id: Uuid,
-    revision: String,
-    commit: String,
-    decision: String,
-}
-
-async fn decide(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Path(run): Path<Uuid>,
-    Json(r): Json<Decision>,
-) -> Api {
-    let mut p = Preview::read(&app, run, &login).await?;
-    if !matches!(r.decision.as_str(), "needed" | "none" | "released") {
-        return Err(bad("Choose an operator decision."));
-    }
-    let replay = sqlx::query_scalar::<_, bool>(
-        "SELECT d.check_id=$3 AND d.commit_id=$4 AND d.revision=$5 AND d.decision=$6
-        FROM acceptance_decisions d JOIN acceptance_checks a ON a.id=d.check_id
-        WHERE d.request_id=$1 AND a.run_id=$2 AND d.login=$7",
-    )
-    .bind(r.request_id)
-    .bind(run)
-    .bind(r.id)
-    .bind(&r.commit)
-    .bind(&r.revision)
-    .bind(&r.decision)
-    .bind(&login)
-    .fetch_optional(&mut *p.tx)
-    .await?;
-    match replay {
-        Some(true) => return p.finish().await,
-        Some(false) => {
-            return Err(conflict(
-                "Request ID already used for a different decision.",
-            ));
-        }
-        None => {}
-    }
-    p.expect(&r.revision, &r.commit).await?;
-    let latest = &p.view["checks"][0];
-    if latest["id"] != json!(r.id) || latest["current"] != true {
-        return Err(conflict("Confirm a current passing dev check first."));
-    }
-    if latest["decisions"][0]["decision"] == r.decision {
-        return Err(conflict("This decision is already recorded."));
-    }
-    let id=sqlx::query_scalar::<_,Uuid>("INSERT INTO acceptance_decisions(check_id,login,request_id,revision,commit_id,decision)
-        SELECT id,login,$2,$3,commit_id,$4 FROM acceptance_current WHERE id=$1 AND commit_id=$5 AND login=$6 RETURNING id")
-        .bind(r.id).bind(r.request_id).bind(r.revision).bind(&r.decision).bind(r.commit).bind(&login)
-        .fetch_optional(&mut *p.tx).await?.ok_or_else(||conflict(CHANGED))?;
-    p.tx.commit().await?;
-    if r.decision == "needed" && p.binding.maintenance && login == crate::auth::LOCAL {
-        crate::maintenance::notify::finished(&app, run, Some(id));
-    }
-    app.private_changed(&login);
     Preview::read(&app, run, &login).await?.finish().await
 }

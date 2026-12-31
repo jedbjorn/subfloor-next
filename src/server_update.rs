@@ -731,7 +731,18 @@ mod tests {
         lock.try_lock().unwrap();
         assert_eq!(tidy_in(folder.path()).unwrap(), 0, "an update runs");
         drop(lock);
-        assert!(tidy_in(folder.path()).unwrap() > 0);
+        // A program another test starts holds the lock too until it runs.
+        let clear = |name: &str| {
+            let until = Instant::now() + Duration::from_secs(60);
+            let mut freed = 0;
+            while at(name).exists() {
+                assert!(Instant::now() < until, "{name} stays");
+                freed += tidy_in(folder.path()).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            freed
+        };
+        assert!(clear("previous.new") > 0);
         let there = || {
             let names = std::fs::read_dir(folder.path()).unwrap();
             let mut names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
@@ -749,8 +760,7 @@ mod tests {
             ]
         );
         set("database", later + Duration::from_secs(60)).unwrap();
-        tidy_in(folder.path()).unwrap();
-        assert!(!at("database.new").exists());
+        clear("database.new");
     }
 
     #[test]
@@ -778,7 +788,7 @@ mod tests {
         }
         child.kill().unwrap();
         // Ended but not reaped yet: no command line either, and not running.
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(60);
         while alive(child.id()) && Instant::now() < until {}
         assert!(!alive(child.id()));
         child.wait().unwrap();

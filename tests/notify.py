@@ -81,7 +81,7 @@ class Sink:
         assert not self.errors
 
 
-def exercise(h, project, *, through_acceptance=False):
+def exercise(h, project):
     sink, ask = h.notify, h.request
     pid, repo = project["id"], "example/calculator"
     url = f"projects/{pid}"
@@ -158,9 +158,6 @@ def exercise(h, project, *, through_acceptance=False):
     ask(endpoint, form("set", mode="track"))
     change(True, 409)
     ask(endpoint, form("set", mode="prepare"))
-    if through_acceptance:
-        change(True)
-        return check(1), settings, change
     before = settings()["revision"]
     assert "notify" not in json.dumps(ask("maintenance", remote=h.USER))
     ask(endpoint + "/notify", {"revision": before, "enabled": True}, remote=h.USER, status=403)
@@ -346,56 +343,3 @@ def exercise(h, project, *, through_acceptance=False):
     change(False)
     assert not settings()["enabled"] and len(sink.requests) == 12
     print("✓ Former owner, origin, admin role and missing profile all prevent stale delivery", flush=True)
-
-
-def deployment(h, project):
-    """Run this check only in --acceptance, on its disposable calculator checkout."""
-    import acceptance
-    from git_handoff import git
-
-    assert h.repo == h.state.parent / "calculator" and (h.repo / ".test-repository").is_file()
-    run, settings, change = exercise(h, project, through_acceptance=True)
-    endpoint = acceptance.endpoint(run)
-    branch = git(h.repo, "symbolic-ref", "--short", "HEAD").decode()
-    git(h.repo, "switch", "--quiet", "--detach")
-    try:
-        commit = acceptance.integrate(h, project, run)
-        acceptance.start(h, run)
-        check = acceptance.wait(h, run)
-        assert check["current"] and check["commit"] == commit
-
-        def mark(decision, status=200):
-            view = h.request(endpoint)
-            packet = {"request_id": str(uuid.uuid4()), "revision": view["revision"],
-                      "id": check["id"], "commit": commit, "decision": decision}
-            result = h.request(endpoint + "/decision", packet, status=status)
-            if status == 200:
-                assert result["checks"][0]["decisions"][0]["decision"] == decision
-            return packet
-
-        mark("none")
-        assert len(h.notify.requests) == 1 and settings()["last"]["kind"] == "integration"
-        packet = mark("needed")
-        h.request(endpoint + "/decision", packet)
-        mark("needed", 409)
-        for _ in range(100):
-            last = settings()["last"]
-            if last["kind"] == "deployment" and last["status"] == "accepted":
-                break
-            time.sleep(.05)
-        else:
-            raise AssertionError(last)
-        assert len(h.notify.requests) == 2
-        assert h.notify.requests[1] == h.notify.requests[0] | {
-            "message": "Maintenance needs my deployment",
-            "click": f"https://{h.HOST}/?review={run['id']}&integration=1",
-        }
-        mark("released")
-        change(False)
-        mark("needed")
-        time.sleep(.3)
-        assert len(h.notify.requests) == 2
-        assert h.sql("SELECT count(*) FROM maintenance_notifications WHERE kind='deployment'") == "1"
-    finally:
-        git(h.repo, "switch", "--quiet", branch)
-    print("✓ One private deployment reminder only after explicit decision on integrated dev proof", flush=True)

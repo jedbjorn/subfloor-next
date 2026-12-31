@@ -13,7 +13,6 @@ import uuid
 
 import integration as host
 import launcher
-import legacy_export
 import pilot
 from upgrade_review import previous_tools, unpack
 
@@ -45,16 +44,18 @@ def check(previous, candidate, root):
     state = home / ".local/state/subfloor-next-trial"
     backup = root / "stopped-copy"
     with trial(old, prior_env):
-        passive = pilot.repository(home / "Imported")
+        passive = pilot.repository(home / "Untouched")
         active = pilot.repository(home / "In use")
         base = f"projects/{passive['id']}"
-        legacy = base + "/legacy/"
-        legacy_export.EXPORT = old / "scripts/subfloor-v1-export"
-        data = legacy_export.export_fixture(root / "transfer")
-        preview = host.request(legacy + "preview?activate=true", data)
-        receipt = host.request(legacy + "import?activate=true", data,
-                               headers={"X-Legacy-Preview": preview["token"]})
-        assert receipt["can_undo"] and len(receipt["items"]) >= 77
+        note = host.request(base + "/features", dict(title="Carried over", status="next", criteria=""))
+        host.request(base + "/docs", dict(title="Kept notes", kind="doc", body="As before.", feature_id=note["id"]))
+
+        def labels():
+            plan = host.request(base + "/plan")
+            return [(row["number"], row["title"]) for part in ("features", "docs") for row in plan[part]]
+
+        kept = labels()
+        assert len(kept) == 2
         pid = active["id"]
         project = "projects/" + pid
         # The previous server's Team mode. The upgrade makes it a Small team.
@@ -72,7 +73,6 @@ def check(previous, candidate, root):
         assert patch and b"REV approved" in report
         current = next(item for item in host.request(project + "/plan")["features"] if item["id"] == card["id"])
         host.request(project + "/features", {**current, "title": "Changed after close"})
-        assert host.request(legacy + "report")["receipt"]["can_undo"]
         launcher.launch(old, "trial stop", prior_env)
         print("✓ The previous trial stopped its host and database before the cold backup", flush=True)
 
@@ -97,20 +97,12 @@ def check(previous, candidate, root):
         assert b"Changed after close" not in upgraded
         if b"Original label" in report:
             assert b"Original label" in upgraded
-        imported = host.request(legacy + "report")["receipt"]
-        assert imported["id"] == receipt["id"] and imported["can_undo"]
-        assert len(imported["items"]) == len(receipt["items"])
-        for item in imported["items"]:
-            assert item["next"]["number"] > 0
-        docs = host.request(base + "/plan")["docs"]
-        assert len({doc["number"] for doc in docs}) == len(docs) >= 77
-        undo = host.request(legacy + "undo", {"id": imported["id"]})
-        assert undo["state"] == "undone" and not any(host.request(base + "/plan").values())
+        assert labels() == kept
         assert host.request(path + "/report", raw=True)[1] == upgraded
-        print("✓ Upgrade preserved sprint replay, approval, report and undo for the separate import", flush=True)
+        print("✓ Upgrade preserved sprint replay, approval, report and the untouched project", flush=True)
 
     with trial(new, env):
-        assert host.request(legacy + "report")["receipt"] == undo
+        assert labels() == kept
         assert host.request(path + "/report", raw=True)[1] == upgraded
         assert host.wait_for(sprint, "verified", pid)["work_ref"] == restored["work_ref"]
 
@@ -119,7 +111,7 @@ def check(previous, candidate, root):
     state.rename(root / "new-stopped-copy")
     backup.rename(state)
     with trial(old, prior_env):
-        assert host.request(legacy + "report")["receipt"] == receipt
+        assert labels() == kept
         assert host.request(path + "/report", raw=True)[1] == report
         assert host.request(path + "/patch", raw=True)[1] == patch
         assert host.cli(*command) == sprint

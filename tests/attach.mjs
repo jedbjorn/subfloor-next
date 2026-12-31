@@ -55,9 +55,14 @@ export async function attach(page, url, data, shot) {
   // ---- The message box: drop, choose, paste, and what is wrong is said in place.
   await open('DEV')
   assert(await send.isDisabled())
+  // It ends by itself after a moment, so the page itself notes it.
+  await box.evaluate(el => new MutationObserver((_, seen) => {
+    if (!el.classList.contains('dropping')) return
+    window.dropping = el.querySelector('input.path').placeholder
+    seen.disconnect()
+  }).observe(el, { attributes: true, attributeFilter: ['class'] }))
   await give('drag', [week])
-  assert(await box.evaluate(el => el.classList.contains('dropping')))
-  assert.equal(await pathOf(box).getAttribute('placeholder'), 'Drop to add')
+  assert.equal(await (await page.waitForFunction(() => window.dropping)).jsonValue(), 'Drop to add')
   await page.waitForFunction(() => !document.querySelector('.dropping'))
   await give('drop', [notes, week, { name: 'raw-export.zip', data: 'UEsDBAAA' }, { name: 'recording.mov', size: 25 * 1024 * 1024 + 1 }])
   await box.getByText('· passed on unread').waitFor()

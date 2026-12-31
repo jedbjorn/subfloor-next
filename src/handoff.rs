@@ -22,6 +22,7 @@ const WHAT: usize = 200;
 /// The longest notes, in bytes: they go into a draft a person reads.
 const NOTES: usize = 8 * 1024;
 
+#[derive(Debug)]
 pub(crate) struct Offer {
     pub to: String,
     pub what: String,
@@ -55,11 +56,6 @@ pub(crate) fn guidance(role: &str) -> String {
     format!(
         "{rule} The command is sc handoff ROLE \"the work in one line\" --notes \"what they want, what you found and what is open\". The person gets a button that opens a new chat there with your notes as a draft they can edit.\n"
     )
-}
-
-/// `text` within `max` bytes.
-fn cut(text: &str, max: usize) -> &str {
-    &text[..text.floor_char_boundary(max)]
 }
 
 /// The latest offer an earlier turn of this chat made: the chat's role, the
@@ -114,7 +110,6 @@ pub(crate) async fn now(app: &App, run: Uuid) -> sqlx::Result<String> {
 /// Save the one offer of a turn.
 pub(crate) async fn save(db: &PgPool, run: Uuid, offer: &Offer) -> sqlx::Result<()> {
     let what = crate::labels::single_line(&offer.what);
-    let what: String = what.chars().take(WHAT).collect();
     sqlx::query(
         "INSERT INTO handoff_offers(run_id,role,what,notes) VALUES($1,$2,$3,$4)
          ON CONFLICT (run_id) DO UPDATE SET role=excluded.role,what=excluded.what,notes=excluded.notes",
@@ -122,7 +117,7 @@ pub(crate) async fn save(db: &PgPool, run: Uuid, offer: &Offer) -> sqlx::Result<
     .bind(run)
     .bind(&offer.to)
     .bind(what)
-    .bind(cut(offer.notes.trim(), NOTES))
+    .bind(offer.notes.trim())
     .execute(db)
     .await?;
     Ok(())
@@ -175,6 +170,13 @@ impl Offer {
             notes,
         };
         args.end()?;
+        crate::receipt::fits(&offer.what, WHAT, "the line")?;
+        if offer.notes.len() > NOTES {
+            return Err(format!(
+                "Keep the notes to 8 KiB. They have {} bytes.",
+                offer.notes.len()
+            ));
+        }
         Ok(offer)
     }
 }
@@ -203,10 +205,9 @@ mod tests {
             ("PLN", "Tax by region", "Two\nrates.")
         );
         assert!(read(&["PLN"]).is_err() && read(&["PLN", "a", "b"]).is_err());
-    }
-
-    #[test]
-    fn notes_are_cut_between_characters() {
-        assert_eq!(cut("åå", 3), "å");
+        // Too long is refused with the limit, never cut.
+        let long = "a".repeat(WHAT + 1);
+        assert!(read(&["PLN", &long]).unwrap_err().contains("It has 201."));
+        assert!(read(&["PLN", "Tax", "--notes", &"a".repeat(NOTES + 1)]).is_err());
     }
 }

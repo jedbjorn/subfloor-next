@@ -118,7 +118,7 @@ pub(super) async fn member(g: &Grant) -> Result<(), String> {
 fn applies(kind: &str, status: &str) -> bool {
     let allowed: &[&str] = match kind {
         "feature" => &super::STATUSES,
-        "decision" => &["active", "later", "proposed", "superseded", "obsolete"],
+        "decision" => &["active", "later", "superseded", "obsolete"],
         "flag" => &["open", "resolved", "reported", "unfiled"],
         "document" => &["current", "frozen", "retired", "spec", "doc"],
         "work" => &["running", "finished"],
@@ -237,7 +237,6 @@ macro_rules! state {
                     ' for the whole project')
                 ||CASE d.distil WHEN 'waits' THEN ' · long, not distilled yet'
                     WHEN 'rests' THEN ' · long, left as it is' ELSE '' END
-            WHEN d.status='proposed' THEN 'proposed by an import, not in force'
             WHEN d.retired_why='distilled' THEN 'distilled into lines, no longer in force'
             WHEN d.status='superseded' THEN 'superseded, no longer in force'
             WHEN d.retired_why IS NULL THEN 'obsolete proposal, never in force'
@@ -347,7 +346,7 @@ const LISTS: [(&str, &str, &str); 8] = [
                 AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
                 AND $5::text IS NOT NULL AND ($7::int[] IS NULL OR n.number=ANY($7)) AND ",
             matching!("d.body"),
-            " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
+            " ORDER BY array_position(ARRAY['active','superseded','obsolete'],d.status),
                 d.created_at DESC,n.number LIMIT $4"
         ),
     ),

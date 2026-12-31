@@ -1734,13 +1734,15 @@ def background(project):
         if any(s in ("queued","running") for s in states):
             assert len(history)==1,history
             partial |= any(s in ("succeeded","failed") for s in states)
-        if len(history)>1 and history[-1]["status"] not in ("queued","running"): break
+        if len(history)>2 and history[-1]["status"] not in ("queued","running"): break
         time.sleep(.1)
-    assert partial and len(history)==2 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
+    assert partial and len(history)==3 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
     assert history[1]["status"]=="verified" and history[1]["context_stats"]["resumed"],history[1]
     assert states==["failed","succeeded","failed","succeeded","failed"],states
-    assert len(history[1]["jobs"])==1 and history[1]["job_wake"]=="off",history[1]
-    assert check(history[1]["jobs"][0]["id"],"succeeded")["wake"]=="off"
+    # What the follow-up started brings its result back too.
+    assert len(history[1]["jobs"])==1 and history[1]["job_wake"]=="queued",history[1]
+    assert check(history[1]["jobs"][0]["id"],"succeeded")["follow_up"]==history[2]["id"]
+    assert history[2]["job_parent"]==history[1]["id"] and history[2]["status"]=="verified" and history[2]["job_wake"]=="off",history[2]
     receipt=request("jobs/"+str(run["jobs"][0]["id"]))
     assert receipt["follow_up"]==history[1]["id"] and receipt["follow_up_status"]=="verified"
     assert receipt["run_kind"]=="build" and receipt["work_ref"]==history[0]["work_ref"]==history[1]["work_ref"]
@@ -1756,17 +1758,19 @@ def background(project):
     wait_for(request(url+"/runs",{"kind":"build","prompt":"Follow my newer instruction","conversation_id":started["conversation_id"]}),"verified")
     check(run["jobs"][0]["id"],"succeeded")
     for _ in range(60):
-        stopped=[request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
-        if all(j["wake"]=="skipped" for j in stopped): break
-        time.sleep(.1)
-    assert all(j["wake"]=="skipped" and not j["follow_up"] for j in stopped),stopped
+        stopped,newer=[request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
+        if stopped["wake"]=="skipped" and newer["follow_up_status"]=="verified": break
+        time.sleep(.5)
+    # A person's stop wakes nobody. A newer message keeps no result back.
+    assert stopped["wake"]=="skipped" and not stopped["follow_up"],stopped
+    assert newer["wake"]=="queued" and newer["follow_up_status"]=="verified",newer
     assert not sql("SELECT id FROM runs WHERE job_wake='pending'")
     lost=start("sleep","60")
     check(lost,"running")
     sql(f"UPDATE background_jobs SET finished_at=now()-interval '25 hours' WHERE id={first['id']}")
     stop()
     launch()
-    assert len(request("state?conversation="+history[0]["conversation_id"])["runs"])==2
+    assert len(request("state?conversation="+history[0]["conversation_id"])["runs"])==3
     again=check(lost,"running")
     assert again["restarts"]==1 and again["exit_code"] is None
     request(f"jobs/{lost}/kill",{})
@@ -1774,7 +1778,7 @@ def background(project):
     expired=request(f"jobs/{first['id']}")
     assert expired["expired"] and expired["log"] is None and expired["exit_code"]==0
     assert "work_ref" not in expired and request("jobs/"+str(receipt["id"]))["work_ref"]==receipt["work_ref"]
-    print("✓ Five staggered results, one automatic follow-up after the final result, no wake for handled or absent jobs, no recursion or replay, cancellation and supersession",flush=True)
+    print("✓ Five staggered results, one automatic follow-up after the final result and one for the job it started, no wake for handled, absent or stopped jobs, no replay, and a result after a newer message",flush=True)
 
 
 def commit_fixture(repo):
@@ -1800,7 +1804,7 @@ def exercise(root):
         ctx = sys.modules[__name__]
         fixture.exercise(ctx, *disk.projects(ctx, root))
         return
-    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv or "--ops-fleet" in sys.argv or "--ops-limits" in sys.argv or "--ops-limits-ui" in sys.argv:
+    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-fleet" in sys.argv or "--ops-limits" in sys.argv or "--ops-limits-ui" in sys.argv:
         ops_fixture.exercise(sys.modules[__name__], root)
         return
     if "--docs" in sys.argv:
@@ -1840,14 +1844,6 @@ def exercise(root):
     request("projects",{"path":str(root),"create":True},status=409)
     other=request("state?project="+fresh["id"])
     assert not other["runs"] and not other["decisions"]
-    if "--legacy" in sys.argv:
-        import legacy
-        legacy.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--legacy-ui" in sys.argv:
-        import legacy_ui
-        legacy_ui.check(sys.modules[__name__], project, fresh, root)
-        return
     pid=project["id"]
     project.pop("environment_revision", None)
     url=f"projects/{pid}"
@@ -2498,7 +2494,7 @@ def exercise(root):
     did=project_records(url,pid,fresh)
     result=turn("build","Fix arithmetic and try a forbidden link")
     run=wait_for(result,"verified")
-    assert len(run["outputs"])==4 and "Output warning" in run["progress"]
+    assert len(run["outputs"])==4 and "invalid.csv is not published: it is not a standalone HTML deck" in run["answer"], run
     assert "+    return a + b" in run["diff"]
     assert "a - b" in (root/"calculator.py").read_text()
     assert not subprocess.check_output(["git","-C",str(root),"status","--porcelain"])
@@ -2622,7 +2618,7 @@ if __name__=="__main__":
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
-    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard", "--ops-fleet", "--ops-limits", "--ops-limits-ui"}
+    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-fleet", "--ops-limits", "--ops-limits-ui"}
     if ops_test and len(sys.argv) != 2:
         sys.exit("Run each disposable operations fixture separately.")
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
@@ -2709,7 +2705,7 @@ if __name__=="__main__":
     acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
     if acceptance_test and len(sys.argv) != 2:
         sys.exit("Run the disposable acceptance fixture separately.")
-    fake_notify = maintenance_pr_test or "--notify" in sys.argv or "--notify-ui" in sys.argv or "--acceptance" in sys.argv or "--acceptance-ui" in sys.argv
+    fake_notify = maintenance_pr_test or "--notify" in sys.argv or "--notify-ui" in sys.argv
     if fake_notify and len(sys.argv) != 2:
         sys.exit("Run the loopback notification fixture separately.")
     fake_updates = "--harness-updates" in sys.argv or "--harness-updates-ui" in sys.argv
@@ -2853,8 +2849,6 @@ if __name__=="__main__":
             import dependabot
             env.update(SF_GH=str(Path(tmp)/"fixture-dependabot"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             dependabot.install(sys.modules[__name__])
-            if "--acceptance-ui" in sys.argv:
-                env["SF_PR_WATCH_SCALE"]="0.01"  # Let the worktree worker see local integration promptly.
             if event_test or maintenance_pr_test:
                 import event_intake
                 event_intake.install(sys.modules[__name__])
@@ -2961,8 +2955,6 @@ if __name__=="__main__":
                 import ops_admin as ops_fixture
             elif "--ops-server" in ops_test:
                 import ops_server as ops_fixture
-            elif "--ops-onboard" in ops_test:
-                import ops_onboard as ops_fixture
             elif "--ops-fleet" in ops_test:
                 suites.needs_history()  # It checks for an update of this checkout.
                 import ops_fleet as ops_fixture

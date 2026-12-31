@@ -53,7 +53,7 @@ pub(super) struct Publication {
 
 impl Publication {
     pub(super) async fn publish(
-        self,
+        mut self,
         tx: &mut Transaction<'_, Postgres>,
         id: Uuid,
         plan: &Plan,
@@ -72,7 +72,12 @@ impl Publication {
             plan.spec().context("Missing approved spec")?
         };
         let ids = planner_records::conclude(tx, id, spec, &self.closing.guide).await?;
-        flags::settle(tx, id, &self.closing.flags).await?;
+        let left = flags::settle(tx, id, &self.closing.flags).await?;
+        if !left.is_empty() {
+            let line = format!("Not changed: {}.", crate::receipt::refused(&left));
+            crate::receipt::later(&mut **tx, id, Some("PLN"), &line).await;
+            self.closing.summary += &format!("\n\n{line}");
+        }
         Ok(Conclusion {
             planner: self.planner,
             route_reason: self.route_reason,
@@ -260,8 +265,9 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             planner_records::criteria(self.app, self.id, &draft.criteria).await?;
         }
         if feasible {
-            self.plan.units =
-                units::schedule(&draft.units, self.plan.max_units).map_err(anyhow::Error::msg)?;
+            self.plan.units = units::numbered(&draft.units)
+                .and_then(|tasks| units::schedule(&tasks, self.plan.max_units))
+                .map_err(anyhow::Error::msg)?;
             self.plan.parallel = split && self.plan.units.iter().filter(|u| u.builds()).count() > 1;
         }
         let decision = Feasibility {

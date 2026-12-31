@@ -112,8 +112,6 @@ struct Row {
     jobs: i64,
     open_flags: i64,
     flags: Vec<String>,
-    proposed_decisions: i64,
-    import: Option<String>,
 }
 
 pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)>)> {
@@ -129,10 +127,7 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
                AND j.state IN ('queued','running')) AS jobs,
             (SELECT count(*) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved) AS open_flags,
             ARRAY(SELECT left(f.title,100) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved
-                  ORDER BY array_position(ARRAY['high','medium','low'],f.priority),f.updated_at DESC,f.id LIMIT 5) AS flags,
-            (SELECT count(*) FROM decisions x WHERE x.project_id=p.id AND x.status='proposed') AS proposed_decisions,
-            (SELECT CASE WHEN l.undone_at IS NULL THEN 'imported' ELSE 'undone' END FROM legacy_imports l
-             WHERE l.project_id=p.id ORDER BY l.undone_at IS NULL DESC,l.imported_at DESC LIMIT 1) AS import
+                  ORDER BY array_position(ARRAY['high','medium','low'],f.priority),f.updated_at DESC,f.id LIMIT 5) AS flags
          FROM projects p JOIN members m ON m.project_id=p.id AND m.login=$1
          JOIN dev_machines d ON d.id=p.machine_id JOIN machine_maintenance s ON s.machine_id=p.machine_id
          ORDER BY p.created_at,p.id LIMIT 64",
@@ -144,7 +139,7 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
     let mut list = Vec::new();
     let ids: Vec<_> = rows.iter().map(|r| r.id.to_string()).collect();
     for (row, handle) in rows.into_iter().zip(handles('p', &ids)) {
-        let mut data = json!({"project":handle,"name":row.name,"path":v1::shown(std::path::Path::new(&row.path)),
+        let mut data = json!({"project":handle,"name":row.name,"path":folders::shown(std::path::Path::new(&row.path)),
             "mode":row.mode,"machine":row.machine,"work":row.work});
         if row.paused {
             data["machine_paused"] = json!(true);
@@ -155,12 +150,6 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
         if row.open_flags > 0 {
             data["open_flags"] = json!(row.open_flags);
             data["flag_titles"] = json!(row.flags);
-        }
-        if row.proposed_decisions > 0 {
-            data["proposed_decisions"] = json!(row.proposed_decisions);
-        }
-        if let Some(state) = row.import {
-            data["v1_import"] = json!(state);
         }
         list.push(data);
         known.push((
@@ -304,7 +293,7 @@ pub(super) async fn boxes(
     let rows = sqlx::query_as::<_, BoxRow>(
         "SELECT b.machine_id,b.reset,
             CASE WHEN NOT b.live THEN 'unverified'
-                 WHEN NOT b.online AND b.reset='rolling' AND b.state='idle' THEN 'offline'
+                 WHEN NOT b.online AND b.power IS DISTINCT FROM 'off' AND b.reset='rolling' AND b.state='idle' THEN 'offline'
                  ELSE b.state END,b.power,b.revision,s.paused,l.phase,l.project_id,l.role,
             coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint,
             (SELECT count(*) FROM box_matches q WHERE q.machine_id=b.machine_id),b.look->>'reason',
@@ -331,8 +320,10 @@ pub(super) async fn boxes(
             "idle"
         };
         let mut data = json!({"target":handle,"mode":r.1,"state":state});
-        if r.1 == "snapshots" {
+        if r.1 == "snapshots" || r.3.is_some() {
             data["power"] = json!(r.3.as_deref().unwrap_or("unknown"));
+        }
+        if r.1 == "snapshots" {
             data["image_age_hours"] = json!(r.12);
         }
         if r.6.is_some() {

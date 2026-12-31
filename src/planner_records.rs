@@ -31,7 +31,7 @@ pub(crate) async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
 }
 
 /// What a card holds, in bytes.
-const CARD: usize = 16 * 1024;
+pub(crate) const CARD: usize = 16 * 1024;
 const MORE: &str = "\n\n… The spec has the rest.";
 
 /// Criteria as a card holds them. The spec has them whole. They come out of
@@ -89,13 +89,15 @@ pub(crate) async fn flags(
     .await?
     .into_iter()
     .collect();
-    let before = known.len();
+    let mut changes = false;
     let mut ids = Vec::new();
     for (title, body) in items {
         // Checkers reuse the issue title across rounds. Keep the first published
-        // details and any subsequent human edits, including resolution.
+        // details and any subsequent human edits, including resolution; what a
+        // later round says anew goes below them.
         let key = title_key(title);
         let id = if let Some(id) = known.get(&key) {
+            changes |= add(tx, *id, body).await?;
             *id
         } else {
             let id = sqlx::query_scalar(
@@ -114,20 +116,34 @@ pub(crate) async fn flags(
             .fetch_one(&mut **tx)
             .await?;
             known.insert(key, id);
+            changes = true;
             id
         };
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    if known.len() != before {
+    if changes {
         changed(tx, project).await?;
     }
     Ok(ids)
 }
 
+/// Put this on a flag that is there, unless it says so already.
+async fn add(tx: &mut Tx<'_>, flag: Uuid, text: &str) -> Result<bool> {
+    let added = sqlx::query(
+        "UPDATE flags SET body=ltrim(rtrim(body)||E'\n\n'||btrim($2),E'\n'),revision=revision+1,updated_at=now()
+         WHERE id=$1 AND btrim($2)<>'' AND strpos(body,btrim($2))=0",
+    )
+    .bind(flag)
+    .bind(text)
+    .execute(&mut **tx)
+    .await?;
+    Ok(added.rows_affected() > 0)
+}
+
 /// The flag for a test that fails without the work's doing. One that is open
-/// under the same title already says it.
+/// under the same title gets what is new.
 pub(crate) async fn failing(tx: &mut Tx<'_>, run: Uuid, title: &str, why: &str) -> Result<Uuid> {
     let (project, feature) = scope(tx, run, "REV").await?;
     let open: Option<Uuid> = sqlx::query_scalar(
@@ -139,6 +155,9 @@ pub(crate) async fn failing(tx: &mut Tx<'_>, run: Uuid, title: &str, why: &str) 
     .fetch_optional(&mut **tx)
     .await?;
     let id = if let Some(id) = open {
+        if add(tx, id, why).await? {
+            changed(tx, project).await?;
+        }
         id
     } else {
         let id = sqlx::query_scalar(

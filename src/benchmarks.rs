@@ -1,7 +1,8 @@
-//! Benchmarks. An agent that tests or measures leaves each result as a
-//! Markdown file in its workspace's benchmarks folder, and the host reads the
-//! new and changed ones into the records. The newest file of a name is the
-//! current result and stays; earlier ones go with the work they belong to
+//! Benchmarks. An agent that tests or measures saves each result with
+//! `sc benchmark save`. A check or a live drive is no agent and has no such
+//! command: it leaves Markdown files in its own copy's benchmarks folder, and
+//! the host reads them before the copy goes. The newest result of a name is
+//! the current result and stays; earlier ones go with the work they belong to
 //! (migrations/0138_evidence.sql).
 
 mod scan;
@@ -26,7 +27,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::{
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -37,9 +38,8 @@ pub(crate) const FOLDER: &str = "benchmarks";
 pub(crate) const OTHER: &str = ".subfloor-benchmarks";
 /// Keeps the folder out of Git without a change to any file of the project.
 const MARKER: &str = "# Subfloor keeps this folder out of Git.\n*\n";
-const README: &str = "# Benchmarks\n\nOne file per thing measured: `feature-<number>/[spec-<number>/]<name>.md`.\nWrite structured Markdown: a title, then headings, lists or tables as the project needs.\n";
-/// Notes one turn is told, and files one import request holds.
-const NOTES: usize = 10;
+const README: &str = "# Benchmarks\n\nA check or a live drive leaves its results here, one file per thing measured: `feature-<number>/[spec-<number>/]<name>.md`.\nWrite structured Markdown: a title, then headings, lists or tables as the project needs.\n";
+/// Files one import request holds, or one reply of a runner.
 const FILES: usize = 100;
 
 /// The workspace's benchmarks folder, made if it is not there.
@@ -89,17 +89,13 @@ pub(crate) fn unused(workspace: &Path) {
     }
 }
 
-/// Where an Ask in the project's own folder has its benchmarks folder: the
-/// real one is below the server's state, which no agent is told.
+/// Where an Ask in the project's own folder had its benchmarks folder. Goes
+/// with `outputs::older`.
 pub(crate) const ASIDE: &str = "/tmp/.subfloor-benchmarks";
 
 /// What every role is told, in every harness, once per session and again after
-/// a compaction. `at` is the folder as the agent reaches it.
-fn told(at: &str) -> String {
-    format!(
-        "Benchmarks: put each result you test or measure in {at}/feature-<number>/[spec-<number>/]<name of the thing measured>.md, use Markdown, use headings ({at}/README.md). When the question is how fast something is, or what to do or optimize next, call project_records with kind benchmark and a query; do not look through files, chats or old reports.\n"
-    )
-}
+/// a compaction.
+const TOLD: &str = "Benchmarks: save each result you test or measure with sc benchmark save FILE [--feature NUMBER] [--spec NUMBER]: one Markdown file with headings for each thing measured, named after it. When the question is how fast something is, or what to do or optimize next, call project_records with kind benchmark and a query; do not look through files, chats or old reports.\n";
 
 /// One turn's benchmarks: what it is told, and what was found in its
 /// workspace and the copies its checks and drives ran in.
@@ -109,9 +105,15 @@ pub(crate) struct Bench(Arc<Mutex<Turn>>);
 #[derive(Default)]
 struct Turn {
     line: String,
+    /// It began before `sc benchmark save` and has these folders.
+    older: bool,
     folders: Vec<PathBuf>,
     /// Under the lasting folder each came from, or none for a copy.
     found: Vec<(String, Found)>,
+    /// What was not read: more files than one folder or reply may hold.
+    over: Vec<(String, String)>,
+    /// What the agent was told of its last turn.
+    notes: Vec<String>,
 }
 
 impl Bench {
@@ -120,7 +122,12 @@ impl Bench {
         self.0.lock().expect("a turn's benchmarks").line.clone()
     }
 
-    /// The folders a read-only turn may write after all.
+    /// Whether this turn began when results were still left in a folder.
+    pub(crate) fn older(&self) -> bool {
+        self.0.lock().expect("a turn's benchmarks").older
+    }
+
+    /// The folders such a turn may write, also when it is read-only.
     pub(crate) fn folders(&self) -> Vec<PathBuf> {
         self.0.lock().expect("a turn's benchmarks").folders.clone()
     }
@@ -135,25 +142,44 @@ impl Bench {
         }
     }
 
+    /// The notes of a turn that did not come to its end: it hears them again.
+    pub(crate) fn unheard(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().expect("a turn's benchmarks").notes)
+    }
+
     fn keep(&self, key: &str, folder: &Path) {
-        let found = scan(folder);
+        let mut found = scan(folder);
         let mut turn = self.0.lock().expect("a turn's benchmarks");
+        turn.more(&mut found, scan::FILES);
         turn.found
             .extend(found.into_iter().map(|file| (key.to_owned(), file)));
     }
 
     /// Take what another machine's runner sent: `[path, base64]`.
     pub(crate) fn sent(&self, files: &[(String, String)]) {
-        let mut turn = self.0.lock().expect("a turn's benchmarks");
-        turn.found
-            .extend(files.iter().take(FILES).filter_map(|(path, data)| {
-                let found = Found {
+        let mut found: Vec<_> = (files.iter())
+            .filter_map(|(path, data)| {
+                Some(Found {
                     path: path.clone(),
                     text: STANDARD.decode(data).ok()?,
                     modified: None,
-                };
-                Some((String::new(), found))
-            }));
+                })
+            })
+            .collect();
+        let mut turn = self.0.lock().expect("a turn's benchmarks");
+        turn.more(&mut found, FILES);
+        turn.found
+            .extend(found.into_iter().map(|file| (String::new(), file)));
+    }
+}
+
+impl Turn {
+    fn more(&mut self, found: &mut Vec<Found>, most: usize) {
+        if found.len() > most {
+            found.truncate(most);
+            let why = format!("one folder is read for {most} files");
+            self.over.push(("the files after those".into(), why));
+        }
     }
 }
 
@@ -175,11 +201,12 @@ impl Drop for Open {
     }
 }
 
-/// Compaction can drop the instructions. Moving from an Ask's private
-/// folder into a worktree changes where the host looks for results.
+/// Compaction can drop the instructions, and a session from before
+/// `sc benchmark save` knows only the folder.
 async fn remind(db: &PgPool, run: Uuid, session: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
-        "SELECT r.native_compacted OR r.worktree IS DISTINCT FROM me.worktree FROM runs me
+        "SELECT r.native_compacted OR r.created_at<coalesce(
+            (SELECT installed_on FROM _sqlx_migrations WHERE version=187),'-infinity') FROM runs me
          JOIN runs r ON r.conversation_id=me.conversation_id OR r.parent_run=me.id
          WHERE me.id=$1 AND r.id<>me.id AND coalesce(r.session_id,r.live_session)=$2
          ORDER BY r.created_at DESC,r.id DESC LIMIT 1",
@@ -193,51 +220,44 @@ async fn remind(db: &PgPool, run: Uuid, session: Uuid) -> bool {
     .unwrap_or(true)
 }
 
-/// Set up a turn that starts in `workspaces`, the first of which is where the
-/// agent is, in `session` if it goes on in one. `aside` says that folder is not
-/// its working folder.
+/// Set up a turn of `role`, in `session` if it goes on in one. `saves`: it
+/// has `sc benchmark save`. Only one that began before that command has a
+/// folder in `workspaces`.
 pub(crate) async fn open(
     db: &PgPool,
     bench: &Bench,
-    run: Uuid,
+    (run, role): (Uuid, &str),
     session: Option<Uuid>,
     workspaces: &[&Path],
-    aside: bool,
+    saves: bool,
     lasting: bool,
 ) -> Open {
-    let folders: Vec<PathBuf> = workspaces.iter().filter_map(|w| folder(w)).collect();
+    let older = crate::outputs::older(db, run).await;
+    let folders: Vec<PathBuf> = (workspaces.iter().filter(|_| older))
+        .filter_map(|w| folder(w))
+        .collect();
     let mut line = String::new();
-    if let Some(first) = folders.first() {
-        let at = match first.file_name() {
-            _ if aside => ASIDE.into(),
-            Some(name) => name.to_string_lossy(),
-            None => FOLDER.into(),
-        };
-        let tell = match session {
-            None => true,
-            Some(session) => remind(db, run, session).await,
-        };
-        if tell {
-            line = told(&at);
-        }
-        // What was wrong last time is said once.
-        let notes = sqlx::query_scalar::<_, String>(
-            "DELETE FROM benchmark_notes n USING runs r
-             WHERE r.id=$1 AND n.conversation_id=r.conversation_id RETURNING n.note",
-        )
-        .bind(run)
-        .fetch_all(db)
-        .await
-        .unwrap_or_default();
-        for note in notes.iter().take(NOTES) {
-            line += &format!("{}\n", note.replace("{folder}", &at));
-        }
+    let tell = match session {
+        _ if !saves => false,
+        None => true,
+        Some(session) => remind(db, run, session).await,
+    };
+    if tell {
+        line = TOLD.into();
+    }
+    // What this seat did not hear last time is said once.
+    let notes = crate::receipt::due(db, run, role).await;
+    for note in &notes {
+        line += &format!("{note}\n");
     }
     let mut turn = bench.0.lock().expect("a turn's benchmarks");
+    let before = std::mem::take(&mut *turn);
     *turn = Turn {
         line,
+        notes,
+        older,
         folders: folders.clone(),
-        found: std::mem::take(&mut turn.found),
+        ..before
     };
     drop(turn);
     Open {
@@ -261,6 +281,127 @@ struct Source {
     dated: bool,
 }
 
+impl Source {
+    async fn of(db: &PgPool, run: Uuid, role: &str) -> sqlx::Result<Option<Self>> {
+        // An Ask with no worktree of its own reads the project's folder.
+        let row = sqlx::query_as::<_, (Uuid, Uuid, Option<i32>, String, String)>(
+            "SELECT c.project_id,c.id,n.number,coalesce(nullif(r.worktree,''),p.path),
+                c.owner_login
+             FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN projects p ON p.id=c.project_id
+             LEFT JOIN feature_numbers n ON n.feature_id=r.feature_id WHERE r.id=$1",
+        )
+        .bind(run)
+        .fetch_optional(db)
+        .await?;
+        let Some((project, chat, feature, worktree, by)) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            project,
+            run: Some(run),
+            chat: Some(chat),
+            feature,
+            role: role.to_owned(),
+            by,
+            commit: head(Path::new(&worktree)).await,
+            dated: false,
+        }))
+    }
+}
+
+/// `sc benchmark save`: one result, recorded when it answers.
+pub(crate) struct Save {
+    pub app: App,
+    /// The chat turn or the whole build it was measured in.
+    pub run: Uuid,
+    pub role: String,
+}
+
+impl crate::marks::Act for Save {
+    fn word(&self) -> &'static str {
+        "benchmark"
+    }
+    fn help(&self) -> String {
+        "sc benchmark save FILE [--name NAME] [--feature NUMBER] [--spec NUMBER]   record what you measured: one Markdown file of up to 16 KB, with headings\n\
+         It is named after the thing measured: the file's name, or NAME. The newest result of a name is the current one. Without --feature it goes with the card of this work."
+            .into()
+    }
+    fn repeats(&self) -> bool {
+        true
+    }
+    fn act(&self, mut args: crate::marks::Args) -> crate::marks::Acting<'_> {
+        Box::pin(async move {
+            let unclear = |why| crate::marks::unclear(why, "benchmark");
+            let word = args.text("save and the file").map_err(unclear)?;
+            if word != "save" {
+                return Err(unclear(format!("sc benchmark has no “{word}”.")));
+            }
+            let named = args.option("name").map_err(unclear)?;
+            let feature = args.count("feature").map_err(unclear)?;
+            let spec = args.count("spec").map_err(unclear)?;
+            let path = args.text("the file").map_err(unclear)?;
+            args.end().map_err(unclear)?;
+            let Some(file) = args.1 else {
+                return Err(unclear("Name the file right after save.".into()));
+            };
+            let own = path.rsplit('/').next().unwrap_or_default();
+            let (own, kind) = own.rsplit_once('.').unwrap_or((own, "md"));
+            if !["md", "markdown"].contains(&kind.to_ascii_lowercase().as_str()) {
+                return Err(format!(
+                    "{own}.{kind} is not recorded: it is not a Markdown file."
+                ));
+            }
+            let name = named.unwrap_or_else(|| own.to_owned());
+            let failed = |e: String| {
+                eprintln!("Could not record a benchmark of {}: {e}", self.run);
+                format!("{name} is not recorded: the app could not save it now. Try once more.")
+            };
+            let mut text = Vec::new();
+            file.take(LIMIT as u64 + 1)
+                .read_to_end(&mut text)
+                .map_err(|e| failed(e.to_string()))?;
+            let place = (feature, spec, name.as_str());
+            self.save(place, &text)
+                .await
+                .map_err(|e| failed(e.to_string()))?
+                .map_err(|why| format!("{name} is not recorded: {why}."))
+        })
+    }
+}
+
+impl Save {
+    async fn save(&self, place: Place<'_>, text: &[u8]) -> sqlx::Result<Result<String, String>> {
+        let db = &self.app.db;
+        let Some(source) = Source::of(db, self.run, &self.role).await? else {
+            return Ok(Err("this work is gone".into()));
+        };
+        let said = match land(db, &source, place, text, None).await? {
+            Outcome::Added => "recorded",
+            Outcome::Same => "reads so already",
+            Outcome::Older => "has a newer result already",
+            Outcome::Refused(why) => return Ok(Err(why)),
+        };
+        sqlx::query("SELECT benchmark_prune($1)")
+            .bind(source.project)
+            .execute(db)
+            .await?;
+        let (number, name, feature) = sqlx::query_as::<_, (i32, String, Option<i32>)>(
+            "SELECT b.number,b.name,n.number FROM benchmarks b
+             LEFT JOIN LATERAL (SELECT feature_id FROM benchmark_runs WHERE benchmark_id=b.id
+                ORDER BY measured_at DESC,seq DESC LIMIT 1) r ON true
+             LEFT JOIN feature_numbers n ON n.feature_id=r.feature_id
+             WHERE b.project_id=$1 AND lower(b.name)=lower($2)",
+        )
+        .bind(source.project)
+        .bind(place.2)
+        .fetch_one(db)
+        .await?;
+        let on = feature.map_or(String::new(), |n| format!(" (Feature #{n})"));
+        Ok(Ok(format!("Benchmark #{number} {said}: {name}{on}.")))
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "result", content = "why", rename_all = "lowercase")]
 pub(crate) enum Outcome {
@@ -275,35 +416,19 @@ pub(crate) enum Outcome {
 /// The files one run left in its workspaces, into the records. After a turn, a
 /// check or a drive, on this machine or another.
 pub(crate) async fn store(db: &PgPool, bench: &Bench, run: Uuid, role: &str) {
-    let found = std::mem::take(&mut bench.0.lock().expect("a turn's benchmarks").found);
+    let (found, mut refused) = {
+        let mut turn = bench.0.lock().expect("a turn's benchmarks");
+        (
+            std::mem::take(&mut turn.found),
+            std::mem::take(&mut turn.over),
+        )
+    };
     if found.is_empty() {
         return;
     }
     let taken = async {
-        let Some((project, chat, feature, worktree, login)) =
-            // An Ask with no worktree of its own reads the project's folder.
-            sqlx::query_as::<_, (Uuid, Uuid, Option<i32>, String, String)>(
-                "SELECT c.project_id,c.id,n.number,coalesce(nullif(r.worktree,''),p.path),
-                    c.owner_login
-                 FROM runs r JOIN conversations c ON c.id=r.conversation_id
-                 JOIN projects p ON p.id=c.project_id
-                 LEFT JOIN feature_numbers n ON n.feature_id=r.feature_id WHERE r.id=$1",
-            )
-            .bind(run)
-            .fetch_optional(db)
-            .await?
-        else {
+        let Some(source) = Source::of(db, run, role).await? else {
             return Ok(());
-        };
-        let source = Source {
-            project,
-            run: Some(run),
-            chat: Some(chat),
-            feature,
-            role: role.to_owned(),
-            by: login,
-            commit: head(Path::new(&worktree)).await,
-            dated: false,
         };
         for (workspace, file) in &found {
             let sha = Sha256::digest(&file.text).to_vec();
@@ -322,15 +447,7 @@ pub(crate) async fn store(db: &PgPool, bench: &Bench, run: Uuid, role: &str) {
                 continue;
             }
             if let Outcome::Refused(why) = take(db, &source, file).await? {
-                let note = format!(
-                    "Not recorded: {{folder}}/{}, {why}. The path is {{folder}}/feature-<number>/[spec-<number>/]<name>.md.",
-                    shown_path(&file.path)
-                );
-                sqlx::query("INSERT INTO benchmark_notes(conversation_id,note) VALUES($1,$2)")
-                    .bind(source.chat)
-                    .bind(note)
-                    .execute(db)
-                    .await?;
+                refused.push((shown_path(&file.path), why));
             }
             if !workspace.is_empty() {
                 sqlx::query(
@@ -345,12 +462,19 @@ pub(crate) async fn store(db: &PgPool, bench: &Bench, run: Uuid, role: &str) {
             }
         }
         sqlx::query("SELECT benchmark_prune($1)")
-            .bind(project)
+            .bind(source.project)
             .execute(db)
             .await?;
         Ok::<_, sqlx::Error>(())
     }
     .await;
+    if !refused.is_empty() {
+        let note = format!(
+            "Not recorded as benchmarks: {}. An agent saves one with sc benchmark save FILE --feature NUMBER; a check leaves it as benchmarks/feature-<number>/[spec-<number>/]<name>.md.",
+            crate::receipt::refused(&refused)
+        );
+        crate::receipt::later(db, run, Some(role), &note).await;
+    }
     if let Err(e) = taken {
         // The files stay where they are, and the next turn reads them.
         eprintln!("Could not record benchmarks: {e}");
@@ -396,8 +520,11 @@ fn number(folder: &str, word: &str) -> Option<i32> {
     rest[..digits].parse().ok().filter(|n| *n > 0)
 }
 
-/// The feature, spec and name a path says.
-fn place(path: &str) -> Result<(Option<i32>, Option<i32>, &str), &'static str> {
+/// The feature, the spec and the name of a result.
+type Place<'a> = (Option<i32>, Option<i32>, &'a str);
+
+/// What a path says of that.
+fn place(path: &str) -> Result<Place<'_>, &'static str> {
     let mut folders: Vec<&str> = path.split('/').collect();
     let file = folders.pop().unwrap_or_default();
     let name = file
@@ -405,9 +532,6 @@ fn place(path: &str) -> Result<(Option<i32>, Option<i32>, &str), &'static str> {
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))
         .map(|(name, _)| name.trim())
         .ok_or("it is not a Markdown file")?;
-    if name.is_empty() || name.len() > 240 {
-        return Err("its name is empty or too long");
-    }
     let feature = folders.first().and_then(|f| number(f, "feature"));
     let spec = match (feature, folders.as_slice()) {
         (Some(_), [_, spec]) => Some(number(spec, "spec").ok_or("its spec folder has no number")?),
@@ -419,15 +543,27 @@ fn place(path: &str) -> Result<(Option<i32>, Option<i32>, &str), &'static str> {
 
 /// One file into the records, or why not.
 async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcome> {
+    match place(&file.path) {
+        Ok(place) => land(db, source, place, &file.text, file.modified).await,
+        Err(why) => Ok(Outcome::Refused(why.to_owned())),
+    }
+}
+
+async fn land(
+    db: &PgPool,
+    source: &Source,
+    (feature, spec, name): Place<'_>,
+    text: &[u8],
+    modified: Option<std::time::SystemTime>,
+) -> sqlx::Result<Outcome> {
     let refused = |why: &str| Ok(Outcome::Refused(why.to_owned()));
-    let (feature, spec, name) = match place(&file.path) {
-        Ok(place) => place,
-        Err(why) => return refused(why),
-    };
-    if file.text.len() > LIMIT {
+    if name.is_empty() || name.len() > 240 || name.contains(char::is_control) {
+        return refused("its name is empty or too long");
+    }
+    if text.len() > LIMIT {
         return refused("it is over 16 KB");
     }
-    let Ok(body) = std::str::from_utf8(&file.text) else {
+    let Ok(body) = std::str::from_utf8(text) else {
         return refused("it is not UTF-8 text");
     };
     if body.trim().is_empty() || body.contains('\0') {
@@ -447,7 +583,7 @@ async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcom
     }
     let mut tx = db.begin().await?;
     let Some(number) = feature.or(source.feature) else {
-        return refused("its path names no feature");
+        return refused("no feature is named for it");
     };
     let Some((feature, dropped)) = sqlx::query_as::<_, (Uuid, bool)>(
         "SELECT f.id,f.status='retired' FROM feature_numbers n JOIN features f ON f.id=n.feature_id
@@ -492,8 +628,7 @@ async fn take(db: &PgPool, source: &Source, file: &Found) -> sqlx::Result<Outcom
     .bind(name)
     .fetch_one(&mut *tx)
     .await?;
-    let seconds = file
-        .modified
+    let seconds = modified
         .filter(|_| source.dated)
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|t| t.as_secs_f64());

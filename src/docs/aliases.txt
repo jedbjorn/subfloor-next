@@ -12,12 +12,12 @@ admin#prepare-a-machine-for-maintenance pause machine|machine maintenance|resume
 admin#request-a-dev-machine request machine|request a dev machine|request a private machine
 admin#run-several-checks-on-one-candidate additional checks|named checks|several checks|multiple checks
 admin#test-a-shared-setup test setup|test pack|pack version
-admin#transfer-v1-project-knowledge v1|legacy|import|legacy project|subfloor 1|old subfloor|migrate|migration
+admin#bring-a-v1-project-in v1|legacy|import|legacy project|subfloor 1|old subfloor|migrate|migration
 admin#try-the-cases-against-the-real-jev jev cases|real jev|test jev
 admin#use-admin-from-the-server-terminal admin cli|machine cli|cli admin
 admin#use-test-boxes shared pool|borrow|borrow a vm|request a vm|request a test vm|use a test box|use a test vm|guest maintenance|prepare guest|rolling vm|test box cleanup|change box account
 delivery#answer-questions multiple choice|open questions|sf question|defer question|you decide|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
-delivery#check-a-github-pull-request github|pull request|ci policy|check pr|ci|set up ci|review pr|github login for project
+delivery#connect-github-and-choose-ci github|pull request|ci policy|ci|set up ci|review pr|github login for project
 delivery#check-in-across-projects check in|questions for you
 delivery#choose-the-workflow reviewed build|workflow|mini sprint
 delivery#create-a-presentation-or-video presentation|video|deck
@@ -38,7 +38,7 @@ delivery#review-a-spec-or-recover-an-edit spec review|recover edit|restore docum
 delivery#split-a-larger-build-into-work-units work units|dev units
 delivery#start-a-sprint-from-chat sprint|sprint command|sprint shortcut
 delivery#take-an-approved-result-into-git git handoff|export patch
-delivery#verify-the-integrated-commit-on-dev integration check|merged commit|acceptance
+delivery#verify-the-integrated-commit-on-dev integration check|merged commit
 jobs#inspect-jobs-and-continue-automatically wake|job status|stop job|job logs|job follow up
 jobs#start-a-job sc job|cli jobs|background job|background test|start jobs|background tests|cli job|job start|run a job
 models#choose-a-lead choose model|choose a model|pick model|change model|change the model|switch models|model picker|effort|cross provider|switch lead|change my lead|change the lead|pick a lead

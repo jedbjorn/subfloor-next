@@ -49,6 +49,19 @@ pub(crate) async fn alive<'e>(db: impl sqlx::PgExecutor<'e>, clean: bool) -> sql
     Ok(())
 }
 
+/// The same on the connection that holds the server's database lock. The lock
+/// belongs to that session: it is lost when the session ends, which another
+/// server could then take, and not when one query fails. An error means that
+/// the session no longer answers.
+pub(crate) async fn beat(lock: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    use sqlx::Connection;
+    if let Err(error) = alive(&mut *lock, false).await {
+        lock.ping().await?;
+        eprintln!("Could not record that the server lives: {error}");
+    }
+    Ok(())
+}
+
 /// Seconds this computer has spent asleep since it started.
 fn asleep() -> i64 {
     if let Some(file) = crate::scheduler::memory::test_override("SF_TEST_ASLEEP") {
@@ -153,6 +166,40 @@ pub(crate) async fn after_sleep(app: &App, id: Uuid) -> sqlx::Result<bool> {
     Ok(done.rows_affected() == 1)
 }
 
+// ---------- What failed and is tried again ----------
+
+/// Seconds to wait after the first failure; twice as long after each one.
+const PAUSE: f64 = 15.0;
+/// So often, about a quarter of an hour in all, before it gives up.
+pub(crate) const TRIES: i32 = 6;
+/// The longest wait of what never gives up is about an hour.
+const LONGEST: i32 = 8;
+
+/// Leave a row of `table` (it has `tries` and `retry_at`) for a while that
+/// grows with each failure, and at least until `at`. False once that was
+/// often enough; without `most` it goes on, at the longest wait.
+pub(crate) async fn later(
+    db: impl sqlx::PgExecutor<'_>,
+    table: &'static str,
+    id: Uuid,
+    most: Option<i32>,
+    at: Option<i64>,
+) -> sqlx::Result<bool> {
+    let left = sqlx::query(&format!(
+        "UPDATE {table} SET tries=tries+1,retry_at=greatest(
+            now()+$2*power(2,least(tries,$3))*interval '1 second',to_timestamp($4))
+         WHERE id=$1 AND ($5::int IS NULL OR tries<$5)"
+    ))
+    .bind(id)
+    .bind(crate::github::watch::secs(PAUSE))
+    .bind(LONGEST)
+    .bind(at.map(|at| at as f64))
+    .bind(most)
+    .execute(db)
+    .await?;
+    Ok(left.rows_affected() == 1)
+}
+
 // ---------- What a continued turn is told ----------
 
 /// How a turn that already began goes on.
@@ -214,7 +261,7 @@ impl Resume {
             "switch" => "Another model started this turn. It could not go on, and it is yours now.",
             _ => "The server restarted during this turn.",
         });
-        note += " Look at what is already done, then go on. Commands you had running have ended. If your last action reached outside this checkout (a machine command, setup, GitHub), check whether it already happened before you do it again.\n";
+        note += " Look at what is already done, then go on. Commands you had running have ended. What you saved through the app is saved. If your last action reached outside it and this checkout (a command on a machine, GitHub), look whether it already happened before you do it again.\n";
         if self.why == "restart" && self.crashes > 1 {
             note += "It is not the first time in a row. If something you ran took the server down, do it another way.\n";
         }
@@ -226,7 +273,7 @@ impl Resume {
         }
         if let Some(operation) = &self.in_flight {
             note += &format!(
-                "This operation was under way, so its result is unknown. Check before you choose it again:\n{operation}\n"
+                "This operation was under way, so its result is unknown. Look at the machine before you choose it again:\n{operation}\n"
             );
         }
         if self.session.is_none() {
@@ -318,11 +365,12 @@ struct Turn {
     progressed: bool,
 }
 
-/// Only ordinary submissions get job follow-ups (api::enqueue). ADM setup
+/// Only ordinary submissions and the turns their jobs wake get job
+/// follow-ups (api::enqueue). ADM setup
 /// and DevOps have their own grants. An ADM turn a role's message woke has
 /// the grant without a person. Answer wakes are host-started too.
 const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
-            (r.job_follow_up OR (c.role='ADM' AND r.setup_grant IS NOT NULL AND r.role_message IS NULL)
+            (r.job_follow_up AND r.job_parent IS NULL OR (c.role='ADM' AND r.setup_grant IS NOT NULL AND r.role_message IS NULL)
                 OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
                 AND NOT EXISTS(SELECT FROM question_answers WHERE run_id=r.id AND place='woke') AS personal,
             coalesce(r.limited->'declined','[]') || coalesce(nullif(r.limited->'offer','null'),'[]') AS declined,
@@ -586,6 +634,50 @@ mod tests {
             crashes: 1,
             commands: None,
         }
+    }
+
+    /// One clean-up or one query that fails never ends the server. Losing the
+    /// session that holds its lock does.
+    #[tokio::test]
+    async fn only_a_lost_lock_ends_the_server() -> sqlx::Result<()> {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("lock test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        let mut lock = db.acquire().await?.detach();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut lock)
+            .await?;
+        sqlx::raw_sql(
+            "ALTER TABLE outputs RENAME TO away_outputs; ALTER TABLE diagnostics_audit RENAME TO away_audit;
+             INSERT INTO projects(path,name,mode,dev,verify) VALUES ('/nowhere','one','small','Local','');
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+             INSERT INTO operators(login) VALUES ('tester');
+             INSERT INTO members(project_id,login,role) SELECT id,'tester','admin' FROM projects;
+             INSERT INTO background_jobs(project_id,owner_login,request_key,label,tree,timeout_seconds,argv,state,finished_at,log)
+                SELECT id,'tester',gen_random_uuid(),'Old','',60,'{true}','succeeded',now()-interval '2 days','x' FROM projects;",
+        )
+        .execute(&db)
+        .await?;
+        crate::clean_up(&crate::test_db::app(db.clone())).await;
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT log IS NULL FROM background_jobs")
+                .fetch_one(&db)
+                .await?
+        );
+        sqlx::query("ALTER TABLE server_alive RENAME TO away_alive")
+            .execute(&db)
+            .await?;
+        assert!(alive(&mut lock, false).await.is_err());
+        beat(&mut lock).await?;
+        sqlx::query("SELECT pg_terminate_backend($1)")
+            .bind(pid)
+            .execute(&db)
+            .await?;
+        assert!(beat(&mut lock).await.is_err());
+        Ok(())
     }
 
     #[test]

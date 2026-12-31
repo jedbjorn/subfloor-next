@@ -14,15 +14,6 @@ export function botLabel(source: Pick<BotSource, 'number' | 'package' | 'ecosyst
   return reference({ number: source.number, title: source.package + ' (' + (source.ecosystem ?? 'npm') + ')' }, 'PR')
 }
 
-// Only the original tree can use the Dependabot PR. A repaired tree
-// can be handed off through a separate PR, or checked locally.
-export function acceptsPR(source: BotSource | undefined, candidate: { base: string; tree: string },
-  repository: string, number: number) {
-  if (!source) return true
-  if (candidate.tree !== source.tree) return number !== source.number
-  return number === source.number && candidate.base === source.base &&
-    repository.toLowerCase() === source.repository.toLowerCase()
-}
 export type CheckKey = { source: 'check' | 'status'; name: string; issuer: number }
 export type GitHubSettings = {
   revision: number; repository: string; can_bind: boolean; can_edit: boolean

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import time
 
+import before_update
+
 
 def run(h, url):
     api, sql = h.request, h.sql
@@ -84,16 +86,19 @@ def run(h, url):
     assert not (h.state / "asides" / asked["conversation_id"]).exists()
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
 
+    # A turn from before the update still has its folder, which is swept once.
     # A question does not hold files back. What it could not hand over stays
     # for the chat's next turn: a kind the library does not take.
     def ask(prompt, **chat):
         return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": prompt, **chat}), "complete")
 
-    asked = ask("Draft the totals and ask me")
+    with before_update.under_way(h):
+        asked = ask("Draft the totals and ask me")
     assert asked["asked"] == {"count": 1, "open": 1} and not asked["worktree"], asked
     folder = h.state / "asides" / asked["conversation_id"]
     assert [o["name"] for o in asked["outputs"]] == ["draft.md"], asked["outputs"]
-    assert asked["progress"].endswith("They remain in the chat's output folder"), asked["progress"]
+    assert "Not saved: rates.csv (it is not " in asked["progress"] \
+        and asked["progress"].endswith("They remain in the chat's output folder"), asked["progress"]
     assert [p.name for p in folder.glob(".subfloor-outputs/*/*")] == ["rates.csv"]
     chat = {"conversation_id": asked["conversation_id"]}
     assert ask("Are the drafts still there?", **chat)["answer"] == "Kept: rates.csv"
@@ -280,8 +285,6 @@ def run(h, url):
     fill(32, host["limit"] - api("outputs/usage")["bytes"], False)
     assert api("outputs/usage")["bytes"] == host["limit"]
     full = build()
-    assert not full["outputs"] and "Output warning" in full["progress"]
-    staging = Path(full["worktree"]) / ".subfloor-outputs" / full["id"]
-    assert (staging / "notes.md").read_bytes() == bodies["markdown"]
+    assert not full["outputs"] and full["answer"].count("is not published: the server has no room for its ") == 4, full
     assert api("outputs/usage")["bytes"] == host["limit"]
     print("✓ Contended deadline and Keep quota, room for routine proof, and safe refusal at the owner's limit", flush=True)

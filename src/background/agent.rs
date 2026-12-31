@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{Read, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -62,6 +65,54 @@ pub struct Mailbox<'a> {
 #[serde(deny_unknown_fields)]
 struct Marking {
     mark: Vec<String>,
+    /// The file it names, which the client put beside the request.
+    file: Option<Uuid>,
+}
+
+/// Where the replies of one turn go. Its answers outlive the turn when the
+/// agent did not read them (receipt.rs).
+#[derive(Clone)]
+struct Replies {
+    queue: std::sync::Arc<fs::File>,
+    answers: crate::receipt::Answers,
+    /// Which of the turn's queues this is.
+    number: u32,
+}
+
+impl Replies {
+    /// Anchor every access to the open directory. A renamed or replaced
+    /// directory and symlinks inside the sandbox cannot redirect the host.
+    fn dir(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.queue.as_raw_fd()))
+    }
+
+    fn send(&self, key: Uuid, mut reply: Value) {
+        let before = self.answers.unread(&self.dir());
+        if !before.is_empty() && reply.is_object() {
+            reply["before"] = json!(before);
+        }
+        match reply_to(&self.dir(), key, &reply) {
+            Ok(()) => self.answers.sent(key, self.number),
+            Err(e) => eprintln!("Could not answer a command: {e:#}"),
+        }
+    }
+
+    /// The answer of a command that writes: kept until it is read.
+    fn answer(&self, key: Uuid, request: &Value, reply: Value) {
+        if let Some((command, said)) = crate::receipt::plain(request, &reply) {
+            self.answers.given(key, &command, &said);
+        }
+        self.send(key, reply);
+    }
+}
+
+/// The turn stops reading when this is dropped.
+struct Reading(Replies);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.answers.close(&self.0.dir());
+    }
 }
 
 impl<'a> Mailbox<'a> {
@@ -115,18 +166,14 @@ impl<'a> Mailbox<'a> {
     /// can take minutes, and `marks` keeps the order.
     async fn consume(
         &self,
-        dir: &Path,
-        handle: &fs::File,
+        replies: &Replies,
         key: Uuid,
         boxes: &mut tokio::task::JoinSet<()>,
     ) -> Result<()> {
-        let name = dir.join(format!("{key}.request"));
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&name)?;
-        fs::remove_file(&name)?;
-        anyhow::ensure!(file.metadata()?.is_file(), "Not a regular request");
+        // Gone already: the command gave up before it was read.
+        let Ok(file) = take(&replies.dir(), key, "request") else {
+            return Ok(());
+        };
         let mut raw = Vec::new();
         file.take(LARGEST + 1).read_to_end(&mut raw)?;
         let reply = if raw.len() as u64 > LARGEST {
@@ -134,31 +181,50 @@ impl<'a> Mailbox<'a> {
         } else if let Ok(marking) = serde_json::from_slice::<Marking>(&raw) {
             match self.marks {
                 Some(grant) => {
-                    let (grant, handle) = (grant.clone(), handle.try_clone()?);
-                    boxes.spawn(async move {
-                        let reply = match grant.run(marking.mark).await {
-                            Ok(text) => json!({ "text": text }),
-                            Err(text) => json!({ "error": text }),
+                    let file = (marking.file)
+                        .map(|file| take(&replies.dir(), file, "file"))
+                        .transpose()?;
+                    let (grant, replies) = (grant.clone(), replies.clone());
+                    let answers = replies.answers.clone();
+                    // Not one of `boxes`: it goes on when the turn ends.
+                    answers.running(tokio::spawn(async move {
+                        let words = (!grant.reads(&marking.mark)).then(|| {
+                            let line = format!("sc {}", marking.mark.join(" "));
+                            crate::vault::scrub::scrub_owned(line.replace(char::is_control, " "))
+                        });
+                        let done = grant.with(marking.mark, file).await;
+                        let (name, said) = match done {
+                            Ok(text) => ("text", text),
+                            Err(text) => ("error", text),
                         };
-                        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
-                        let _ = reply_to(&dir, key, &reply);
-                    });
+                        if let Some(words) = words {
+                            replies.answers.given(key, &words, &said);
+                        }
+                        replies.send(key, json!({ name: said }));
+                    }));
                     return Ok(());
                 }
                 None => json!({"error":"This turn has nothing to mark."}),
             }
         } else if let Some(agent) = self.agent {
-            return agent.consume(raw, dir, handle, key, boxes).await;
+            agent.consume(raw, replies, key, boxes).await;
+            return Ok(());
         } else {
             json!({"error":"This turn only marks its result with sc."})
         };
-        reply_to(dir, key, &reply)
+        replies.send(key, reply);
+        Ok(())
     }
 
     pub async fn serve(&self, handle: fs::File) {
-        // Anchor every access to the open directory. A renamed or replaced
-        // directory and symlinks inside the sandbox cannot redirect the host.
-        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+        let answers = self.marks.map(|grant| grant.answers.clone());
+        let answers = answers.unwrap_or_default();
+        let replies = Replies {
+            queue: std::sync::Arc::new(handle),
+            number: answers.queue(),
+            answers,
+        };
+        let _reading = Reading(replies.clone());
         // Dropping this set when the turn ends stops its box requests too.
         let mut boxes = tokio::task::JoinSet::new();
         let mut beat = tokio::time::Instant::now();
@@ -172,7 +238,7 @@ impl<'a> Mailbox<'a> {
                 beat = tokio::time::Instant::now();
                 crate::environments::boxes::heartbeat(&agent.app, agent.source).await;
             }
-            let Ok(entries) = fs::read_dir(&dir) else {
+            let Ok(entries) = fs::read_dir(replies.dir()) else {
                 return;
             };
             for entry in entries.flatten().take(256) {
@@ -184,7 +250,13 @@ impl<'a> Mailbox<'a> {
                 let Ok(key) = Uuid::parse_str(stem) else {
                     continue;
                 };
-                let _ = self.consume(&dir, &handle, key, &mut boxes).await;
+                if let Err(e) = self.consume(&replies, key, &mut boxes).await {
+                    eprintln!("Could not read a command: {e:#}");
+                    replies.send(
+                        key,
+                        json!({"error":"The app could not read this command, so nothing was done. Give it once more."}),
+                    );
+                }
             }
         }
     }
@@ -228,15 +300,16 @@ impl Agent {
                 Ok(job)
             }
             Request::Kill { id } => {
-                let job = scope.cancel(id).await?;
-                // It stopped the job itself: that is no news later.
-                sqlx::query(
-                    "UPDATE background_jobs SET result_read=true WHERE id=$1 AND source_run=$2",
-                )
-                .bind(id)
-                .bind(self.source)
-                .execute(&self.app.db)
-                .await?;
+                let mut job = scope.cancel(id).await?;
+                // The answer is its end. One that takes longer comes by itself.
+                for _ in 0..40 {
+                    if job["state"] != "running" {
+                        break;
+                    }
+                    sleep(Duration::from_millis(250)).await;
+                    job = scope.get(id, false).await?;
+                }
+                self.told(std::slice::from_ref(&job)).await?;
                 Ok(job)
             }
             Request::Programs { port } => Ok(crate::programs::list(port).await),
@@ -262,12 +335,17 @@ impl Agent {
             .filter(|job| !matches!(job["state"].as_str(), Some("queued" | "running")))
             .filter_map(|job| job["id"].as_i64())
             .collect();
+        // Also a job of an earlier turn of its chat. REV in a live drive sees
+        // the jobs of a chat that is not its own.
         sqlx::query(
             "UPDATE background_jobs SET result_read=true
-             WHERE id=ANY($1) AND source_run=$2 AND NOT result_read",
+             WHERE id=ANY($1) AND NOT result_read AND (source_run=$2 OR source_run IN (
+                SELECT id FROM runs WHERE conversation_id=$3 AND parent_run IS NULL AND live_drive IS NULL
+                    AND NOT EXISTS(SELECT FROM runs WHERE id=$2 AND live_drive IS NOT NULL)))",
         )
         .bind(ended)
         .bind(self.source)
+        .bind(self.conversation)
         .execute(&self.app.db)
         .await?;
         Ok(())
@@ -289,43 +367,41 @@ impl Agent {
     async fn consume(
         &self,
         raw: Vec<u8>,
-        dir: &Path,
-        handle: &fs::File,
+        replies: &Replies,
         key: Uuid,
         boxes: &mut tokio::task::JoinSet<()>,
-    ) -> Result<()> {
+    ) {
         if let Ok(request) = serde_json::from_slice::<crate::environments::boxes::Request>(&raw) {
-            let caller = self.caller();
-            let handle = handle.try_clone()?;
+            let (caller, replies) = (self.caller(), replies.clone());
+            let asked = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
             boxes.spawn(async move {
                 let reply = caller
                     .handle(request)
                     .await
                     .unwrap_or_else(|error| json!({"error":error.1}));
-                let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
-                let _ = reply_to(&dir, key, &reply);
+                replies.answer(key, &asked, reply);
             });
-            return Ok(());
+            return;
         }
-        if let Ok(request) = serde_json::from_slice::<crate::test_files::Request>(&raw) {
+        let request = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
+        if let Ok(files) = serde_json::from_slice::<crate::test_files::Request>(&raw) {
             let caller = crate::test_files::Caller {
                 app: self.app.clone(),
                 conversation: self.conversation,
                 project: self.project,
                 login: self.login.clone(),
             };
-            let handle = handle.try_clone()?;
+            let replies = replies.clone();
             boxes.spawn(async move {
                 let reply = caller
-                    .handle(request)
+                    .handle(files)
                     .await
                     .unwrap_or_else(|error| json!({"error":error.1}));
-                let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
-                let _ = reply_to(&dir, key, &reply);
+                replies.answer(key, &request, reply);
             });
-            return Ok(());
+            return;
         }
-        let reply = if let Ok(request) = serde_json::from_slice::<crate::releases::Request>(&raw) {
+        let reply = if let Ok(release) = serde_json::from_slice::<crate::releases::Request>(&raw) {
             crate::releases::Caller {
                 app: self.app.clone(),
                 run: self.source,
@@ -333,7 +409,7 @@ impl Agent {
                 project: self.project,
                 login: self.login.clone(),
             }
-            .handle(request)
+            .handle(release)
             .await
             .unwrap_or_else(|error| json!({"error":error.1}))
         } else {
@@ -341,8 +417,22 @@ impl Agent {
                 .await
                 .unwrap_or_else(|error| json!({"error":error.1}))
         };
-        reply_to(dir, key, &reply)
+        replies.answer(key, &request, reply);
     }
+}
+
+/// Open what the client put into the queue and take it away there. Never a
+/// link, and nothing that has another name elsewhere.
+fn take(dir: &Path, key: Uuid, what: &str) -> Result<fs::File> {
+    let name = dir.join(format!("{key}.{what}"));
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&name)?;
+    let meta = file.metadata()?;
+    fs::remove_file(&name)?;
+    anyhow::ensure!(meta.is_file() && meta.nlink() == 1, "Not a regular file");
+    Ok(file)
 }
 
 fn reply_to(dir: &Path, key: Uuid, reply: &Value) -> Result<()> {
