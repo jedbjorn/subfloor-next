@@ -112,9 +112,23 @@ def follow_up(home, original, prompt, answer):
     return (None if "REV_FOLLOW blind" in original else path), json.dumps(dict(tree=draft["tree"], confirm=True))
 
 
-def by_shell(prompt):
-    """The command a review reads a long change with, or None for its file tool."""
-    if "REV_BY_SHELL" not in prompt:
-        return None
-    return {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch", "diff": "git -C work diff --cached -- calculator.py",
-            "list": "grep -E '^(diff|index|---|[+]{3}|@@) ' changes.patch"}[re.search(r"REV_BY_SHELL (\w+)", prompt).group(1)]
+def by_shell(prompt, report, follow=False):
+    """Run the commands before reporting their results in provider order."""
+    marker = r"REV_FOLLOW (rg|beside)\b" if follow else r"REV_BY_SHELL (\w+)"
+    match = re.search(marker, prompt)
+    if not match:
+        return False
+    command = {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch",
+               "list": "grep -E '^(diff|index|---|[+]{3}|@@) ' changes.patch",
+               "rg": "rg -n '' changes.patch", "beside": "sed -n 1,400p changes.patch"}[match.group(1)]
+
+    def run_shell(cmd):
+        return cmd, subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=10, check=True)
+
+    results = [run_shell(command)]
+    if match.group(1) == "beside":
+        # Both finished before either result arrived. Deliver unrelated output first.
+        results.insert(0, run_shell("git -C work log -1 --oneline"))
+    for cmd, done in results:
+        report(cmd, done)
+    return True

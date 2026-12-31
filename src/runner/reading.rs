@@ -14,7 +14,7 @@ pub(super) struct Reading {
     /// The changed lines of changes.patch, or its headers when it has none
     /// (a rename, a binary file).
     lines: HashSet<String>,
-    /// Reads of the patch itself, or of candidate files for an empty patch.
+    /// With an empty patch: reads of the candidate's files.
     watch: Option<OwnedFd>,
 }
 
@@ -34,17 +34,15 @@ impl Reading {
         Self {
             // The list of changed files alone is not the change.
             lines: if lines.is_empty() { headers } else { lines },
-            watch: watch(root),
+            watch: patch.is_empty().then(|| watch(root)).flatten(),
         }
     }
 
-    /// A matching line from a freshly generated diff is not a patch read.
+    /// Whether this output of a command that succeeded shows the change, by
+    /// whatever command: a line of the patch, bare or numbered.
     pub(super) fn shown(&self, output: &str) -> bool {
-        if !self.watch.as_ref().is_some_and(accessed) {
-            return false;
-        }
-        if self.lines.is_empty() {
-            return !output.trim().is_empty();
+        if let Some(watch) = &self.watch {
+            return !output.trim().is_empty() && accessed(watch);
         }
         output.lines().any(|line| {
             let line = line.trim_end();
@@ -87,7 +85,7 @@ pub(super) fn watch(cwd: &Path) -> Option<OwnedFd> {
         (watch >= 0).then_some(())
     };
     if std::fs::metadata(&patch).ok()?.len() > 0 {
-        add(&patch, 0)?;
+        add(&patch, libc::IN_ONESHOT)?;
     } else {
         let mut dirs = vec![cwd.join(super::WORK), cwd.join("candidate")];
         dirs.retain(|dir| dir.is_dir());
@@ -144,10 +142,6 @@ fn only_the_text_of_the_change_counts_as_reading_it() {
     let patch = "diff --git a/sum.py b/sum.py\n--- a/sum.py\n+++ b/sum.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b\n+}\n";
     std::fs::write(root.join("changes.patch"), patch).unwrap();
     let reading = Reading::new(root);
-    assert!(
-        !reading.shown(patch),
-        "identical text without opening changes.patch"
-    );
     for shown in [
         patch,
         "+    return a + b\n",
@@ -155,7 +149,6 @@ fn only_the_text_of_the_change_counts_as_reading_it() {
         "5:+    return a + b",
         "tests passed\n-    return a - b",
     ] {
-        std::fs::read(root.join("changes.patch")).unwrap();
         assert!(reading.shown(shown), "{shown}");
     }
     for other in [
@@ -169,15 +162,12 @@ fn only_the_text_of_the_change_counts_as_reading_it() {
         "diff --git a/sum.py b/sum.py\n--- a/sum.py\n+++ b/sum.py",
         "4:@@ -1,2 +1,2 @@",
     ] {
-        std::fs::read(root.join("changes.patch")).unwrap();
         assert!(!reading.shown(other), "{other}");
     }
     // A rename has no other text to show.
     let rename = "diff --git a/sum.py b/add.py\nsimilarity index 100%\nrename from sum.py\n";
     std::fs::write(root.join("changes.patch"), rename).unwrap();
-    let reading = Reading::new(root);
-    std::fs::read(root.join("changes.patch")).unwrap();
-    assert!(reading.shown("1:diff --git a/sum.py b/add.py"));
+    assert!(Reading::new(root).shown("1:diff --git a/sum.py b/add.py"));
     // With nothing changed, output from a file of the implementation counts.
     std::fs::create_dir_all(root.join("candidate/src")).unwrap();
     std::fs::create_dir_all(root.join("work/.git")).unwrap();

@@ -155,7 +155,13 @@ def exercise(h, project, leads):
             review, = result["delivery"]["rounds"]
             return review
 
-        large = prompt + "diff"
+        large = prompt + "count"
+        for command in ("rg", "beside"):
+            if command == "rg" and not Path("/usr/bin/rg").is_file():
+                print("  ripgrep not installed; its patch read was not tested", flush=True)
+                continue
+            wait(api(url + "/runs", {**body, "prompt": prompt + command}), "verified", pid, timeout=120)
+            assert follow(large, command, "verified")["verdict"] == "approved"
         confirmed = follow(large, "confirm", "verified")
         assert confirmed["verdict"] == "approved" and confirmed["evidence"] == "calculator.py adds"
         assert confirmed["findings"][0]["body"] == "Checked the sum."

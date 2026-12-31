@@ -852,9 +852,6 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
             "ses_1",
         );
         assert!(!receipt.read, "a request alone is no receipt");
-        if name == "shell" {
-            std::fs::read(root.join("changes.patch")).unwrap();
-        }
         receipt.update(
             &frame(
                 session,
