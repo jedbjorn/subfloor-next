@@ -55,6 +55,29 @@ def exercise(h, project):
     assert usage(done) == "lead,review" and done["delivery"]["stage"] == "approved"
     print("✓ A step waits for its job without a seat and goes on in the same session with the result", flush=True)
 
+    # Its developer took other work meanwhile, and so did the only other one.
+    # It goes on with the first that is free, in its own checkout and session.
+    run = launch("JOB_WAIT:passes", lane=1)
+    parked(run)
+    tree = h.await_input(run, lambda r: True)["worktree"]
+    asks = [api(f"projects/{pid}/runs", {"kind": "ask", "lane": n, "prompt": "Long running look around", "selection": DEV})
+            for n in (1, 2)]
+    for ask in asks:
+        h.await_input(ask, lambda r: r["input_open"])
+    assert sql(f"SELECT status FROM runs WHERE parent_run='{run['id']}'") == "queued", "the job ended too soon"
+    until(lambda: h.await_input(run, lambda r: True)["progress"] == "Waiting for a DEV seat", "it does not wait for any developer")
+    api(f"runs/{asks[1]['id']}/steer", h.update("finish now"))
+    done = h.wait_for(run, "verified")
+    turn, = turns()
+    assert turn["resumed"] and '"Talks" passed' in turn["prompt"] and done["worktree"] == tree, (turn, done["worktree"])
+    lanes = "SELECT string_agg(step||coalesce(lane::text,'-'),',' ORDER BY created_at) FROM runs WHERE parent_run='%s'"
+    assert sql(lanes % run["id"]) == "develop2,check-,review1", sql(lanes % run["id"])
+    assert sql(f"SELECT lane FROM conversations WHERE id='{run['conversation_id']}'") == "1"
+    api(f"runs/{asks[0]['id']}/steer", h.update("finish now"))
+    for ask in asks:
+        h.wait_for(ask, "complete")
+    print("✓ With its developer busy it goes on with another, in the same checkout and session", flush=True)
+
     # 2. A failure comes back while the other job runs, a large session starts fresh.
     run = launch("JOB_WAIT:fails CONTEXT=150000")
     done = h.wait_for(run, "verified")

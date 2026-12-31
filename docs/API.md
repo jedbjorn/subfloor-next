@@ -305,9 +305,10 @@ type Round = {
   verdict?:'approved'|'changes_requested'|'inconclusive'|'stalled'|'failed',
   findings?:Finding[], flags?:string[], evidence?:string, gaps?:string,
   // The default branch moved and made this round. carried: REV's approval of that round (from 1) stands.
+  // checked: the passing check of that round stands, and `checks` holds its receipts with the tree they ran on.
   // sprint: the sprint branch made it, for a unit that shares files with one that landed first.
   // answered: nothing came in, the person answered a question after the approval and REV looks again.
-  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number, sprint?:boolean, answered?:boolean},
+  sync?:{conflicts?:string[], both?:string[], resolved?:boolean, carried?:number, checked?:number, sprint?:boolean, answered?:boolean},
   // Whether each failed check failed without the change too, and REV's word that it does not come from it.
   before?:{label:string, red:boolean}[], unrelated?:{title:string, why:string},
   // What was seen when the approved tree was used, before its merge.

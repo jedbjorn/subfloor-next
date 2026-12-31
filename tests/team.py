@@ -130,7 +130,7 @@ def exercise(h, project):
     print("✓ Sprints run in Small and Large; a sprint under way concluded in Solo", flush=True)
 
     # A sprint releases the named developer while REV works. The repair
-    # then waits for that exact developer even with three others free.
+    # then goes to another free developer, in the same worktree.
     task = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts REV_SLOW REV_REPAIR",
                           "lane": 2, "planner_lane": 2, "selection": codex,
                           "planner": claude, "reviewer": claude, "repairs": 1})
@@ -141,26 +141,24 @@ def exercise(h, project):
     other = request(runs, {"kind": "ask", "lane": 2, "prompt": "Long running separate development", "selection": codex})
     other_row = running(other)
     assert other_row["worktree"] != before_tree and other["conversation_id"] != task["conversation_id"]
-    h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2", timeout=12)
-    assert ("DEV", 1) not in busy()
     # DEV 1's verified sprints leave no result while DEV 2 is working.
     activity_rows = request("state?project=" + pid)["agent_work"]
     assigned, = [r for r in activity_rows if r["role"] == "DEV" and r.get("work")]
     assert not any(r["role"] == "DEV" and r.get("lane") == 1 and r["results"] for r in activity_rows)
     assert assigned["lane"] == 2 and assigned["work"]["id"] == other["id"]
-    assert assigned["queued"] == 1 and assigned["next"]["stage"] == "repair"
     request("runs/" + task["id"] + "/hold", {"paused": True})
     request("runs/" + task["id"] + "/hold", {"paused": False})
-    h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2")
-    finish(other)
-    wait(other, "complete")
     repaired = wait(task, "verified", timeout=60)
     steps = repaired["assignments"]
-    assert repaired["worktree"] == before_tree and any(s["step"] == "repair" for s in steps), steps
-    assert {s["lane"] for s in steps if s["role"] == "DEV"} == {2}
+    assert repaired["worktree"] == before_tree and lane(task) == "2", repaired
+    assert [(s["step"], s["lane"]) for s in steps if s["role"] == "DEV"] == [("develop", 2), ("repair", 1)], steps
+    assert sql(f"SELECT DISTINCT seat IS NULL AND lane IS NULL FROM runs WHERE parent_run='{task['id']}' AND step='check'") == "t"
+    assert request("state?conversation=" + other["conversation_id"])["runs"][0]["status"] == "running"
+    finish(other)
+    wait(other, "complete")
     assert {s["lane"] for s in steps if s["role"] == "PLN"} == {2}
     assert len({s["lane"] for s in steps if s["role"] == "REV"}) == 1
-    print("✓ Named sprint hands off by stage, keeps its seats through a hold and waits for DEV 2 on repair", flush=True)
+    print("✓ Named sprint hands off by stage. With DEV 2 busy its repair ran on DEV 1, in the same worktree and chat", flush=True)
 
     # An agreed direct Build in a numbered DEV chat keeps that developer.
     # Its check must still run once a lower-numbered seat is free.

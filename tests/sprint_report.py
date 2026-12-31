@@ -66,6 +66,16 @@ def check_named(h, url, body):
         folder.mkdir(exist_ok=True)
         browser["SF_SCREENSHOTS"] = str(folder)
     subprocess.run(["node", "tests/report.mjs", "offline", run["id"], str(sample), "0"], env=browser, check=True)
+    # A clean sync changes the tree, but keeps round 2's approval and named receipts.
+    h.sql(f"""UPDATE runs SET delivery=jsonb_insert(delivery,'{{rounds,2}}',
+                  (delivery#>'{{rounds,1}}') || jsonb_build_object('tree',repeat('a',40),
+                      'sync',jsonb_build_object('carried',2,'checked',2)))
+              WHERE id='{run["id"]}';
+              UPDATE runs r SET review_fingerprint=reviewed_version(r) WHERE id='{run["id"]}'""")
+    for suffix in ("", "?download=true"):
+        document = h.request(path + suffix, raw=True)[1].decode()
+        synced = document.split('<article id="round-3">')[1].split("</article>")[0]
+        assert "The default branch moved" in synced and "Lint" in synced
     h.sql(f"UPDATE runs SET interrupted=true WHERE id='{run['id']}'")
     h.request(path, status=404)
     h.sql(f"""UPDATE runs SET interrupted=false,delivery=jsonb_set(delivery,'{{rounds,1,checks}}','[]')
