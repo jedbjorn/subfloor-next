@@ -6,6 +6,8 @@ from pathlib import Path
 import time
 import uuid
 
+import doc_urls  # noqa: F401  fixture_helpers checks a link to a help page: a change in docs/ matters here
+
 
 # One white dot.
 PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="

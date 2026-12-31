@@ -843,7 +843,22 @@ impl Work {
         self.now(Some(&step.name)).await?;
         self.log(&format!("\n== {}\n", step.name));
         let files = test_index.map(|_| self.files());
-        let mut cmd = copy.command(&step.run, &self.env(), files.as_deref(), tests)?;
+        let (results, earlier) = match test_index {
+            Some(index) => {
+                let dir = self.dir().join("left");
+                super::results::fresh(&dir).context("results folder")?;
+                (Some(dir), self.earlier(index, step).await)
+            }
+            None => (None, None),
+        };
+        let mut cmd = copy.command(
+            &step.run,
+            &self.env(),
+            files.as_deref(),
+            tests,
+            results.as_deref(),
+            earlier.as_deref(),
+        )?;
         let (reader, writer) = std::io::pipe().context("pipe")?;
         let mut out =
             tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))
@@ -884,6 +899,10 @@ impl Work {
         }
         let status = timeout(SILENT, child.wait()).await.map_err(|_| hangs())?;
         let status = status.context("wait for a step")?;
+        if let (Some(index), Some(dir)) = (test_index, results) {
+            self.keep(index, super::results::read(&dir));
+            let _ = fs::remove_dir_all(dir);
+        }
         if let Some(id) = receipt {
             sqlx::query("UPDATE box_release_actions SET state='exited',code=$2,finished_at=now() WHERE id=$1")
                 .bind(id).bind(status.code()).execute(&self.app.db).await?;
@@ -946,8 +965,14 @@ impl Work {
         for &(index, step) in steps {
             self.now(Some(&step.name)).await?;
             self.log(&format!("\n== {}\n", step.name));
-            let (output, code) = held.run(index, &step.run, &self.env()).await?;
+            let earlier = self.earlier(index, step).await;
+            let (output, code, left) = held
+                .run(index, &step.run, &self.env(), earlier.as_deref())
+                .await?;
             self.log(&output);
+            if code.is_some() {
+                self.keep(index, Ok(left));
+            }
             match code {
                 Some(0) => {}
                 None => {
@@ -1060,9 +1085,9 @@ pub(crate) async fn test_recovery(app: &App, project: Uuid, commit: &str) {
         .unwrap()
         .unwrap();
     assert!(held.put(work.repo_path(), commit, &[file]).await.unwrap());
-    assert_eq!(held.run(0, "exit 0", &[]).await.unwrap().1, Some(0));
+    assert_eq!(held.run(0, "exit 0", &[], None).await.unwrap().1, Some(0));
     // Admission also guards against a stale caller bypassing the plan filter.
-    assert!(held.run(0, "exit 8", &[]).await.is_err());
+    assert!(held.run(0, "exit 8", &[], None).await.is_err());
     held.release().await;
     // Lose the worker between successful steps. Resume the saved plan.
     recover(app).await.unwrap();

@@ -466,7 +466,7 @@ For guest tests, an optional `test_box` object names the `platform` (`linux`, `m
 After the last test comes the **Live drive**: one turn of REV in the chat that started the release, on your REV preset. It starts by itself as soon as that chat is free. A question that waits for you there comes first. REV takes a [test box](admin.md#use-test-boxes), installs the files that will be published, goes through what changed for a person since the last published release, once each, and says in the chat what it saw. It runs no test suites. It ends in one of two ways:
 
 - **Go**: the release is signed and published.
-- **Fixes**: the release ends and nothing is published. Each point is a flag with what REV saw. Merge the fixes and start the same version again: every test runs on the new commit, and the live drive covers the fixes and what they touch.
+- **Fixes**: the release ends and nothing is published. Each point is a flag with what REV saw. Merge the fixes and start the same version again: the tests run on the new commit, except [what still counts](#tests-that-need-not-run-again), and the live drive covers the fixes and what they touch.
 
 What need not hold the release up becomes a flag too and does not stop it. Without a clear answer, the app asks REV once more in the same session. If it is still unclear, or the turn was stopped or failed, the release waits with **Publish**, for a project admin, and **Stop**. No test runs again for that. Where no machine fits the release or a person has nothing to drive, REV says so and gives its go.
 
@@ -490,6 +490,12 @@ sha256sum --ignore-missing -c SHA256SUMS
 ```
 
 The key stays the same from release to release; its fingerprint is under **Settings → Releases**. Resetting the vault key makes a new one.
+
+### Tests that need not run again
+
+A test step can leave text files in the folder `$RELEASE_RESULTS`, up to 1 MB in all. The server keeps them with the release for 30 days, whether the step passed or failed, on the server or on a test box, and removes vault values as in the log. When the same version starts again, or goes on after a failure, the same step finds the last ones in `$RELEASE_EARLIER`, with two files the server adds: `commit`, the commit they belong to, and `changed`, the paths that differ between it and the commit under test, one on each line. The step decides what still counts. A project that uses neither folder runs every test each time, as before.
+
+A result file named `summary` holds one line, such as `187 of 187 passed. 12 run now, 175 passed on 0ac07917 with the same app.` REV reads it in the live drive. The step prints it too, so it is in the release's log. To run everything anyway: `sc release start VERSION --notes NOTES --all-tests`.
 
 ## Check a GitHub pull request
 

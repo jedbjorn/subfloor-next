@@ -4,6 +4,7 @@ mod prerequisites;
 use super::{lease, rules};
 use crate::{
     App,
+    releases::results,
     runner::boxes::{self as transport, Outcome, Target},
 };
 use anyhow::Context;
@@ -51,17 +52,26 @@ fn beat(app: &App, release: Uuid) -> Beat {
     }))
 }
 
-/// Send one built file into `.subfloor-release` in the checkout on the box.
-pub(super) async fn beside(target: &Target, project: Uuid, file: &Path) -> anyhow::Result<Outcome> {
+/// The built files, in the checkout on the box.
+pub(super) const FILES: &str = ".subfloor-release";
+
+/// Send one file into a folder in the checkout on the box.
+pub(super) async fn beside(
+    target: &Target,
+    project: Uuid,
+    folder: &str,
+    file: &Path,
+) -> anyhow::Result<Outcome> {
     let name = file.file_name().context("file name")?.to_string_lossy();
     let size = tokio::fs::metadata(file).await?.len();
     let dir = transport::work_dir(project);
     let ran = transport::exec_file(
         target,
         &format!(
-            "( {}sf_dir {dir}; cd {dir} && sf_dir .subfloor-release && mkdir -p .subfloor-release && \
-             rm -f -- .subfloor-release/{file} && cat > .subfloor-release/{file} )",
-            transport::STAGING, file = transport::quote(&name)
+            "( {}sf_dir {dir}; cd {dir} && sf_dir {folder} && mkdir -p {folder} && \
+             rm -f -- {folder}/{file} && cat > {folder}/{file} )",
+            transport::STAGING,
+            file = transport::quote(&name)
         ),
         file,
         size,
@@ -272,24 +282,38 @@ impl TestBox {
         }
         self.finished(Outcome::Exited(0)).await?;
         for file in files {
-            self.start("file", None).await?;
-            let sent = beside(&self.target, self.project, file).await?;
-            if self.finished(sent).await? != Some(0) {
+            if !self.give(FILES, file).await? {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    /// One step in the checkout. Its output, and how it ended: None when the
-    /// box did not say.
+    async fn give(&self, folder: &str, file: &Path) -> anyhow::Result<bool> {
+        self.start("file", None).await?;
+        let sent = beside(&self.target, self.project, folder, file).await?;
+        Ok(self.finished(sent).await? == Some(0))
+    }
+
+    /// One step in the checkout. Its output, how it ended (None when the box
+    /// did not say) and the results it left. `earlier`: a folder with those of
+    /// the last try.
     pub(crate) async fn run(
         &self,
         index: i32,
         script: &str,
         env: &[(&str, String)],
-    ) -> anyhow::Result<(String, Option<i32>)> {
+        earlier: Option<&Path>,
+    ) -> anyhow::Result<(String, Option<i32>, results::Left)> {
         let _using = lease::using(self.machine).await;
+        let before = format!(".subfloor-earlier-{index}");
+        // Without them the step runs everything.
+        let mut given = earlier.is_some();
+        if let Some(dir) = earlier {
+            for file in std::fs::read_dir(dir)?.flatten() {
+                given = given && self.give(&before, &file.path()).await?;
+            }
+        }
         let remaining = self.start("test", Some(index)).await?;
         let mut line = format!(
             "{}cd {} && export",
@@ -299,16 +323,27 @@ impl TestBox {
         for (name, value) in env {
             line += &format!(" {name}={}", transport::quote(value));
         }
-        line += " RELEASE_FILES=\"$PWD/.subfloor-release\"";
+        line += &format!(
+            " RELEASE_FILES=\"$PWD/{FILES}\" RELEASE_RESULTS=\"$sf_work/results-{index}\""
+        );
+        if given {
+            line += &format!(" RELEASE_EARLIER=\"$PWD/{before}\"");
+        }
         if let Some(tests) = self.tests.get() {
             line += &format!(" {}=\"{tests}\"", crate::test_files::VARIABLE);
         }
-        line += " && exec /bin/sh -eu -c ";
-        line += &transport::quote(script);
+        line += &format!(
+            " && rm -rf \"$RELEASE_RESULTS\" && mkdir -p \"$RELEASE_RESULTS\" || exit 1\n\
+             sf_code=0; ( exec /bin/sh -eu -c {} ) 3>&- || sf_code=$?\n\
+             ( {} ) >&3; exit $sf_code",
+            transport::quote(script),
+            results::hand_over()
+        );
         let ran = transport::run(
             &self.target,
-            // Both streams in the order they were written.
-            &format!("( {line} ) 2>&1"),
+            // Both streams in the order they were written. What the step left
+            // comes after them, on the other stream.
+            &format!("( {line} ) 3>&2 2>&1"),
             4 << 20,
             remaining,
         )
@@ -319,7 +354,7 @@ impl TestBox {
         } else {
             ""
         };
-        Ok((ran.stdout + cut, code))
+        Ok((ran.stdout + cut, code, results::received(&ran.stderr)))
     }
 
     /// Hand it back. The host's check goes on by itself.
@@ -366,7 +401,7 @@ pub(super) async fn interrupted(app: &App, project: Uuid, repo: &Path) {
     .unwrap()
     .unwrap();
     assert!(held.put(repo, &commit, &[]).await.unwrap());
-    assert_eq!(held.run(0, "exit 0", &[]).await.unwrap().1, Some(0));
+    assert_eq!(held.run(0, "exit 0", &[], None).await.unwrap().1, Some(0));
     sqlx::query(
         "UPDATE members SET grant_id=gen_random_uuid() WHERE project_id=$1 AND login='local'",
     )
@@ -374,7 +409,7 @@ pub(super) async fn interrupted(app: &App, project: Uuid, repo: &Path) {
     .execute(&app.db)
     .await
     .unwrap();
-    assert!(held.run(1, "exit 0", &[]).await.is_err());
+    assert!(held.run(1, "exit 0", &[], None).await.is_err());
     held.release().await;
     let ran: Vec<i32> = sqlx::query_scalar(
         "SELECT test_index FROM box_release_actions WHERE release_id=$1 AND action='test'",

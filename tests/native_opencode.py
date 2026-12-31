@@ -105,7 +105,7 @@ def check(*, questions=False, continuity_only=False):
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
-                 "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py",
+                 "tests/integration.py", "tests/suites.py", "tests/scratch.py",
                  "tests/native_clean.py", "tests/live_opencode.py", "tests/live_support.py"]
         if questions:
             files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]

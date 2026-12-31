@@ -1,9 +1,13 @@
 """Exercise the release runner with short commands that fail on cue."""
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
+import re
 import runpy
+import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -193,6 +197,160 @@ class RetryTest(unittest.TestCase):
         self.assertFalse(list(self.logs.glob("*.first.log")))
         for name in (*together, "alone"):
             self.assertEqual((self.folder / name).read_text(), "1")
+
+
+# A small checkout with the real runner: two suites on modules of their own, one that starts a
+# program and reads the documentation.
+CHECKOUT = {
+    "tests/integration.py": """import subprocess, sys
+import suites
+suites.note_files()
+name = sys.argv[1].removeprefix("--")
+if name == "page":
+    subprocess.run([sys.executable, "tests/page.py"], check=True)
+else:
+    __import__(name).check()
+print("ran", name)
+""",
+    "tests/suites.txt": "one\ntwo\npage\n[alone]\n[focused]\n",
+    "tests/one.py": "def check():\n    import both\n",
+    "tests/two.py": '"""Not like one.py."""\ndef check():\n    import both\n',
+    "tests/both.py": "",
+    "tests/page.py": 'print(open("tests/page.mjs").read(), open("docs/help.md").read())\n',
+    "tests/page.mjs": "import './part.mjs'",
+    "tests/part.mjs": "// Like two.py.\n",
+    "tests/fixture-codex": "#!/usr/bin/env python3\nimport stand_in\n",
+    "tests/stand_in.py": "",
+    "tests/idle.py": "",
+    "docs/help.md": "Help",
+    "src/main.rs": "",
+}
+
+
+class EarlierTryTest(unittest.TestCase):
+    """What a next try of the same version runs again. Every doubt runs."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        for path, text in CHECKOUT.items():
+            self.change(path, text)
+        shutil.copytree(ROOT / "scripts/release", self.root / "scripts/release", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / "tests/suites.py", self.root / "tests")
+        self.kept = None
+
+    def change(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text)
+
+    def release(self, commit, changed=(), names=("one", "two", "page"), code=0, results=True, spoil=None):
+        """One try. Returns the suites that ran, and all it printed."""
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("RELEASE_", "SF_SUITE"))}
+        if results:
+            (folder / "results").mkdir()
+            env |= {"RELEASE_RESULTS": str(folder / "results"), "RELEASE_COMMIT": commit * 8}
+            if self.kept:
+                # The app hands over a copy, with what changed since.
+                self.kept = Path(shutil.copytree(self.kept, folder / "earlier"))
+                (self.kept / "changed").write_text("".join(path + "\n" for path in changed))
+                if spoil:
+                    text = (self.kept / "suites.jsonl").read_text()
+                    self.assertNotEqual(text, spoil(text))
+                    (self.kept / "suites.jsonl").write_text(spoil(text))
+                env["RELEASE_EARLIER"] = str(self.kept)
+        done = subprocess.run([sys.executable, "-B", "scripts/release/test-all", "--no-build", "--jobs", "1", *names],
+                              cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        if results:
+            self.kept = folder / "results"
+        return [line.split()[1] for line in done.stdout.splitlines() if line.startswith(("ok  ", "FAILED "))], done.stdout
+
+    def test_a_fixed_suite_runs_alone_and_the_origin_stays(self):
+        self.change("tests/two.py", "def check():\n    raise SystemExit(3)\n")
+        ran, _ = self.release("a1", code=1)
+        self.assertEqual(ran, ["one", "two", "page", "two"])
+        self.change("tests/two.py", CHECKOUT["tests/two.py"])
+        ran, said = self.release("b2", ["tests/two.py"])
+        self.assertEqual(ran, ["two"])
+        summary = "3 of 3 passed. 1 run now, 2 passed on a1a1a1a1 with the same app.\n"
+        self.assertTrue(said.endswith("\n" + summary), said)
+        self.assertEqual((self.kept / "summary").read_text(), summary)
+        # A third try takes over what the second one took over, still from the first commit.
+        ran, said = self.release("c3", ["tests/one.py"])
+        self.assertEqual(ran, ["one"])
+        self.assertIn("1 run now, 1 passed on a1a1a1a1, 1 passed on b2b2b2b2 with the same app.", said)
+        rows = {row["suite"]: row for row in map(json.loads, (self.kept / "suites.jsonl").read_text().splitlines())}
+        self.assertEqual({name: (row["result"], row["commit"][:2]) for name, row in rows.items()},
+                         {"one": ("passed", "c3"), "two": ("passed", "b2"), "page": ("passed", "a1")})
+        self.assertTrue(all(row["seconds"] >= 0 and row["machine"] for row in rows.values()))
+
+        self.change("tests/one.py", "def check(:")
+        self.assertEqual(self.release("d4", ["tests/one.py"], code=1)[0], ["one", "one"])
+
+    def test_what_runs_again(self):
+        everything = ["one", "two", "page"]
+        self.assertEqual(self.release("a1")[0], everything)
+        first = self.kept
+        for changed, expected in (
+                ([], []),
+                (["tests/idle.py", "scripts/release/version", "tests/suites.txt"], []),
+                (["tests/one.py"], ["one"]),
+                (["tests/both.py"], ["one", "two"]),
+                (["tests/page.py"], ["page"]),
+                # Named in a file that a program started by the suite reads, and one further.
+                (["tests/page.mjs"], ["page"]),
+                (["tests/part.mjs"], ["page"]),
+                (["docs/help.md"], ["page"]),
+                (["README.md"], ["page"]),
+                # The app, also where Markdown is a part of it, and a name Git had to quote.
+                (["src/main.rs"], everything),
+                (["skills/plan/SKILL.md", "tests/one.py"], everything),
+                (["Cargo.lock"], everything),
+                ([".subfloor/release.json"], everything),
+                (['"tests/\\303\\251.py"'], everything),
+                # What every suite goes through.
+                (["tests/integration.py"], everything),
+                (["tests/suites.py"], everything),
+                (["tests/fixture-codex"], everything),
+                (["tests/fixture_new.py"], everything),
+                (["tests/stand_in.py"], everything),
+                (["scripts/release/test-all"], everything),
+                (["scripts/release/run_side_by_side.py"], everything)):
+            with self.subTest(changed=changed):
+                self.kept = first
+                ran, said = self.release("b2", changed)
+                self.assertEqual(ran, expected, said)
+
+    def test_a_result_that_does_not_count(self):
+        self.release("a1", names=["one", "two"])
+        first = self.kept
+        for spoil, expected in (
+                (lambda text: text.replace("Python ", "Python 2 "), ["one", "two", "page"]),
+                (lambda text: text[:len(text) // 2 + 5], ["two", "page"]),
+                # Nobody noted what the suite used.
+                (lambda text: re.sub(r'"uses": \[[^]]*', '"uses": [', text, count=1), ["one", "page"]),
+                (lambda text: "".join(line.replace("passed", "skipped") if '"one"' in line else line
+                                      for line in text.splitlines(True)), ["one", "page"])):
+            with self.subTest(expected=expected):
+                self.kept = first
+                self.assertEqual(self.release("b2", spoil=spoil)[0], expected)
+
+    def test_by_hand_nothing_changes(self):
+        for _ in range(2):
+            ran, said = self.release("a1", results=False)
+            self.assertEqual(ran, ["one", "two", "page"])
+            self.assertTrue(said.endswith("\n3 of 3 passed.\n"), said)
+
+    def test_unit_tests_run_again_for_what_they_read(self):
+        from earlier_results import UNITS, Uses, touched
+        # Not by its whole name: then this file would use it.
+        page = "tests/flags" + ".mjs"
+        for changed, expected in (("docs/delivery.md", {"host-unit", "desktop-unit", "web-unit"}),
+                                  ("tests/testbox_transport.py", {"host-unit"}),
+                                  ("scripts/release/test_run_side_by_side.py", {"runner-unit"}),
+                                  (page, set())):
+            uses = Uses([changed])
+            self.assertEqual({name for name in UNITS if touched(name, [], [changed], uses)} & (expected or set(UNITS)), expected)
 
 
 if __name__ == "__main__":

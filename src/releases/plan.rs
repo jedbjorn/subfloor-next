@@ -27,7 +27,7 @@ pub(super) struct Plan {
     pub test_box: Option<Requirements>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Step {
     pub name: String,

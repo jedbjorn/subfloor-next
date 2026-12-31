@@ -8,6 +8,7 @@ mod cleanup;
 pub(crate) mod drive;
 mod github;
 mod plan;
+pub(crate) mod results;
 mod scan;
 mod worker;
 #[cfg(test)]
@@ -484,6 +485,8 @@ pub struct Start {
     deploys: bool,
     #[serde(default)]
     prerelease: Option<bool>,
+    #[serde(default)]
+    all_tests: bool,
 }
 
 /// The run behind the request. Resolved by the host, never sent by the agent.
@@ -682,6 +685,12 @@ impl Caller {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(denied)?;
+        if start.all_tests {
+            results::run_all(&worker::folder(&self.app, id)).map_err(|e| {
+                eprintln!("Could not note that a release runs all tests: {e}");
+                conflict("The server could not note --all-tests. Nothing was started. Try again.")
+            })?;
+        }
         tx.commit().await?;
         self.app.changed();
         worker::poke();

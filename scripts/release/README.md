@@ -18,9 +18,23 @@ A suite that needs a tool the computer lacks calls `skip(reason)` from `tests/su
 
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
-After the last suite comes the live drive, which `release.json` does not name: REV takes a machine from the pool, installs the archive from step one and uses what changed, in the chat that started the release. Its go publishes. What it finds to fix ends the release: merge the fixes and start the same version again. The suites then run on the new commit, and the live drive covers the fixes.
+After the last suite comes the live drive, which `release.json` does not name: REV takes a machine from the pool, installs the archive from step one and uses what changed, in the chat that started the release. Its go publishes. What it finds to fix ends the release: merge the fixes and start the same version again. The live drive then covers the fixes.
 
 Then the app signs, publishes and compares. It looked for secrets and private details right after the build. The updater needs the archive and the `.sha256` beside it.
+
+## After a failed try
+
+Merge the repair and start the same version again. **All suites** compares the new commit with the one of the last try:
+
+- Something outside `tests/`, `docs/`, `scripts/release/` and Markdown changed: that is the app, and everything runs. Markdown in `src/`, `skills/` and `web/` is built into the app and counts as the app.
+- Something every suite goes through changed: everything runs. That is `tests/integration.py`, `tests/suites.py`, `tests/fixture*`, what the fixtures use, and the runner itself.
+- Otherwise a suite that passed stays passed. It runs again if it failed, was skipped or never ran, if a file it uses changed, or if the operating system, Python, Rust, Node or PostgreSQL has another version now.
+
+What a suite uses comes from its last run and from the files. While it runs, `note_files` in `tests/suites.py` writes down every file of the checkout that it opens, lists or names to a program it starts. To these `earlier_results.py` adds every file they import or name, and so on. A file that names `docs/` or a help page depends on all documentation. When nothing was written down, the suite runs. A stand-in is not followed there, so a suite that only reads documentation through one imports `doc_urls`, as `tests/helpers.py` does. The unit tests follow the same rule from their source folders.
+
+The summary says where each result is from: `187 of 187 passed. 12 run now, 175 passed on 0ac07917 with the same app.` A result keeps the commit it really ran on through any number of tries. `sc release start VERSION --notes NOTES --all-tests` runs everything. By hand, everything you name runs. **Upgrade** always runs whole.
+
+## The test machine
 
 Both test steps share one Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU and required executables and runs the Bubblewrap and `unshare -rn true` namespace checks as the guest account.
 
