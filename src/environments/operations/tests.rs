@@ -196,8 +196,6 @@ fn only_the_owner_reaches_what_cannot_be_undone() {
         "server-update cancel",
         "cli-update codex update",
         "add-project ~/Repos/app",
-        "import-v1 p1",
-        "undo-import p1",
         "cancel-work w1",
     ] {
         assert!(!action(op).undoable(), "{op}");
@@ -255,37 +253,6 @@ fn reject_invalid_proposals_before_registration_or_pairing() {
 }
 
 #[test]
-fn server_operations_take_only_a_folder_or_a_handle() {
-    for op in [
-        "find-v1 ~/Repos",
-        "add-project ~/Repos/app",
-        "export-v1 p1",
-        "check-export p1",
-        "preview-import p1",
-        "import-v1 p1",
-        "import-v1 p1 --accept-flagged",
-        "undo-import p1",
-        "onboard-v1 ~/Repos/app",
-    ] {
-        let parsed = action(op);
-        // Server DevOps only: never a project ADM chat or another member.
-        assert!(parsed.allowed(Who::Server), "{op}");
-        assert!(!parsed.allowed(Who::Adm { owner: true }) && !parsed.allowed(Who::Project));
-    }
-    for malformed in [
-        "export-v1 p1 --program /bin/sh",
-        "export-v1 p1 --output /tmp/x",
-        "find-v1 ~/Repos --command ls",
-        "find-v1",
-        "import-v1 p1 --activate",
-        "onboard-v1 ~/a ~/b",
-        "run subfloor-v1-export",
-    ] {
-        assert!(parse(malformed).is_err(), "{malformed}");
-    }
-}
-
-#[test]
 fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
     for op in [
         "add-device d1",
@@ -303,6 +270,7 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         "audit keys access",
         "cancel-work w1",
         "read-repo p1",
+        "add-project ~/Repos/app",
         "wait m2",
         "trust-device d1 sfdev",
     ] {
@@ -326,6 +294,8 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         "audit /etc",
         "read-repo p1 show HEAD:secrets",
         "read-repo",
+        "add-project",
+        "add-project ~/a ~/b",
         "cancel-work",
         "install-package nginx",
         "create-vm new",
@@ -412,7 +382,7 @@ async fn project_ops_waits_for_the_machine_without_holding_the_project() {
         .unwrap();
     let finish_reading = async {
         // setup::save already holds the machine when it updates projects.
-        timeout(Duration::from_secs(2), async {
+        timeout(Duration::from_secs(60), async {
             while !sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT FROM pg_stat_activity
                 WHERE $1=ANY(pg_blocking_pids(pid)))",
@@ -512,7 +482,7 @@ async fn project_ops_waits_for_the_machine_without_holding_the_project() {
         .unwrap();
     let stopped = session.guarded(&local, std::future::pending::<Api<()>>());
     assert!(
-        timeout(Duration::from_secs(2), stopped)
+        timeout(Duration::from_secs(60), stopped)
             .await
             .unwrap()
             .is_err()

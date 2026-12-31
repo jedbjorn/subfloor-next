@@ -19,6 +19,8 @@
     "user_namespaces": true
   },
   "test": [
-    {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"}
+    {"name": "All suites", "run": "scripts/release/test-all", "on": "server"},
+    {"name": "Upgrade", "run": "scripts/release/test-upgrade", "on": "test box"},
+    {"name": "Suites that need Git history", "run": "scripts/release/test-all update ops-fleet", "on": "test box"}
   ]
 }

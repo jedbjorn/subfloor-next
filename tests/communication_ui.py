@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import uuid
 
 import ops_admin
@@ -29,9 +30,10 @@ if not readonly:
     path = Path("calculator.py")
     path.write_text(path.read_text().replace("a - b", "a + b"))
     assert totals() == "5 5"
-    output = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
-    output.mkdir(parents=True)
-    (output / "totals.md").write_text("# Calculation results\n\nBoth orders return **5**.")
+    with tempfile.TemporaryDirectory() as made:
+        report = Path(made, "totals.md")
+        report.write_text("# Calculation results\n\nBoth orders return **5**.")
+        subprocess.run(["sc", "output", "publish", report], stdout=subprocess.PIPE, check=True)
     answer = Path(__file__).with_name("result.md").read_text()
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed", turn={"id":turn,"status":"completed"})

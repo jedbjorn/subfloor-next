@@ -683,7 +683,11 @@ async fn probe(app: &App, id: Uuid, project: Option<(Uuid, &str)>) -> Api {
     .fetch_one(&app.db)
     .await?;
     let observation = {
-        let _check = machine.checking(&app.db).await.map_err(conflict)?;
+        let check = machine.checking(&app.db).await.map_err(conflict)?;
+        if let Some((guest, target)) = check.as_ref().and_then(|c| c.guest()) {
+            // What did not start is what the look then finds.
+            let _ = boxes::power::wake(app, guest, &target).await?;
+        }
         machine.inspect(&app.cfg.state).await
     };
     if let Some((pid, login)) = project {

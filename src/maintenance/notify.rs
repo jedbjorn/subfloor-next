@@ -130,12 +130,12 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     .bind(pin).fetch_all(&app.db)
     .await?;
     for run in runs {
-        finished(app, run, None);
+        finished(app, run);
     }
     Ok(())
 }
 
-pub(crate) fn finished(app: &App, run: Uuid, decision: Option<Uuid>) {
+pub(crate) fn finished(app: &App, run: Uuid) {
     let app = app.clone();
     tokio::spawn(async move {
         static PUBLISHES: Semaphore = Semaphore::const_new(3);
@@ -148,7 +148,6 @@ pub(crate) fn finished(app: &App, run: Uuid, decision: Option<Uuid>) {
         let Ok(Some(kind)) = sqlx::query_scalar::<_, String>(include_str!("notify.sql"))
             .bind(run)
             .bind(&destination.pin)
-            .bind(decision)
             .fetch_optional(&app.db)
             .await
         else {
@@ -160,7 +159,7 @@ pub(crate) fn finished(app: &App, run: Uuid, decision: Option<Uuid>) {
         {
             let _ =
                 sqlx::query("UPDATE maintenance_notifications SET accepted=true WHERE event_id=$1")
-                    .bind(decision.unwrap_or(run))
+                    .bind(run)
                     .execute(&app.db)
                     .await;
         }
@@ -206,16 +205,14 @@ impl Profile {
         let message = match kind {
             "blocked" => "Maintenance blocked",
             "integration" => "Maintenance needs integration",
-            "deployment" => "Maintenance needs my deployment",
             "question" => "DevOps has a question",
             _ => return None,
         };
-        let mut click = format!("https://{}/?review={run}", self.address);
-        if kind == "deployment" {
-            click.push_str("&integration=1");
-        } else if kind == "question" {
-            click = format!("https://{}/?ops=1", self.address);
-        }
+        let click = if kind == "question" {
+            format!("https://{}/?ops=1", self.address)
+        } else {
+            format!("https://{}/?review={run}", self.address)
+        };
         let client = reqwest::Client::builder()
             .https_only(true)
             .no_proxy()

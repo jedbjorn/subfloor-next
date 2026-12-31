@@ -359,7 +359,7 @@ async function pickupOne() {
   assert.equal(reads(), 22)
   upstream('partial', [])
   await sync()
-  await picked.getByText('Recheck before integration').waitFor()
+  await picked.getByText('Sync before integration').waitFor()
   assert.equal(await calc.getByText('Ready for integration').count(), 0)
   upstream([...alerts, extra], [])
   await sync()

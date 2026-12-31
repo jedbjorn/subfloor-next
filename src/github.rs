@@ -1,4 +1,4 @@
-//! Project opt-in and private, on-demand snapshots of an approved Git handoff.
+//! Project opt-in, and the saved reading of a pull request the host did not open.
 pub(crate) mod acceptance;
 pub(crate) mod bot_pr;
 pub(crate) mod boundary;
@@ -22,31 +22,28 @@ pub(crate) use maintenance::{Boundary, bot_ready, observe};
 use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection, Operator},
-    bad, conflict, denied, missing,
+    bad, conflict, denied,
 };
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
     routing::{get, post},
 };
-use broker::Repository;
 use checks::Key;
-use compare::{Pin, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
-use std::time::{Duration, SystemTime};
-use tokio::{sync::Semaphore, time::timeout};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/github", get(project).post(configure))
+        .route("/api/projects/{id}/github/checks", get(seen))
         .route(
             "/api/projects/{id}/github/words",
             get(boundary::words::show).post(boundary::words::save),
         )
-        .route("/api/runs/{id}/github", get(show).post(check))
+        .route("/api/runs/{id}/github", get(show))
         .route(
             "/api/runs/{id}/github/open",
             get(open::show).post(open::open),
@@ -139,6 +136,48 @@ async fn project(
 ) -> Api {
     let mut db = app.db.acquire().await?;
     Ok(Json(json!(settings(&mut db, id, &login, local).await?)))
+}
+
+/// The checks seen on the project's latest pull requests, the host's and
+/// Dependabot's, and after its latest merges, to choose from.
+async fn seen(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let mut db = app.db.acquire().await?;
+    let settings = settings(&mut db, id, &login, false).await?;
+    if !settings.can_edit {
+        return Err(denied());
+    }
+    let checks = seen_checks(&mut db, id, &settings.repository).await?;
+    Ok(Json(json!({ "checks": checks })))
+}
+
+async fn seen_checks(
+    db: &mut PgConnection,
+    project: Uuid,
+    repository: &str,
+) -> sqlx::Result<Vec<Value>> {
+    sqlx::query_scalar(
+        "SELECT k FROM (
+            SELECT k FROM (SELECT ci_seen FROM pull_requests
+                WHERE project_id=$1 AND lower(repository)=lower($2) AND ci_seen<>'[]'
+                ORDER BY created_at DESC LIMIT 20) p, jsonb_array_elements(p.ci_seen) k
+            UNION ALL
+            SELECT k-'required'-'state' FROM (
+                (SELECT merge->'checks' AS checks FROM acceptance_checks WHERE project_id=$1
+                    AND lower(source#>>'{github,repository}')=lower($2) AND merge->'checks'<>'[]'
+                 ORDER BY created_at DESC LIMIT 5)
+                UNION ALL (SELECT h.receipt->'checks' FROM github_receipts h JOIN runs r ON r.id=h.run_id
+                 WHERE h.project_id=$1 ORDER BY r.created_at DESC LIMIT 5)) c,
+                jsonb_array_elements(c.checks) k WHERE k->>'state' NOT IN ('missing','unknown')) s
+         GROUP BY k ORDER BY lower(k->>'name'),k LIMIT 200",
+    )
+    .bind(project)
+    .bind(repository)
+    .fetch_all(db)
+    .await
 }
 
 async fn configure(
@@ -277,163 +316,31 @@ async fn show(
     Ok(Json(json!(data)))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    revision: i64,
-    number: i32,
-    expected: Option<Uuid>,
-}
-
 impl Review {
-    fn expect(&self, revision: i64, expected: Option<Uuid>) -> Api<()> {
-        let saved = self.receipt.as_ref().map(|r| &r["id"]);
-        if revision != self.settings.revision || saved != expected.map(|id| json!(id)).as_ref() {
-            return Err(conflict(
-                "The pull request or settings changed. Reload and check again.",
-            ));
-        }
-        Ok(())
-    }
-
     async fn save(
-        &mut self,
+        &self,
         db: &mut PgConnection,
         run: Uuid,
         login: &str,
         receipt: Value,
     ) -> sqlx::Result<()> {
-        if let Some(mut old) = self.receipt.take()
-            && old["number"] != receipt["number"]
-        {
-            invalidate(&mut old);
-            self.previous = Some(old);
-        }
         sqlx::query(
-            "INSERT INTO github_receipts(run_id,project_id,login,fingerprint,revision,receipt,previous)
-             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(run_id) DO UPDATE SET
-             project_id=$2,login=$3,fingerprint=$4,revision=$5,receipt=$6,previous=$7",
+            "INSERT INTO github_receipts(run_id,project_id,login,fingerprint,revision,receipt)
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id) DO UPDATE SET
+             project_id=$2,login=$3,fingerprint=$4,revision=$5,receipt=$6",
         )
-        .bind(run).bind(self.project).bind(login).bind(&self.fingerprint).bind(self.settings.revision)
-        .bind(&receipt).bind(&self.previous).execute(db).await?;
-        self.receipt = Some(receipt);
+        .bind(run)
+        .bind(self.project)
+        .bind(login)
+        .bind(&self.fingerprint)
+        .bind(self.settings.revision)
+        .bind(&receipt)
+        .execute(db)
+        .await?;
         Ok(())
     }
 
     fn exact(&self) -> Option<&bot_pr::Source> {
         self.source.as_deref().filter(|s| s.tree == self.tree)
     }
-
-    async fn lookup(&self, db: &PgPool, number: i32) -> Snapshot {
-        let repo = Repository {
-            db,
-            project: self.project,
-            revision: self.settings.revision,
-            name: &self.settings.repository,
-        };
-        lookup(
-            &repo,
-            number,
-            &self.base,
-            &self.tree,
-            &self.settings,
-            self.exact().map(|source| Pin {
-                source,
-                updated: None,
-            }),
-        )
-        .await
-    }
-}
-
-async fn lookup(
-    repo: &Repository<'_>,
-    number: i32,
-    base: &str,
-    tree: &str,
-    settings: &Settings,
-    pin: Option<Pin<'_>>,
-) -> Snapshot {
-    static READS: Semaphore = Semaphore::const_new(2);
-    let ci = settings.ci != "off";
-    let request = async {
-        let _slot = READS.try_acquire()?;
-        compare::compare(repo, number, base, tree, ci, &settings.required, pin).await
-    };
-    timeout(Duration::from_secs(25), request)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_else(|| Snapshot::empty("unavailable", ci))
-}
-
-fn receipt(snapshot: Snapshot, number: i32, id: Uuid) -> Value {
-    let mut data = json!(snapshot);
-    data["id"] = json!(id);
-    data["number"] = json!(number);
-    data["checked_ms"] = json!(
-        SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap_or_default()
-            .as_millis()
-    );
-    data["stale"] = json!(false);
-    data
-}
-
-async fn check(
-    State(app): State<App>,
-    Extension(Operator(login)): Extension<Operator>,
-    Extension(LocalConnection(local)): Extension<LocalConnection>,
-    Path(run): Path<Uuid>,
-    Json(input): Json<Request>,
-) -> Api {
-    let mut access = app.permissions.subscribe();
-    let mut tx = app.db.begin().await?;
-    let mut start = review(&mut tx, run, &login, local).await?;
-    start.expect(input.revision, input.expected)?;
-    if input.number < 1 || start.settings.repository.is_empty() {
-        return Err(bad(
-            "Connect a GitHub repository and enter a positive PR number.",
-        ));
-    }
-    if let Some(source) = start.source.as_deref() {
-        source.allow(input.number, &start.tree)?;
-    }
-    let id = Uuid::new_v4();
-    let ci = start.settings.ci != "off";
-    // Persist the attempt first. A disconnect or server crash cannot leave
-    // the old success current. Never hold a transaction during CLI work.
-    start
-        .save(
-            &mut tx,
-            run,
-            &login,
-            receipt(Snapshot::empty("unconfirmed", ci), input.number, id),
-        )
-        .await?;
-    tx.commit().await?;
-    app.private_changed(&login);
-    let mut result = tokio::select! {
-        _ = access.changed() => return Err(missing()),
-        outcome = start.lookup(&app.db, input.number) => receipt(outcome, input.number, id),
-    };
-    let mut tx = app.db.begin().await?;
-    let mut finish = review(&mut tx, run, &login, local).await?;
-    finish.expect(input.revision, Some(id))?;
-    if access.has_changed().unwrap_or(true) || finish.fingerprint != start.fingerprint {
-        return Err(missing());
-    }
-    if finish.exact().is_some()
-        && !crate::runner::acceptance::still_head(&finish.path, &finish.base).await
-    {
-        invalidate(&mut result);
-    }
-    finish.save(&mut tx, run, &login, result).await?;
-    if finish.exact().is_some() {
-        finish = review(&mut tx, run, &login, local).await?;
-    }
-    tx.commit().await?;
-    app.private_changed(&login);
-    Ok(Json(json!(finish)))
 }

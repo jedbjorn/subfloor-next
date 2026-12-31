@@ -180,3 +180,38 @@ def exercise(h, project):
         else:
             assert turn["job_wake"] == "off" and len(chat()) == 1, chat()
     print("✓ A chat gets the result of a job its agent never looked at, and only then", flush=True)
+
+    # 8. Every ended job reaches the chat once: with its next message, or by
+    # waking it. A lost or a stopped one, or a newer message, keeps none back.
+    def ask(prompt, chat=None):
+        return h.wait_for(api(f"projects/{pid}/runs", {"kind": "ask", "prompt": prompt, "selection": DEV,
+                                                       **({"conversation_id": chat} if chat else {})}), "complete")
+
+    def told():
+        return [json.loads(line) for line in (log.parent / "told.jsonl").read_text().splitlines()]
+
+    def ended(job):
+        until(lambda: api(f"jobs/{job['id']}")["state"] not in ("queued", "running"), "a job did not end")
+
+    first = ask("Look around ASK_JOB_SECONDS 1,8,60")
+    chat = first["conversation_id"]
+    short, late, stopped = sorted(first["jobs"], key=lambda j: j["id"])
+    ended(short)
+    sql(f"UPDATE background_jobs SET state='lost',exit_code=NULL WHERE id={short['id']}")
+    newer = ask("What else is new?", chat)
+    text = told()[-1]
+    assert '"Slept 1" was lost' in text and "slept-1" in text and "slept-8" not in text, text
+    assert "Still running: " in text and '"Slept 8"' in text, text
+    api(f"jobs/{stopped['id']}/kill", {})
+    ended(late)
+    runs = lambda: api("state?conversation=" + chat)["runs"]
+    until(lambda: len(runs()) == 3 and runs()[2]["status"] == "complete", "a newer message kept the result back")
+    text = told()[-1]
+    assert '"Slept 8" passed' in text and '"Slept 60" was cancelled' in text and "Slept 1\"" not in text, text
+    assert runs()[2]["job_parent"] == first["id"] and runs()[1]["id"] == newer["id"], runs()
+    # The next jobs of the chat wake it again.
+    again = ask("Look around ASK_JOB_SECONDS 1", chat)
+    until(lambda: len(runs()) == 5 and runs()[4]["status"] == "complete", "no second follow-up")
+    assert runs()[4]["job_parent"] == again["id"] and "Slept 8" not in told()[-1], runs()
+    assert sql(f"SELECT count(*) FROM background_jobs j JOIN runs r ON r.id=j.source_run WHERE r.conversation_id='{chat}' AND NOT result_read") == "0"
+    print("✓ Lost, stopped and passed jobs reach their chat once, also after a newer message and a second time", flush=True)

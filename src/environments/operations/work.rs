@@ -25,7 +25,7 @@ impl Session<'_> {
     }
 
     pub(super) async fn read_repo(&mut self, k: &Known) -> Api<()> {
-        let folder = v1::place(self.app, &k.path, v1::Use::Project)?;
+        let folder = folders::place(self.app, &k.path)?;
         drop(self.begin(None).await?);
         let receipt = repository(&folder, &k.name).await;
         self.note(&receipt).await
@@ -48,7 +48,7 @@ fn clean(text: &str, limit: usize) -> String {
 /// Branch, upstream distance, a count of changes and the last commit
 /// subjects, from fixed read-only Git queries.
 async fn repository(folder: &Path, name: &str) -> String {
-    let status = v1::query(
+    let status = folders::query(
         folder,
         &[
             "status",
@@ -66,17 +66,17 @@ async fn repository(folder: &Path, name: &str) -> String {
         return format!(
             "{} at {} isn't a Git repository Git could read.",
             json!(name),
-            v1::shown(folder)
+            folders::shown(folder)
         );
     };
     let summary = Status::parse(&status);
     let mut receipt = format!(
         "Repository of {} at {}: {}.",
         json!(name),
-        v1::shown(folder),
+        folders::shown(folder),
         summary.describe()
     );
-    let log = v1::query(
+    let log = folders::query(
         folder,
         &[
             "-c",

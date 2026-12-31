@@ -5,16 +5,45 @@
   import { modes } from './github'
   import { decisions, type Check } from './integration'
   import GitHubResults from './GitHubResults.svelte'
-  import IntegrationTarget from './IntegrationTarget.svelte'
+  import { kinds, platforms } from './environments'
+  import CheckSequence from './CheckSequence.svelte'
+  import CheckReceipts from './CheckReceipts.svelte'
 
   let { check }: { check: Check } = $props()
   let drive = $derived(check.drive)
   let merge = $derived(check.merge)
+  let target = $derived(check.target)
 </script>
 
 {#if check.stale}<p class="warn">{check.stale}</p>{/if}
 {#if check.status !== 'passed'}<p>{check.detail}</p>{/if}
-<IntegrationTarget source={check}/>
+<dl>
+  <dt>Commit</dt><dd><code>{check.commit}</code></dd>
+  <dt>Approved tree</dt><dd><code>{check.tree}</code></dd>
+  <dt>Reviewed base</dt><dd><code>{check.base}</code></dd>
+  {#if merge?.head}
+    <dt>PR head</dt><dd><code>{merge.head}</code></dd>
+  {/if}
+</dl>
+<div>
+  <strong>Dev · <bdi>{target.name}</bdi></strong>
+  <span class="dim small">
+    {target.name === kinds[target.kind] ? '' : ' · ' + kinds[target.kind]} · {platforms[target.platform]} · Environment {target.revision}
+  </span>
+  {#if target.packs.length}<p class="dim small">Add-ons · {target.packs.join(', ')}</p>{/if}
+</div>
+{#if target.verify}<pre><code>{target.verify}</code></pre>{/if}
+{#if !check.checks?.length}
+  <CheckSequence labels={target.check_labels}/>
+{:else}
+  <CheckReceipts checks={check.checks}/>
+{/if}
+{#if target.live_drive}
+  <div>
+    <strong>Live drive</strong>
+    <pre><code>{target.live_drive}</code></pre>
+  </div>
+{/if}
 {#if check.passed !== null || (check.checks?.length && check.log)}
   <details>
     <summary>Verification log · {check.passed === null ? 'Blocked' : check.passed ? 'Passed' : 'Failed'}</summary>
@@ -82,4 +111,11 @@
   time { display: inline-block }
   pre { max-height: 220px; overflow: auto; margin: 6px 0; padding: 10px; border-radius: 8px;
     background: var(--canvas); font-size: 12px; white-space: pre-wrap }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0 0 5px; font-size: 12px }
+  dt { color: var(--dim) }
+  dd { margin: 0; user-select: all }
+  @media (max-width: 560px) {
+    dl { display: block }
+    dd + dt { margin-top: 6px }
+  }
 </style>

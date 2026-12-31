@@ -173,8 +173,9 @@ What a role decides, it marks with a command. Its message is words for people, a
 | DEV | `sc work tested`, `added`, `keep` and `stop`; under YOLO `sc liberty took` |
 | YOLO check | `sc liberties confirmed`, `missing` or `undeclared` |
 | Live drive of a release | `sc drive go`, or `sc drive fix` for each point and then `sc drive fixes` |
+| Any | `sc output publish` for a file you get, `sc benchmark save` for a result it measured |
 
-Long text comes from a file (`--file PATH`) or standard input (`-`). The command answers at once and says what is wrong, so the agent corrects it in the same turn. Marking again replaces the earlier mark. The app knows the turn: only the role whose turn it is can mark, only its own work and only until the turn ends. Subagents cannot mark.
+Long text comes from a file (`--file PATH`) or standard input (`-`). The command answers once, with what was saved or what to change, so the agent corrects it in the same turn and never has to ask whether something landed. Text that is too long is refused with its limit, never cut. When an answer is lost on the way, the app brings it when that role starts again. Marking again replaces the earlier mark. The app knows the turn: only the role whose turn it is can mark, only its own work and only until the turn ends. Subagents cannot mark.
 
 If a turn ends without its mark, the app asks once in the same session. Then the next model of the role’s row takes the step once. If nothing is marked after that, the work waits in **Check in**: do the step again, accept it as it is where that is possible, or stop. None of this counts as a review round, and nothing finished runs again.
 
@@ -272,7 +273,7 @@ Every eligible turn may use a configured reserve fallback before dispatch. No cl
 
 With [additional checks](admin.md#run-several-checks-on-one-candidate) configured, the host runs **Verification** followed by the named scripts in order. **Review → Verification results** shows what ran, when and how long it took. **Failed** records a check that ran and returned a problem. **Blocked** means the host could not establish a valid result. **Skipped** marks a later step that never started. A successful line in the combined log cannot override these outcomes.
 
-Each candidate has its own results. Open an earlier round to see the failure that led to a repair. In **Git handoff → Pull request**, compare the approved checks with **Integration** after the change has landed. The latter runs against the committed revision. There is no requirement to connect GitHub or enable CI for these local or paired checks.
+Each candidate has its own results. Open an earlier round to see the failure that led to a repair. **Git handoff** shows the approved checks and, after a merge, the [check on the merged commit](#verify-the-integrated-commit-on-dev). There is no requirement to connect GitHub or enable CI for these local or paired checks.
 
 ## Live drive on dev
 
@@ -454,7 +455,7 @@ With your word, the server merges when all of this holds at the PR's current hea
 
 Until then the line under the PR says what it waits on: **Waiting for REV** when you gave your word during the review, **Waiting for checks**, **Checks failed · waiting for green**, **Needs your approval on GitHub** or **Blocked on GitHub** (both in Check in; Subfloor never approves and never tries a blocked merge), **Blocked by a repository rule** with its name, **Behind the base branch** or **Conflicts with the base branch** (a sprint or mini-sprint is synced by itself; fix other work on GitHub), or **Head changed since approval · not merging**. Waiting never fails the work.
 
-After the merge the server deletes the `sf/` branch and fetches the default branch into `refs/subfloor/base/<branch>` without handing the token to anything that reads the project's Git settings. New worktrees start from there when the checkout is on that branch and its commit is part of it, so local commits are never skipped. A clean checkout on the default branch moves forward and the integration check runs on the merge commit by itself, in a sprint once PLN has concluded; turn this off with `cli merge PROJECT_ID --follow-checkout off`. A checkout with local changes, local commits, Git filters such as LFS, or on another branch is left alone with one line saying so.
+After a merge it makes no difference whether Subfloor made it or someone did on GitHub's site, also without a word in the app. The server deletes the `sf/` branch and fetches the default branch into `refs/subfloor/base/<branch>` without handing the token to anything that reads the project's Git settings. New worktrees start from there when the checkout is on that branch and its commit is part of it, so local commits are never skipped. A clean checkout on the default branch moves forward and the integration check runs on the merge commit by itself, for work REV approved, in a sprint once PLN has concluded; turn this off with `cli merge PROJECT_ID --follow-checkout off`. A checkout with local changes, local commits, Git filters such as LFS, or on another branch is left alone with one line saying so.
 
 When GitHub fails, the work that owns the PR carries on. Server errors and timeouts wait longer each time, up to an hour. A rate limit waits for GitHub's reset. A refused or missing PR stops reading until the project's GitHub connection changes or you choose **Check now**. Settings → GitHub then says why and since when, at once for lost access and after 30 minutes for an unreachable GitHub. A signed check, status or PR delivery passed to `maintenance import` only makes the next read happen now.
 
@@ -480,7 +481,7 @@ git bundle verify "$file" &&
   git rev-parse "$commit^{tree}" "$commit^" HEAD
 ```
 
-Compare the last three IDs in order. The first must match **Approved tree** in Git handoff. The second must match **Parent commit**. The third is your current checkout. If your target branch has moved beyond the reviewed base, check the integrated result again on dev. Stop on any error or unexpected ID.
+Compare the last three IDs in order. The first must match **Approved tree** in Git handoff. The second must match **Parent commit**. The third is your current checkout. If your target branch has moved beyond the reviewed base, run your checks again on the integrated result. Stop on any error or unexpected ID.
 
 Once satisfied, give the reviewed commit its own local branch and inspect its contents.
 
@@ -493,7 +494,7 @@ If that branch name already exists, choose another. For an existing PR, compare 
 
 ## Make a release
 
-Ask DEV or PLN: "Release 1.4.0", or "release this once it is merged". DEV may also start one when the work calls for it. The project needs [its GitHub connection](#check-a-github-pull-request).
+Ask DEV or PLN: "Release 1.4.0", or "release this once it is merged". DEV may also start one when the work calls for it. The project needs [its GitHub connection](#connect-github-and-choose-ci).
 
 A project says once how it is built, tested and packaged, in `.subfloor/release.json` in its repository. DEV writes it with the first release and it changes through review like the code. `sc release help` prints the format. Build steps run on the server in a sandbox, on a fresh copy of one commit of the default branch. Tests run there too or on a [test box](admin.md#choose-a-dev-environment).
 
@@ -535,28 +536,23 @@ A test step can leave text files in the folder `$RELEASE_RESULTS`, up to 1 MB in
 
 A result file named `summary` holds one line, such as `187 of 187 passed. 12 run now, 175 passed on 0ac07917 with the same app.` REV reads it in the live drive. The step prints it too, so it is in the release's log. To run everything anyway: `sc release start VERSION --notes NOTES --all-tests`.
 
-## Check a GitHub pull request
+## Connect GitHub and choose CI
 
-CI starts **Off**. A project can plan, build, review, verify and export the candidate without connecting to GitHub. Connect when you want Subfloor to open the PRs, unreviewed drafts included, or compare an existing PR with it. Subfloor writes only its own `sf/` branches and PRs, and merges one only on your word. Repository rules stay with GitHub.
+CI starts **Off**. A project can plan, build, review, verify and export the candidate without connecting to GitHub. Connect when you want Subfloor to open the PRs, unreviewed drafts included. Subfloor writes only its own `sf/` branches and PRs, and merges one only on your word. Repository rules stay with GitHub.
 
-1. A project whose folder has a GitHub.com `origin` [connects by itself](#how-a-project-connects). Otherwise the server owner opens **Settings → GitHub** at the server and enters the exact `owner/repository` on GitHub.com. The server uses its operator's GitHub CLI. A connection lets project members check PR numbers for their own approved runs, including private repository metadata and enabled check names and results. The owner should add only people entitled to those details, or disconnect the repository.
-2. In your approved run, open **Git handoff → Existing PR**. Once you have a PR for that work, enter its number and choose **Check PR**. Opening the panel reads stored information. An explicit check uses the [GitHub CLI API](https://cli.github.com/manual/gh_api) to read the [pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) and [head commit](https://docs.github.com/en/rest/commits/commits#get-a-commit). The host reads the PR again to detect changes during the check.
-3. Look at the time, the result and the base and tree IDs. A match needs an open, non-draft PR in the same repository, so mark a Subfloor draft ready first. The current base must match the approved base, and so must the head commit's sole parent. On a PR Subfloor opened, its own commits from earlier rounds may lie between. The head's tree must match the reviewed tree. Any other multi-commit branch, moved base, fork or edited result needs a different handoff or a new verification.
-4. For CI, the project admin can switch from **Off** to **Advisory** or **Required**. Advisory reports available results without blocking an otherwise matching handoff. Required uses up to 16 selected checks and blocks readiness on a missing, pending, unsuccessful, ambiguous or unknown required result. The project still handles its own repository rules. To pick real names and identifiers, save **Advisory** first. After checking a PR, select **Edit project CI → Required**. Choose **Require** beside each intended check, then **Save project CI** and **Refresh PR**. Changing the settings invalidates older readings.
-5. Check again after any GitHub change. This is a snapshot, including when a PR has been merged. The status never authorizes or performs a merge, proves what a merge produced or confirms deployment.
+1. A project whose folder has a GitHub.com `origin` [connects by itself](#how-a-project-connects). Otherwise the server owner opens **Settings → GitHub** at the server and enters the exact `owner/repository` on GitHub.com. The server uses its operator's GitHub CLI. Members see the PRs of the project, including private repository metadata and check names and results. The owner should add only people entitled to those details, or disconnect the repository.
+2. For CI, a project admin can switch from **Off** to **Advisory** or **Required**. Advisory reports the results without holding anything back. Required names up to 16 checks that must pass before a merge, on a Dependabot PR and on the merged commit; a missing, pending, unsuccessful, ambiguous or unknown one holds. Choose **Required**, then **Require** beside each check you need: the list holds those GitHub reported on the project's latest pull requests, Dependabot's too, and after its latest merges. Only a project where none were seen yet offers **Add a check by name**, for a GitHub Actions job.
 
-Saving a different CI policy invalidates previous PR results and queued or running maintenance assignments for this project. Check the integrated revision again under the new policy. Disconnecting the repository removes its saved PR snapshots and turns off PR checks, CI and maintenance.
+Saving a different CI policy stops queued or running maintenance assignments and checks after a merge. Disconnecting the repository removes its saved PR snapshots and turns off CI and maintenance.
 
-With CI enabled, Subfloor reads [check runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference) and [commit statuses](https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference) for the exact head. Identify each required result by source, exact name and GitHub App ID for a check or creator ID for a status. This build handles up to 99 records per source in one page. A partial response or missing permission leaves that source incomplete. Off skips both CI reads.
+With CI enabled, Subfloor reads [check runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference) and [commit statuses](https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference) for the exact commit. A partial response or missing permission leaves that source incomplete.
 
-The local CLI uses the same saved connection and private run receipts. The IDs and names below are examples. Substitute the actual values for your project. Disconnecting clears the project's PR receipts.
+The IDs and names below are examples. `pr` shows what was last read of a run's Dependabot PR.
 
 ```sh
 ./scripts/subfloor cli github PROJECT_ID
 ./scripts/subfloor cli github PROJECT_ID --repository OWNER/REPO --ci advisory
-./scripts/subfloor cli pr RUN_ID --check 42
 ./scripts/subfloor cli github PROJECT_ID --ci required --require check:15368:Tests --require status:24:Lint
-./scripts/subfloor cli pr RUN_ID --check 42
 ./scripts/subfloor cli pr RUN_ID
 ./scripts/subfloor cli github PROJECT_ID --disconnect
 ```
@@ -586,28 +582,18 @@ With several pull requests, the icon shows the most serious one that isn't merge
 
 ## Verify the integrated commit on dev
 
-Use this optional step when the reviewed change has landed. Integration stays in your normal Git workflow. The check runs the committed code from the project repository on the server. It ignores uncommitted changes.
+After the server merges a PR and moves the checkout to the merge commit, it runs the project's saved dev check on that commit by itself, in a sprint once PLN has concluded. **Git handoff** shows the result, with up to 20 recent checks for the run. The original review stays as it was.
 
-1. Open the approved Build or completed sprint and choose **Git handoff → Integration**. Confirm that the server checkout now points at the integrated commit. Its tree must match the one REV approved and its history must include the reviewed base. If other changes landed in the same commit, review the combined code first.
-2. Check the target, add-ons, verification command and any saved Live drive scenario. Correct the settings under **Admin → Environments** before starting. The server verifies an isolated snapshot of that commit. It never switches branches for you.
-3. For a local result, leave **Merged PR number** blank. With **Required** CI, supply the merged PR number. Choosing a PR asks the server to check it on GitHub before and after the dev run. It compares the [merged commit](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) with this checkout and checks the selected CI for that exact commit. An earlier green PR head cannot satisfy this check.
-4. Choose **Check integration on dev** and review its evidence. Other work can keep the dev target busy. Use **Cancel check** if needed. If HEAD or the target changes, take a fresh look at the current settings and run the check again. A successful command is evidence only for the behavior it exercised.
-5. On a current pass open **Operator record**. Choose **Needs my deployment**, **No deployment needed** or **Released externally**. Choose **Confirm record**. That is your record for this commit. You retain control of the production system. Subfloor has no production deployment credentials.
+- The commit's tree must match the one REV approved and its history must include the reviewed base. The server verifies an isolated snapshot with the target, add-ons, checks and Live drive saved under **Admin → Environments**. It ignores uncommitted changes.
+- It reads the merged PR before and after the dev run, compares the [merged commit](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) and, with CI on, reads the checks of that exact commit. An earlier green PR head cannot stand in for them.
+- A busy dev target makes the check wait. **Cancel check** stops it. If the checkout, the target or the saved checks change later, the result stays as history.
 
-Submodules the server has downloaded come along with their files; one it does not have is left out and named in the log. A busy machine can reject the check. Wait for the active assignment and refresh. Once admitted, the check shares the server worker and runs until it ends or you cancel it. Use a regular checkout with local Git objects and loose or packed refs. The snapshot allows 64 MiB packed, 256 MiB expanded and 131,072 paths. The view shows up to 20 recent checks per run.
-
-The original Git export and review stay available. The optional CLI path uses the same preview. Replace the sample names with the run ID, full commit ID and current revision from the preview. Add `--pr 42` to the check when verifying that merged PR.
+Submodules the server has downloaded come along with their files; one it does not have is left out and named in the log. Use a regular checkout with local Git objects and loose or packed refs. The snapshot allows 64 MiB packed, 256 MiB expanded and 131,072 paths. A successful command is evidence only for the behavior it exercised.
 
 ```sh
 ./scripts/subfloor cli acceptance RUN_ID
-./scripts/subfloor cli acceptance RUN_ID check COMMIT --revision REVISION
-# To stop a queued or running check, use this command on its own
-# ./scripts/subfloor cli acceptance RUN_ID cancel CHECK_ID
-# After a current pass, record one choice if useful
-# ./scripts/subfloor cli acceptance RUN_ID decide CHECK_ID COMMIT needed --revision REVISION
+./scripts/subfloor cli acceptance RUN_ID cancel CHECK_ID
 ```
-
-Cancellation and recording a decision are separate actions. Refresh the preview after a check and use its new revision. For a lost reply repeat the check or decision with its original `--request-id UUID`.
 
 ## Maintain dependencies across projects
 
@@ -619,11 +605,11 @@ Use **Override** for an exception, even to keep the current value when your defa
 
 Saving the mode starts no work and grants no event or merge permissions. Changing the effective mode clears GitHub event and ntfy opt-ins for that project. Changing only the source preserves those choices. If a fix needs a lead or a project check, select **Set lead** or open that project's **Dev checks**, save the missing setup and review the mode again.
 
-1. Connect the correct repository under [Settings → GitHub](#check-a-github-pull-request). Review the checkout, which may have a different local HEAD. The server uses its GitHub CLI to read [open Dependabot alerts](https://docs.github.com/en/rest/dependabot/alerts#list-dependabot-alerts-for-a-repository) and [open pull requests](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). Review this access before enabling it.
+1. Connect the correct repository under [Settings → GitHub](#connect-github-and-choose-ci). Review the checkout, which may have a different local HEAD. The server uses its GitHub CLI to read [open Dependabot alerts](https://docs.github.com/en/rest/dependabot/alerts#list-dependabot-alerts-for-a-repository) and [open pull requests](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). Review this access before enabling it.
 2. Start with **Track only** and choose **Sync GitHub**. Check coverage for both sources separately. Missing permissions, an unexpected response or 100 or more open records on either source prevent a complete scan. PR coverage counts all open PRs before filtering by the [Dependabot bot account](https://api.github.com/users/dependabot%5Bbot%5D). A failed scan keeps older findings. A previously open item can disappear from a complete scan for several reasons, including dismissal.
 3. To authorize fixes, choose one Codex or Claude model and effort for DEV. It leads the fixes in every project whose maintenance you run. Review the project’s medium-workload REV preset. Save a verification command in **Admin → Environments**. Choose **Reviewed fixes** for reviewed fixes or **Fixes + Live drive** to include the saved scenario too. Changing the mode alone starts no work.
 4. Choose an alert with a known patched version. If an open Dependabot PR may already update the same package, the alert names it: [check that PR](#verify-a-dependabot-pr) instead. PRs on other packages hold nothing back. **Prepare fix** checks GitHub again and starts a private, reviewed Build against the registered local commit. The provider receives limited dependency facts. It must check the actual manifest and lockfile. Watch progress or steer in the linked chat.
-5. For a passing candidate, choose **View evidence** and use [Git handoff](#check-a-github-pull-request). You still have to integrate it, [check the merged revision in dev](#verify-the-integrated-commit-on-dev) and decide whether to deploy. Subfloor never merges or deploys a maintenance change.
+5. For a passing candidate, choose **View evidence** and use [Git handoff](#take-an-approved-result-into-git). You still have to integrate it and decide whether to deploy. Subfloor never merges or deploys a maintenance change.
 
 Changing your lead invalidates pending fixes across the projects you run. Changing a project's maintenance mode also invalidates pending fixes for that project. Revisit **GitHub events** after either change and check which subscriptions need to be enabled again.
 
@@ -647,7 +633,7 @@ Use this when the bot already opened a pull request. The server checks the propo
 1. Choose the **Local** Linux dev target. Use a clean checkout with its own standard Git directory and SHA-1 object format at the PR’s base commit. Save a check that works with the tools available in the isolated runner. For **Fixes + Live drive**, save a scenario too.
 2. Open **Admin → Maintenance**. Set your DEV lead and choose a reviewed mode for the project. Choose **Sync GitHub**, locate the bot PR by number and choose **Verify PR**. A confirmed request can use your provider accounts.
 3. Open the linked Build. Your lead inspects the verified candidate. The project’s REV judges it against the update, dev results and any Live drive evidence. REV can request one grouped repair. If DEV changes the tree, treat the result as a separate local candidate. Its successful check applies to that repair alone. Use a separate PR for the repaired code.
-4. Use **Git handoff** to compare the PR again before integration. A reopened PR at the same revision needs a fresh comparison, which costs no model call. A changed head or base needs fresh verification. Required CI needs a passing result on the selected commit. After merging outside Subfloor, [check the integrated commit on dev](#verify-the-integrated-commit-on-dev).
+4. **Git handoff** shows what was read of the PR at the end of the Build. Merge it on GitHub: the server watches it from here and [follows the merge](#merge-a-pull-request-subfloor-opened) like one of its own. A changed head or base needs fresh verification. Required CI needs a passing result on the PR's commit.
 
 ### Supported updates
 
@@ -657,7 +643,7 @@ For one direct npm package in the root `package.json` and `package-lock.json` th
 
 The host reads the [Git tree](https://docs.github.com/en/rest/git/trees#get-a-tree) and [file contents](https://docs.github.com/en/rest/git/blobs#get-a-blob) of what differs and reconstructs the candidate against the local commit. The whole tree must match. No remote PR title or description is passed to the agent. A passing check proves only what that check exercised. Use an appropriate dev check before relying on the dependency in production.
 
-The update is never installed on the server. The PR’s local checks, Live drive and integrated reruns have no network, and Subfloor tells npm, Yarn, Cargo, uv, pip and Go to stay offline, npm and Yarn also to skip install scripts. A check that has to download the new version cannot pass here, and REV says what stays unproven.
+The update is never installed on the server. The PR’s local checks and Live drive have no network, and Subfloor tells npm, Yarn, Cargo, uv, pip and Go to stay offline, npm and Yarn also to skip install scripts. A check that has to download the new version cannot pass here, and REV says what stays unproven.
 
 For this repair, Codex reads through an isolated file inspection tool and writes through its native patch tool. Use a lead with patch support. Claude Code uses restricted file tools. A blocked repair keeps the evidence for you to inspect.
 
@@ -701,7 +687,7 @@ Event-driven assignments run one at a time per project and three at a time per s
 
 ## Get a private ntfy alert
 
-This optional pilot is for the server owner. A new maintenance fix can send one short alert when it needs integration or when it blocks. After a successful [integrated dev check](#verify-the-integrated-commit-on-dev), confirming **Needs my deployment** can send a separate reminder for that maintenance run. Subfloor checks the viewer's access first. A blocked or integration alert opens the run’s private review. A deployment reminder goes straight to the integrated commit and operator record. Opening a link cannot merge, deploy or start another fix.
+This optional pilot is for the server owner. A new maintenance fix can send one short alert when it needs integration or when it blocks. Subfloor checks the viewer's access first. The alert opens the run’s private review. Opening a link cannot merge, deploy or start another fix.
 
 1. [Pair the trusted owner with Tailscale](tailscale.md#pair-the-host-and-use-official-sign-in) and confirm that the phone can open the same server under that login. Review the [ntfy access controls](https://docs.ntfy.sh/config/#access-control) separately. Use a private HTTPS server that denies anonymous access. Limit publishing to a dedicated writer for one topic. Give the owner’s signed-in phone read access to that topic. Subfloor cannot verify those permissions.
 2. Keep the ntfy access token on the server in a private, regular file outside all repositories, worktrees, shared directories and synced storage. Use a private parent directory, no symlinks, and mode `0600` owned by the runtime user. An illustrative profile follows. Replace all five values locally. Keep credentials out of chat, URLs, version control and command-line arguments.
@@ -741,9 +727,9 @@ Three days before, **Check in** lists the feature under **Files to be deleted** 
 
 ## Benchmarks
 
-Agents put each result they test or measure in one Markdown file in the workspace, `benchmarks/feature-62/spec-45/search-20000-families.md`. The file name is what was measured, the content is whatever the project needs, under headings. The folder ignores itself, so Git never holds it. A project with its own `benchmarks` folder gets `.subfloor-benchmarks` instead.
+Agents save each result they test or measure as one Markdown file with `sc benchmark save search-20000-families.md --feature 62 --spec 45`. The file name is what was measured, the content is whatever the project needs, under headings. The answer names the number it is recorded under, or why it is not recorded. A check or a Live drive is no agent and has no such command. It leaves its results in the copy it runs in, as `benchmarks/feature-62/spec-45/search-20000-families.md`. The folder ignores itself, so Git never holds it. A project with its own `benchmarks` folder gets `.subfloor-benchmarks` instead.
 
-The server reads new and changed files after a turn, a check or a Live drive, and adds the commit, run and time. The newest result of a name is current. Earlier ones go seven days after the work that made them is done. The current one stays. When the card is dropped, the name falls back to the last result other work set.
+The server reads them there when the check or the drive ends. Each result gets the commit, run and time. The newest result of a name is current. Earlier ones go seven days after the work that made them is done. The current one stays. When the card is dropped, the name falls back to the last result other work set.
 
 Ask an agent "how are we on search": it reads the current results through the project records. There is no screen for them. Results measured before come in from a folder of the same layout, dated by each file's modification time; an older file never replaces a newer result.
 
@@ -767,7 +753,7 @@ mkdir -p /path/to/new-output
 ./sc media video /path/to/final.mp4 --output /path/to/new-output/demo.mp4
 ```
 
-These commands create local files. Inside a turn the agent uses `sc` and the assigned staging directory, then links the basenames in its reply. The host publishes the files to the operator’s private run. Other write-capable agents may create compatible files directly. An Ask can hand over files as well. There is no limit on their number; the server's total for stored files applies, and Markdown has a 1 MiB limit. Allow room for base64 expansion of embedded media.
+These commands create local files. Inside a turn the agent gives each file to the person with `sc output publish FILE` and links its name in the reply. The host saves it to the operator’s private run at once and answers with the name it has there, or why it was not taken. An Ask can hand over files as well. There is no limit on their number; the server's total for stored files applies, and Markdown has a 1 MiB limit. Allow room for base64 expansion of embedded media.
 
 The deck packer reads a supported built folder with local assets. For fonts from the tested pipeline, the packer preserves recognized adjacent notices for embedded families in the HTML source. Look for `data-sc-font-notice`. A changed notice needs review. Verify notices for custom fonts and other assets yourself. Use a reviewed audience copy. The separate presenter window and network links are unavailable. Inspect the resulting HTML for confidential material and ensure you can redistribute every included asset. Play the packed deck in the sandboxed viewer, try the slide controls, check embedded clips and inspect legibility. The video helper checks type and size. Play the actual file and check the cut, audio, captions and redactions. Keep editable sources separately. Downloading an HTML file puts it outside the app’s viewer protections.
 

@@ -19,6 +19,75 @@ type Tx = Transaction<'static, Postgres>;
 const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
+/// Each action with the fields it uses.
+const USES: [(&str, &[&str]); 11] = [
+    (
+        "open_flag",
+        &["title", "body", "feature", "stream", "next", "priority"],
+    ),
+    (
+        "add_to_flag",
+        &[
+            "number", "note", "title", "feature", "stream", "next", "priority", "revision",
+        ],
+    ),
+    (
+        "resolve_flag",
+        &["number", "note", "duplicate_of", "revision"],
+    ),
+    ("reopen_flag", &["number", "note", "revision"]),
+    ("move_feature", &["number", "status", "revision"]),
+    (
+        "add_feature",
+        &["title", "status", "stream", "summary", "criteria"],
+    ),
+    (
+        "edit_feature",
+        &[
+            "number", "title", "summary", "criteria", "stream", "blockers", "revision",
+        ],
+    ),
+    (
+        "save_document",
+        &[
+            "number",
+            "revision",
+            "title",
+            "body",
+            "document_kind",
+            "feature",
+            "redlines",
+        ],
+    ),
+    ("record_decision", &["body", "project"]),
+    ("record_preference", &["body", "global"]),
+    ("propose_rule", &["body"]),
+];
+
+/// Refuse what the action has no use for, by name: nothing an agent sends is
+/// dropped unsaid. An empty value says nothing.
+fn unused(args: &Value) -> Result<(), String> {
+    let action = args["action"].as_str().unwrap_or_default();
+    let Some((_, uses)) = USES.iter().find(|(name, _)| *name == action) else {
+        return Err(FIELDS.to_owned());
+    };
+    let empty =
+        |v: &Value| v.is_null() || v == "" || v == false || v.as_array().is_some_and(Vec::is_empty);
+    let extra: Vec<_> = (args.as_object().into_iter().flatten())
+        .filter(|(name, value)| *name != "action" && !empty(value))
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !uses.contains(name))
+        .collect();
+    if extra.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Nothing saved: {action} does not take {}. It takes {}.",
+        extra.join(", "),
+        uses.join(", ")
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
@@ -39,9 +108,6 @@ struct Args {
     /// The whole project, for a decision. All their projects, for a preference.
     project: Option<bool>,
     global: Option<bool>,
-    /// No longer asked for: the app attaches what the person said. A session
-    /// from before still sends it, and it is ignored.
-    words: Option<String>,
     /// Who a flag waits for, as the tool names them.
     next: Option<String>,
     duplicate_of: Option<Value>,
@@ -57,7 +123,6 @@ impl Args {
             &self.note,
             &self.summary,
             &self.criteria,
-            &self.words,
         ]
         .into_iter()
         .flatten()
@@ -91,6 +156,7 @@ fn short(text: &str) -> String {
 }
 
 pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
+    unused(&args)?;
     let args: Args = serde_json::from_value(args).map_err(|_| FIELDS.to_owned())?;
     if args.texts().any(scrub::contains_secret) {
         // Noted as a finding too; the refusal is unchanged.
@@ -106,7 +172,10 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         }
         return Err(SECRET.to_owned());
     }
-    member(g).await?;
+    member(g).await.map_err(|why| match why.as_str() {
+        super::UNAVAILABLE => super::UNSAVED.to_owned(),
+        _ => why,
+    })?;
     if matches!(
         args.action.as_str(),
         "record_decision" | "record_preference"
@@ -582,8 +651,7 @@ async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String
     Ok(said)
 }
 
-/// File what the person settled. It is in force when this answers. The
-/// feature number a session from before may still send is ignored: a
+/// File what the person settled. It is in force when this answers. A
 /// decision belongs to the stream of this chat's card.
 async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
     let preference = a.action == "record_preference";
@@ -597,7 +665,7 @@ async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
         preference,
         wide: if preference { a.global } else { a.project }.unwrap_or(false),
     };
-    decisions::file(&g.app, &filing).await.map(str::to_owned)
+    decisions::file(&g.app, &filing).await
 }
 
 /// A project rule in the person's words. Only an admin saves one, by hand.

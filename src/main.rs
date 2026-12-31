@@ -35,7 +35,6 @@ mod instance;
 mod jobs;
 mod labels;
 mod launch;
-mod legacy;
 mod limits;
 mod login;
 mod maintenance;
@@ -53,6 +52,7 @@ mod programs;
 mod progress;
 mod project_guidance;
 mod questions;
+mod receipt;
 mod records;
 mod relay;
 mod releases;
@@ -345,7 +345,6 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(decisions::routes())
         .merge(github::routes())
         .merge(harness_updates::routes())
-        .merge(legacy::routes())
         .merge(maintenance::routes())
         .merge(markdown::routes())
         .merge(messages::routes())
@@ -405,11 +404,6 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/bundle", get(runner::bundle::download))
         .route("/api/runs/{id}/report", get(report::open))
         .route("/api/projects/{id}/decisions", post(api::decide))
-        .route("/api/decisions/{id}/accept", post(api::accept))
-        .route(
-            "/api/projects/{id}/decisions/accept",
-            post(api::accept_many),
-        )
         .route("/api/preferences", post(api::preferences))
         // An address that is not there is not found, whatever the method.
         .route("/api/{*rest}", axum::routing::any(|| async { missing() }))
@@ -477,6 +471,24 @@ fn main() -> Result<()> {
         .enable_all()
         .build()?
         .block_on(daemon())
+}
+
+/// What has had its time. Each says itself what went wrong, and none keeps
+/// back the others or the server.
+async fn clean_up(app: &App) {
+    fn said(what: &str, done: Result<(), impl std::fmt::Display>) {
+        if let Err(e) = done {
+            eprintln!("Could not clear old {what}: {e}");
+        }
+    }
+    said("outputs", outputs::expire(app).await);
+    evidence::expire(app).await;
+    said("diagnostics", diagnostics::expire(app).await);
+    said("document views", app.markdown.maintain(&app.db).await);
+    said("job logs", background::expire(app).await);
+    said("releases", releases::expire(app).await);
+    said("long texts", full::expire(app).await);
+    said("chat files", files::expire(app).await);
 }
 
 async fn daemon() -> Result<()> {
@@ -659,21 +671,10 @@ async fn daemon() -> Result<()> {
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
-            resume::alive(&mut lock, false).await?;
-            outputs::expire(&app).await?;
-            evidence::expire(&app).await;
-            diagnostics::expire(&app).await?;
-            app.markdown.maintain(&app.db).await?;
-            background::expire(&app).await?;
-            if let Err(e) = releases::expire(&app).await {
-                eprintln!("Could not clear old releases: {e}");
-            }
-            if let Err(e) = full::expire(&app).await {
-                eprintln!("Could not clear old long texts: {e}");
-            }
-            if let Err(e) = files::expire(&app).await {
-                eprintln!("Could not clear old chat files: {e}");
-            }
+            // The one thing that ends the server: without this session its lock
+            // on the data is gone, and another server may be at work on it.
+            resume::beat(&mut lock).await?;
+            clean_up(&app).await;
         }
         #[allow(unreachable_code)]
         Ok::<(), sqlx::Error>(())

@@ -169,6 +169,21 @@ fn starting(mb: u64) {
     }
 }
 
+/// How long a started VM takes to fill the memory it boots with.
+const BOOTING: Duration = Duration::from_secs(60);
+
+/// Set the memory of a VM aside while it starts, if this server can carry it
+/// beside what runs.
+pub(crate) fn carry(mb: u64) -> bool {
+    let mut recent = RECENT.lock().expect("recent starts");
+    let held = settling(&mut recent, Instant::now());
+    let fits = memory::available_mb().is_none_or(|free| free.saturating_sub(held) >= mb + FLOOR_MB);
+    if fits && memory::test_override("SF_MEMORY_AVAILABLE").is_none() {
+        recent.push((Instant::now() + BOOTING - SETTLING, mb));
+    }
+    fits
+}
+
 fn settling(recent: &mut Vec<(Instant, u64)>, now: Instant) -> u64 {
     recent.retain(|(at, _)| now.duration_since(*at) < SETTLING);
     recent.iter().map(|(_, mb)| mb).sum()

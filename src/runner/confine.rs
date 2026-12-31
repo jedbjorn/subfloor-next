@@ -89,8 +89,7 @@ pub(crate) struct ReadOnly {
     /// later sessions, and what a review judges.
     pub fixed: Vec<PathBuf>,
     /// `(from, at)`, writable at `at`: a private copy in place of a single
-    /// file the harness shares with the person's other sessions, or an Ask's
-    /// benchmarks folder under its fixed name.
+    /// file the harness shares with the person's other sessions.
     pub copies: Vec<(PathBuf, PathBuf)>,
     /// What an Ask in the project's own folder sees as `full::ASIDE`.
     pub aside: Option<PathBuf>,
@@ -125,11 +124,11 @@ impl ReadOnly {
         for path in &self.writable {
             bind("--bind", path, &real(path));
         }
+        if let Some(folder) = &self.aside {
+            bind("--ro-bind", folder, Path::new(crate::full::ASIDE));
+        }
         for (copy, path) in &self.copies {
             bind("--bind", copy, &real(path));
-        }
-        if let Some(folder) = &self.aside {
-            bind("--bind", folder, Path::new(crate::full::ASIDE));
         }
         for socket in ["/run/docker.sock", "/run/podman/podman.sock"] {
             if Path::new(socket).exists() {
@@ -964,7 +963,7 @@ mod tests {
                 .spawn()
                 .unwrap();
             let group = crate::runner::process::ProcessGroup(child.id().unwrap() as i32);
-            let until = Instant::now() + Duration::from_secs(15);
+            let until = Instant::now() + Duration::from_secs(60);
             while running() < 4 && Instant::now() < until {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

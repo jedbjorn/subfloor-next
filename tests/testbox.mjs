@@ -67,6 +67,10 @@ try {
     await page.getByRole('button', { name: 'Server' }).locator('.badge').waitFor()
     assert.equal(await card.locator('a').count(), 0, 'no help links in the block')
     await views('look')
+    // The server does not know which VM it is: the owner can say.
+    await card.getByRole('button', { name: 'Is this a VM on this server?' }).click()
+    await card.getByLabel("This machine's VM").locator('option', { hasText: 'other-vm · On' }).waitFor({ state: 'attached' })
+    await card.getByRole('button', { name: 'Cancel' }).click()
     // Cleaning up is the first choice; accepting the changes is the second.
     assert.match(await card.getByRole('button', { name: 'Clean up with DevOps' }).getAttribute('class'), /\bprimary\b/)
     assert.doesNotMatch(await card.getByRole('button', { name: 'Accept as normal' }).getAttribute('class'), /\bprimary\b/)
@@ -150,7 +154,7 @@ try {
     await card.getByText('Check the package source.', { exact: true }).waitFor()
     assert.equal(await card.getByRole('button', { name: /Accept as normal|Clean up with DevOps|Check again/ }).count(), 0)
     await card.getByRole('button', { name: 'Reset now' }).click()
-    await card.getByText('Idle', { exact: true }).waitFor({ timeout: 60000 })
+    await card.getByText('Off, starts when needed', { exact: true }).waitFor({ timeout: 60000 })
     console.log('✓ A managed repair failure offers direct recovery with no chat')
   } else if (phase === 'register') {
     boxName = 'box2'
@@ -180,8 +184,8 @@ try {
     await form.getByRole('button', { name: 'Save' }).click()
     const card = block()
     await card.getByText('Test box · Snapshots', { exact: true }).waitFor({ timeout: 60000 })
-    await card.getByText('Idle', { exact: true }).waitFor()
-    await card.getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    await card.getByText('Off, starts when needed', { exact: true }).waitFor()
+    await card.getByText('Fresh 3 h', { exact: true }).waitFor()
     await card.getByText('VM testbox1 · recovery clean', { exact: true }).waitFor()
     await views('snapshots-idle')
     // A box that is not used for dev shows no dev runner hints or actions.
@@ -190,7 +194,7 @@ try {
     await article.getByText(/The host starts this guest automatically/).waitFor()
     assert.doesNotMatch(await article.innerText(), /Pair a dev runner|Runner setup|Runner version/)
     await page.goto(environments)
-    await block().getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    await block().getByText('Fresh 3 h', { exact: true }).waitFor()
     const env = page.getByRole('article', { name: 'box2', exact: true })
     assert.equal(await env.getByRole('button', { name: 'Use for dev' }).count(), 0)
     assert.doesNotMatch(await env.innerText(), /Pair a dev runner|Runner setup|VM testbox1/)
@@ -244,9 +248,9 @@ try {
     assert.equal(await card.getByRole('button', { name: 'Accept as normal' }).count(), 0)
     await views('snapshots-unknown')
     await card.getByRole('button', { name: 'Reset now' }).click()
-    await card.getByText('Idle', { exact: true }).waitFor({ timeout: 60000 })
+    await card.getByText('Off, starts when needed', { exact: true }).waitFor({ timeout: 60000 })
     await card.getByText(/^Reset to its image · \d+ min ago$/).waitFor()
-    await card.getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    await card.getByText('Fresh 3 h', { exact: true }).waitFor()
     console.log('✓ An unknown reset shows one fixed sentence with Reset now first; Reset now returns the box to Idle')
   } else {
     await page.goto(server)

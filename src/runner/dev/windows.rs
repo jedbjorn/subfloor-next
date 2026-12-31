@@ -2,7 +2,7 @@
 //! Keep physical exclusion through cleanup without dispatching a POSIX
 //! command or granting a test-box lease to the project.
 use super::{Machine, Remote, boxes::exclusion::Check};
-use crate::{App, test_files};
+use crate::{App, environments::boxes::power, test_files};
 use anyhow::{Result, ensure};
 
 impl Machine {
@@ -11,6 +11,19 @@ impl Machine {
             !self.runner.is_empty() && check.windows_runner(app).await?,
             "Windows checks require a paired Windows dev runner."
         );
+        let Some((machine, target)) = check.guest() else {
+            return Ok(());
+        };
+        if power::ready(app, machine, &target).await? {
+            // The tailnet comes up before the runner of the account that
+            // signs in after it.
+            for _ in 0..30 {
+                if self.inspect(&app.cfg.state).await["runner"] == true {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        }
         Ok(())
     }
 }

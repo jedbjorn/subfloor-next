@@ -31,7 +31,7 @@
 | Choose a model, switch a chat or check usage | [Models and presets](models.md) |
 | Plan a sprint, review a change or verify it on dev | [Delivery and review](delivery.md) |
 | Leave a check running and return for the results | [Background jobs](jobs.md) |
-| Set up a machine, manage add-ons or bring over v1 work | [Admin and DevOps](admin.md) |
+| Set up a machine, manage add-ons or bring a v1 project in | [Admin and DevOps](admin.md) |
 | Connect a person, server or dev runner | [Tailscale and devices](tailscale.md) |
 | Prepare a shared Mac for builds and UI tests | [Mac test bench](tailscale.md#share-a-mac-test-bench) |
 | Read the tray indicator or change servers | [Desktop client](../desktop/README.md) |
@@ -48,7 +48,7 @@ Read the [verification results](verification.md#linux-test-results) or [open the
 
 ## v1
 
-[Compare features](research/v1-feature-parity.md) · [Transfer project knowledge](admin.md#transfer-v1-project-knowledge) · [Migration field mapping](research/v1-transfer.md)
+[Compare features](research/v1-feature-parity.md) · [Bring a v1 project in](admin.md#bring-a-v1-project-in)
 
 ## Reference
 

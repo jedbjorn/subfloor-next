@@ -30,7 +30,7 @@ pub(crate) async fn file(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(unavailable_link)?;
-    sqlx::query("SELECT id FROM runs WHERE job_parent=$1 FOR UPDATE")
+    sqlx::query("SELECT id FROM runs WHERE id IN (SELECT follow_ups($1)) FOR UPDATE")
         .bind(id)
         .execute(&mut *tx)
         .await?;

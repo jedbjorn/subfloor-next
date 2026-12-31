@@ -238,7 +238,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.2" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.7.3" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")

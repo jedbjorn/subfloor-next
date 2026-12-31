@@ -37,7 +37,7 @@ SELECT jsonb_build_object(
  'runs',ARRAY(SELECT to_jsonb(r) FROM (
     SELECT r.id,r.feature_id,r.conversation_id,r.created_at,r.kind,r.status,w.work_ref,w.feature_ref
     FROM runs r JOIN conversations c ON r.conversation_id=c.id
-    LEFT JOIN work_references w ON w.run_id=coalesce(r.job_parent,r.id) AND w.conversation_id=c.id
+    LEFT JOIN work_references w ON w.run_id=coalesce(work_of(r.job_parent),r.id) AND w.conversation_id=c.id
         AND w.project_id=c.project_id AND w.owner_login=c.owner_login
     WHERE c.project_id=$1 AND c.owner_login=$2 AND r.feature_id IS NOT NULL AND r.sprint_run IS NULL
     ORDER BY r.created_at DESC LIMIT 500) r)

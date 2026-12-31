@@ -37,7 +37,8 @@ impl Copy {
     /// folder a step leaves its results in and the one with earlier results.
     /// A build makes what gets signed, so it cannot start sandboxes of its
     /// own. A test works on another copy and gets what a project's check
-    /// gets: its suites start sandboxes and databases.
+    /// gets: its suites start sandboxes and databases. Its /tmp is empty: what
+    /// an earlier step left there, such as a lock, is not in its way.
     pub(crate) fn command(
         &self,
         script: &str,
@@ -48,7 +49,12 @@ impl Copy {
         earlier: Option<&Path>,
     ) -> Result<Command> {
         let mode = match files {
-            Some(_) => super::Sandbox::Tests,
+            Some(_) => {
+                for path in ["tmp", "var/tmp"] {
+                    super::scratch::remove(&self.scratch.path().join(path))?;
+                }
+                super::Sandbox::Tests
+            }
             None => super::Sandbox::Release,
         };
         let mut cmd = super::sandbox(&self.dir, &self.scratch, mode)?;
@@ -164,4 +170,30 @@ pub(crate) async fn mentions(repo: &Path, commit: &str, text: &str) -> Result<bo
     cmd.args(["grep", "-q", "-i", "-a", "-F", "-e", text, commit, "--"]);
     let (status, _, _) = process::execute(&mut cmd, &[], |p| process::capture(p, 1024)).await?;
     Ok(status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_test_step_finds_nothing_of_an_earlier_one_in_tmp() {
+        let scratch = process::release_scratch().unwrap();
+        let dir = scratch.path().join("checkout");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(".git"), "").unwrap();
+        let copy = Copy { dir, scratch };
+        let files = tempfile::tempdir().unwrap();
+        // The checkout stays: later steps use what earlier ones built.
+        let script = "test -z \"$(ls -A /tmp /var/tmp | grep left)\"
+            mkdir /tmp/left /var/tmp/left; touch /tmp/left/lock; chmod 500 /tmp/left
+            echo step >> built; wc -l < built";
+        for step in ["1", "2"] {
+            let mut cmd = copy
+                .command(script, &[], Some(files.path()), None, None, None)
+                .unwrap();
+            let out = process::output(&mut cmd, 4096).await.unwrap();
+            assert_eq!(out.trim(), step);
+        }
+    }
 }

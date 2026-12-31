@@ -25,7 +25,6 @@ type Location = {
   draft?: Role
   lane?: number
   review?: string
-  integration?: '1'
   output?: string
   ops?: '1'
   /** Global settings. The original '1' address opens General. */
@@ -40,8 +39,8 @@ type Location = {
   doc?: string
   outputs?: '1'
   decision?: string
-  /** Decisions view preset: from the import's finish screen, or a link to an entry that is out of force. */
-  filter?: 'imported' | 'retired'
+  /** Decisions view preset: a link to an entry that is out of force. */
+  filter?: 'retired'
   flag?: string
   context?: string
   inbox?: '1'
@@ -135,15 +134,13 @@ function readLocation(): Location {
     doc: params.get('doc') || undefined,
     outputs: tab === 'Docs' && params.get('outputs') === '1' ? '1' : undefined,
     decision: params.get('decision') || undefined,
-    filter: tab === 'Decisions' ? (['imported', 'retired'] as const).find(f => f === params.get('filter')) : undefined,
+    filter: tab === 'Decisions' && params.get('filter') === 'retired' ? 'retired' : undefined,
     flag: params.get('flag') || undefined,
     context: params.get('context') || undefined,
     project: params.get('project') || undefined,
     conversation: params.get('conversation') || undefined,
     turn: tab === 'Chats' && !linked && !draft && params.get('conversation') ? params.get('turn') || undefined : undefined,
     review: params.get('review') || undefined,
-    integration: tab === 'Chats' && params.get('review') && !params.has('output') && !params.has('guide')
-      && params.get('integration') === '1' ? '1' : undefined,
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
     global: params.get('ops') === '1' ? undefined : globalPages.find(p => p === params.get('global')),
@@ -430,7 +427,7 @@ class Workspace {
     // return to the selected chat or draft without reopening a dialog.
     if (!this.loading && !this.error && this.route.project && this.route.project !== next.project) {
       this.previousViews.set(this.route.project, { ...this.route, global: undefined, ops: undefined, research: undefined, run: undefined,
-        output: undefined, integration: undefined })
+        output: undefined })
     }
     const needsData = this.loading || !!this.error || next.project !== (this.data?.project_id ?? undefined) ||
       (!next.draft && next.conversation !== (this.data?.conversation_id ?? undefined)) ||
@@ -450,7 +447,7 @@ class Workspace {
       this.openLocation({ tab: 'Chats', global: '1', inbox: compact.current ? '1' : undefined })
       return
     }
-    const route = { ...this.route, integration: undefined, output: undefined, rotate: undefined,
+    const route = { ...this.route, output: undefined, rotate: undefined,
       ...('global' in next ? {} : { turn: undefined, review: undefined }),
       ...(next.global ? { ops: undefined } : {}),
       ...(next.tab || next.ops ? { global: undefined } : {}),
@@ -556,13 +553,6 @@ class Workspace {
     // A copied proof URL must resolve on its own, even from inside Review.
     // The server selects its owning project and chat after authorization.
     return href({ tab: 'Chats', output })
-  }
-
-  closeIntegration() {
-    // A direct notification link has no in-app entry to pop. Keep the
-    // selected review in place and consume its dialog marker on close.
-    this.route = { ...this.route, integration: undefined }
-    history.replaceState(history.state, '', href(this.route))
   }
 
   closeOutput() {

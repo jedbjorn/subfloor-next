@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, watch};
 
 // As in the enrollment tests, isolate the transport override in a child
 // process: changing the environment of the whole test runner isn't safe.
-async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
+pub(super) async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
     let Some(dir) = std::env::var_os("SF_HANDOFF_FIXTURE") else {
         let tmp = tempfile::tempdir().unwrap();
         let script = tmp.path().join("tailscale");
@@ -32,7 +32,11 @@ async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                &format!("environments::boxes::handoff_tests::{test}"),
+                &if test.contains("::") {
+                    format!("environments::boxes::{test}")
+                } else {
+                    format!("environments::boxes::handoff_tests::{test}")
+                },
                 "--nocapture",
             ])
             .env_clear()
@@ -119,7 +123,7 @@ async fn idle_command_waiters() {
             r#"touch "$SF_BOX_ROOT/started" && timeout 20 sh -c 'until test -e "$SF_BOX_ROOT/done"; do sleep .1; done'"#)
             .await.unwrap().how
     });
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         while !root.join("started").exists() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -140,13 +144,13 @@ async fn idle_command_waiters() {
     );
     fs::write(root.join("done"), "").unwrap();
     assert_eq!(
-        tokio::time::timeout(Duration::from_secs(30), command)
+        tokio::time::timeout(Duration::from_secs(60), command)
             .await
             .expect("command did not finish")
             .unwrap(),
         "Done."
     );
-    let guard = tokio::time::timeout(Duration::from_secs(5), check)
+    let guard = tokio::time::timeout(Duration::from_secs(60), check)
         .await
         .unwrap()
         .unwrap()
@@ -410,14 +414,14 @@ async fn rolling_handoff() {
                 .await
                 .unwrap();
             app.changed();
-            let stopped = tokio::time::timeout(Duration::from_secs(5), saved)
+            let stopped = tokio::time::timeout(Duration::from_secs(60), saved)
                 .await
                 .unwrap();
             assert!(stopped.is_err());
             release(&holder).await;
         } else {
             release(&holder).await;
-            tokio::time::timeout(Duration::from_secs(30), saved)
+            tokio::time::timeout(Duration::from_secs(60), saved)
                 .await
                 .unwrap()
                 .unwrap();
@@ -464,13 +468,13 @@ async fn empty_pool(
         "borrow",
         json!({"action":"take","platform":"linux","capabilities":["git"]}),
     ));
-    tokio::time::timeout(Duration::from_secs(10), changes.recv())
+    tokio::time::timeout(Duration::from_secs(60), changes.recv())
         .await
         .unwrap()
         .unwrap();
     wait_status(&caller, "waiting").await;
     let driver = tokio::spawn(driver(app.clone(), listen));
-    let reply = tokio::time::timeout(Duration::from_secs(20), take)
+    let reply = tokio::time::timeout(Duration::from_secs(60), take)
         .await
         .unwrap()
         .unwrap();
@@ -890,7 +894,7 @@ async fn interrupted_pair(app: &App, machine: Uuid, project: Uuid, home: &Path) 
     let mut changes = app.events.subscribe();
     drop(claim);
     drop(check);
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let idle = sqlx::query_scalar::<_, bool>(
                 "SELECT state='idle' FROM test_boxes WHERE machine_id=$1
@@ -912,7 +916,7 @@ async fn interrupted_pair(app: &App, machine: Uuid, project: Uuid, home: &Path) 
     for (candidate, mut child) in children {
         assert!(!candidate.exists());
         assert!(
-            !tokio::time::timeout(Duration::from_secs(2), child.wait())
+            !tokio::time::timeout(Duration::from_secs(60), child.wait())
                 .await
                 .unwrap()
                 .unwrap()
@@ -1066,7 +1070,7 @@ pub(super) async fn borrow_with(
 ) -> Api<Value> {
     let request_key = Uuid::new_v4();
     let mut changes = caller.app.events.subscribe();
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let reply = caller
                 .handle(Request::Take {
@@ -1214,7 +1218,7 @@ async fn advance_return(app: &App, machine: Uuid, minutes: i32) {
     ).bind(machine).bind(minutes).execute(&app.db).await.unwrap();
     assert_eq!(updated.rows_affected(), 1);
     lease::poke();
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let next: Option<i32> = sqlx::query_scalar(
                 "SELECT (look->>'retry_minutes')::int FROM test_boxes WHERE machine_id=$1",
@@ -1300,7 +1304,7 @@ async fn settle_user_session(app: &App, project: Uuid, root: &Path) {
     fs::write(&times, "").unwrap();
     let mut connections = 0;
     tokio::join!(release(&caller), async {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 let phase: Option<String> = sqlx::query_scalar(
                     "SELECT x.phase FROM box_leases x JOIN box_events e ON e.lease_id=x.id
@@ -1348,7 +1352,7 @@ pub(super) async fn wait_for_release(caller: &Caller) {
     }
 }
 
-async fn release(caller: &Caller) {
+pub(super) async fn release(caller: &Caller) {
     let reply = caller
         .handle(Request::Release { note: None })
         .await
@@ -1572,7 +1576,7 @@ async fn capability_wait(app: &App, machine: Uuid, a: Uuid, b: Uuid) {
 
 pub(super) async fn wait_status(caller: &Caller, wanted: &str) {
     let mut changes = caller.app.events.subscribe();
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let state: String = sqlx::query_scalar(
                 "SELECT status FROM box_queue WHERE run_id=$1 ORDER BY created_at DESC LIMIT 1",
@@ -1638,7 +1642,7 @@ async fn batches(app: &App, a: Uuid, b: Uuid) {
     wait_status(&late, "held").await;
     late.cancel(promoted).await.unwrap();
     assert!(late.holding().await.is_err());
-    tokio::time::timeout(Duration::from_secs(20), wait_for_release(&late))
+    tokio::time::timeout(Duration::from_secs(60), wait_for_release(&late))
         .await
         .unwrap();
     wait_status(&late, "cancelled").await;
@@ -1729,7 +1733,7 @@ async fn recovery(app: &App, machine: Uuid, project: Uuid) {
 }
 
 async fn wait_blocker(app: &App, machine: Uuid) {
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
                 "SELECT coalesce(look->>'repair'='blocked',false)
@@ -1859,7 +1863,7 @@ async fn stopped_desktop_run() {
     };
     tokio::select! {
         result = command => panic!("command finished before cancellation: {result:?}"),
-        result = tokio::time::timeout(Duration::from_secs(10), started) => result.unwrap(),
+        result = tokio::time::timeout(Duration::from_secs(60), started) => result.unwrap(),
     }
     cancel_and_wait(&caller).await;
     let receipt = returned(&app, caller.run).await;

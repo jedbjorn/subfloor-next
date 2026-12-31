@@ -43,29 +43,7 @@ pub(super) enum Action {
         request: String,
         note: String,
     },
-    FindV1 {
-        folder: String,
-    },
     AddProject {
-        folder: String,
-    },
-    ExportV1 {
-        project: String,
-    },
-    CheckExport {
-        project: String,
-    },
-    PreviewImport {
-        project: String,
-    },
-    ImportV1 {
-        project: String,
-        accept_flagged: bool,
-    },
-    UndoImport {
-        project: String,
-    },
-    OnboardV1 {
         folder: String,
     },
     AddDevice {
@@ -279,30 +257,8 @@ impl Action {
             "merging" => Self::Merging {
                 deploys: choice(args, "yes or no")?,
             },
-            "find-v1" => Self::FindV1 {
-                folder: folder(args)?,
-            },
             "add-project" => Self::AddProject {
                 folder: folder(args)?,
-            },
-            "onboard-v1" => Self::OnboardV1 {
-                folder: folder(args)?,
-            },
-            "export-v1" => Self::ExportV1 {
-                project: project(args)?,
-            },
-            "check-export" => Self::CheckExport {
-                project: project(args)?,
-            },
-            "preview-import" => Self::PreviewImport {
-                project: project(args)?,
-            },
-            "import-v1" => Self::ImportV1 {
-                accept_flagged: args.flag("accept-flagged"),
-                project: project(args)?,
-            },
-            "undo-import" => Self::UndoImport {
-                project: project(args)?,
             },
             "read-repo" => Self::ReadRepo {
                 project: project(args)?,
@@ -373,16 +329,7 @@ impl Action {
 pub(super) fn reads(words: &[String]) -> bool {
     let word = |at: usize| words.get(at).map(String::as_str);
     match word(0) {
-        Some(
-            super::INVENTORY
-            | "check"
-            | "find-v1"
-            | "check-export"
-            | "preview-import"
-            | "read-repo"
-            | "list-vms"
-            | "audit",
-        ) => true,
+        Some(super::INVENTORY | "check" | "read-repo" | "list-vms" | "audit") => true,
         Some("server-update") => word(1) == Some("check"),
         Some("test-box" | "cli-update") => word(2) == Some("check"),
         _ => false,
@@ -470,14 +417,7 @@ impl Action {
             | Self::Resume { .. }
             | Self::Offer { .. }
             | Self::Block { .. }
-            | Self::FindV1 { .. }
             | Self::AddProject { .. }
-            | Self::ExportV1 { .. }
-            | Self::CheckExport { .. }
-            | Self::PreviewImport { .. }
-            | Self::ImportV1 { .. }
-            | Self::UndoImport { .. }
-            | Self::OnboardV1 { .. }
             | Self::AddDevice { .. }
             | Self::RenameMachine { .. }
             | Self::ForgetMachine { .. }
@@ -506,9 +446,6 @@ impl Action {
             | Self::ReadRepo { .. }
             | Self::ListVms
             | Self::Message { .. }
-            | Self::FindV1 { .. }
-            | Self::CheckExport { .. }
-            | Self::PreviewImport { .. }
             | Self::Check { .. }
             | Self::Wait { .. }
             | Self::Enroll { .. }
@@ -755,20 +692,6 @@ sc ops cancel-work WORK
   The owner's own queued or running work.
 sc ops read-repo PROJECT
   Branch, changes and recent commits.
-Projects and v1 (FOLDER is a path such as ~/Repos/app)
+Projects
 sc ops add-project FOLDER
-  A Git repository root as a project, with the team size set for new projects.
-sc ops find-v1 FOLDER
-  Git folders and v1 data in a folder under the home.
-sc ops onboard-v1 FOLDER
-  Add, export, check and import one v1 folder; it stops at the first failure or flag.
-sc ops export-v1 PROJECT
-sc ops check-export PROJECT
-  Export v1 knowledge and check it for secrets, or check the latest export again.
-sc ops preview-import PROJECT
-sc ops import-v1 PROJECT [--accept-flagged]
-  On a project that has an import, a newer export adds new v1 records and updates untouched ones.
-  Decisions arrive proposed for the owner. A flagged export is refused; --accept-flagged only when
-  the owner saw the flags and asked to import anyway.
-sc ops undo-import PROJECT
-  The latest import, while it can be undone.";
+  A Git repository root, such as ~/Repos/app, as a project, with the team size set for new projects.";

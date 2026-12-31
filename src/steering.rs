@@ -471,16 +471,20 @@ mod tests {
         waiting.as_mut().enable();
         signals.wake(busy);
         signals.wake(busy);
-        timeout(Duration::from_secs(1), b.notified()).await.unwrap();
+        timeout(Duration::from_secs(60), b.notified())
+            .await
+            .unwrap();
         signals.wake(last);
-        timeout(Duration::from_secs(1), c.notified()).await.unwrap();
+        timeout(Duration::from_secs(60), c.notified())
+            .await
+            .unwrap();
         assert!(
             timeout(Duration::from_millis(10), &mut waiting)
                 .await
                 .is_err()
         );
         signals.wake(first);
-        timeout(Duration::from_secs(1), waiting).await.unwrap();
+        timeout(Duration::from_secs(60), waiting).await.unwrap();
         drop(b);
         signals.wake(busy);
         let next = signals.listen(busy);

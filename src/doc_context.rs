@@ -279,7 +279,7 @@ mod tests {
         }
         assert!(setup_goal("ADM", "Set up local dev."));
         assert!(setup_goal("OPS", "Help me connect a Linux dev VM."));
-        // The project admin chat walks the owner through a v1 transfer.
+        // The project admin chat helps the owner bring a v1 project in.
         assert!(setup_goal("ADM", "How do I import my v1 project?"));
         assert!(setup_goal("ADM", "Help me onboard a legacy project."));
         assert!(!setup_goal("DEV", "How do I import my v1 project?"));

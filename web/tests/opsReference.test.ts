@@ -131,7 +131,7 @@ test('what waits on the owner, and what waits on DevOps', () => {
 
 test('examples follow what the panel shows', () => {
   const plain = examples([local], machineRows([local], [], now, time))
-  assert.deepEqual(plain.map(e => e.label), ['Check the machines', 'Add a dev machine', 'Make a test box', 'Bring in v1 projects',
+  assert.deepEqual(plain.map(e => e.label), ['Check the machines', 'Add a dev machine', 'Make a test box',
     'What is waiting on me?', 'Audit the server', 'Update the server'])
   assert(plain.every(e => e.text.length <= 70 && /[.?]$/.test(e.text)))
   const bench = machine({ name: 'A machine with a very long name', observation: seen(false), checked_at: '2026-01-05T11:59:00Z' })

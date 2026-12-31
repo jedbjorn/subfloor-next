@@ -4,7 +4,7 @@
 use super::{
     exclusion,
     exclusion::WINDOWS_RUNNER,
-    images, inventory,
+    images, inventory, power,
     release::{Readiness, Requirements},
     rules::{self, Ending, Phase, Settle},
     snapshot::{self, Stop, Vm},
@@ -133,12 +133,17 @@ pub async fn event(
 
 pub async fn driver(app: App, mut stop: watch::Receiver<bool>) {
     let mut scan = tokio::time::Instant::now();
+    let mut look = scan;
     while !*stop.borrow() {
         if scan <= tokio::time::Instant::now() {
             scan = tokio::time::Instant::now() + Duration::from_secs(5);
             if let Err(e) = inventory::refresh(&app).await {
                 eprintln!("Test box inventory unavailable: {e}");
             }
+        }
+        if look <= tokio::time::Instant::now() {
+            look = tokio::time::Instant::now() + power::every();
+            power::spawn_pass(&app);
         }
         if let Err(e) = tick(&app).await {
             eprintln!("Test box leases unavailable: {e}");
@@ -233,14 +238,15 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
+pub(super) async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
     sqlx::query_as(&format!(
         "SELECT t.queue_id,t.machine_id FROM box_turns t JOIN box_queue x ON x.id=t.queue_id
          JOIN test_boxes b ON b.machine_id=t.machine_id JOIN dev_machines d ON d.id=t.machine_id
-         WHERE t.position=1 AND b.state='idle' AND b.operation IS NULL AND {LIVE}
+         WHERE t.position=1 AND b.state='idle' AND b.operation IS NULL AND b.start_after<=now() AND {LIVE}
            AND NOT ({WINDOWS_RUNNER})
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=t.machine_id)
-         ORDER BY x.lane,x.created_at,x.id,t.reachable DESC,t.equipped DESC,lower(d.name)"
+         ORDER BY x.lane,x.created_at,x.id,(t.reachable OR b.domain IS NOT NULL) DESC,t.equipped DESC,
+            coalesce(b.reset='rolling' AND b.power='off',false),lower(d.name)"
     ))
     .fetch_all(db)
     .await
@@ -249,7 +255,7 @@ async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
 /// Move the head waiter into the lease. The box's primary key makes a
 /// second promotion for the same box a no-op. A box waits while a dev
 /// runner check, a setup proof or an acceptance check uses its machine.
-async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> sqlx::Result<bool> {
+pub(super) async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> sqlx::Result<bool> {
     let _gate = exclusion::gate().await;
     let checking = exclusion::checking(machine) || busy(machine);
     let mut tx = db.begin().await?;
@@ -280,7 +286,7 @@ async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> sqlx::Result
          FROM box_queue x JOIN box_turns m ON m.queue_id=x.id
          JOIN test_boxes b ON b.machine_id=m.machine_id
          WHERE x.id=$1 AND m.machine_id=$3 AND m.position=1 AND b.state='idle' AND b.operation IS NULL
-           AND NOT ({WINDOWS_RUNNER}) AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
+           AND b.start_after<=now() AND NOT ({WINDOWS_RUNNER}) AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
     ))
     .bind(queued)
     .bind(rules::HEARTBEAT_SECONDS as f64)
@@ -500,6 +506,14 @@ pub(super) async fn keeps(app: &App, machine: Uuid) -> sqlx::Result<Option<Uuid>
 /// boxes. A managed one is reset after each loan. Returns the bytes that went
 /// and the boxes that did not answer.
 pub(crate) async fn clear(app: &App, project: Uuid) -> sqlx::Result<(u64, Vec<String>)> {
+    // One that is off is cleaned when it starts next.
+    sqlx::query(
+        "UPDATE test_boxes SET to_clear=array_append(array_remove(to_clear,$1),$1)
+         WHERE live AND NOT online AND reset='rolling' AND domain IS NOT NULL AND platform<>'windows'",
+    )
+    .bind(project)
+    .execute(&app.db)
+    .await?;
     type Idle = (Uuid, String, Option<String>, String, String);
     let boxes: Vec<Idle> = sqlx::query_as(
         "SELECT p.machine_id,p.name,b.peer_id,m.address,b.account FROM box_pool p
@@ -566,9 +580,9 @@ pub(super) async fn prepare(
         finish(app, machine, &w, "dropped").await?;
         return Ok(());
     }
+    let mut online = w.snapshots;
     let checked = match transport::status().await {
         Ok(status) => match transport::authorize(&status, &w.target) {
-            Ok(false) if !w.snapshots => Err("The test box is offline."),
             Ok(_)
                 if w.release_requirements
                     .as_ref()
@@ -580,12 +594,21 @@ pub(super) async fn prepare(
                 inventory::refresh(app).await?;
                 return Ok(());
             }
-            other => other.map(|_| ()),
+            other => other.map(|up| online |= up),
         },
         Err(_) => Err("Check Tailscale on the server."),
     };
     if let Err(message) = checked {
         return Ok(refuse(app, machine, &w, message).await?);
+    }
+    match power::wake(app, machine, &w.target).await? {
+        Ok(started) if online || started => {}
+        Ok(_) => return Ok(refuse(app, machine, &w, "The test box is offline.").await?),
+        // It runs and does not let the server in: a repair, not a start.
+        Err(Stop::Unreached(fault)) if fault != Fault::NoAnswer => {
+            return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?);
+        }
+        Err(stop) => return Ok(postpone(app, machine, &w, &stop).await?),
     }
     let (image, generation) = if w.snapshots {
         let Some(start) = prepare_snapshot(app, machine, &w).await? else {
@@ -737,7 +760,16 @@ pub(super) async fn prepare(
         .bind(json!(fingerprint))
         .execute(&mut *tx)
         .await?;
+        // Whoever waited for a tool that is there now need not wait longer.
+        sqlx::query(
+            "UPDATE box_capability_gaps g SET recheck_at=now() FROM test_boxes b
+             WHERE b.machine_id=$1 AND g.machine_id=$1 AND g.cause IS NULL AND b.os ? ('tool='||g.tool)",
+        )
+        .bind(machine)
+        .execute(&mut *tx)
+        .await?;
     }
+    forgiven(&mut tx, machine).await?;
     tx.commit().await?;
     event(
         app,
@@ -796,6 +828,13 @@ async fn prepare_snapshot(
         Ok(()) => snapshot::boot(app, &vm, &w.target, lease).await?.err(),
     };
     if let Some(stop) = stop {
+        if matches!(
+            stop,
+            Stop::Memory | Stop::Refused("start") | Stop::Unreached(Fault::NoAnswer)
+        ) {
+            postpone(app, machine, w, &stop).await?;
+            return Ok(None);
+        }
         snapshot::blocked(app, machine, &stop).await?;
         event(
             app,
@@ -910,6 +949,11 @@ async fn pack_layer(app: &App, w: &Work) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// How long a request waits before the same machine is tried again when the
+/// reason stays the same: twice as long each time, up to four hours.
+const AGAIN: &str = "interval '5 minutes'*power(2,least(g.tries,6)-1)";
+const LONGEST: &str = "interval '4 hours'";
+
 /// Record the failed match and relinquish the reservation atomically.
 /// A cancellation that raced the probe must stay cancelled.
 async fn mismatch(app: &App, machine: Uuid, w: &Work, tool: &str) -> sqlx::Result<()> {
@@ -923,7 +967,7 @@ async fn mismatch(app: &App, machine: Uuid, w: &Work, tool: &str) -> sqlx::Resul
         json!({"message":message}),
     )
     .await;
-    sqlx::query(
+    sqlx::query(&format!(
         "WITH ended AS (
             DELETE FROM box_leases WHERE id=$1 AND phase='preparing'
             RETURNING request_id,machine_id,image,project_id
@@ -931,13 +975,16 @@ async fn mismatch(app: &App, machine: Uuid, w: &Work, tool: &str) -> sqlx::Resul
             UPDATE box_queue q SET status='blocked',problem=$2 FROM ended e
             WHERE q.id=e.request_id AND q.status='preparing' AND q.finished_at IS NULL
             RETURNING q.id,e.machine_id,e.image,e.project_id
-         ) INSERT INTO box_capability_gaps(queue_id,machine_id,revision,image_id,tool)
+         ) INSERT INTO box_capability_gaps AS g(queue_id,machine_id,revision,image_id,tool)
             SELECT w.id,w.machine_id,b.revision,i.id,$3 FROM waiting w JOIN test_boxes b USING(machine_id)
             LEFT JOIN box_images i ON i.machine_id=w.machine_id AND i.kind=w.image AND i.state='current'
                 AND (w.image='fresh' OR i.project_id=w.project_id)
             ON CONFLICT(queue_id,machine_id) DO UPDATE SET revision=excluded.revision,
-                image_id=excluded.image_id,tool=excluded.tool,recheck_at=excluded.recheck_at",
-    )
+                image_id=excluded.image_id,tool=excluded.tool,cause=NULL,
+                tries=CASE WHEN {SAME} THEN g.tries+1 ELSE 1 END,
+                recheck_at=CASE WHEN {SAME} THEN now()+least({AGAIN}*2,{LONGEST}) ELSE excluded.recheck_at END",
+        SAME = "g.cause IS NULL AND g.tool=excluded.tool",
+    ))
     .bind(w.lease)
     .bind(message)
     .bind(tool)
@@ -1011,6 +1058,38 @@ async fn interrupt(app: &App, claim: &Claim, op: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// The machine works for somebody, or a person or DevOps put it in order:
+/// whoever it refused need not wait longer. The host's own repair says no
+/// such thing. Without this wait it goes round with the refusal.
+pub(super) async fn forgiven(db: &mut sqlx::PgConnection, machine: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE box_capability_gaps SET recheck_at=now() WHERE machine_id=$1 AND cause IS NOT NULL",
+    )
+    .bind(machine)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The machine did not start. The request keeps its place, reads why, and
+/// takes the next free machine or waits for this one.
+async fn postpone(app: &App, machine: Uuid, w: &Work, stop: &Stop) -> sqlx::Result<()> {
+    let request: Option<Uuid> = sqlx::query_scalar("SELECT request_id FROM box_leases WHERE id=$1")
+        .bind(w.lease)
+        .fetch_optional(&app.db)
+        .await?
+        .flatten();
+    power::failed(app, machine, stop).await?;
+    finish(app, machine, w, "not_started").await?;
+    sqlx::query("UPDATE box_queue SET problem=$2 WHERE id=$1 AND finished_at IS NULL")
+        .bind(request)
+        .bind(stop.message())
+        .execute(&app.db)
+        .await?;
+    app.changed();
+    Ok(())
+}
+
 async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sqlx::Result<()> {
     // Never lose a failed first contact. One machine finding is enough
     // for duty; each requester retains its own original place and fit.
@@ -1026,6 +1105,26 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
         UPDATE box_blocks SET event_id=receipt.id,ending='refused' FROM receipt
         WHERE machine_id=$3 AND lease_id=$1 AND closed_at IS NULL")
         .bind(w.lease).bind(message).bind(machine).execute(&mut *tx).await?;
+    // A request comes back once the machine is repaired. When that did not
+    // change what it was refused for, it waits longer each time.
+    sqlx::query(&format!(
+        "INSERT INTO box_capability_gaps AS g(queue_id,machine_id,revision,image_id,tool,cause,recheck_at)
+         SELECT q.id,b.machine_id,-1,i.id,'',
+            concat_ws(' ',$2::text,b.look->>'reason',b.look->>'note',b.look->>'residue'),now()
+         FROM box_leases l JOIN box_queue q ON q.id=l.request_id AND q.status='preparing'
+         JOIN test_boxes b ON b.machine_id=l.machine_id
+         LEFT JOIN box_images i ON i.machine_id=l.machine_id AND i.kind=l.image AND i.state='current'
+            AND (l.image='fresh' OR i.project_id=l.project_id)
+         WHERE l.id=$1
+         ON CONFLICT(queue_id,machine_id) DO UPDATE SET revision=excluded.revision,
+            image_id=excluded.image_id,tool=excluded.tool,cause=excluded.cause,
+            tries=CASE WHEN g.cause=excluded.cause THEN g.tries+1 ELSE 1 END,
+            recheck_at=CASE WHEN g.cause=excluded.cause THEN now()+{AGAIN} ELSE now() END",
+    ))
+    .bind(w.lease)
+    .bind(message)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "WITH ended AS (DELETE FROM box_leases WHERE id=$1 RETURNING request_id)
         UPDATE box_queue SET problem=$2,
@@ -1503,6 +1602,9 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
     if w.snapshots {
         return release_snapshot(app, machine, &w).await;
     }
+    // Someone may have shut it down during the loan. The look at what is left
+    // needs it up, and says so itself when it does not come.
+    let _ = power::wake(app, machine, &w.target).await?;
     let ending = w.ending.as_deref();
     let before = w
         .before
@@ -1666,6 +1768,6 @@ mod tests {
             drop(first);
             let _ = done.send(refused && !busy(machine) && Claim::take(machine).is_some());
         });
-        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert_eq!(wait.recv_timeout(Duration::from_secs(60)), Ok(true));
     }
 }

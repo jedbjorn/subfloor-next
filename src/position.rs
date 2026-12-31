@@ -16,8 +16,10 @@ mod closing;
 mod look;
 mod opening;
 
-use crate::marks::{Args, Mark};
+use crate::marks::{Args, Landing, Mark};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
+use uuid::Uuid;
 
 pub(crate) use api::routes;
 pub(crate) use closing::{pass, recover};
@@ -75,10 +77,13 @@ sc position nothing
         *self = match args.text("save or nothing")?.as_str() {
             "save" => {
                 let note = args.text("the note")?;
-                if note.chars().count() > LONGEST {
-                    return Err("Keep the note to 500 characters.".into());
+                crate::receipt::fits(&note, LONGEST, "the note")?;
+                if records.len() > POINTERS {
+                    return Err(format!(
+                        "Name the {POINTERS} records that matter most. You named {}.",
+                        records.len()
+                    ));
                 }
-                records.truncate(POINTERS);
                 Self {
                     note: Some(note),
                     records,
@@ -90,7 +95,29 @@ sc position nothing
             },
             word => return Err(format!("sc position has no “{word}” like this.")),
         };
-        Ok("Saved.".into())
+        Ok("Saved for the next chat.".into())
+    }
+
+    /// In the records at once: what cuts this turn off later takes nothing.
+    /// It replaces the chat's earlier note.
+    fn land<'a>(&'a mut self, db: &'a mut PgConnection, closing: Uuid) -> Landing<'a> {
+        Box::pin(async move {
+            sqlx::query(
+                "INSERT INTO current_states(conversation_id,run_id,grant_id,body,records)
+                 SELECT k.conversation_id,k.run_id,m.grant_id,$2,$3 FROM chat_closings k
+                 JOIN conversations c ON c.id=k.conversation_id
+                 JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+                 WHERE k.id=$1 AND k.run_id IS NOT NULL
+                 ON CONFLICT (conversation_id) DO UPDATE SET run_id=EXCLUDED.run_id,grant_id=EXCLUDED.grant_id,
+                    body=EXCLUDED.body,records=EXCLUDED.records,written_at=now()",
+            )
+            .bind(closing)
+            .bind(&self.note)
+            .bind(serde_json::json!(self.records))
+            .execute(db)
+            .await?;
+            Ok(Ok(String::new()))
+        })
     }
 
     fn missing(&self) -> Option<String> {

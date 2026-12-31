@@ -14,6 +14,7 @@ pub(crate) mod manage;
 mod managed_tests;
 #[cfg(test)]
 mod paired_tests;
+pub(crate) mod power;
 mod queue;
 pub(crate) mod release;
 pub(crate) mod repair;
@@ -53,6 +54,7 @@ pub fn routes() -> Router<App> {
         .route("/api/machines/{machine}/test-box/reset", post(reset))
         .route("/api/machines/{machine}/test-box/previous", post(previous))
         .route("/api/machines/{machine}/test-box/vms", get(vms))
+        .route("/api/machines/{machine}/test-box/vm", post(set_vm))
         .route("/api/machines/{machine}/test-box/snapshots", get(snapshots))
 }
 
@@ -154,7 +156,10 @@ fn view(row: &Row, viewer: Viewer) -> Value {
         "needs_look"
     } else if row.paused {
         "paused"
-    } else if !row.live || (!row.online && row.reset == "rolling") {
+    } else if !row.live
+        || (!row.online && row.reset == "rolling" && row.power.as_deref() != Some("off"))
+    {
+        // A VM the server shut down is ready for its next loan.
         "offline"
     } else {
         "idle"
@@ -178,8 +183,10 @@ fn view(row: &Row, viewer: Viewer) -> Value {
             out["cleanup_status"] = json!(status);
         }
     }
-    if row.reset == "snapshots" {
+    if row.domain.is_some() {
         out["power"] = json!(row.power.as_deref().unwrap_or("unknown"));
+    }
+    if row.reset == "snapshots" {
         let mut images = vec![json!({"kind":"fresh","gen":row.fresh_gen,"since":row.fresh_since})];
         for ready in row.ready.as_array().into_iter().flatten() {
             let theirs = matches!(viewer, Viewer::Project(p) if ready["project"] == p.to_string());
@@ -428,6 +435,26 @@ async fn vms(
     let provider = transport::hypervisor::Provider::for_box(crate::environments::HERE)
         .ok_or_else(|| conflict(snapshot::NO_VMS))?;
     Ok(Json(json!({"vms": snapshot::domains(&provider).await?})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VmChoice {
+    /// The VM this machine is. Empty takes the choice back.
+    vm: String,
+}
+
+async fn set_vm(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(choice): Json<VmChoice>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    power::choose(&app, id, &choice.vm).await?;
+    Ok(Json(json!({"ok":true})))
 }
 
 #[derive(Deserialize)]

@@ -25,12 +25,11 @@ const publishedChapters = [
   { name: 'interaction-posture', title: 'Interaction principles', source: 'docs/interaction-posture.md' },
   { name: 'capabilities', title: 'Capability map', source: 'docs/capabilities.md' },
   { name: 'role-posture', title: 'Role posture', source: 'docs/research/role-posture.md' },
-  { name: 'v1-transfer', title: 'v1 transfer mapping', source: 'docs/research/v1-transfer.md' },
 ]
 const publishedGroups = [
   ['Get started', ['start', 'install', 'desktop', 'tailscale']],
   ['Use Subfloor', ['workspace', 'models', 'delivery', 'jobs', 'admin']],
-  ['Reference', ['api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']],
+  ['Reference', ['api', 'verification', 'interaction-posture', 'capabilities', 'role-posture']],
 ]
 const extraPreviews = ['preview/checks-configure-phone.png', 'preview/revit-preview.png', 'preview/suggested-presets.png']
 const md = new MarkdownIt({ html: false })

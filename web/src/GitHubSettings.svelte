@@ -123,11 +123,11 @@
         {/if}
       {/if}
       {#if settings.can_bind && disconnecting !== settings.revision}
-        <p>All members can check private PRs via the server owner’s account.</p>
+        <p>All members reach private PRs via the server owner’s account.</p>
       {/if}
       {#if !settings.can_bind}
         <p>Only the server owner can {settings.repository ? 'disconnect' : 'connect'} locally.{settings.repository
-          ? ' Members can check private PRs via that account.' : ''}</p>
+          ? ' Members reach private PRs via that account.' : ''}</p>
       {:else if !settings.repository}
         <div class="actions">
           <Button variant="primary" disabled={!valid || busy || ws.stale} onclick={() => bind(repository)}>Connect repository</Button>

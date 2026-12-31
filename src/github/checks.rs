@@ -169,6 +169,17 @@ pub(super) struct Seen {
     outcome: Outcome,
 }
 
+/// The distinct checks behind what was seen.
+pub(super) fn keys(seen: &[Seen]) -> Vec<Key> {
+    let mut keys: Vec<Key> = Vec::new();
+    for s in seen {
+        if !keys.contains(&s.key) {
+            keys.push(s.key.clone());
+        }
+    }
+    keys
+}
+
 /// Check runs for `head`, pinned to the repository, head and
 /// issuer as `read` pins them. Anything off is an unreadable answer.
 pub(super) fn seen_runs(repository: &str, head: &str, page: &Value) -> Result<Vec<Seen>> {
@@ -423,6 +434,17 @@ mod tests {
                 failing: vec![]
             }
         );
+    }
+
+    #[test]
+    fn a_rerun_is_one_check_to_choose() {
+        let seen = runs(vec![
+            run(5, "Tests", "completed", Some("cancelled")),
+            run(9, "Tests", "in_progress", None),
+            run(7, "Lint", "completed", Some("success")),
+        ]);
+        let names: Vec<_> = keys(&seen).into_iter().map(|k| k.name).collect();
+        assert_eq!(names, ["Tests", "Lint"]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Bind an explicit dev check to the merged result that GitHub reports.
+//! Bind the dev check after a merge to the merged result that GitHub reports.
 use super::{
     Settings,
     bot_pr::Source,
@@ -21,8 +21,9 @@ pub(crate) struct Request<'a> {
     pub bot_pr: Option<Source>,
 }
 
-const UNAVAILABLE: &str = "Could not confirm the merged PR on GitHub. Check access and try again.";
-const CHANGED: &str = "The GitHub project settings changed. Refresh and check again.";
+const UNAVAILABLE: &str =
+    "Could not confirm the merged PR on GitHub. The server may have lost access.";
+const CHANGED: &str = "The GitHub project settings changed during the check.";
 
 #[derive(PartialEq)]
 struct Merged<'a> {
@@ -50,8 +51,9 @@ fn merged<'a>(
     if pr["state"] != "closed" || pr["merged"] != true || pr["draft"] != false {
         return Err("GitHub has not confirmed this PR as merged.");
     }
+    // The exact update goes in with its own PR, only a repair with another.
     if let Some(source) = &request.bot_pr
-        && (source.allow(request.number, request.tree).is_err()
+        && ((source.tree == request.tree) != (source.number == request.number)
             || (source.number == request.number
                 && (source.base != request.base || !source.matches(repo, pr, true))))
     {
@@ -160,7 +162,7 @@ async fn verify(db: &PgPool, request: Request<'_>) -> Result<Value, &'static str
     };
     let last = read(Read::Pull(request.number)).await?;
     if pr != merged(repo.name, &request, &last)? {
-        return Err("The PR changed during the check. Refresh and try again.");
+        return Err("The PR changed during the check.");
     }
     // collect marks each selected key unknown on an incomplete source.
     // An unavailable source without selected keys remains informational.

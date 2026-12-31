@@ -148,6 +148,15 @@ pub struct Info {
     pub created: Option<i64>,
 }
 
+/// What tells one VM from another, and the memory it takes. A VM is also
+/// found by its UUID in place of its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub name: Domain,
+    pub uuid: Uuid,
+    pub memory_mb: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome<T> {
     Done(T),
@@ -162,6 +171,7 @@ pub enum Outcome<T> {
 pub trait Hypervisor {
     fn domains(&self) -> impl Future<Output = Outcome<Vec<String>>> + Send;
     fn state(&self, domain: &Domain) -> impl Future<Output = Outcome<Power>> + Send;
+    fn facts(&self, domain: &Domain) -> impl Future<Output = Outcome<Facts>> + Send;
     fn start(&self, domain: &Domain) -> impl Future<Output = Outcome<()>> + Send;
     /// Ask the guest to shut down and wait up to `wait`. Done(true) when it
     /// is off; Done(false) when it is still running after the wait.
@@ -217,6 +227,9 @@ impl Hypervisor for Provider {
     async fn state(&self, domain: &Domain) -> Outcome<Power> {
         dispatch!(self, p => p.state(domain))
     }
+    async fn facts(&self, domain: &Domain) -> Outcome<Facts> {
+        dispatch!(self, p => p.facts(domain))
+    }
     async fn start(&self, domain: &Domain) -> Outcome<()> {
         dispatch!(self, p => p.start(domain))
     }
@@ -270,6 +283,7 @@ pub struct LibvirtLocal {
 enum Op<'a> {
     Domains,
     State(&'a Domain),
+    Facts(&'a Domain),
     Start(&'a Domain),
     Shutdown(&'a Domain),
     Destroy(&'a Domain),
@@ -287,6 +301,7 @@ impl Op<'_> {
         let words: Vec<&str> = match self {
             Op::Domains => vec!["list", "--all", "--name"],
             Op::State(d) => vec!["domstate", "--domain", d.as_str()],
+            Op::Facts(d) => vec!["dumpxml", "--domain", d.as_str()],
             Op::Start(d) => vec!["start", "--domain", d.as_str()],
             Op::Shutdown(d) => vec!["shutdown", "--domain", d.as_str()],
             Op::Destroy(d) => vec!["destroy", "--domain", d.as_str()],
@@ -327,7 +342,7 @@ impl Op<'_> {
     fn changes(&self) -> bool {
         !matches!(
             self,
-            Op::Domains | Op::State(_) | Op::Snapshots(_) | Op::Info(..)
+            Op::Domains | Op::State(_) | Op::Facts(_) | Op::Snapshots(_) | Op::Info(..)
         )
     }
 }
@@ -357,8 +372,15 @@ fn classify(code: Option<i32>, stderr: &str) -> Outcome<()> {
 
 impl LibvirtLocal {
     pub fn new() -> Self {
+        // The server reads and shuts down VMs by itself. A test or scratch
+        // server without a stand-in must never reach this computer's own.
+        let own = if cfg!(test) || crate::instance::asked() {
+            "/bin/false"
+        } else {
+            "/usr/bin/virsh"
+        };
         Self::with(
-            super::super::dev::program("SF_VIRSH", "/usr/bin/virsh"),
+            super::super::dev::program("SF_VIRSH", own),
             Limits::default(),
         )
     }
@@ -461,6 +483,20 @@ fn element<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     Some(xml[start..end].trim())
 }
 
+/// Read a VM's identity and memory from `dumpxml`, which counts in KiB.
+pub fn parse_facts(xml: &str) -> Option<Facts> {
+    let memory = &xml[xml.find("<memory")?..];
+    let (tag, rest) = memory.split_once('>')?;
+    if tag.contains("unit=") && !tag.contains("KiB") {
+        return None;
+    }
+    Some(Facts {
+        name: Domain::parse(element(xml, "name")?)?,
+        uuid: Uuid::parse_str(element(xml, "uuid")?).ok()?,
+        memory_mb: rest.split('<').next()?.trim().parse::<u64>().ok()? / 1024,
+    })
+}
+
 /// Read the facts the server needs from `snapshot-dumpxml`. Only the
 /// snapshot's own `<disks>` list counts, not the domain definition inside.
 pub fn parse_info(xml: &str) -> Option<Info> {
@@ -508,6 +544,14 @@ impl Hypervisor for LibvirtLocal {
     async fn state(&self, domain: &Domain) -> Outcome<Power> {
         match self.call(Op::State(domain)).await {
             Outcome::Done(text) => Outcome::Done(Power::parse(&text)),
+            Outcome::Refused => Outcome::Refused,
+            Outcome::Unknown => Outcome::Unknown,
+        }
+    }
+
+    async fn facts(&self, domain: &Domain) -> Outcome<Facts> {
+        match self.call(Op::Facts(domain)).await {
+            Outcome::Done(xml) => parse_facts(&xml).map_or(Outcome::Refused, Outcome::Done),
             Outcome::Refused => Outcome::Refused,
             Outcome::Unknown => Outcome::Unknown,
         }

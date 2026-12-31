@@ -185,7 +185,13 @@ mod tests {
         assert_eq!(needs.arch.as_deref(), Some(std::env::consts::ARCH));
         assert!(needs.user_namespaces && needs.tools.iter().any(|tool| tool == "cargo"));
         let tests: Vec<_> = plan.test.iter().map(|s| (s.run.as_str(), s.on)).collect();
-        assert_eq!(tests, [("scripts/release/test-upgrade", On::TestBox)]);
+        // What a copy without Git history skips on the server runs on the box.
+        let expected = [
+            ("scripts/release/test-all", On::Server),
+            ("scripts/release/test-upgrade", On::TestBox),
+            ("scripts/release/test-all update ops-fleet", On::TestBox),
+        ];
+        assert_eq!(tests, expected);
         for step in plan.build.iter().chain(&plan.test) {
             let script = step.run.split_whitespace().next().unwrap();
             assert!(root.join(script).is_file(), "{}", step.run);

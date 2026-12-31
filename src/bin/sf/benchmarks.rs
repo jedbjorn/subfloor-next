@@ -21,6 +21,11 @@ impl Command {
             Self::Import { project, folder } => {
                 anyhow::ensure!(folder.is_dir(), "{} is not a folder", folder.display());
                 let found = scan::scan(&folder);
+                anyhow::ensure!(
+                    found.len() <= scan::FILES,
+                    "This folder holds more than {} files. Import its folders one at a time",
+                    scan::FILES
+                );
                 for files in found.chunks(100) {
                     let files: Vec<Value> = files
                         .iter()

@@ -588,7 +588,7 @@ impl Sprint<'_> {
     ) -> Result<()> {
         current(self.app, self.id).await?;
         let mut progress = message.to_owned();
-        if let Err(e) = outputs::publish(self.app, &job.worktree, self.id).await {
+        if let Err(e) = outputs::publish(self.app, &job.worktree, self.id, "DEV").await {
             progress += &format!(" · Output warning: {e}");
         }
         let mut comparison = None;

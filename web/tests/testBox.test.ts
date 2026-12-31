@@ -21,7 +21,8 @@ test('a snapshot box shows its image age and power in fixed words', () => {
   assert.equal(boxImages({ ...box, images: [...box.images!, ready] }, now), 'Fresh 3 h · Ready 3 d')
   assert.equal(powerWords[box.power!], 'Off')
   assert.equal(powerWords.unknown, 'Power unknown')
-  assert.equal(boxState(box), 'Idle')
+  assert.equal(boxState(box), 'Off, starts when needed')
+  assert.equal(boxState({ ...box, power: 'running' }), 'Idle')
   assert.equal(lookWords.unknown, 'The host could not confirm the last reset.')
 })
 

@@ -274,6 +274,9 @@ def exercise(h, project):
         for number, item in enumerate((original, repaired), 1):
             drive = item["drive"]
             assert drive["passed"] and drive["omitted"] and item["tree"] in drive["log"]
+            for left in ("link.jpg (not a plain file)", "pipe.png (not a plain file)", "nested (not a plain file)",
+                         "fake.png (no PNG, GIF, JPEG, WebP, MP4 or WebM)"):
+                assert left in drive["log"].split("Not taken as proof: ")[1].split("\n")[0], drive["log"]
             label = "Original" if number == 1 else "Repaired"
             assert "Calculator / " + label in drive["log"]
             if not HAS_FIREFOX:

@@ -254,7 +254,7 @@ export type Refusal = {
 export type MessageWait = {
   thread_id: string; subject: string; limit: number; roles: [string, string]
   project_id?: string; project_name?: string; conversation_id?: string; from_conversation?: string
-  created_at: string
+  created_at: string; held: 'hops' | 'hourly' | 'failed'
 }
 export type MessageKind = 'request' | 'escalation' | 'info' | 'done'
 /** A role's message on a turn: the one that woke it, ones it read, ones it sent. */
@@ -263,7 +263,7 @@ export interface RoleMessage {
   kind: MessageKind; body: string; created_at: string
   from_role: string; from_seat?: number; to_role: string; to_seat?: number
   from_project?: string; to_project?: string
-  held?: 'hops' | 'hourly' | 'gone'; woke?: boolean; pending?: boolean
+  held?: 'hops' | 'hourly' | 'gone' | 'failed'; woke?: boolean; pending?: boolean
   reply?: { kind: MessageKind; body: string; created_at: string; from_role: string }
 }
 /** A pull request whose merge waits on the person: on GitHub, or for their word here. */
@@ -665,7 +665,7 @@ export interface Run extends WorkRefs {
   job_parent: string | null
   /** REV uses a release here before it is published. */
   live_drive?: boolean
-  job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested' | 'resume_ms'> | null
+  job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested' | 'resume_ms' | 'job_wake'> | null
   timing?: Timing | null
   cancel_requested: boolean
   cached_input_tokens: number | null
@@ -811,7 +811,6 @@ export interface Decision extends ItemRef {
   distilled_from: { id: string; number: number } | null
   /** The lines a retired long record was distilled into. */
   distilled_into: { id: string; number: number }[]
-  replaces: ItemRef[]
   features: ItemRef[]
   later: boolean
   body: string
@@ -819,14 +818,12 @@ export interface Decision extends ItemRef {
   /** Whose decision it is. Null for a project's sole member. */
   author: string | null
   supersedes: string | null
-  /** In force, proposed by a v1 import, or out of force. */
-  status: 'active' | 'proposed' | 'superseded' | 'obsolete'
+  /** In force or out of force. */
+  status: 'active' | 'superseded' | 'obsolete'
   retired_why: RetiredWhy | null
   retired_at: string | null
   /** The entry that took its place, of either kind. */
   replaced_by: string | null
-  /** From a v1 import that has not been undone. */
-  imported?: boolean
   /** The stream it belongs to. A longer record without one goes by its features. */
   stream_id?: string | null
 }

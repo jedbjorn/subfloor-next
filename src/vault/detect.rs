@@ -144,21 +144,6 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
     found
 }
 
-/// Kinds of likely secrets in one text, each kind once (the v1 import's
-/// check; vault values are added by the caller).
-pub(crate) fn kinds(text: &str) -> Vec<&'static str> {
-    let mut kinds = Vec::new();
-    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
-        kinds.push(PRIVATE_KEY);
-    }
-    for (kind, _) in shapes(text) {
-        if kind != PRIVATE_KEY && !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-    kinds
-}
-
 // ---------------------------------------------------------------------------
 // Fingerprints.
 
@@ -847,7 +832,6 @@ mod tests {
             "AKIA is the prefix of an AWS key",
         ] {
             assert!(detect_with(&none, &salt, clean).is_empty(), "{clean}");
-            assert!(kinds(clean).is_empty(), "{clean}");
         }
     }
 

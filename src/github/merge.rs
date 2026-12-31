@@ -264,7 +264,7 @@ async fn give(
          FROM pull_requests p JOIN runs r ON r.id=p.run_id
          JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN github_projects g ON g.project_id=p.project_id
-         WHERE p.project_id=$1 AND p.number=$2
+         WHERE p.project_id=$1 AND p.number=$2 AND p.branch IS NOT NULL
          ORDER BY lower(p.repository)=lower(coalesce(g.repository,'')) DESC,p.created_at DESC
          LIMIT 1 FOR UPDATE OF p",
     )
@@ -709,7 +709,8 @@ struct Row {
     project_id: Uuid,
     repository: String,
     number: i32,
-    branch: String,
+    /// None for one the host didn't open: a person merges that on GitHub.
+    branch: Option<String>,
     head_sha: String,
     approved_tree: Option<String>,
     ci_state: String,
@@ -882,41 +883,57 @@ fn fresh(pr: &Value, repository: &str, number: i32, branch: &str) -> Option<Fres
     })
 }
 
-/// Record a merge GitHub confirmed, once. Starts the follow-up.
-async fn merged(
-    app: &App,
-    row: &Row,
-    grant: Uuid,
+/// Write down a merge GitHub confirmed, once, with the word that allowed it
+/// if there is one. Starts the follow-up. The pull request comes first here
+/// and in the watcher, so the two never wait on each other.
+pub(super) async fn settle(
+    db: &mut sqlx::PgConnection,
+    pull_request: Uuid,
+    grant: Option<Uuid>,
     head: &str,
     sha: &str,
     by_host: bool,
 ) -> sqlx::Result<()> {
-    let mut tx = app.db.begin().await?;
-    sqlx::query(
-        "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,by_host,state,merge_sha,
-            merged_at,next_follow_at)
-         VALUES ($1,$2,$3,$4,$5,'unknown',$6,'merged',$7,now(),now())
-         ON CONFLICT (pull_request) DO UPDATE SET state='merged',merge_sha=$7,merged_at=now(),
-            next_follow_at=now() WHERE merges.state='merging'",
-    )
-    .bind(row.id)
-    .bind(row.project_id)
-    .bind(grant)
-    .bind(head)
-    .bind(row.approved_tree.as_deref().unwrap_or(head))
-    .bind(by_host)
-    .bind(sha)
-    .execute(&mut *tx)
-    .await?;
     // The watcher records the merged state on its next read: read now.
     sqlx::query(
         "UPDATE pull_requests SET merge_wait=NULL,merge_reason=NULL,merge_next_at=NULL,
             merge_checked_at=now(),next_poll_at=CASE WHEN state='open' THEN now() ELSE next_poll_at END
          WHERE id=$1",
     )
-    .bind(row.id)
-    .execute(&mut *tx)
+    .bind(pull_request)
+    .execute(&mut *db)
     .await?;
+    sqlx::query(
+        "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,by_host,state,merge_sha,
+            merged_at,next_follow_at)
+         SELECT p.id,p.project_id,coalesce($2,(SELECT g.id FROM merge_word(p) g
+                ORDER BY g.kind='pr' DESC,g.granted_at LIMIT 1)),
+            $3,coalesce(p.approved_tree,$3),'unknown',$5,'merged',$4,now(),now()
+         FROM pull_requests p WHERE p.id=$1
+         ON CONFLICT (pull_request) DO UPDATE SET state='merged',merge_sha=$4,merged_at=now(),
+            next_follow_at=now() WHERE merges.state='merging'",
+    )
+    .bind(pull_request)
+    .bind(grant)
+    .bind(head)
+    .bind(sha)
+    .bind(by_host)
+    .execute(&mut *db)
+    .await?;
+    Ok(())
+}
+
+/// Record what this pass merged, or found merged.
+async fn merged(
+    app: &App,
+    row: &Row,
+    grant: Option<Uuid>,
+    head: &str,
+    sha: &str,
+    by_host: bool,
+) -> sqlx::Result<()> {
+    let mut tx = app.db.begin().await?;
+    settle(&mut tx, row.id, grant, head, sha, by_host).await?;
     tx.commit().await?;
     watch::wake();
     WAKE.notify_one();
@@ -946,6 +963,9 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     if row.merge_state.as_deref() == Some("merged") {
         return Ok(());
     }
+    let Some(branch) = row.branch.as_deref() else {
+        return Ok(());
+    };
     let merging = row.merge_state.as_deref() == Some("merging");
     let live = grants(&app.db, &row).await?;
     // Nothing merges without a grant, however green.
@@ -975,20 +995,14 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         .get(Read::Pull(row.number))
         .await
         .ok()
-        .and_then(|v| fresh(&v, name, row.number, &row.branch))
+        .and_then(|v| fresh(&v, name, row.number, branch))
     else {
         return Ok(wait(app, &row, Some(Wait::Github), None).await?);
     };
     if pr.state == "merged" {
         let sha = pr.merge_sha.as_deref().unwrap_or(&pr.head);
-        let by = row
-            .merge_grant
-            .or(grant.map(|g| g.id))
-            .or(live.first().map(|g| g.id));
-        if let Some(by) = by {
-            merged(app, &row, by, &pr.head, sha, merging).await?;
-        }
-        return Ok(());
+        let by = row.merge_grant.or(grant.map(|g| g.id));
+        return Ok(merged(app, &row, by, &pr.head, sha, merging).await?);
     }
     if pr.state == "closed" {
         forget(&app.db, &row).await?;
@@ -1119,7 +1133,7 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
          WHERE g.id=$1 AND g.revoked_at IS NULL AND (g.pr_id=p.id
            OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE
                AND NOT unread_answer(p.run_id)))
-           AND EXISTS(SELECT FROM runs r WHERE r.id=p.run_id AND git_handoff(r,p.project_id,true)) FOR SHARE OF g,j",
+           AND EXISTS(SELECT FROM runs r WHERE r.id=p.run_id AND git_handoff(r,p.project_id,true)) FOR SHARE OF p,g,j",
     )
     .bind(grant.id)
     .bind(row.id)
@@ -1160,7 +1174,7 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
                     && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
             });
             match (body["merged"] == true, sha) {
-                (true, Some(sha)) => merged(app, &row, grant.id, &pr.head, sha, true).await?,
+                (true, Some(sha)) => merged(app, &row, Some(grant.id), &pr.head, sha, true).await?,
                 // An answer that doesn't say what happened: read again soon.
                 _ => wait(app, &row, Some(Wait::Github), None).await?,
             }
@@ -1205,7 +1219,8 @@ struct Follow {
     project_id: Uuid,
     run_id: Uuid,
     merge_sha: String,
-    branch: String,
+    /// The host's own branch, which goes. Dependabot removes its own.
+    branch: Option<String>,
     number: i32,
     repository: String,
     base_sha: Option<String>,
@@ -1222,7 +1237,8 @@ struct Follow {
     unfinished: bool,
 }
 
-/// After a merge, in order and each once: delete the `sf/` branch, fetch
+/// After a merge, by the host or on GitHub, in order and each once: delete the
+/// `sf/` branch, fetch
 /// the default branch into `refs/subfloor/base/<branch>`, move a clean checkout on
 /// the default branch forward, queue the integration check for it.
 async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
@@ -1261,9 +1277,9 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
         revision: f.revision.unwrap_or(0),
         name,
     };
-    if !f.branch_deleted {
+    if let Some(branch) = f.branch.as_deref().filter(|_| !f.branch_deleted) {
         let gone = repo
-            .send(Write::DeleteRef { branch: &f.branch })
+            .send(Write::DeleteRef { branch })
             .await
             .is_ok_and(|r| matches!(r.status, 204 | 404 | 422));
         if gone {
@@ -1356,8 +1372,7 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
     }
     let head = crate::runner::acceptance::head(&f.path, &f.merge_sha).await;
     // The integration check is for the merge commit itself: a checkout with
-    // later commits on top, or a base that moved past the merge, waits for
-    // the operator's own check.
+    // later commits on top, or a base that moved past the merge, gets none.
     if head.as_ref().is_some_and(|h| h.commit != f.merge_sha) {
         return done(
             app,

@@ -138,6 +138,9 @@ struct New {
     options: Vec<Choice>,
     #[serde(default)]
     replaces: Option<Value>,
+    /// Something secret in it was masked.
+    #[serde(skip)]
+    secret: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,12 +182,16 @@ fn number(id: &Value) -> Option<i64> {
 impl New {
     /// Clean text with nothing secret in it, or what to change.
     fn check(mut self) -> Result<Self, String> {
-        let clean = |text: &str| {
+        let mut secret = false;
+        let mut clean = |text: &str| {
             let text = line(text);
             seen(At::new("question", Direction::Model), &text);
-            scrub_owned(text)
+            let (text, masked) = crate::receipt::masked(text);
+            secret |= masked;
+            text
         };
-        self.topic = clip(&clean(&self.topic), 60);
+        self.topic = clean(&self.topic);
+        crate::receipt::fits(&self.topic, 60, "the topic")?;
         self.question = clean(&self.question);
         let named = clip(&self.question, 60);
         if self.question.is_empty() {
@@ -216,6 +223,7 @@ impl New {
                     .into(),
             );
         }
+        self.secret = secret;
         Ok(self)
     }
 }
@@ -274,9 +282,12 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         return Err(ENDED.into());
     };
     let mut done = Vec::new();
+    let mut secret = asked.iter().any(|q| q.secret);
     for w in args.withdraw {
         let n = number(&w.id).ok_or("Name an open question, such as Q57.")?;
-        let reason = scrub_owned(clip(&line(&w.reason), 400));
+        let (reason, masked) = crate::receipt::masked(line(&w.reason));
+        crate::receipt::fits(&reason, 400, "the reason")?;
+        secret |= masked;
         let gone = sqlx::query(
             "UPDATE questions SET status='withdrawn',reason=$5,closed_at=clock_timestamp(),changed_at=clock_timestamp()
              WHERE number=$1 AND owner_login=$2 AND project_id IS NOT DISTINCT FROM $3 AND role=$4 AND status='open'",
@@ -388,6 +399,9 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
                 "Go on with what does not depend on it, or end your turn. The answer reaches you as a message."
             }
         ));
+    }
+    if secret {
+        done.push(crate::receipt::MASKED.into());
     }
     Ok(done.join(" "))
 }

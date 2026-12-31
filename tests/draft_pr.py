@@ -259,18 +259,7 @@ def exercise(h, project, fresh):
     ids = commits(pull)
     assert len(ids) == 2 and len(pulls()) == 2, (ids, pulls())
     assert [git("rev-parse", i + "^{tree}") for i in ids] == [first["tree"], second["tree"]]
-    # Check PR knows the host's own two commits, and no one else's.
-    def check_pr():
-        view = request("runs/" + run["id"] + "/github")
-        data = api("runs/" + run["id"] + "/github", {"number": pull["number"], "revision": view["settings"]["revision"],
-                                                      "expected": (view["receipt"] or {}).get("id")})
-        return data["receipt"]["result"]
-    pulls_file.write_text(json.dumps([{**p, "draft": p["number"] != pull["number"]} for p in pulls()]))
-    assert check_pr() == "match"
-    kept = sql(f"SELECT message FROM branch_commits WHERE run_id='{run['id']}' AND position=2")
-    sql(f"DELETE FROM branch_commits WHERE run_id='{run['id']}' AND position=1")
-    assert check_pr() == "wrong_parent" and "Review round 2." in kept
-    pulls_file.write_text(json.dumps([{**p, "draft": True} for p in pulls()]))
+    assert "Review round 2." in sql(f"SELECT message FROM branch_commits WHERE run_id='{run['id']}' AND position=2")
     browser("repaired", r"PR #\d+ · CI passed$", run)
     print("✓ Red and approved: one repair with the check's name, its state on the base and the end of its log,"
           " masked. A second commit on the same branch and PR.", flush=True)

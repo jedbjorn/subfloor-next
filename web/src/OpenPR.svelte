@@ -13,7 +13,8 @@
   import { headline, stands, type PullWatch } from './prWatch'
 
   // The host pushes the approved tree to a new sf/ branch and opens a draft PR.
-  type Pull = { repository: string; number: number; branch: string; url: string; draft: boolean; state: string; head: string; squashed?: boolean }
+  // Dependabot's own PR has no branch of the host.
+  type Pull = { repository: string; number: number; branch: string | null; url: string; draft: boolean; state: string; head: string; squashed?: boolean }
   type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null; watch: PullWatch | null; refused?: Refusal | null; replaced?: Replaced | null }
 
   let { runId, round, rounds }: { runId: string; round?: DeliveryRound; rounds?: number } = $props()
@@ -54,7 +55,7 @@
     <h3><Status state={head.state ?? 'done'} size="heading" decorative/> {head.label}</h3>
     {#if !watch?.merge}<p class="row wrap">
       <a href={pull.url} target="_blank" rel="noopener noreferrer">PR #{pull.number}<ExternalLink size={13}/></a>
-      {#if (watch?.state ?? 'open') === 'open'}<span class="dim">· {watch ? stands(watch) : pull.draft ? 'Draft' : 'Open'} · </span>{:else}<span class="dim">· </span>{/if}<code>{pull.branch}</code>
+      {#if (watch?.state ?? 'open') === 'open'}<span class="dim">· {watch ? stands(watch) : pull.draft ? 'Draft' : 'Open'}</span>{/if}{#if pull.branch}<span class="dim">·</span><code>{pull.branch}</code>{/if}
     </p>{/if}
     {#if watch?.merge}
       <MergeLine {runId} {watch} branch={pull.branch} url={pull.url} {round} {rounds}

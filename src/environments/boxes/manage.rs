@@ -1,6 +1,6 @@
 //! Machine operations shared by the owner, DevOps and project ADM.
 //! Callers check the role. The host checks the physical guest under a claim.
-use super::{exclusion, inventory, lease, rules, snapshot};
+use super::{exclusion, inventory, lease, power, rules, snapshot};
 use crate::{
     Api, App, bad, conflict,
     runner::boxes::{
@@ -72,7 +72,7 @@ pub(super) async fn reserve_repair(app: &App, id: Uuid) -> Api<lease::Claim> {
 }
 
 // Pause closes admission, not a person's or role's repair work.
-async fn act(app: &App, id: Uuid) -> Api<lease::Claim> {
+pub(super) async fn act(app: &App, id: Uuid) -> Api<lease::Claim> {
     reserve_guest(app, id, false, true)
         .await?
         .ok_or_else(|| conflict(BUSY))
@@ -125,6 +125,10 @@ async fn reserve_guest(
     .await?;
     if busy {
         return Err(conflict(BUSY));
+    }
+    if manual {
+        // A person or DevOps is at the machine.
+        lease::forgiven(&mut tx, id).await?;
     }
     let claim = lease::Claim::take(id);
     tx.commit().await?;
@@ -250,6 +254,7 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
     if first.is_none() {
         free_to_register(app, id).await?;
     }
+    power::up(app, id, &target).await?;
     let fingerprint = transport::fingerprint(&target)
         .await
         .map_err(|fault| bad(lease::unreached(fault, snapshot::NO_ANSWER)))?;
@@ -304,7 +309,7 @@ pub(crate) async fn retire(_app: &App, _id: Uuid, _revision: i64) -> Api<()> {
     ))
 }
 
-async fn target(app: &App, id: Uuid) -> Api<Target> {
+pub(super) async fn target(app: &App, id: Uuid) -> Api<Target> {
     sqlx::query_as(
         "SELECT b.peer_id,b.account,m.address FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
          WHERE b.machine_id=$1 AND b.live"
@@ -440,6 +445,7 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
         return Err(sign_in(place));
     }
     let guest = target(app, id).await?;
+    power::up(app, id, &guest).await?;
     // What did not report back may still write to the kept checkout.
     let keep = lease::keeps(app, id).await?.filter(|_| !uncertain);
     let mut after = cleaned(app, id, &guest, keep).await?;
@@ -575,6 +581,7 @@ async fn command_target(
     }
     check_sign_in(&places)?;
     let guest = target(app, id).await?;
+    power::up(app, id, &guest).await?;
     let before = transport::fingerprint(&guest)
         .await
         .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
@@ -889,6 +896,7 @@ async fn check_guest(
     {
         return Ok(vec![lease::UNKNOWN.to_owned()]);
     }
+    power::up(app, id, &guest).await?;
     let uncertain = uncertain || repair.is_some();
     let (found, log) = lease::Return {
         machine: id,
@@ -1070,6 +1078,7 @@ async fn to_fresh(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()
             .bind(id)
             .execute(&app.db)
             .await?;
+            lease::forgiven(&mut *app.db.acquire().await?, id).await?;
             app.changed();
             lease::poke();
             Ok(())
@@ -1146,6 +1155,7 @@ async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static
             fault,
             "The VM started but the box did not answer in time. Check its Tailscale SSH rule.",
         ))),
+        Err(stop @ snapshot::Stop::Memory) => Err(conflict(stop.message())),
         Err(stop) => {
             snapshot::blocked(app, id, &stop).await?;
             Err(conflict("The VM did not confirm it started. Check the VM."))
@@ -1156,8 +1166,8 @@ async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static
 /// A read-only look: the tailnet tags, and when the box is up and free a
 /// census that proves it answers as its account. Nothing is recorded.
 pub(crate) async fn census(app: &App, id: Uuid) -> Api<String> {
-    let (reset, power, leased) = sqlx::query_as::<_, (String, Option<String>, bool)>(
-        "SELECT b.reset,b.power,
+    let (power, leased) = sqlx::query_as::<_, (Option<String>, bool)>(
+        "SELECT b.power,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
              FROM test_boxes b WHERE b.machine_id=$1",
     )
@@ -1167,8 +1177,8 @@ pub(crate) async fn census(app: &App, id: Uuid) -> Api<String> {
     .ok_or_else(|| conflict(STALE))?;
     let online = qualifies(app, id).await?;
     if !online {
-        return Ok(if reset == "snapshots" && power.as_deref() == Some("off") {
-            "Tagged tag:sf-test. The VM is off; start it to check the box itself.".into()
+        return Ok(if power.as_deref() == Some("off") {
+            "Tagged tag:sf-test. The VM is off and starts when needed.".into()
         } else {
             "Tagged tag:sf-test but offline on the tailnet.".into()
         });

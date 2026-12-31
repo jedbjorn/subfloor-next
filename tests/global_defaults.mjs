@@ -106,21 +106,33 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   assert.equal(await button('Use global default', dialog).count(), 0)
   await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('claude')
   await pickModel(dialog, 'opus')
+  // The row says where its value is from at once; Saved stands beside it and leaves by itself,
+  // so the page itself notes what the row says then.
+  const noteSaved = () => page.evaluate(() => {
+    window.rowSaved = undefined
+    new MutationObserver((_, watch) => {
+      const row = document.querySelector('[aria-label="Project model presets"] [aria-label="Edit DEV preset"]')?.parentElement
+      if (!row?.querySelector('[role=status]')) return
+      watch.disconnect()
+      window.rowSaved = row.innerText.split(/\s+/).filter(Boolean)
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  const rowSaved = async () => (await page.waitForFunction(() => window.rowSaved)).jsonValue()
+  await noteSaved()
   await button('Save preset', dialog).click()
   await closed()
   await row('DEV', projectModels).getByText('opus', { exact: true }).waitFor()
-  // The row says where its value is from at once; Saved stands beside it and leaves.
-  await text('Project', row('DEV', projectModels)).waitFor({ timeout: 2000 })
+  assert.deepEqual(await rowSaved(), ['Saved', 'Project', 'Edit'])
   await text('Saved', row('DEV', projectModels)).waitFor({ state: 'detached' })
   await at('&tab=settings&settings=presets&preset=medium')
   await text('Project', row('DEV', projectModels)).waitFor()
   await looks('project-presets', () => at('&tab=settings&settings=presets&preset=medium'))
   await button('Edit DEV preset', projectModels).click()
+  await noteSaved()
   await button('Use global default', dialog).click()
   await closed()
   await row('DEV', projectModels).getByText('sonnet', { exact: true }).waitFor()
-  await text('Global', row('DEV', projectModels)).waitFor({ timeout: 2000 })
-  await text('Saved', row('DEV', projectModels)).waitFor()
+  assert.deepEqual(await rowSaved(), ['Saved', 'Global', 'Edit'])
 
   const delivery = async () => {
     await at('&tab=settings&settings=presets&preset=medium')

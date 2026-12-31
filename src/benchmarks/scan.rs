@@ -3,8 +3,8 @@ use std::{io::Read, path::Path, time::SystemTime};
 
 /// The most one result holds, in bytes.
 pub const LIMIT: usize = 16 * 1024;
-/// The most files one folder is read for.
-const FILES: usize = 500;
+/// The most files one folder is read for. `scan` finds one more to show it.
+pub const FILES: usize = 500;
 
 pub struct Found {
     /// Below the folder, with `/`.
@@ -34,7 +34,7 @@ fn walk(folder: &Path, below: &str, depth: usize, found: &mut Vec<Found>) {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if found.len() == FILES || name.starts_with('.') || name.eq_ignore_ascii_case("README.md") {
+        if found.len() > FILES || name.starts_with('.') || name.eq_ignore_ascii_case("README.md") {
             continue;
         }
         let path = format!("{below}{name}");

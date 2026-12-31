@@ -248,6 +248,36 @@ def exercise(h, project, fresh):
     print("✓ A project vault token reaches the push child the same way; gh reads keep their existing token path.",
           flush=True)
 
+    # Reads take the project's own token, follow its rotation and fall back
+    # to the sign-in while the vault is locked. Another project's never comes.
+    def read():
+        (root / "gh-env.log").unlink(missing_ok=True)
+        # The host reads a pull request at most every few seconds.
+        h.sql("UPDATE pull_requests SET last_read_at=NULL")
+        request("runs/" + run["id"] + "/github/watch", {})
+        seen = [c for c in map(json.loads, (root / "gh-env.log").read_text().splitlines()) if c["api"]]
+        assert seen and not any("GITHUB_TOKEN" in c["names"] for c in seen)
+        return {("GH_TOKEN" in c["names"], c["token_ok"]) for c in seen}
+
+    entry = next(e for e in request("vault?project=" + project["id"])["entries"] if e["name"] == "GitHub")
+    rotated, foreign = made_up("gh" + "p"), made_up("gh" + "p")
+    request("vault/entries", {"name": "GitHub", "kind": "github", "value": foreign, "project_id": fresh["id"]})
+    assert read() == {(True, True)}
+    request(f"vault/entries/{entry['id']}/rotate", {"value": rotated, "version": 1})
+    assert read() == {(True, False)}
+    (root / "gh-token").write_text(rotated)
+    assert read() == {(True, True)}
+    key, aside = h.state / "vault.key", root / "vault.key.aside"
+    h.stop()
+    key.rename(aside)
+    h.launch()
+    assert request("vault")["state"] == "locked" and read() == {(False, False)}
+    h.stop()
+    aside.rename(key)
+    h.launch()
+    assert read() == {(True, True)}
+    print("✓ A project's token feeds only its own gh reads, follows rotation and falls back when locked.", flush=True)
+
     # The harness side: no gh configuration, key file, database socket or
     # GH_* variable, and no other process to look into.
     assert (h.state / "vault.key").is_file() and (h.state / "pg").is_dir()
@@ -284,7 +314,7 @@ def exercise(h, project, fresh):
         "database": dump,
         "push child arguments and environment": (remote_root(h) / "processes.log").read_text(errors="replace"),
     }
-    for token in (login_token, vault_token):
+    for token in (login_token, vault_token, rotated, foreign):
         for place, text in places.items():
             where = [line.replace(token, "<token>")[:400] for line in text.splitlines() if token in line]
             assert not where, (place, where)

@@ -190,8 +190,8 @@ async fn upgrade_gives_every_entry_to_its_person() {
     assert_eq!(text(&db, &entry("d3")).await, format!("{MEMBER} active - - -"));
     // One that was to replace a decision already out of force stays out.
     assert_eq!(text(&db, &entry("d7")).await, format!("{MEMBER} obsolete - - -"));
-    // The v1 proposal is still one.
-    assert_eq!(text(&db, &entry("d4")).await, format!("{OWNER} proposed - - -"));
+    // A v1 proposal nobody accepted was never in force and is not now.
+    assert_eq!(text(&db, &entry("d4")).await, format!("{OWNER} obsolete - - -"));
     // Both preferences are global and in force, and none is queued.
     assert_eq!(
         text(&db, "SELECT string_agg(owner||' '||current||' '||(project_id IS NULL),',' ORDER BY owner)
@@ -289,7 +289,7 @@ impl Case {
         self.entry(found).await
     }
 
-    async fn file_in(&self, login: &str, run: Uuid, body: &str, preference: bool, wide: bool) -> Result<&'static str, String> {
+    async fn file_in(&self, login: &str, run: Uuid, body: &str, preference: bool, wide: bool) -> Result<String, String> {
         file(&self.app, &filing(login, run, body, preference, wide)).await
     }
 
@@ -399,7 +399,13 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     // evidence, also when the line shares no word with them.
     let run = c.turn(OWNER, "Totals in euros please").await;
     let answer = c.file_in(OWNER, run, "Show every amount in the common currency.", false, false).await.unwrap();
-    assert!(answer.contains("in force"), "{answer}");
+    let said = c.filed(run).await;
+    let number: i32 = sqlx::query_scalar("SELECT number FROM decision_numbers WHERE decision_id=$1").bind(said.id).fetch_one(&db).await.unwrap();
+    assert_eq!(answer, format!("Decision #{number} recorded, in force: {}", said.body));
+    // The answer got lost and it comes again: the same number, recorded once.
+    let again = c.file_in(OWNER, run, "Show every amount in the common currency.", false, false).await.unwrap();
+    assert_eq!(again, format!("Decision #{number} is recorded already, in force: {}", said.body));
+    assert_eq!(c.text("SELECT count(*)::text FROM entries").await, "1");
     assert_eq!(
         c.text(&format!(
             "SELECT concat_ws(' ',e.owner,e.kind,e.current,right(e.stream_id::text,2),right(e.made_on::text,2),e.by_hand,
@@ -426,6 +432,10 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!((loose.current, loose.stream_id, loose.made_on), (true, None, None));
     assert_eq!((cardless.stream_id, cardless.made_on), (None, Some(id(F3))));
     assert_eq!((c.waits(loose.id).await, c.waits(cardless.id).await), ("filed text unplaced".into(), "filed text unplaced".into()));
+    // Sent again for the whole project, it is the same one and stays there.
+    let whole_now = Filing { feature: None, ..filing(OWNER, run, &loose.body, false, true) };
+    assert!(file(&c.app, &whole_now).await.unwrap().contains("is recorded already"));
+    assert_eq!(c.waits(loose.id).await, "filed text");
     // Where the person said nothing, nothing is saved.
     let silent = Uuid::from_u128(0xdead);
     c.exec(&format!(
@@ -436,7 +446,7 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     .await;
     let before = c.text("SELECT count(*)::text FROM entries").await;
     assert_eq!(c.file_in(OWNER, silent, "Nobody said this.", false, false).await.unwrap_err(), UNSAID);
-    assert_eq!(c.file_in(OWNER, run, &"long ".repeat(60), false, false).await.unwrap_err(), "Nothing recorded yet. Send it again as one line of at most 280 characters.");
+    assert_eq!(c.file_in(OWNER, run, &"long ".repeat(60), false, false).await.unwrap_err(), "Not recorded. Send it as one line of at most 280 characters. It has 299.");
     assert_eq!(c.text("SELECT count(*)::text FROM entries").await, before);
     // Line breaks are layout: the entry is filed as one line.
     let wrapped = c.turn(OWNER, "What I said about it").await;
@@ -510,7 +520,7 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
 
     // Combined: one line for the new entry and its inputs, with the evidence
     // of all of them. Undo brings each back.
-    let (a, b) = (c.file(OWNER, "Prices in euros.", false, false).await, c.file(OWNER, "Prices without decimals.", false, false).await);
+    let (a, b) = (c.file(OWNER, "Amounts in euros.", false, false).await, c.file(OWNER, "Prices without decimals.", false, false).await);
     let new = c.file(OWNER, "Two decimals after all.", false, false).await;
     let done = store::combined(&c.app, &pass, new.seen(), &[a.seen(), b.seen()], "Prices in euros with two decimals.").await.unwrap().unwrap();
     for old in [&a, &b, &new] {
@@ -896,23 +906,6 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!((c.state(made[1]).await, c.waits(made[1]).await), ("current later".into(), "distilled text unplaced".into()));
     let how = store::own_log(&db, OWNER, Some(id(P))).await.unwrap();
     assert_eq!(how["long_waiting"]["count"], 0);
-    // A long proposal from a v1 import, accepted: the accepter's, in force,
-    // and it may have its pass at once.
-    let imported = Uuid::from_u128(0xd1);
-    c.exec(&format!(
-        "INSERT INTO decisions(id,project_id,author,body,status) VALUES('{imported}','{P}','{MEMBER}',E'# From v1\\nWith its reasons.','proposed');
-         INSERT INTO legacy_imports(id,project_id,token,summary,project_stamp,fingerprint)
-            VALUES('00000000-0000-0000-0000-0000000000e1','{P}','t','{{}}','','');
-         INSERT INTO legacy_items(import_id,kind,source_id,id,details)
-            VALUES('00000000-0000-0000-0000-0000000000e1','decision',1,'{imported}','{{}}')"
-    ))
-    .await;
-    let mut tx = db.begin().await.unwrap();
-    store::accept(&mut tx, id(P), imported, OWNER).await.unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!((c.entry(imported).await.owner.as_str(), c.state(imported).await, pass_of(imported).await), (OWNER, "current".into(), "waits now".into()));
-    let how = store::own_log(&db, OWNER, Some(id(P))).await.unwrap();
-    assert_eq!(how["long_waiting"]["count"], 1);
     // No line is ever on a card: saving a card would refuse it.
     assert_eq!(c.text("SELECT count(*)::text FROM feature_decisions f JOIN decisions d ON d.id=f.decision_id WHERE d.memory").await, "0");
     assert_eq!(c.text("SELECT count(*)::text FROM decisions WHERE memory_feature IS NOT NULL").await, "0");

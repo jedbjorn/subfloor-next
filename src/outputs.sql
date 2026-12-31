@@ -2,7 +2,7 @@
 -- bytes and large run fields out of the sort, and format just one page.
 WITH mine AS MATERIALIZED (
     SELECT o.id,o.run_id,o.name,o.drive_round,o.kind,o.kept_at,o.expires_at,octet_length(o.bytes) AS size,
-           r.conversation_id,r.created_at,r.kind AS run_kind,coalesce(r.job_parent,r.id) AS work_id,
+           r.conversation_id,r.created_at,r.kind AS run_kind,coalesce(work_of(r.job_parent),r.id) AS work_id,
            r.status NOT IN ('queued','running') AS finished,
            o.kept_at IS NULL AND o.expires_at<=statement_timestamp()+interval '24 hours' AS soon
     FROM outputs o JOIN runs r ON r.id=o.run_id

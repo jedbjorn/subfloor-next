@@ -270,11 +270,15 @@ def exercise(h, project):
     chats = sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'")
     h.stop()
     migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
-    # These later views and the history index depend on conversations.lane.
+    # These later views and the history index depend on conversations.lane,
+    # and 0065 cannot replace the later view of follow-ups by its own.
     # Save the exact installed definitions, then put them back after the
     # real pre-seat upgrade, while the disposable host is still stopped.
     activity = "".join(f"CREATE VIEW {view} AS " + sql(f"SELECT pg_get_viewdef('{view}'::regclass)") + "\n"
                        for view in ("work_activity", "chat_activity", "visible_activity"))
+    follow_ups = "DROP VIEW eligible_job_follow_ups;" + "".join(
+        f"CREATE VIEW {view} AS " + sql(f"SELECT pg_get_viewdef('{view}'::regclass)") + "\n"
+        for view in ("eligible_job_follow_ups", "machine_work"))
     history = sql("SELECT pg_get_indexdef('agent_chats'::regclass)") + ";"
     sql("""
         BEGIN;
@@ -289,6 +293,8 @@ def exercise(h, project):
         DROP VIEW visible_activity;
         DROP VIEW chat_activity;
         DROP VIEW work_activity;
+        DROP VIEW machine_work;
+        DROP VIEW eligible_job_follow_ups;
         ALTER TABLE conversations DROP COLUMN lane;
         DROP TRIGGER disarm_event_environment ON projects;
         CREATE TRIGGER disarm_event_environment AFTER UPDATE OF environment_revision,mode ON projects
@@ -301,7 +307,7 @@ def exercise(h, project):
         ALTER TABLE runs RENAME COLUMN job_follow_up TO wake_on_jobs;
     """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + seats(migrations) + """
         ALTER TABLE runs RENAME COLUMN wake_on_jobs TO job_follow_up;
-    """ + history + activity + "COMMIT;")
+    """ + follow_ups + history + activity + "COMMIT;")
     h.launch()
     assert roster("small") == SMALL
     assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats

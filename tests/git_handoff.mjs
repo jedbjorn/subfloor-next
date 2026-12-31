@@ -38,7 +38,7 @@ async function review(id) {
   assert.equal(await patch.getAttribute('href'), '/api/runs/' + id + '/patch')
 }
 async function guideLoading() {
-  assert(!requests.some(r => /assets\/(tailscale|Integration)-|\/acceptance$|\/(help|guide)\//.test(r)))
+  assert(!requests.some(r => /assets\/tailscale-|\/(help|guide)\//.test(r)))
   await page.goto(projectURL + '&draft=DEV')
   const draft = page.getByLabel('Message', { exact: true })
   await draft.fill('Keep this private draft')

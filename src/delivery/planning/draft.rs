@@ -1,6 +1,7 @@
 //! What PLN marks when it plans: `sc plan`.
 use super::*;
-use crate::marks::{Args, Mark};
+use crate::marks::{Args, Landing, Mark};
+use sqlx::PgConnection;
 use units::Task;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -10,10 +11,14 @@ pub(super) struct Draft {
     pub(super) reason: String,
     pub(super) spec: String,
     pub(super) criteria: String,
-    pub(super) units: Vec<Task>,
+    /// Each keeps its number: a dropped one leaves its place empty.
+    pub(super) units: Vec<Option<Task>>,
     pub(super) estimate: Option<[u32; 2]>,
     /// The most units this work may have.
     limit: u8,
+    /// This command gave the criteria.
+    #[serde(skip)]
+    gave: bool,
 }
 
 impl Draft {
@@ -42,7 +47,7 @@ sc plan unit "NAME" "OUTCOME" one DEV turn of its own; the same name again repla
   --verify "TESTS"            the tests that cover it
   --after 1,2                 the units it builds on, by number
   --report                    a read-only investigation
-sc plan drop NUMBER           take a unit out; later ones move up
+sc plan drop NUMBER           take a unit out; the others keep their numbers
 sc plan estimate LOW HIGH     minutes of AI agent execution after this plan
 sc plan ready ["NOTES"]       DEV can start; notes stay private
 sc plan blocked "WHY"         it cannot be built now: the blocker and a useful next step"#;
@@ -55,6 +60,7 @@ sc plan blocked "WHY"         it cannot be built now: the blocker and a useful n
             }
             "criteria" => {
                 self.criteria = args.document("list of criteria")?;
+                self.gave = true;
                 self.changed("Criteria saved.".into())
             }
             "unit" => {
@@ -76,16 +82,31 @@ sc plan blocked "WHY"         it cannot be built now: the blocker and a useful n
                 let name = args.title("a short name")?;
                 let task = args.text("its concrete outcome")?;
                 let unit = Task::new(name, task, verify, report, after);
-                let same = self.units.iter().position(|u| u.title() == unit.title());
-                let at = same.unwrap_or(self.units.len());
-                self.units
-                    .splice(at..(at + 1).min(self.units.len()), [unit]);
+                let named =
+                    |u: &Option<Task>| u.as_ref().is_some_and(|u| u.title() == unit.title());
+                let at = (self.units.iter().position(named)).unwrap_or(self.units.len());
+                self.units.resize(self.units.len().max(at + 1), None);
+                self.units[at] = Some(unit);
                 self.changed(format!("Unit {} saved.", at + 1))
             }
             "drop" => {
                 let at = args.number("the unit’s number", self.units.len())?;
-                self.units.remove(at - 1);
-                self.changed("Taken out. Check --after of the other units.".into())
+                if self.units[at - 1].take().is_none() {
+                    return Err(format!("Unit {at} is taken out already."));
+                }
+                let units = self.units.iter().enumerate();
+                let after: Vec<_> = units
+                    .filter(|(_, u)| u.as_ref().is_some_and(|u| u.after(at)))
+                    .map(|(i, _)| (i + 1).to_string())
+                    .collect();
+                let after = match after.is_empty() {
+                    true => String::new(),
+                    false => format!(
+                        " Give unit {} again without it: it was to come after.",
+                        after.join(", ")
+                    ),
+                };
+                self.changed(format!("Unit {at} is taken out.{after}"))
             }
             "estimate" => {
                 let minutes = "whole minutes from 1 to 1440";
@@ -101,7 +122,7 @@ sc plan blocked "WHY"         it cannot be built now: the blocker and a useful n
                 if self.spec.is_empty() {
                     return Err("Give the spec first, with sc plan spec.".into());
                 }
-                units::schedule(&self.units, self.limit)?;
+                units::schedule(&units::numbered(&self.units)?, self.limit)?;
                 self.reason = args.next().unwrap_or_default();
                 self.feasible = Some(true);
                 Ok("Marked: ready. DEV starts when your turn ends.".into())
@@ -113,6 +134,29 @@ sc plan blocked "WHY"         it cannot be built now: the blocker and a useful n
             }
             other => Err(format!("sc plan has no “{other}”.")),
         }
+    }
+
+    fn land<'a>(&'a mut self, db: &'a mut PgConnection, run: Uuid) -> Landing<'a> {
+        Box::pin(async move {
+            if !self.gave {
+                return Ok(Ok(String::new()));
+            }
+            let has = sqlx::query_scalar::<_, bool>(
+                "SELECT btrim(f.criteria)<>'' FROM runs r LEFT JOIN runs p ON p.id=r.parent_run
+                 JOIN features f ON f.id=coalesce(p.feature_id,r.feature_id) WHERE r.id=$1",
+            )
+            .bind(run)
+            .fetch_optional(db)
+            .await?;
+            Ok(Ok(match has {
+                Some(true) => "The card has criteria and keeps them: yours go into the spec only.",
+                Some(false) if self.criteria.len() > planner_records::CARD => {
+                    "They are too long for the card, which gets the start of them. The spec has them whole."
+                }
+                _ => "",
+            }
+            .into()))
+        })
     }
 
     fn missing(&self) -> Option<String> {
@@ -130,7 +174,9 @@ sc plan blocked "WHY"         it cannot be built now: the blocker and a useful n
             parts.push("the criteria".into());
         }
         for (i, unit) in self.units.iter().enumerate() {
-            parts.push(format!("unit {} {}", i + 1, unit.title()));
+            if let Some(unit) = unit {
+                parts.push(format!("unit {} {}", i + 1, unit.title()));
+            }
         }
         if let Some(ready) = self.feasible {
             parts.push(if ready { "ready" } else { "blocked" }.into());
@@ -162,6 +208,23 @@ mod tests {
         mark(&["ready", "Go"]).unwrap();
         // A change after that needs the word again.
         assert!(mark(&["drop", "2"]).unwrap().contains("ready again"));
-        assert!(plan.missing().is_some() && plan.units.len() == 1);
+        assert!(plan.missing().is_some());
+        // The rest keep their numbers, also when several go at once.
+        let mut mark =
+            |words: &[&str]| plan.take(&mut Args::new(words.iter().map(|w| w.to_string())));
+        mark(&["unit", "Build", "Add them"]).unwrap();
+        mark(&["unit", "Export", "Write it", "--after", "1"]).unwrap();
+        mark(&["unit", "Print", "Print it", "--after", "3"]).unwrap();
+        assert!(mark(&["drop", "2"]).is_err());
+        assert!(mark(&["drop", "3"]).unwrap().contains("unit 4 again"));
+        assert!(
+            mark(&["ready"])
+                .unwrap_err()
+                .contains("Unit 4 comes after unit 3")
+        );
+        mark(&["unit", "Print", "Print it", "--after", "1"]).unwrap();
+        mark(&["ready"]).unwrap();
+        let left = units::numbered(&plan.units).unwrap();
+        assert!(left.len() == 2 && left[1].title() == "Print" && left[1].after(1));
     }
 }

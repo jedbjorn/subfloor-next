@@ -7,7 +7,7 @@ const { chromium } = createRequire(new URL('../web/package.json', import.meta.ur
 const [port, payload] = process.argv.slice(2)
 const {
   pid, other, duplicate, first, second, longCard, longName, stream, studio,
-  initial, current, draft, hostile, guide, flag, ruling, active, proposal, renamed, work,
+  initial, current, draft, hostile, guide, flag, ruling, active, renamed, work,
 } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
@@ -87,18 +87,9 @@ try {
   await exact(page.locator('article.record'), decision(ruling))
   await exact(page.locator('article.record'), decision(active))
   assert.equal(await field('Decision status').inputValue(), 'feature')
-  await field('Decision status').selectOption('imported')
-  await field('Search decisions').fill('#' + proposal.number)
-  assert.equal(await page.locator('article.record').count(), 1)
-  await exact(page.locator('article.record'), 'Replaces ' + decision(active))
-  await exact(page.locator('article.record'), decision(proposal))
-  assert.equal(await button('Approve').count(), 0)
-  await page.locator('article.record').getByRole('checkbox').check()
-  await click('Accept 1')
-  await button('Accept 1', dialog).click()
-  await page.locator('article.record').waitFor({ state:'detached' })
-  await field('Decision status').selectOption('feature')
-  await page.locator('article.record').filter({ hasText:decision(proposal) }).getByText('Active').waitFor()
+  const written = await page.request.post(origin + '/api/projects/' + pid + '/decisions',
+    { data:{ body:'# Offline use\n\nAsk before sharing.', supersedes:active.id } })
+  await page.locator('article.record').filter({ hasText:decision(await written.json()) }).getByText('Active').waitFor()
   await field('Search decisions').fill('Offline use')
   await capture('decision-dark')
   await go('roadmap', '&feature=' + second.id)

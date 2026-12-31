@@ -341,9 +341,6 @@ def exercise(h, project, fresh):
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(test, win, "revit")
         until(last.exists, bool)
-        preview = call(integrated)
-        assert preview["blocked"]
-        call(integrated, acceptance.packet(preview), status=409)
         fault.unlink()
         assert future.result()["status"] == "passed"
     fault.write_text("wait")

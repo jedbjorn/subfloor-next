@@ -1,12 +1,10 @@
 """Private handoff fixture for integration.py, isolated to the dummy calculator."""
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import hashlib
 import json
 import os
 import subprocess
 import time
-import uuid
 
 from git_handoff import git, snapshot
 import test_files
@@ -37,14 +35,14 @@ def endpoint(run):
     return f"runs/{run['id']}/acceptance"
 
 
-def packet(view, number=None):
-    return {"request_id": str(uuid.uuid4()), "revision": view["revision"],
-            "commit": view["commit"], "number": number}
-
-
-def start(h, run, number=None):
-    url = endpoint(run)
-    return h.request(url, packet(h.request(url), number))["checks"][0]
+def start(h, run, number=None, remote=None):
+    """The row the server writes after it merged (acceptance::queue_merged; merge.py drives that)."""
+    commit = git(h.repo, "rev-parse", "HEAD").decode()
+    h.sql(f"""INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
+        SELECT run_id,project_id,login,machine_id,gen_random_uuid(),'',source,'{commit}',{number or 'NULL'}
+        FROM acceptance_sources WHERE run_id='{run['id']}'""")
+    h.request("preferences", {}, remote=remote)  # The queue looks again at any event.
+    return h.request(endpoint(run), remote=remote)["checks"][0]
 
 
 def wait(h, run, expected="passed"):
@@ -57,11 +55,6 @@ def wait(h, run, expected="passed"):
             break
         time.sleep(.1)
     raise AssertionError((expected, check))
-
-
-def decision(view, choice):
-    return {"id": view["checks"][0]["id"], "commit": view["commit"], "decision": choice,
-            "request_id": str(uuid.uuid4()), "revision": view["revision"]}
 
 
 def settings(h, project, verify=None, drive="", packs=None, target=None, named=None):
@@ -97,33 +90,23 @@ def command(h, run):
 def check_git(h, project, run):
     repo, ask, url = h.repo, h.request, endpoint(run)
     approved = run["delivery"]["rounds"][-1]
-    initial = ask(url)
-    assert initial["blocked"] and initial["commit"] == approved["base"] and not initial["checks"]
-    ask(url, packet(initial), status=409)
+    assert ask(url) == {"checks": []}
     ask(url, remote=h.USER, status=404)
-    ask(url, packet(initial), remote=h.USER, status=404)
+    ask(url, {}, status=405, raw=True)
     commit = integrate(h, project, run)
-    view = ask(url)
-    assert not view["blocked"] and view["commit"] == commit and view["head_tree"] == approved["tree"]
-    ask(url, packet(initial), status=409)
-    ask(url, {**packet(view), "commit": "f" * 40}, status=409)
-    ask(url, packet(view, 1), status=400)
-    ask(url, {**packet(view), "verify": "exit 0"}, status=422, raw=True)
 
-    def wrong(tree, reason, *parents):
+    def wrong(tree, *parents):
         other = git(repo, "commit-tree", tree, "-m", "Unapproved", *parents).decode()
         git(repo, "update-ref", "HEAD", other)
         git(repo, "replace", other, commit)
-        stale = ask(url)
-        assert reason in stale["blocked"], stale
-        assert stale["commit"] == other and stale["head_tree"] == tree
-        ask(url, packet(stale), status=409)
-        ask(url, packet(view), status=409)
+        start(h, run)
+        refused = wait(h, run, "blocked")
+        assert refused["commit"] == other and refused["passed"] is None and not refused["log"]
         git(repo, "replace", "-d", other)
         git(repo, "update-ref", "HEAD", commit)
 
-    wrong(approved["tree"], "descend")
-    wrong(initial["head_tree"], "differs", "-p", initial["base"])
+    wrong(approved["tree"])
+    wrong(git(repo, "rev-parse", approved["base"] + "^{tree}").decode(), "-p", approved["base"])
     before = h.sql("SELECT (SELECT count(*) FROM model_usage),(SELECT count(*) FROM runs),"
                    "(SELECT count(*) FROM background_jobs)")
     work = Path(run["worktree"])
@@ -139,36 +122,23 @@ def check_git(h, project, run):
     with cfg.open("a") as out:
         print(f'[filter "attempt"]\n smudge = touch {marker}\n clean = touch {marker}\n required = true', file=out)
     snapshot_before = snapshot(repo), snapshot(work)
-    cli = ("acceptance", run["id"])
-    view = h.cli(*cli)
-    assert view["commit"] == commit and not view["blocked"]
-    args = (*cli, "check", commit, "--revision", view["revision"], "--request-id", str(uuid.uuid4()))
-    check = h.cli(*args)["checks"][0]
-    assert check["id"] == h.cli(*args)["checks"][0]["id"]
+    start(h, run)
     result = wait(h, run)
     assert result["current"] and result["passed"] and not result["number"] and not result["merge"]
     assert result["log"].startswith("Local dev check") and result["target"]["verify"] == h.CHECK
+    assert h.cli("acceptance", run["id"])["checks"][0] == result
     assert (snapshot(repo), snapshot(work)) == snapshot_before and not marker.exists()
     assert h.sql("SELECT (SELECT count(*) FROM model_usage),(SELECT count(*) FROM runs),"
                  "(SELECT count(*) FROM background_jobs)") == before
-    assert not ask(url)["blocked"] and not ask(url)["maintenance"]
     cfg.write_bytes(cfg_original)
     attrs.unlink()
     git(repo, "restore", "calculator.py")
     assert h.request(f"runs/{run['id']}/bundle", raw=True)[1].startswith(b"# v2 git bundle")
 
-    view = h.cli(*cli)
-    args = (*cli, "decide", result["id"], commit, "needed", "--revision", view["revision"],
-            "--request-id", str(uuid.uuid4()))
-    marked = h.cli(*args)
-    assert h.cli(*args) == marked
-    assert marked["checks"][0]["decisions"][0]["decision"] == "needed"
-    assert len(h.notify.requests) == 2
-    ask(url + "/decision", decision(view, "none"), status=409)
-    ask(url + "/decision", decision(marked, "none"), remote=h.USER, status=404)
-    ask(url + "/decision", {**decision(marked, "none"), "commit": "e" * 40}, status=409)
-    ask(url + "/decision", {**decision(marked, "none"), "id": str(uuid.uuid4())}, status=409)
-    ask(url + "/decision", decision(marked, "deploy"), status=400)
+    # What a person recorded on a check in an earlier release stays with it.
+    h.sql(f"""INSERT INTO acceptance_decisions(check_id,login,request_id,revision,commit_id,decision)
+        SELECT id,login,gen_random_uuid(),'',commit_id,'released' FROM acceptance_checks WHERE id='{result["id"]}'""")
+    assert ask(url)["checks"][0]["decisions"][0]["decision"] == "released"
     assert h.request(f"state?review={run['id']}")["runs"][-1]["delivery"] == run["delivery"]
     print("✓ Private CLI, exact history, packed refs and unchanged checkouts despite dirty files and filters", flush=True)
 
@@ -176,18 +146,11 @@ def check_git(h, project, run):
 def check_queue(h, project, run):
     url, ask = endpoint(run), h.request
     local = project["machine_id"]
-    original = ask(url)
     settings(h, project, packs=["linux"])
-    ask(url, packet(original), status=409)
     assert ask(url)["checks"][0]["stale"]
-    pause(h, project, True)
-    assert "paused" in ask(url)["blocked"]
-    ask(url, packet(ask(url)), status=409)
-    pause(h, project, False)
     settings(h, project, "exit 3")
     start(h, run)
     assert wait(h, run, "failed")["passed"] is False
-    ask(url + "/decision", decision(ask(url), "released"), status=409)
     settings(h, project, "echo changed >> calculator.py")
     start(h, run)
     wait(h, run, "blocked")
@@ -197,21 +160,13 @@ def check_queue(h, project, run):
         start(h, run)
         return command(h, run)
 
-    settings(h, project, "sleep 20")
-    data = packet(ask(url))
-    with ThreadPoolExecutor(2) as pool:
-        a, b = list(pool.map(lambda _: ask(url, data)["checks"][0]["id"], range(2)))
-    assert a == b
-    command(h, run)
+    a = hold()["id"]
     assert ask("status")["running"] == 1 and ask("status", remote=h.USER)["running"] == 0
     machine = next(m for m in ask("machines")["machines"] if m["id"] == local)
     assert machine["in_flight"] == 1 and ask("harness-updates")["busy"]
-    ask(url, packet(ask(url)), status=409)
-    ask(url, {**data, "number": 123}, status=409)
     ask(url + "/cancel", {"id": a}, remote=h.USER, status=404)
     h.cli("acceptance", run["id"], "cancel", a)
     wait(h, run, "cancelled")
-    assert ask(url, data)["checks"][0]["id"] == a
     assert ask("status")["running"] == 0
 
     hold()
@@ -227,10 +182,7 @@ def check_queue(h, project, run):
     command(h, run)
     git(h.repo, "commit", "--allow-empty", "-qm", "Concurrent integration")
     assert wait(h, run, "blocked")["current"] is False
-    moved = ask(url)
-    assert moved["commit"] != original["commit"] and not moved["blocked"]
-    assert all(not c["current"] for c in moved["checks"])
-    ask(url + "/decision", decision(original, "none"), status=409)
+    assert all(not c["current"] for c in ask(url)["checks"])
 
     hold()
     # Checks run beside turns (src/scheduler.rs): a Build starts while one runs.
@@ -277,7 +229,7 @@ def check_queue(h, project, run):
         assert body == "made-up input", (name, body)
     ask(f"projects/{project['id']}/test-files?path=input.txt", {}, method="DELETE")
     settings(h, project, named=[])
-    print("✓ Replay, machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)
+    print("✓ Machine use, pauses, drift, cancellation, graceful shutdown and crash cleanup", flush=True)
 
 
 DRIVE = """python3 -B -c 'from calculator import add; print(add(2, 3))'
@@ -292,13 +244,7 @@ EXTRA = [
 
 def check_named(h, project, run):
     ask, url = h.request, endpoint(run)
-    before = ask(url)
     settings(h, project, drive=DRIVE, named=EXTRA)
-    view = ask(url)
-    assert view["target"]["check_labels"] == ["Tests", "Lint"] and not view["blocked"]
-    assert "named_checks" not in view["target"] and "PRIVATE_TEST" not in json.dumps(view)
-    ask(url, packet(before), status=409)
-    ask(url, {**packet(view), "named_checks": []}, status=422, raw=True)
     # The registered checkout has dirty files. Only the integrated commit
     # contains the approved calculator, which each script and drive must see.
     (h.repo / "calculator.py").write_text("raise Exception('registered checkout')\n")
@@ -306,19 +252,17 @@ def check_named(h, project, run):
     receipt = wait(h, run)
     git(h.repo, "restore", "calculator.py")
     assert receipt["current"] and receipt["passed"] and receipt["drive"]["passed"]
-    assert receipt["target"] == view["target"] and receipt["commit"] == view["commit"]
+    assert receipt["target"]["check_labels"] == ["Tests", "Lint"] and "named_checks" not in receipt["target"]
     assert "lint-finished" in receipt["log"] and "lint-finished" not in receipt["drive"]["log"]
     checks = receipt["checks"]
     assert [c["label"] for c in checks] == ["Verification", "Tests", "Lint"]
-    assert all(c["tree"] == view["tree"] and c["status"] == "passed" for c in checks)
+    assert all(c["tree"] == receipt["tree"] and c["status"] == "passed" for c in checks)
     assert all(c["checked_ms"] > 0 and c["duration_ms"] >= 0 for c in checks)
     assert "PRIVATE_TEST" not in json.dumps(ask(url))
     ask(url, remote=h.USER, status=404)
-    valid = ask(url)
     h.sql(f"""UPDATE acceptance_checks SET checks=jsonb_set(checks,'{{1,duration_ms}}','909090')
              WHERE id='{receipt["id"]}'""")
     assert not ask(url)["checks"][0]["current"]
-    ask(url + "/decision", decision(valid, "released"), status=409)
     h.sql(f"""UPDATE acceptance_checks SET checks=jsonb_set(checks,'{{1,duration_ms}}','{checks[1]["duration_ms"]}')
              WHERE id='{receipt["id"]}'""")
     assert ask(url)["checks"][0]["current"]
@@ -328,18 +272,15 @@ def check_named(h, project, run):
                            ("missing-fixture-command", "blocked")):
         settings(h, project, drive=DRIVE, named=[dict(EXTRA[0], script=script), EXTRA[1]])
         if status == "failed":
-            # A script edit under the same label invalidates both preview and proof.
-            updated = ask(url)
-            assert updated["target"]["check_labels"] == valid["target"]["check_labels"]
-            assert updated["checks"][0]["stale"] and updated["checks"][0]["checks"] == checks
-            ask(url, packet(valid), status=409)
+            # A script edit under the same label invalidates the proof.
+            updated = ask(url)["checks"][0]
+            assert updated["stale"] and updated["checks"] == checks
         start(h, run)
         row = wait(h, run, status)
         assert not row["current"] and not row["drive"] and "lint-finished" not in row["log"]
         assert row["passed"] is (False if status == "failed" else None)
         assert [c["status"] for c in row["checks"]] == ["passed", status, "skipped"]
         assert row["checks"][2]["duration_ms"] is None
-        ask(url + "/decision", decision(ask(url), "released"), status=409)
 
     settings(h, project, named=[dict(EXTRA[0], script="sleep 15"), EXTRA[1]])
     active = start(h, run)
@@ -347,13 +288,13 @@ def check_named(h, project, run):
     ask(url + "/cancel", {"id": active["id"]})
     cancelled = wait(h, run, "cancelled")
     assert not cancelled["current"] and not cancelled["checks"] and cancelled["passed"] is None
-    # Unknown saved fields cannot enable a hidden command or reach preview.
+    # Unknown saved fields cannot enable a hidden command or reach the view.
     where = f"project_id='{project['id']}' AND machine_id='{project['machine_id']}'"
     h.sql(f"""UPDATE project_environments SET named_checks=jsonb_set(named_checks,
         '{{0,unknown}}','"PRIVATE_FIELD"') WHERE {where}""")
-    unknown = ask(url)
-    assert unknown["blocked"] and "PRIVATE_FIELD" not in json.dumps(unknown)
-    ask(url, packet(unknown), status=409)
+    start(h, run)
+    wait(h, run, "blocked")
+    assert "PRIVATE_FIELD" not in json.dumps(ask(url))
     h.sql(f"UPDATE project_environments SET named_checks=named_checks #- '{{0,unknown}}' WHERE {where}")
     settings(h, project, named=[])
     print("✓ Named integration checks, independent drive, sealed history and safe incomplete evidence", flush=True)
@@ -384,18 +325,15 @@ def check_drive(h, project, run):
     resumed = wait(h, run)
     assert resumed["current"] and resumed["drive"]["proofs"][0]["id"] == proof["id"]
 
-    valid = ask(url)
     h.sql(f"UPDATE outputs SET bytes=bytes || 'x'::bytea WHERE id='{proof['id']}'")
     changed = ask(url)["checks"][0]
     assert not changed["current"] and not changed["drive"]["proofs"][0]["available"]
-    ask(url + "/decision", decision(valid, "needed"), status=409)
     h.sql(f"UPDATE outputs SET expires_at=now()-interval '1 minute',bytes=NULL WHERE id='{proof['id']}'")
     ask(path, status=410)
     expired = ask(url)["checks"][0]
     assert expired["current"] and not expired["drive"]["proofs"][0]["available"]
     h.sql(f"UPDATE acceptance_checks SET log='changed' WHERE id='{passed['id']}'")
     assert not ask(url)["checks"][0]["current"]
-    ask(url + "/decision", decision(valid, "none"), status=409)
     settings(h, project, drive="test -f calculator.py")
     start(h, run)
     silent = wait(h, run)
@@ -450,8 +388,6 @@ def check_tagged(h, project, run):
     machine = testbox.discovered(h, address)
     ask(env, {"action": "prepare_dev", "id": machine})
     settings(h, project, target=machine, packs=["linux"])
-    preview = ask(url)
-    assert not preview["blocked"] and preview["target"]["id"] == machine, preview
     assert sql(f"SELECT runner='' FROM dev_machines WHERE id='{machine}'") == "t"
     marker = guest / "home/sf-test/.config/subfloor-next/dev-machine"
     assert not marker.exists()
@@ -499,9 +435,8 @@ def check_tagged(h, project, run):
     while sql(f"SELECT live FROM test_boxes WHERE machine_id='{machine}'") == "t":
         assert time.monotonic() < end, "The guest stayed eligible without its peer ID"
         time.sleep(.2)
-    withdrawn = ask(url)
-    assert "Tailscale" in withdrawn["blocked"] and not withdrawn["checks"][0]["current"]
-    ask(url, packet(withdrawn), status=409)
+    withdrawn = ask(url)["checks"][0]
+    assert "Tailscale" in withdrawn["stale"] and not withdrawn["current"]
     assert sql("SELECT count(*) FROM runs") == before
     settings(h, project)
     print("✓ Integration on a tag-only guest resumes after repair before and during the check without extra turns", flush=True)
@@ -580,8 +515,7 @@ def check_sprint_and_member(h, project, run):
 
     guest_url = endpoint(guest)
     ask(guest_url, status=404)
-    old = ask(guest_url, remote=h.USER)
-    ask(guest_url, packet(old), remote=h.USER)
+    start(h, guest, remote=h.USER)
     until(h, guest_url, lambda c: "Running the saved dev check" in c["detail"], h.USER)
     ask(url + "/members", {"role": "remove", "login": h.USER})
     ask(guest_url, remote=h.USER, status=403)
@@ -589,19 +523,13 @@ def check_sprint_and_member(h, project, run):
     invitation = ask("state", remote=h.USER)["invitations"][0]
     ask("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
     assert until(h, guest_url, lambda c: c["status"] == "blocked", h.USER)["passed"] is None
-    ask(guest_url, packet(old), remote=h.USER, status=409)
     settings(h, project)
-    preview = ask(endpoint(sprint))
     h.sql(f"UPDATE runs SET diff=diff||'drift' WHERE id='{sprint['id']}'")
     ask(endpoint(sprint), status=404)
-    ask(endpoint(sprint), packet(preview), status=404)
     print("✓ Cancellation, a checkout moved during the check, revocation and immediate reinvite, invalidated approval", flush=True)
 
 
 def exercise(h, project, other):
-    import notify
-    notify.deployment(h, project)
-    h.cli("github", project["id"], "--disconnect")
     run = approve(h, project)
     check_git(h, project, run)
     check_queue(h, project, run)

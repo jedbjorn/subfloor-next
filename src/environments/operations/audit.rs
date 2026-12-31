@@ -241,7 +241,7 @@ impl Session<'_> {
                 (extract(epoch FROM now()-d.checked_at)/86400)::bigint,(d.observation->>'runner')::boolean,
                 s.paused,(SELECT count(*) FROM dev_environments e WHERE e.machine_id=d.id),
                 b.reset,CASE WHEN NOT b.live THEN 'test tag unverified'
-                  WHEN NOT b.online AND b.reset='rolling' AND b.state='idle' THEN 'offline'
+                  WHEN NOT b.online AND b.power IS DISTINCT FROM 'off' AND b.reset='rolling' AND b.state='idle' THEN 'offline'
                   WHEN b.state='needs_look' THEN 'needs a look' ELSE b.state END,(extract(epoch FROM now()-b.checked_at)/86400)::bigint,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=d.id)
              FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id

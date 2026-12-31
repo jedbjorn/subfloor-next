@@ -94,18 +94,8 @@ def exercise(h, project, fresh):
     assert "deliver-sprint" not in prompt["skills"]
     assert not any(term in prompt["answer"] for term in ("PRIVATE_OTHER_", "RETIRED_"))
     cid = prompt["conversation_id"]
-    # A proposal to replace it, as a v1 import leaves one. Nothing else waits for an approval.
-    seeded = sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
-                     VALUES('{pid}','{user}','Use cents','proposed','{first['id']}') RETURNING id""").split()[0]
-    proposal = {"ok": True, "id": seeded, "number": 2, "title": "Use cents"}
-    pending, = [v for v in active() if v["id"] == proposal["id"]]
-    assert pending["replaces"] == [summary(first)] and pending["number"] == 2
-    resumed = turn(conversation_id=cid)
-    assert resumed["context_stats"]["resumed"]
-    assert all(term not in resumed["answer"] for term in ("Use cents", "Keep fractions", "Subfloor. Role"))
-    api("decisions/" + proposal["id"] + "/accept", {}, remote=user, status=404)
-    accepted = api("decisions/" + proposal["id"] + "/accept", {})
-    assert accepted == proposal
+    accepted = api(decisions, {"body": "Use cents", "supersedes": first["id"]})
+    assert accepted == {"ok": True, "id": accepted["id"], "number": 2, "title": "Use cents"}
     assert current("features", feature)["decision_refs"] == [summary(accepted)]
     # The chat keeps its session and is told the difference, once, at the
     # end. Nothing it was sent before comes again.
@@ -134,12 +124,12 @@ def exercise(h, project, fresh):
     row = next(v for v in active() if v["id"] == long["id"])
     assert row["body"] == ruling and row["title"] == long["title"]
     assert api(decisions, {"body": "## Heading\u2028Next line"})["title"] == "Heading"
-    # A linked ruling stays identifiable even after 500 newer proposals.
+    # A linked ruling stays identifiable even after 500 newer ones of a teammate.
     sql(f"""INSERT INTO decisions(project_id,author,body,status)
-             SELECT '{pid}','local','Unexpected proposal '||i,'proposed' FROM generate_series(1,501) i""")
+             SELECT '{pid}','{user}','Unexpected ruling '||i,'active' FROM generate_series(1,501) i""")
     assert len(active()) > 500 and any(v["id"] == accepted["id"] for v in active())
     assert current("features", feature)["decision_refs"] == [summary(accepted)]
-    assert "Unexpected proposal" not in turn(**link)["answer"]
+    assert "Unexpected ruling" not in turn(**link)["answer"]
 
     # Sixteen KiB of decision text fits the prompt. Another linked ruling is
     # named there and handed over as a file.
@@ -152,7 +142,7 @@ def exercise(h, project, fresh):
     result = h.wait_for(api(path + "/runs", review), "verified")
     scope = result["delivery"]["scope"]
     assert all(f"Decision #{v['number']} · {v['title']}" in scope for v in full)
-    assert scope.count("x" * 4095) == 4 and "Unexpected proposal" not in scope
+    assert scope.count("x" * 4095) == 4 and "Unexpected ruling" not in scope
     bind([*full, accepted])
     scope = h.wait_for(api(path + "/runs", review), "verified")["delivery"]["scope"]
     assert scope.count("x" * 4095) == 4 and scope.count("Linked decision not shown here: ") == 1

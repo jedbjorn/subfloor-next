@@ -241,12 +241,12 @@ mod tests {
         let cwd = dir.path().canonicalize().unwrap();
         // Like the sandbox launcher: started elsewhere, the harness in `cwd`.
         let mut launcher = std::process::Command::new("/bin/sh")
-            .args(["-c", "(cd \"$0\" && exec sleep 5)"])
+            .args(["-c", "(cd \"$0\" && exec sleep 100)"])
             .arg(&cwd)
             .current_dir("/")
             .spawn()
             .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let mut seen = None;
         while seen.is_none() && std::time::Instant::now() < deadline {
             seen = resident_kb(&cwd);

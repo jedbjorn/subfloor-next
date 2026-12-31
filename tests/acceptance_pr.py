@@ -82,6 +82,8 @@ def fixture():
         row = [{"id": 100, "state": "success", "context": lint["name"],
                 "creator": {"id": 12 if case == "creator" else lint["issuer"]},
                 "url": url + "statuses/" + (head if case == "stale" else sha)}]
+        if case == "creators":
+            row.append({**row[0], "id": 98, "creator": {"id": 12}})
     else:
         raise AssertionError(path)
     print()
@@ -136,19 +138,9 @@ def exercise(h, project, other):
     run = dev.approve(h, project)
     commit = dev.integrate(h, project, run)
     api = dev.endpoint(run)
-    pr = f"runs/{run['id']}/github"
-    preview = request(api)
-    base, tree = preview["base"], preview["tree"]
-    request(api, dev.packet(preview), status=400)
-    request(api, dev.packet(preview, 42), remote=h.USER, status=404)
-    stale = dev.packet(preview, 42)
-    policy("advisory")
-    request(api, stale, status=409)
-    dev.start(h, run)
-    local = dev.wait(h, run)
-    assert local["merge"] is None and local["number"] is None and not log.exists()
+    base, tree = (run["delivery"]["rounds"][-1][k] for k in ("base", "tree"))
     data, scenario = install(h, base, tree, commit)
-    head, alternate = data["head"], data["alternate"]
+    head = data["head"]
 
     def check(case, passed=False):
         scenario(case)
@@ -187,6 +179,9 @@ def exercise(h, project, other):
     assert check("truncated", True)["ci"] == "incomplete"
     policy("required", LINT)
     assert check("partial", True)["ci"] == "incomplete"
+    # Two creators under one name: nobody can say which one counts.
+    lint = next(c for c in check("creators")["checks"] if c["required"])
+    assert lint == {**LINT, "required": True, "state": "ambiguous"}, lint
     policy("required", TESTS, LINT)
     for case in ["creator", "stale", "truncated", "finish_partial"]:
         check(case)
@@ -200,7 +195,7 @@ def exercise(h, project, other):
     assert success["checks"] == [{**key, "required": True, "state": "success"} for key in [TESTS, LINT]]
     ci = [f"commits/{commit}/check-runs?filter=latest&per_page=100", f"commits/{commit}/statuses?per_page=100"]
     assert log.read_text().splitlines() == (reads + ci + ["pulls/42"]) * 2
-    print("✓ Only explicit PR checks read GitHub. Selected CI binds to the integrated SHA before and after dev.", flush=True)
+    print("✓ Selected CI binds to the integrated SHA before and after dev.", flush=True)
 
     scenario("wait")
     dev.start(h, run, 42)
@@ -211,21 +206,13 @@ def exercise(h, project, other):
     assert (root / "waiting").exists()
     pending = request(api)["checks"]
     assert not any(c["current"] or (c["merge"] and c["merge"]["ready"]) for c in pending)
-    config = policy("off")
+    policy("off")
     (root / "release").touch()
     interrupted = dev.wait(h, run, "blocked")
     assert not interrupted["current"] and not interrupted["merge"]["ready"]
 
-    scenario("open")
-    previous = request(api)
-    stored = request(pr, {"number": 42, "revision": config["revision"]})
-    assert stored["receipt"]["ready"] and stored["receipt"]["head"] == head
-    request(api, dev.packet(previous, 42), status=409)
-    check("replaced")
-    assert request(pr) == stored
-    for second in [alternate, head]:
+    for second in [data["alternate"], head]:
         data.update(commit=child(h, tree, "merge", base, second), parents=[base, second])
         git(h.repo, "update-ref", "HEAD", data["commit"])
         check("success", second == head)
-    assert request(pr) == stored
-    print("✓ Settings and prior PR drift invalidate proof. A normal merge must include the approved source.", flush=True)
+    print("✓ A settings change during the check invalidates its proof. A normal merge must include the approved source.", flush=True)

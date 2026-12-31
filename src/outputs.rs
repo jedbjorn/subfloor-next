@@ -246,6 +246,195 @@ fn format(name: &str) -> Option<(&'static str, &'static str)> {
     )
 }
 
+const KINDS: &str = "a standalone HTML deck, Markdown, PNG, GIF, JPEG, WebP, MP4 or WebM";
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} bytes"),
+        b if b < MIB => format!("{} KB", b.div_ceil(1024)),
+        b => format!("{:.1} MB", b as f64 / MIB as f64),
+    }
+}
+
+/// How a file came to be with the person.
+#[derive(PartialEq)]
+enum Saved {
+    New,
+    Same,
+    Replaced,
+}
+
+/// Save one file of a turn for the person, or say why not. The same name again
+/// in one run is the same file: a changed one takes the place of the first.
+/// Also returned: what the person will find wrong with it.
+async fn save(
+    app: &App,
+    rid: Uuid,
+    name: &str,
+    file: std::fs::File,
+) -> anyhow::Result<Result<(Saved, u64, Option<String>), String>> {
+    let refused = |why: String| Ok(Err(why));
+    if name.starts_with('.')
+        || name.len() > 180
+        || (name.chars()).any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return refused("its name has to be a plain file name of up to 180 bytes".into());
+    }
+    let Some((kind, mime)) = format(name) else {
+        return refused(format!("it is not {KINDS}"));
+    };
+    let meta = file.metadata()?;
+    // One taken out of the command's queue has no name any more.
+    if meta.nlink() > 1 || !meta.is_file() {
+        return refused("it is not a plain file".into());
+    }
+    if meta.len() == 0 {
+        return refused("it is empty".into());
+    }
+    if kind == "markdown" && meta.len() > MIB {
+        return refused(format!(
+            "Markdown holds up to 1 MB, and it has {}",
+            size(meta.len())
+        ));
+    }
+    let full = || {
+        refused(format!(
+            "the server has no room for its {}",
+            size(meta.len())
+        ))
+    };
+    // A file is whole in memory on its way to the database.
+    if meta.len() > crate::scheduler::memory::room() as u64 {
+        return full();
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let file = fs::File::from_std(file);
+    file.take(meta.len() + 1).read_to_end(&mut bytes).await?;
+    if bytes.len() as u64 != meta.len() {
+        return refused("it was still being written".into());
+    }
+    // Text outputs are artifacts: refuse rather than rewrite. Images and
+    // video are not scanned.
+    if matches!(kind, "markdown" | "deck")
+        && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
+    {
+        // Noted as a finding too; the refusal is unchanged.
+        crate::vault::detect::seen(
+            crate::vault::detect::At::new("kept output", crate::vault::detect::Direction::Model)
+                .scope(crate::vault::detect::Scope::run(rid))
+                .detail(name),
+            &String::from_utf8_lossy(&bytes),
+        );
+        return refused("it holds a secret. Take it out".into());
+    }
+    let unreadable = (kind == "markdown" && !crate::markdown::instruction_file(name))
+        .then(|| crate::markdown::unreadable(&bytes))
+        .flatten();
+    // Never hold the host budget while reading untrusted worktree files.
+    let mut tx = app.db.begin().await?;
+    let (remaining, _) = budget(&mut tx).await?;
+    let before = sqlx::query_as::<_, (Uuid, bool, bool)>(
+        "SELECT id,coalesce(bytes=$3,false),
+            drive_round IS NOT NULL OR acceptance_id IS NOT NULL OR kept_at IS NOT NULL
+         FROM outputs WHERE run_id=$1 AND name=$2",
+    )
+    .bind(rid)
+    .bind(name)
+    .bind(&bytes)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match before {
+        Some((_, true, _)) => return Ok(Ok((Saved::Same, meta.len(), unreadable))),
+        Some((_, _, true)) => return refused("another file of this work has this name".into()),
+        _ => {}
+    }
+    if meta.len() > remaining.max(0) as u64 {
+        return full();
+    }
+    if let Some((id, ..)) = before {
+        sqlx::query("DELETE FROM outputs WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+        VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '72 hours' ELSE interval '7 days' END)")
+        .bind(rid).bind(name).bind(kind).bind(mime).bind(bytes).execute(&mut *tx).await?;
+    tx.commit().await?;
+    let how = match before {
+        Some((id, ..)) => {
+            app.markdown.release_output(id);
+            Saved::Replaced
+        }
+        None => Saved::New,
+    };
+    Ok(Ok((how, meta.len(), unreadable)))
+}
+
+/// `sc output publish`: a file for the person, saved when it answers.
+pub(crate) struct Publish {
+    pub app: App,
+    /// The row the person sees it on: the chat turn or the whole build.
+    pub run: Uuid,
+}
+
+impl crate::marks::Act for Publish {
+    fn word(&self) -> &'static str {
+        "output"
+    }
+    fn help(&self) -> String {
+        format!(
+            "sc output publish FILE [--name NAME]   give the person this file: {KINDS}\n\
+             The same name again in this work replaces the file."
+        )
+    }
+    fn repeats(&self) -> bool {
+        true
+    }
+    fn act(&self, mut args: crate::marks::Args) -> crate::marks::Acting<'_> {
+        Box::pin(async move {
+            let unclear = |why| crate::marks::unclear(why, "output");
+            let word = args.text("publish and the file").map_err(unclear)?;
+            if word != "publish" {
+                return Err(unclear(format!("sc output has no “{word}”.")));
+            }
+            let named = args.option("name").map_err(unclear)?;
+            let path = args.text("the file").map_err(unclear)?;
+            args.end().map_err(unclear)?;
+            let Some(file) = args.1 else {
+                return Err(unclear("Name the file right after publish.".into()));
+            };
+            let own = path.rsplit('/').next().unwrap_or_default().to_owned();
+            let name = named.unwrap_or(own);
+            match save(&self.app, self.run, &name, file).await {
+                Ok(Ok((how, bytes, wrong))) => {
+                    let said = match how {
+                        Saved::New => format!("Published {name}, {}.", size(bytes)),
+                        Saved::Replaced => {
+                            format!(
+                                "Published {name}, {}, in place of the earlier one.",
+                                size(bytes)
+                            )
+                        }
+                        Saved::Same => {
+                            return Ok(format!("{name} is published already, unchanged."));
+                        }
+                    };
+                    let wrong = wrong.map(|w| format!("It won't open in MD Converter: {w}"));
+                    Ok(crate::receipt::and(said, &wrong.unwrap_or_default()))
+                }
+                Ok(Err(why)) => Err(format!("{name} is not published: {why}.")),
+                Err(e) => {
+                    eprintln!("Could not publish an output of {}: {e:#}", self.run);
+                    Err(format!(
+                        "{name} is not published: the app could not save it now. Try once more."
+                    ))
+                }
+            }
+        })
+    }
+}
+
 fn directory(path: &FsPath) -> io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
@@ -289,15 +478,18 @@ pub(crate) async fn proofs(
     round: usize,
     files: Vec<(String, Vec<u8>)>,
     acceptance: Option<Uuid>,
-) -> anyhow::Result<Vec<Proof>> {
-    let mut saved = Vec::new();
+) -> anyhow::Result<(Vec<Proof>, Vec<(String, String)>)> {
+    let (mut saved, mut refused) = (Vec::new(), Vec::new());
     let (mut remaining, _) = budget(tx).await?;
     for (name, data) in files {
         let Some((kind, mime)) = proof_format(&name, &data) else {
+            refused.push((name, "no PNG, GIF, JPEG, WebP, MP4 or WebM".into()));
             continue;
         };
-        let size = data.len() as i64;
-        if size > remaining {
+        let bytes = data.len() as i64;
+        if bytes > remaining {
+            let why = format!("the server has no room for its {}", size(bytes as u64));
+            refused.push((name, why));
             continue;
         }
         let name = match acceptance {
@@ -317,7 +509,7 @@ pub(crate) async fn proofs(
         .bind(acceptance)
         .fetch_one(&mut *tx)
         .await?;
-        remaining -= size;
+        remaining -= bytes;
         saved.push(Proof {
             id,
             name,
@@ -325,17 +517,11 @@ pub(crate) async fn proofs(
             sha256,
         });
     }
-    Ok(saved)
-}
-
-/// Where a turn puts the files it hands to the person.
-pub(crate) fn staging(tree: &FsPath, rid: Uuid) -> PathBuf {
-    tree.join(".subfloor-outputs").join(rid.to_string())
+    Ok((saved, refused))
 }
 
 /// Stands in for the checkout of a chat whose Asks read the project's own
-/// folder: nothing is ever put into that one. Like a checkout it keeps what a
-/// turn could not hand over.
+/// folder: nothing is ever put into that one.
 pub(crate) fn aside(chat: Uuid) -> Option<PathBuf> {
     Some(
         crate::runner::state()?
@@ -369,24 +555,56 @@ pub(crate) async fn sweep_aside(recent: &[Uuid]) {
     }
 }
 
-/// That folder for an Ask, whose project files stay read-only: made here,
-/// and the only place it can write. None when an earlier
-/// turn left something else in its place, such as a link out of the checkout.
-pub(crate) fn prepare(tree: &FsPath, rid: Uuid) -> Option<PathBuf> {
-    let make = |parent: &std::fs::File, name: &str| {
-        match std::fs::create_dir(at(parent).join(name)) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-        directory(&at(parent).join(name))
-    };
-    let tree = tree.canonicalize().ok()?;
-    let parent = make(&directory(&tree).ok()?, ".subfloor-outputs").ok()?;
-    make(&parent, &rid.to_string()).ok()?;
-    Some(staging(&tree, rid))
+fn made(parent: &std::fs::File, name: &str) -> io::Result<std::fs::File> {
+    match std::fs::create_dir(at(parent).join(name)) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    directory(&at(parent).join(name))
 }
 
-pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> {
+/// Where the host puts long texts and the person's files for a turn. None
+/// when an earlier turn left something else in its place, such as a link out
+/// of the checkout.
+pub(crate) fn shelf(tree: &FsPath) -> Option<PathBuf> {
+    let tree = tree.canonicalize().ok()?;
+    made(&directory(&tree).ok()?, ".subfloor-outputs").ok()?;
+    Some(tree.join(".subfloor-outputs"))
+}
+
+/// The output folder of an Ask from before `sc output publish`.
+pub(crate) fn prepare(tree: &FsPath, rid: Uuid) -> Option<PathBuf> {
+    let shelf = shelf(tree)?;
+    made(&directory(&shelf).ok()?, &rid.to_string()).ok()?;
+    Some(shelf.join(rid.to_string()))
+}
+
+/// Whether this work began before the update that brought `sc output publish`
+/// and `sc benchmark save`. It was told of folders instead, so those are still
+/// made for it and swept when it ends.
+///
+/// This and all that asks it can go with the first release after Beta v1.0:
+/// no work from before the update runs any more by then. With it go
+/// `publish` and `prepare` here, the `folders` of `benchmarks`
+/// with `ASIDE` and `unused`, and `process::older`.
+pub(crate) async fn older(db: &sqlx::PgPool, rid: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT r.created_at<m.installed_on FROM runs r,_sqlx_migrations m WHERE r.id=$1 AND m.version=187",
+    )
+    .bind(rid)
+    .fetch_optional(db)
+    .await
+    .inspect_err(|e| eprintln!("Could not read when {rid} began: {e}"))
+    .is_ok_and(|older| older == Some(true))
+}
+
+/// Publish what a turn from before `sc output publish` left in its output
+/// folder, once. What is refused stays there, and `role` hears of it next
+/// time.
+pub async fn publish(app: &App, tree: &FsPath, rid: Uuid, role: &str) -> anyhow::Result<()> {
+    if !older(&app.db, rid).await {
+        return Ok(());
+    }
     let root = directory(tree)?;
     let parent = match directory(&at(&root).join(".subfloor-outputs")) {
         Ok(f) => f,
@@ -399,92 +617,38 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         Err(e) => return Err(e.into()),
     };
     let mut list = fs::read_dir(at(&folder)).await?;
-    // A file is whole in memory on its way to the database.
-    let room = crate::scheduler::memory::room() as u64;
-    let mut skipped = false;
-    let mut blocked = false;
+    let mut refused = Vec::new();
     // Published anyway: the person can still preview or download them.
-    let mut unreadable = Vec::new();
+    let mut unreadable = None;
     while let Some(entry) = list.next_entry().await? {
-        let Ok(name) = entry.file_name().into_string() else {
-            skipped = true;
-            continue;
-        };
-        let Some((kind, mime)) = format(&name) else {
-            skipped = true;
-            continue;
-        };
-        if name.starts_with('.')
-            || name.chars().any(|c| c.is_control())
-            || !entry.file_type().await?.is_file()
-        {
-            skipped = true;
-            continue;
-        }
-        let file = fs::OpenOptions::new()
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(entry.path())
-            .await?;
-        let meta = file.metadata().await?;
-        let max = if kind == "markdown" { MIB } else { room };
-        if meta.nlink() != 1 || !meta.is_file() || meta.len() == 0 || meta.len() > max {
-            skipped = true;
-            continue;
+            .open(entry.path());
+        let saved = match file {
+            Ok(file) => save(app, rid, &name, file).await?,
+            Err(_) => Err("it is not a plain file".into()),
+        };
+        match saved {
+            // Its commit succeeded: only now the staging file goes.
+            Ok((_, _, wrong)) => {
+                fs::remove_file(entry.path()).await?;
+                unreadable = unreadable.or(wrong.map(|reason| (name, reason)));
+            }
+            Err(why) => refused.push((name, why)),
         }
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
-        file.take(max + 1).read_to_end(&mut bytes).await?;
-        if bytes.len() as u64 != meta.len() {
-            skipped = true;
-            continue;
-        }
-        // Text outputs are artifacts: refuse rather than rewrite. The file
-        // stays where it is. Images and video are not scanned.
-        if matches!(kind, "markdown" | "deck")
-            && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
-        {
-            // Noted as a finding too; the refusal is unchanged.
-            crate::vault::detect::seen(
-                crate::vault::detect::At::new(
-                    "kept output",
-                    crate::vault::detect::Direction::Model,
-                )
-                .scope(crate::vault::detect::Scope::run(rid))
-                .detail(name.as_str()),
-                &String::from_utf8_lossy(&bytes),
-            );
-            blocked = true;
-            continue;
-        }
-        if kind == "markdown"
-            && !crate::markdown::instruction_file(&name)
-            && let Some(reason) = crate::markdown::unreadable(&bytes)
-        {
-            unreadable.push((name.clone(), reason));
-        }
-        // Never hold the host budget while reading untrusted worktree files.
-        // Remove a staging file only after its individual commit succeeds.
-        let mut tx = app.db.begin().await?;
-        let (remaining, _) = budget(&mut tx).await?;
-        if meta.len() > remaining.max(0) as u64 {
-            skipped = true;
-            continue;
-        }
-        sqlx::query("INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
-            VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '72 hours' ELSE interval '7 days' END)")
-            .bind(rid).bind(&name).bind(kind).bind(mime).bind(bytes).execute(&mut *tx).await?;
-        tx.commit().await?;
-        fs::remove_file(entry.path()).await?;
     }
     let _ = fs::remove_dir(at(&parent).join(rid.to_string())).await;
-    anyhow::ensure!(!blocked, scrub::BLOCKED);
-    if let Some((name, reason)) = unreadable.first() {
+    if !refused.is_empty() {
+        let refused = crate::receipt::refused(&refused);
+        let note = format!("Not published for the person last time: {refused}.");
+        crate::receipt::later(&app.db, rid, Some(role), &note).await;
+        anyhow::bail!("Not saved: {refused}. They remain in the chat's output folder");
+    }
+    if let Some((name, reason)) = unreadable {
         anyhow::bail!("{name} won't open in MD Converter. {reason}");
     }
-    anyhow::ensure!(
-        !skipped,
-        "Some files are of an unsupported kind, or the server has no room for them. They remain in the chat's output folder"
-    );
     Ok(())
 }
 

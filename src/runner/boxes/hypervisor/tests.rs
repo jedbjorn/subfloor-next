@@ -11,12 +11,17 @@ fn fixture(domains: Value) -> (tempfile::TempDir, LibvirtLocal) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     fs::create_dir(tmp.path().join("libvirt")).unwrap();
     fs::write(tmp.path().join("libvirt/domains.json"), domains.to_string()).unwrap();
+    let virsh = limited(&tmp, Duration::from_secs(60));
+    (tmp, virsh)
+}
+
+fn limited(tmp: &tempfile::TempDir, change: Duration) -> LibvirtLocal {
     let limits = Limits {
-        read: Duration::from_secs(10),
-        change: Duration::from_millis(1500),
+        read: Duration::from_secs(60),
+        change,
         poll: Duration::from_millis(50),
     };
-    (tmp, LibvirtLocal::with(program, limits))
+    LibvirtLocal::with(tmp.path().join("virsh"), limits)
 }
 
 fn inject(dir: &Path, effects: Value) {
@@ -111,6 +116,7 @@ fn every_argument_is_fixed_or_a_validated_name() {
     let ops = [
         Op::Domains,
         Op::State(&d),
+        Op::Facts(&d),
         Op::Start(&d),
         Op::Shutdown(&d),
         Op::Destroy(&d),
@@ -123,6 +129,7 @@ fn every_argument_is_fixed_or_a_validated_name() {
     let fixed = [
         "list",
         "domstate",
+        "dumpxml",
         "start",
         "shutdown",
         "destroy",
@@ -160,8 +167,8 @@ fn every_argument_is_fixed_or_a_validated_name() {
                 .any(|w| w == "--live" || w == "--force" || w == "--running")
         );
     }
-    assert_eq!(verbs, fixed[..10]);
-    // Only the four reads are reads.
+    assert_eq!(verbs, fixed[..11]);
+    // Only the five reads are reads.
     let reads: Vec<_> = ops
         .iter()
         .filter(|op| !op.changes())
@@ -169,7 +176,13 @@ fn every_argument_is_fixed_or_a_validated_name() {
         .collect();
     assert_eq!(
         reads,
-        ["list", "domstate", "snapshot-list", "snapshot-dumpxml"]
+        [
+            "list",
+            "domstate",
+            "dumpxml",
+            "snapshot-list",
+            "snapshot-dumpxml"
+        ]
     );
 }
 
@@ -217,6 +230,19 @@ fn snapshot_facts_come_from_the_snapshot_not_the_domain() {
     assert_eq!(parse_info("not xml"), None);
 }
 
+#[test]
+fn a_vm_is_read_by_its_id_and_memory() {
+    let xml = "<domain type='kvm' id='3'>\n  <name>testbox1</name>\n\
+        <uuid>0a1b2c3d-0000-4000-8000-000000000001</uuid>\n\
+        <memory unit='KiB'>8388608</memory>\n<currentMemory unit='KiB'>4194304</currentMemory>\n\
+        </domain>";
+    let facts = parse_facts(xml).unwrap();
+    assert_eq!(facts.uuid.as_u128() & 0xffff, 1);
+    assert_eq!(facts.name.as_str(), "testbox1");
+    assert_eq!(facts.memory_mb, 8192);
+    assert_eq!(parse_facts("not xml"), None);
+}
+
 fn box_domains() -> Value {
     json!({"testbox1": {"state": "shut off", "snapshots": {
         "clean": {"state": "shutoff", "created": 1_766_300_000, "location": "internal"},
@@ -256,7 +282,7 @@ async fn the_operation_set_against_the_fake() {
     let asked = &calls(tmp.path())[before..];
     assert!(asked.iter().all(|c| c[2] == "domstate"), "{asked:?}");
     assert_eq!(
-        virsh.shutdown(&d, Duration::from_secs(5)).await,
+        virsh.shutdown(&d, Duration::from_secs(60)).await,
         Outcome::Done(true)
     );
     assert_eq!(virsh.create(&d, &Owned::fresh(1)).await, Outcome::Done(()));
@@ -271,7 +297,7 @@ async fn the_operation_set_against_the_fake() {
     assert_eq!(virsh.state(&domain("missing")).await, Outcome::Refused);
     // Shutting down a VM that is already off is done at once.
     assert_eq!(
-        virsh.shutdown(&d, Duration::from_secs(5)).await,
+        virsh.shutdown(&d, Duration::from_secs(60)).await,
         Outcome::Done(true)
     );
 }
@@ -288,9 +314,8 @@ async fn refusals_timeouts_and_lost_connections() {
     inject(tmp.path(), json!({"snapshot-revert": "kill"}));
     assert_eq!(virsh.revert(&d, &clean).await, Outcome::Unknown);
     inject(tmp.path(), json!({"snapshot-revert": "hang"}));
-    let started = std::time::Instant::now();
-    assert_eq!(virsh.revert(&d, &clean).await, Outcome::Unknown);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    let short = limited(&tmp, Duration::from_millis(1500));
+    assert_eq!(short.revert(&d, &clean).await, Outcome::Unknown);
     // A guest that ignores the shutdown request is reported, not forced.
     assert_eq!(virsh.start(&d).await, Outcome::Done(()));
     inject(tmp.path(), json!({"shutdown": "ignore"}));

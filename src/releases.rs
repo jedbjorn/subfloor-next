@@ -573,7 +573,12 @@ impl Caller {
                 "Give the version as numbers, such as 1.4.0 or 1.4.0-beta.2.",
             ));
         }
-        let notes = crate::attribution::clean(start.notes.trim());
+        let given = start.notes.trim();
+        let notes = crate::attribution::clean(given);
+        let mut changed = Vec::new();
+        if notes.trim() != given {
+            changed.push("attribution lines are taken out");
+        }
         let notes = notes.trim();
         if notes.is_empty() || notes.len() > 100_000 {
             return Err(bad(
@@ -625,11 +630,13 @@ impl Caller {
         };
         // Private details are replaced when the notes are sent.
         let checker = Checker::load(&repo).await.map_err(|e| conflict(&e))?;
-        let found: Vec<_> = checker
+        let (private, found): (Vec<_>, Vec<_>) = checker
             .text("release notes", notes)
             .into_iter()
-            .filter(|f| f.stand_in.is_none())
-            .collect();
+            .partition(|f| f.stand_in.is_some());
+        if !private.is_empty() {
+            changed.push("private details are replaced");
+        }
         if !found.is_empty() {
             return Err(bad(&boundary::refused(&found)));
         }
@@ -652,7 +659,7 @@ impl Caller {
             return Err(conflict(&if public {
                 format!("{active} is published already. Choose the next version.")
             } else {
-                format!("Release {active} is under way. Follow it with sc release status, or stop it first.")
+                format!("Release {active} is under way. Stop it first to start another.")
             }));
         }
         // A try at this version that failed before anyone could see it goes.
@@ -694,6 +701,10 @@ impl Caller {
         tx.commit().await?;
         self.app.changed();
         worker::poke();
-        Ok(one(&self.app, id, &self.login).await?.view(&self.login))
+        let mut view = one(&self.app, id, &self.login).await?.view(&self.login);
+        if !changed.is_empty() {
+            view["note"] = json!(format!("In the notes, {}.", changed.join(" and ")));
+        }
+        Ok(view)
     }
 }

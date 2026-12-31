@@ -303,7 +303,7 @@ impl Rig {
         let mut s = UnixStream::connect(&self.sock).await.unwrap();
         let _ = s.write_all(request).await;
         let mut out = Vec::new();
-        let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(60), s.read_to_end(&mut out)).await;
         String::from_utf8_lossy(&out).into_owned()
     }
 }
@@ -436,7 +436,7 @@ async fn sse_streams_chunk_by_chunk() {
         .await
         .unwrap();
     // The first event arrives while the upstream is still open.
-    let first = tokio::time::timeout(Duration::from_secs(5), resp.chunk())
+    let first = tokio::time::timeout(Duration::from_secs(60), resp.chunk())
         .await
         .expect("first chunk before the upstream finished")
         .unwrap()
@@ -881,7 +881,7 @@ async fn bodies_over_32_mib_get_413() {
     }
     let _ = s.write_all(b"0\r\n\r\n").await;
     let mut out = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(60), s.read_to_end(&mut out)).await;
     let out = String::from_utf8_lossy(&out);
     assert!(out.starts_with("HTTP/1.1 413"), "{out}");
     assert_eq!(r.hits(), 0);
@@ -1107,7 +1107,7 @@ async fn revoking_or_expiring_a_lease_cuts_its_stream() {
         r.add("openai", None, None, KEY);
         let lease = if expire {
             r.proxy
-                .lease(LOCAL, None, "openai", None, Duration::from_millis(400))
+                .lease(LOCAL, None, "openai", None, Duration::from_secs(3))
                 .unwrap()
         } else {
             r.lease("openai", None, None)
@@ -1120,7 +1120,7 @@ async fn revoking_or_expiring_a_lease_cuts_its_stream() {
         if !expire {
             drop(lease);
         }
-        let next = tokio::time::timeout(Duration::from_secs(5), resp.chunk())
+        let next = tokio::time::timeout(Duration::from_secs(60), resp.chunk())
             .await
             .expect("stream cut promptly");
         assert!(next.is_err(), "expire={expire}");

@@ -27,7 +27,7 @@ If a task feels harder than it did before, keep the prompt, the result you expec
 
 ## Switch an existing project
 
-**From original Subfloor.** Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. [Preview and transfer selected knowledge](admin.md#transfer-v1-project-knowledge) before starting work chats, jobs or sharing; the ADM chat can help. Review the counts and sample a decision, spec and parent feature. Undo is available only while the project remains pristine.
+**From original Subfloor.** Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. Let its planner [bring in what still counts](admin.md#bring-a-v1-project-in).
 
 Set the dev target, account and presets in Next. Recreate any local workflows you still need, including trusted runner setup and useful project skills. Old sessions, background jobs and hooks need separate attention. Only one runtime should direct an active checkout. Move the next project when the checks and review process are satisfactory.
 
@@ -48,7 +48,7 @@ The signs beneath the project name summarize your own work. A number means two o
 | Indicator | What it means |
 | --- | --- |
 | Amber question | An agent needs your answer or another action. Open [Check in](delivery.md#check-in-across-projects) to find a question. |
-| Red alert | Recent work failed or stopped. Check **Jobs** for failed commands and **Review** for integration checks. |
+| Red alert | Recent work failed or stopped. Check **Jobs** for failed commands and **Review → Git handoff** for checks after a merge. |
 | Green package | A saved spec, delivered file or finished work result awaits you in chat. |
 | Purple pause | Work is paused. |
 | Blue activity | Work is running. Look for its agent and stage in the details. |
@@ -150,7 +150,7 @@ Open **Roadmap** and search for the full number, such as **#2**, or a name. If t
 
 An agent can link a saved document or feature in a Markdown reply. Links copied from the address bar can include a chat, draft or stream selection. Opening a supported record link from the reply takes you to the item without carrying that context. Links to files in the reply use the private output viewer.
 
-Each project numbers its own features, documents, flags, streams and decisions. Specs and docs share one sequence. Keep the project and record type in mind when sharing a number. During [v1 transfer](admin.md#transfer-v1-project-knowledge), use the Next number from the receipt after import.
+Each project numbers its own features, documents, flags, streams and decisions. Specs and docs share one sequence. Keep the project and record type in mind when sharing a number.
 
 Builds and sprints share a private sequence within your project. A job continuation keeps the original assignment number. For a common reference with another member, use the shared feature or spec. Agents receive the number and display name together. If an earlier record lacks its original name, check its history before relying on a newer one.
 
@@ -158,7 +158,7 @@ Builds and sprints share a private sequence within your project. A job continuat
 
 The server owner can add a project. Choose **Existing repo** and enter its path on the server. For **New project**, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.
 
-Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
+Coming from original Subfloor? See [bring a v1 project in](admin.md#bring-a-v1-project-in).
 
 **Solo** includes one PLN, one DEV and one REV chat seat, ADM, direct work, mini-sprints and independent review. Each role has its own turn, so a question to PLN need not wait for DEV. A team adds more seats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A new project starts with the [team set for new projects](#set-defaults-for-every-project). A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the agent list to open project settings.
 
@@ -281,11 +281,11 @@ Only you change your entries. Open one under a reply or on **Decisions**. Each c
 
 An edit gets one pass of the engine, five minutes after your last edit of that entry, then it rests. What you wrote by hand is never reworded. A later statement can still replace it whole. A change of kind or place is never refused for lack of room.
 
-**Decisions** lists your decisions by whole project and by stream, and your preferences by this project and global. **Current**, **Retired** and **Imported from v1** filter the list. A retired entry says why it went and what replaced it. **How it is going** counts what the engine did and what you undid or corrected.
+**Decisions** lists your decisions by whole project and by stream, and your preferences by this project and global. **Current** and **Retired** filter the list. A retired entry says why it went and what replaced it. **How it is going** counts what the engine did and what you undid or corrected.
 
 ### Long records
 
-A decision written directly with the [API or CLI](API.md#shared-project-records-and-environment), an accepted [v1 import](admin.md#transfer-v1-project-knowledge) and decisions from earlier releases can be longer than one line of 280 characters. A long record is in force as it is. The engine then distils it once: the research model writes what it rules as up to eight short lines, Jev checks each line against the record and that nothing it rules is missing, and the lines take its place. The record is retired and stays readable under its number as **Distilled into**, so specs and flags that cite it still resolve. Its lines show **Distilled from Decision #N** and are entries like any other from then on.
+A decision written directly with the [API or CLI](API.md#shared-project-records-and-environment) and decisions from earlier releases can be longer than one line of 280 characters. A long record is in force as it is. The engine then distils it once: the research model writes what it rules as up to eight short lines, Jev checks each line against the record and that nothing it rules is missing, and the lines take its place. The record is retired and stays readable under its number as **Distilled into**, so specs and flags that cite it still resolve. Its lines show **Distilled from Decision #N** and are entries like any other from then on.
 
 Until then **Decisions** shows **Long, not distilled yet**. A record whose pass failed twice, or could not run, shows **Left as it is** with the reason: it needs more than eight lines, it is over 16,000 bytes, a line did not fit, a secret was found, there was no usable answer in time, or you edited it meanwhile. It stays in force. **Try again** starts one more pass, and so does an edit. **Undo** on a **Distilled** receipt brings the record back as it was and retires its lines.
 
@@ -307,7 +307,7 @@ If you leave a project you keep your entries. They are given to nobody while you
 
 The server owner enables **Global settings → Server → Decisions → Use Jev for decisions and preferences** and adds a global TypeSafe key in the [Vault](#token-vault). With the switch off or no key, entries are recorded and in force all the same, and the limit holds. Nothing is reworded, combined, marked, placed or distilled.
 
-For an entry TypeSafe receives its line, kind and place, the title of the feature it was made on, your own messages of that turn, up to three turns before and after it with the start or end of the agent's replies, your current entries in the same list each with your own messages behind it, and the names, purposes and card titles of the project's streams. For a long record it receives the record. Requests hold nothing of a teammate's. The host screens each one for secrets before sending. Rewording, combining and distilling run on your research model. Model calls can incur charges.
+For an entry TypeSafe receives its line, kind and place, the title of the feature it was made on, your own messages of that turn, up to three turns before and after it with the start or end of the agent's replies, your current entries in the same list each with your own messages behind it, and the names, purposes and card titles of the project's streams. For a long record it receives the record. Requests hold nothing of a teammate's. The host screens each one for secrets before sending. Rewording, combining and distilling run on your research model, or on Sol or Sonnet when that is DeepSeek Flash: OpenCode cannot hold a model to a fixed form. Without Codex and Claude Code the entries stay as they were filed. Model calls can incur charges.
 
 The same setting lets Jev question new additions from the first review. TypeSafe receives DEV’s reasons, paths and first comments from similar files, and the decisions of the person the review runs for with their available source messages. For additions Jev questions, it also receives REV’s case and replies once. REV decides. The host discards the candidate list.
 
@@ -319,7 +319,7 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 ## What agents read and change
 
-Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions, flags and concluded sprint reports. It reads its own person's decisions and preferences in every state, and teammates' decision lines with the owner's name, [marked as not its person's](#who-reads-what). A proposal from a v1 import reads as a proposal, never as in force. They read who decided or changed a record, and never another member's chat or preferences. Other projects stay out of reach.
+Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions, flags and concluded sprint reports. It reads its own person's decisions and preferences in every state, and teammates' decision lines with the owner's name, [marked as not its person's](#who-reads-what). A proposal of an earlier v1 import that nobody accepted reads as never in force. They read who decided or changed a record, and never another member's chat or preferences. Other projects stay out of reach.
 
 A fresh session starts with the project rules, then its person's decisions for the stream of its feature, the related ones, the whole-project ones, and their project and global preferences. A chat with no card gets no stream lists and looks them up.
 
@@ -507,6 +507,6 @@ Choose **Settings → General → Appearance → MD Converter**. Use **Document*
 
 Markdown files from chat and **My outputs**, and documents and specs selected in **Docs**, always open in MD Converter. **Quick preview** shows the plain view, with its own reading preferences. Opening or styling a Markdown file leaves the original content intact.
 
-Agents are told to write Markdown that MD Converter reads: UTF-8 up to 1 MiB, valid front matter, closed code fences, stats blocks with cards and no raw HTML. A document an agent saves through its records tool is refused, with the reason, when MD Converter can't open it, so the agent fixes it in the same turn. An output MD Converter can't open still publishes, with a one-line **Output warning** on the turn. Where a file converts differently from how it was written, such as an unclosed code fence, the converter shows one line saying so. Boot documents and skills (`AGENTS.md`, `CLAUDE.md`, `SKILL.md` and the instructions under **Settings → Skills**) are instructions an agent reads from disk, so the app shows them as plain text instead.
+Agents are told to write Markdown that MD Converter reads: UTF-8 up to 1 MiB, valid front matter, closed code fences, stats blocks with cards and no raw HTML. A document an agent saves through its records tool is refused, with the reason, when MD Converter can't open it, so the agent fixes it in the same turn. An output MD Converter can't open still publishes, and the agent is told so in the same answer. Where a file converts differently from how it was written, such as an unclosed code fence, the converter shows one line saying so. Boot documents and skills (`AGENTS.md`, `CLAUDE.md`, `SKILL.md` and the instructions under **Settings → Skills**) are instructions an agent reads from disk, so the app shows them as plain text instead.
 
 Project documents remain in **Docs**. Run attachments have their own [retention rules](delivery.md#keep-a-finished-output).

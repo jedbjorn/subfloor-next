@@ -106,7 +106,8 @@ def agent(request):
                             '&& echo "temporary.service enabled" >> "$SF_BOX_ROOT/fake-state/units-enabled" && echo ok')
         save("hold-1")
         wait("go")
-        record["extend"] = sc("extend", "15m", status=1)
+        # Refused only while someone waits: the test says which.
+        record["extend"] = sc("extend", "15m", status=None)
         record["next"] = sc("run", "--", "echo", "second test")
         record["first"] = sc("release", status=3)
         record["cleanup"] = sc("run", "--", "sh", "-c",
@@ -154,6 +155,11 @@ def agent(request):
         record["take"] = take()
         record["put"] = sc("put")
         save("die")
+    elif scenario == "insist":
+        # Only this machine, through its failed starts.
+        record["take"] = sc("take", "--box", "box1", "--why", "start again", "--wait", "240")
+        record["release"] = sc("release")
+        save("insist")
     elif scenario == "snap":
         record["take"] = sc("take", "fresh", "--why", "install from zero", "--for", "30m", "--wait", "60")
         record["list"] = sc("list")

@@ -28,7 +28,6 @@ try {
   await page.goto(origin + '/?project=' + project + '&review=' + run)
   await page.getByRole('button', { name: 'Git handoff', exact: true }).click()
   await dialog.getByRole('link', { name: 'Download bundle' }).waitFor()
-  assert.equal(await dialog.getByRole('button', { name: 'Pull request', exact: true }).getAttribute('aria-pressed'), 'true')
   await dialog.getByText('Other ways').waitFor()
   if (phase === 'blocked') {
     await dialog.getByRole('status').filter({ hasText: line }).waitFor()
@@ -43,7 +42,7 @@ try {
     await link.waitFor({ timeout: 60000 })
     assert.match(await link.getAttribute('href'), /^https:\/\/github\.com\/example\/calculator\/pull\/\d+$/)
     await dialog.getByText('Pull request open').waitFor()
-    await dialog.getByText(/· Draft ·/).waitFor()
+    await dialog.getByText(/· Draft$/).waitFor()
     await dialog.getByText(/^sf\/b[0-9a-f]{8}-/).waitFor()
     assert.equal(await openPR.count(), 0)
     await fits()

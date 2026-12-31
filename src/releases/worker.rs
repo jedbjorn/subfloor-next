@@ -7,7 +7,7 @@ use crate::{
     github::{
         boundary::{self, Checker, Finding, refused},
         broker::Failure,
-        sync, watch as github_watch,
+        sync,
     },
     runner::{follow, process, release},
     vault,
@@ -36,12 +36,6 @@ static WAKE: Notify = Notify::const_new();
 pub(super) fn poke() {
     WAKE.notify_one();
 }
-
-/// GitHub away or asking to wait: the step goes again by itself after this
-/// many seconds, then twice that and so on, this often. Eight minutes in all,
-/// or longer where GitHub says until when.
-const PAUSE: f64 = 15.0;
-const TRIES: i32 = 6;
 
 /// A step that says nothing for this long hangs.
 const SILENT: Duration = Duration::from_secs(2 * 3600);
@@ -513,22 +507,30 @@ impl Work {
         Ok(())
     }
 
-    /// Leave the same step, or the cleaning up, for a moment. False once that
-    /// was often enough.
+    /// GitHub is away or asks to wait: leave the same step, or the cleaning up,
+    /// for a while. False once that was often enough.
     async fn later(&self, at: Option<i64>) -> sqlx::Result<bool> {
-        let left = sqlx::query(
-            "UPDATE releases SET status=CASE status WHEN 'running' THEN 'waiting' ELSE status END,
-                detail=NULL,tries=tries+1,retry_at=greatest(now()+$2*power(2,tries)*interval '1 second',to_timestamp($3))
-             WHERE id=$1 AND tries<$4",
+        let mut tx = self.app.db.begin().await?;
+        let left = crate::resume::later(
+            &mut *tx,
+            "releases",
+            self.row.id,
+            Some(crate::resume::TRIES),
+            at,
         )
-        .bind(self.row.id)
-        .bind(github_watch::secs(PAUSE))
-        .bind(at.map(|at| at as f64))
-        .bind(TRIES)
-        .execute(&self.app.db)
         .await?;
+        if left {
+            sqlx::query(
+                "UPDATE releases SET status=CASE status WHEN 'running' THEN 'waiting' ELSE status END,detail=NULL
+                 WHERE id=$1",
+            )
+            .bind(self.row.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
         self.app.changed();
-        Ok(left.rows_affected() == 1)
+        Ok(left)
     }
 
     /// Stop for good: nothing stays on GitHub or here.

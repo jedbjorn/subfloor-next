@@ -5,7 +5,6 @@ import subprocess
 import acceptance as dev
 from acceptance_pr import child
 import event_intake as events
-from git_handoff import git
 import maintenance_pr as bot
 
 
@@ -47,21 +46,19 @@ def exercise(h, project, fresh):
     assert usage() == 2 and p.item()["state"] == "integration"
     assert p.board()["events"]["action"] == "off" and not h.notify.requests
 
-    # A GitHub refresh after a policy change uses no new model call.
+    # A changed policy or head makes the reading historical, without a new model call.
     p.ci("advisory")
     p.alerts = []
     p.save("partial")
     p.call("sync")
     browser("advisory")
-    assert p.item()["state"] == "integration" and p.board()["prs"] == "incomplete"
     p.pr["head"]["sha"] = "a" * 40
     p.save()
     p.call("sync")
     browser("drift", run=run["id"])
     assert usage() == 2
 
-    # A failed drive produces a separate reviewed candidate. Supply a
-    # matching second PR and committed tree in this test repository only.
+    # A failed drive produces a separate reviewed candidate.
     h.request("preferences", {"theme": "Light"})
     p.pr["head"]["sha"] = p.head
     check["conclusion"] = "success"
@@ -73,17 +70,7 @@ def exercise(h, project, fresh):
     repair = p.verify()
     tree = repair["delivery"]["rounds"][-1]["tree"]
     assert tree != p.tree and p.item()["state"] == "blocked"
-    repaired = child(h, tree, "Reviewed repair", p.base)
-    p.routes["pulls/43"] = p.pr | {"id": 1235, "number": 43, "url": bot.URL + "pulls/43",
-                                  "head": p.pr["head"] | {"sha": repaired, "ref": "repair"}}
-    p.add_commit(repaired, tree, [p.base])
-    p.save()
-    git(h.repo, "update-ref", "HEAD", repaired, p.base)
-    try:
-        browser("repair")
-        assert p.item()["state"] == "blocked"
-    finally:
-        git(h.repo, "update-ref", "HEAD", p.base, repaired)
+    browser("repair")
 
     # A new head and an explicit, fresh subscription for this project.
     p.call("set", mode="prepare")
@@ -104,11 +91,10 @@ def exercise(h, project, fresh):
     assert h.request(events.IMPORT, packet, headers=events.HEADERS)["status"] == "queued"
     auto = p.wait()
     assert p.board()["events"]["last"]["run_id"] == auto["id"]
-    commit = dev.integrate(h, project, auto)
-    p.add_commit(commit, p.tree, [p.base])
-    p.pr.update(state="closed", merged=True, merge_commit_sha=commit)
+    browser("ready", run=auto["id"], work=auto["work_ref"]["number"])
+    p.pr.update(state="closed", merged=True)
     p.save([])
-    browser("integration", run=auto["id"], work=auto["work_ref"]["number"], commit=commit)
-    assert dev.wait(h, auto)["current"] and usage() == before + 2
+    browser("closed")
+    assert usage() == before + 2
     assert p.item()["state"] == "closed" and p.board()["events"]["action"] == "off"
     assert not h.notify.requests

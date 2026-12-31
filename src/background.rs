@@ -2,9 +2,12 @@
 //! of the agent turn. Every lookup is scoped to an accepted member and, for an agent,
 //! its exact chat. A project admin has no extra access to another person's log.
 mod agent;
+mod news;
 mod worker;
 pub use agent::{Agent, Mailbox};
+pub(crate) use news::{News, Of};
 pub(crate) use worker::name as log_name;
+pub(crate) use worker::goes_on;
 pub use worker::{continue_chat, expire, recover, worker};
 
 use crate::{

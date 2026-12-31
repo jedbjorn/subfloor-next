@@ -9,6 +9,7 @@ import shutil
 import signal
 import sys
 import time
+import uuid
 
 state = Path(__file__).parent
 args = sys.argv[1:]
@@ -25,8 +26,8 @@ def libvirt(args):
     running, so a fake tailnet can show the guest offline. libvirt/inject.json
     maps an operation to "refuse", "unknown" (done, then the connection
     drops), "kill" (done, then the client dies), "hang" or "ignore" (shutdown
-    accepted, guest keeps running); each injection is used once. Every call is
-    appended to libvirt/calls.log."""
+    accepted, guest keeps running); each injection is used once, a list one by
+    one. Every call is appended to libvirt/calls.log."""
     with (LIBVIRT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with (LIBVIRT / "calls.log").open("a") as log:
@@ -57,6 +58,10 @@ def libvirt(args):
         if injections.exists():
             inject = json.loads(injections.read_text())
         effect = inject.pop(verb, None)
+        if isinstance(effect, list):
+            effect, *later = effect
+            if later:
+                inject[verb] = later
         if effect:
             injections.write_text(json.dumps(inject))
 
@@ -72,6 +77,8 @@ def libvirt(args):
             print("\n".join(sorted(domains)) + "\n")
             return
         name = options.get("--domain")
+        # As in virsh, a UUID stands for its domain.
+        name = next((n for n, d in domains.items() if d.get("uuid") == name), name)
         dom = domains.get(name)
         if dom is None:
             if readonly and verb == "domstate":
@@ -105,6 +112,10 @@ def libvirt(args):
 
         if verb == "domstate":
             print(dom["state"])
+        elif verb == "dumpxml":
+            identity = dom.get("uuid") or uuid.uuid5(uuid.NAMESPACE_DNS, name)
+            print(f"<domain type='kvm'>\n  <name>{name}</name>\n  <uuid>{identity}</uuid>\n"
+                  f"  <memory unit='KiB'>{dom.get('memory_mb', 1024) * 1024}</memory>\n</domain>")
         elif verb == "start":
             if dom["state"] == "running":
                 fail("Requested operation is not valid: domain is already running")

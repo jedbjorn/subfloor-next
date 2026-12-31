@@ -23,8 +23,6 @@ mod github;
 mod helpers;
 #[path = "../labels.rs"]
 mod labels;
-#[path = "sf/legacy.rs"]
-mod legacy;
 #[path = "sf/maintenance.rs"]
 mod maintenance;
 #[path = "sf/ops.rs"]
@@ -186,7 +184,7 @@ enum Action {
     /// Research a question on the web and print the sourced report, or
     /// manage research runs, leads and the web setting
     Research(research::Command),
-    /// Preview local integration, dev checks and operator decisions for an approved run
+    /// Read the dev checks on a run's merged commit, or stop one
     Acceptance {
         run: Uuid,
         #[command(subcommand)]
@@ -195,18 +193,15 @@ enum Action {
     /// Inspect the last private PR receipt for an approved Git handoff
     Pr {
         run: Uuid,
-        /// Read this GitHub PR now and replace or refresh the receipt
-        #[arg(long, conflicts_with = "open")]
-        check: Option<i32>,
         /// Push the approved tree to a new sf/ branch and open a draft PR
         #[arg(long)]
         open: bool,
         /// Show what the server last read of the PR it opened: checks,
         /// draft or ready, merged or closed, and recent changes
-        #[arg(long, conflicts_with_all = ["check", "open", "check_now"])]
+        #[arg(long, conflicts_with_all = ["open", "check_now"])]
         watch: bool,
         /// Read the PR the server opened now, also after GitHub access was lost
-        #[arg(long, conflicts_with_all = ["check", "open"])]
+        #[arg(long, conflicts_with = "open")]
         check_now: bool,
     },
     /// Open an existing repository with the team size set for new projects
@@ -218,13 +213,6 @@ enum Action {
         #[arg(long, default_value = "")]
         verify: String,
     },
-    /// Preview a v1 export for a project, then import it with --confirm.
-    /// A newer export of the same v1 project adds and updates records
-    ImportV1(legacy::Command),
-    /// Remove the decisions a v1 import brought that nobody touched in Next: a preview first
-    ClearV1Decisions(legacy::Clear),
-    /// Remove every flag a v1 import brought, open and resolved, but for --keep: a preview first
-    ClearV1Flags(legacy::ClearFlags),
     /// Import a project's benchmarks
     #[command(subcommand)]
     Benchmarks(benchmarks::Command),
@@ -884,9 +872,6 @@ async fn main() -> Result<()> {
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::TestFiles(command) => return command.execute(&client, &base).await,
-        Action::ImportV1(command) => return command.execute(&client, &base).await,
-        Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
-        Action::ClearV1Flags(command) => return command.execute(&client, &base).await,
         Action::Benchmarks(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
@@ -906,7 +891,7 @@ async fn main() -> Result<()> {
             .post(format!("{base}/runs/{run}/github/watch"))
             .timeout(Duration::from_secs(90))
             .json(&json!({})),
-        Action::Pr { run, check, .. } => github::pull(&client, &base, run, check).await?,
+        Action::Pr { run, .. } => client.get(format!("{base}/runs/{run}/github")),
         Action::Add {
             path,
             verify,

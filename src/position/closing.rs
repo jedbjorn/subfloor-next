@@ -12,7 +12,6 @@ use crate::{
     vault::detect,
 };
 use anyhow::{Context, Result};
-use serde_json::json;
 use std::time::Duration;
 use tokio::{
     sync::{mpsc, watch},
@@ -209,12 +208,21 @@ pub(crate) async fn pass(
     Ok(())
 }
 
-/// After a restart: nothing of a cut-off closing turn was kept, so it runs
-/// again.
+/// After a restart a cut-off closing turn runs again. One that keeps taking
+/// the server down ends as one that failed does.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
-    sqlx::query("UPDATE chat_closings SET status='queued',started_at=NULL WHERE status='running'")
-        .execute(&app.db)
-        .await?;
+    let cut = sqlx::query_as::<_, (Uuid, i32)>(
+        "UPDATE chat_closings SET crashes=next_crash(crashes,started_at),started_at=NULL,status='queued'
+         WHERE status='running' RETURNING id,crashes",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (id, crashes) in cut {
+        if crashes >= crate::resume::MOST {
+            let why = "The server went down three times in a row during this turn.";
+            settle(app, id, "failed", why).await?;
+        }
+    }
     Ok(())
 }
 
@@ -243,13 +251,16 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
     }
 }
 
-/// It ended without a note: the new chat goes on with the live facts.
+/// It did not end well. Without a note the new chat goes on with the live
+/// facts. One it had marked by then is saved and still given.
 async fn settle(app: &App, id: Uuid, status: &str, detail: &str) -> sqlx::Result<()> {
     sqlx::query(
         "WITH ended AS (
             UPDATE chat_closings SET status=$2,detail=left($3,300),finished_at=now()
-            WHERE id=$1 AND status IN ('queued','running') RETURNING conversation_id
-         ) DELETE FROM chat_openings WHERE previous IN (SELECT conversation_id FROM ended)",
+            WHERE id=$1 AND status IN ('queued','running') RETURNING conversation_id,run_id
+         ) DELETE FROM chat_openings WHERE previous IN (SELECT conversation_id FROM ended e
+            WHERE NOT EXISTS(SELECT FROM current_states s
+                WHERE s.conversation_id=e.conversation_id AND s.run_id=e.run_id))",
     )
     .bind(id)
     .bind(status)
@@ -267,7 +278,6 @@ struct Chat {
     owner_login: String,
     role: String,
     path: String,
-    grant_id: Uuid,
     /// The turn whose session is resumed, and what it was launched with.
     run: Uuid,
     session: Uuid,
@@ -283,7 +293,7 @@ struct Chat {
 
 async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
     let chat = sqlx::query_as::<_, Chat>(&format!(
-        "SELECT c.id AS conversation_id,c.project_id,c.owner_login,c.role,p.path,m.grant_id,
+        "SELECT c.id AS conversation_id,c.project_id,c.owner_login,c.role,p.path,
             t.id AS run,t.session_id AS session,t.provider,t.model,t.effort,t.kind,t.feature_id,
             t.mixed_helpers->'choices' AS helpers,
             coalesce(t.delivery->>'yolo','')<>'true'
@@ -323,28 +333,19 @@ async fn attempt(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()>
         .await?
     };
     let position = marks.read::<Position>().await?;
-    let note = position.note.context("It marked no position")?;
+    position.note.context("It marked no position")?;
     let [input, cached, cache_write, output] = done.telemetry.spent();
-    // The note replaces the chat's earlier one.
+    // The note itself was saved when it was marked.
     sqlx::query(
-        "WITH done AS (
-            UPDATE chat_closings SET status='done',finished_at=now(),input_tokens=$2,cached_input_tokens=$3,
-                cache_write_input_tokens=$4,output_tokens=$5
-            WHERE id=$1 AND status='running' RETURNING conversation_id,run_id
-         )
-         INSERT INTO current_states(conversation_id,run_id,grant_id,body,records)
-         SELECT conversation_id,run_id,$6,$7,$8 FROM done WHERE run_id IS NOT NULL
-         ON CONFLICT (conversation_id) DO UPDATE SET run_id=EXCLUDED.run_id,grant_id=EXCLUDED.grant_id,
-            body=EXCLUDED.body,records=EXCLUDED.records,written_at=now()",
+        "UPDATE chat_closings SET status='done',finished_at=now(),input_tokens=$2,cached_input_tokens=$3,
+            cache_write_input_tokens=$4,output_tokens=$5
+         WHERE id=$1 AND status='running'",
     )
     .bind(id)
     .bind(input)
     .bind(cached)
     .bind(cache_write)
     .bind(output)
-    .bind(chat.grant_id)
-    .bind(note)
-    .bind(json!(position.records))
     .execute(&app.db)
     .await?;
     Ok(())
@@ -473,4 +474,54 @@ async fn job(app: &App, chat: &Chat, marks: Grant) -> Result<Job> {
             .map(|seat| crate::rules::Rules::new(app, chat.project_id, seat)),
     );
     Ok(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_note_that_takes_the_server_down_is_left_out() -> sqlx::Result<()> {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("closing test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::raw_sql(
+            "INSERT INTO projects(path,name,mode,dev,verify) VALUES ('/nowhere','one','small','Local','');
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+             INSERT INTO operators(login) VALUES ('tester');
+             INSERT INTO members(project_id,login,role) SELECT id,'tester','admin' FROM projects;
+             INSERT INTO conversations(project_id,owner_login,role,title)
+                SELECT id,'tester','DEV',title FROM projects,(VALUES ('old'),('new')) t(title);
+             INSERT INTO chat_closings(conversation_id,cause) SELECT id,'new' FROM conversations WHERE title='old';
+             INSERT INTO chat_openings(conversation_id,previous)
+                SELECT n.id,o.id FROM conversations n,conversations o WHERE n.title='new' AND o.title='old';",
+        )
+        .execute(&db)
+        .await?;
+        let app = crate::test_db::app(db.clone());
+        let mut seen = Vec::new();
+        for clean in [false, true, false, false] {
+            sqlx::query("UPDATE chat_closings SET status='running',started_at=now()")
+                .execute(&db)
+                .await?;
+            crate::resume::alive(&db, clean).await?;
+            recover(&app).await?;
+            seen.push(
+                sqlx::query_as::<_, (String, i32, i64)>(
+                    "SELECT status,crashes,(SELECT count(*) FROM chat_openings) FROM chat_closings",
+                )
+                .fetch_one(&db)
+                .await?,
+            );
+        }
+        let queued = |crashes| ("queued".to_owned(), crashes, 1);
+        assert_eq!(
+            seen,
+            [queued(1), queued(1), queued(2), ("failed".into(), 3, 0)]
+        );
+        Ok(())
+    }
 }

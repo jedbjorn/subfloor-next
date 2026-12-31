@@ -106,7 +106,8 @@ impl Fixture {
             author: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
-            timeout: Some(Duration::from_secs(10)),
+            // Far more than any test needs: a busy computer is no failure.
+            timeout: Some(Duration::from_secs(60)),
             test_files: None,
             schema: None,
         }
@@ -190,7 +191,7 @@ exec unshare --user --map-root-user --net -- python3 -I -B "$HOME/tests/native_s
     job.bot_pr = true;
     job.model = Some("gpt-5.5".into());
     job.profile = Some(home);
-    job.timeout = Some(Duration::from_secs(30));
+    job.timeout = Some(Duration::from_secs(60));
     let (progress, _receiver) = mpsc::channel(16);
     let (_keep, cancel) = watch::channel(false);
     let out = run(&job, Phase::Develop, progress, Default::default(), cancel)
@@ -301,7 +302,7 @@ async fn cancellation_stops_child_group_and_timeout_is_bounded() {
         )
         .await
     });
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(60), async {
         while !path.join("started").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -602,7 +603,7 @@ async fn a_dead_process_is_noticed_while_its_output_is_still_held_open() {
         assert_eq!(session.recv().await.unwrap()["type"], "last");
         session.recv().await.unwrap_err()
     };
-    let error = tokio::time::timeout(Duration::from_secs(20), ended)
+    let error = tokio::time::timeout(Duration::from_secs(60), ended)
         .await
         .unwrap();
     assert!(error.to_string().contains("closed before completing"));

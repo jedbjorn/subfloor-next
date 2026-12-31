@@ -1,11 +1,12 @@
-//! The PR watcher. Each open pull request the host opened is read by number,
+//! The PR watcher. Each open pull request the host opened, and each from
+//! Dependabot that REV approved as it is, is read by number,
 //! with the check runs and statuses of its current head, on a schedule kept
 //! on its own row. Never a list call. GitHub failures back off per pull
 //! request and are logged once per change of class; they never touch the
 //! run that owns the pull request. Signed deliveries only move the next read
 //! forward. Other modules learn of a change through `subscribe` or `since`.
 use super::{
-    broker::{Answer, Failure, Read, Repository},
+    broker::{Answer, Failure, Read, Repository, sha},
     checks::{self, Key, Policy, Source, Verdict},
 };
 use crate::{Api, App, auth::Operator, missing};
@@ -143,6 +144,34 @@ pub(crate) async fn pushed(
     Ok(())
 }
 
+/// Watch a pull request the host didn't open: Dependabot's, that `run`
+/// verified as it is. One row each, for the work that verified it last.
+pub(super) async fn theirs(
+    db: &mut PgConnection,
+    run: Uuid,
+    source: &super::bot_pr::Source,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO pull_requests(project_id,run_id,repository,number,base_sha,head_sha,
+            pushed_tree,approved_tree,draft,opened_by)
+         SELECT c.project_id,r.id,$2,$3,$4,$5,$6,$6,false,c.owner_login
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1
+         ON CONFLICT (project_id,lower(repository),number) WHERE branch IS NULL DO UPDATE
+         SET run_id=excluded.run_id,base_sha=excluded.base_sha,head_sha=excluded.head_sha,
+            pushed_tree=excluded.pushed_tree,approved_tree=excluded.approved_tree,state='open',
+            opened_by=excluded.opened_by,head_seen_at=NULL,updated_at=now()",
+    )
+    .bind(run)
+    .bind(&source.repository)
+    .bind(source.number)
+    .bind(&source.base)
+    .bind(&source.head)
+    .bind(&source.tree)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// The project's GitHub connection may have changed: look at parked rows now.
 pub(crate) fn wake() {
     WAKE.notify_one();
@@ -219,7 +248,8 @@ struct Row {
     project_id: Uuid,
     repository: String,
     number: i32,
-    branch: String,
+    /// None for one the host didn't open.
+    branch: Option<String>,
     head: String,
     head_age: f64,
     opened_by: String,
@@ -317,6 +347,10 @@ struct Reading {
     mergeable: Option<&'static str>,
     /// Only for an open pull request; a closed one keeps its last checks.
     checks: Option<Verdict>,
+    /// The checks behind it, for choosing required CI.
+    seen: Vec<Key>,
+    /// The commit a merged one became.
+    merge_sha: Option<String>,
     /// Checks reported none yet and CI is not Required: read again when the
     /// no-CI window closes.
     settling: bool,
@@ -332,13 +366,14 @@ const MERGEABLE: [&str; 7] = [
     "draft",
 ];
 
-/// The facts the watcher keeps from a pull request, if it is the one the
-/// host opened: same number, repository and `sf/` branch, a plain head.
+/// The facts the watcher keeps from a pull request, if it is the one on
+/// record: same number, repository and, where the host opened it, `sf/`
+/// branch, a plain head.
 fn facts(
     pr: &Value,
     repository: &str,
     number: i32,
-    branch: &str,
+    branch: Option<&str>,
 ) -> Option<(&'static str, bool, String, Option<&'static str>)> {
     let same = |v: &Value| {
         v.as_str()
@@ -347,7 +382,7 @@ fn facts(
     let head = pr["head"]["sha"].as_str()?;
     let plain = head.len() == 40 && head.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
     if pr["number"].as_i64() != Some(number.into())
-        || pr["head"]["ref"] != branch
+        || branch.is_some_and(|b| pr["head"]["ref"] != b)
         || !same(&pr["base"]["repo"]["full_name"])
         || !same(&pr["head"]["repo"]["full_name"])
         || !plain
@@ -370,13 +405,18 @@ fn facts(
 async fn read(repo: &Repository<'_>, row: &Row) -> Result<Reading, Failure> {
     let pull = repo.watched(Read::Pull(row.number)).await?.value;
     let (state, draft, head, mergeable) =
-        facts(&pull, repo.name, row.number, &row.branch).ok_or(Failure::Unreachable)?;
+        facts(&pull, repo.name, row.number, row.branch.as_deref()).ok_or(Failure::Unreachable)?;
     let mut reading = Reading {
         state,
         draft,
         head,
         mergeable,
         checks: None,
+        seen: vec![],
+        merge_sha: sha(&pull["merge_commit_sha"])
+            .ok()
+            .filter(|_| state == "merged")
+            .map(str::to_owned),
         settling: false,
     };
     if state != "open" {
@@ -403,6 +443,7 @@ async fn read(repo: &Repository<'_>, row: &Row) -> Result<Reading, Failure> {
     }
     let age = if head == row.head { row.head_age } else { 0.0 };
     let settled = age >= secs(NO_CI_AFTER);
+    reading.seen = checks::keys(&seen);
     let verdict = checks::verdict(&policy, seen, partial, settled);
     reading.settling = verdict.total == 0 && verdict.state == "pending" && !settled;
     reading.checks = Some(verdict);
@@ -512,6 +553,13 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
         .await?;
         recorded.push(t);
     }
+    // Merged on GitHub, or by the host just now. Only the change counts, so a
+    // pull request recorded as merged earlier is never followed again.
+    let merged = reading.state == "merged" && now.state != "merged";
+    if merged {
+        let sha = reading.merge_sha.as_deref().unwrap_or(&reading.head);
+        super::merge::settle(&mut tx, row.id, None, &reading.head, sha, false).await?;
+    }
     let verdict = reading.checks.as_ref();
     let red = verdict.filter(|v| v.state == "red");
     if let Some(v) = red {
@@ -533,6 +581,9 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
             mergeable_state=coalesce($6,mergeable_state),
             ci_state=coalesce($7,ci_state),ci_head=CASE WHEN $7 IS NULL THEN ci_head ELSE $4 END,
             ci_checks=coalesce($8,ci_checks),
+            -- A source not read or silent so far keeps what it had.
+            ci_seen=$10||coalesce((SELECT jsonb_agg(k) FROM jsonb_array_elements(ci_seen) k
+                WHERE NOT EXISTS(SELECT FROM jsonb_array_elements($10) n WHERE n->'source'=k->'source')),'[]'),
             failure_class=NULL,failure_since=NULL,failures=0,parked_revision=NULL,
             last_ok_at=now(),last_read_at=now(),
             next_poll_at=now()+$9*interval '1 second',updated_at=now()
@@ -547,11 +598,15 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
     .bind(verdict.map(|v| v.state))
     .bind(verdict.map(|v| json!({"total": v.total, "done": v.done, "failing": v.failing})))
     .bind(next)
+    .bind(json!(reading.seen))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     if red.is_some() {
         super::draft::wake();
+    }
+    if merged {
+        super::merge::wake();
     }
     if now.failure_class.is_some() {
         eprintln!(
@@ -674,7 +729,8 @@ const VIEW: &str = "jsonb_build_object(
     'checked_at',run_ms(p.last_ok_at),'next_check_at',run_ms(p.next_poll_at),
     'problem',CASE WHEN p.failure_class IS NOT NULL THEN jsonb_build_object(
         'kind',p.failure_class,'since',run_ms(p.failure_since)) END,
-    'merge',merge_view(p.id))";
+    -- One the host didn't open is merged on GitHub. The rest is the same.
+    'merge',CASE WHEN p.branch IS NOT NULL OR p.state='merged' THEN merge_view(p.id) END)";
 
 /// The run's pull request, if the caller owns the run and is a member.
 async fn owned(db: &PgPool, login: &str, run: Uuid) -> Api<Uuid> {
@@ -810,28 +866,38 @@ mod tests {
     #[test]
     fn only_the_host_pull_request_counts() {
         let (state, draft, head, mergeable) =
-            facts(&pull("open", false), REPO, 7, "sf/b1-x").unwrap();
+            facts(&pull("open", false), REPO, 7, Some("sf/b1-x")).unwrap();
         assert_eq!((state, draft, mergeable), ("open", true, None));
         assert_eq!(head, "c".repeat(40));
         assert_eq!(
-            facts(&pull("closed", true), REPO, 7, "sf/b1-x").unwrap().0,
+            facts(&pull("closed", true), REPO, 7, Some("sf/b1-x"))
+                .unwrap()
+                .0,
             "merged"
         );
         assert_eq!(
-            facts(&pull("closed", false), REPO, 7, "sf/b1-x").unwrap().0,
+            facts(&pull("closed", false), REPO, 7, Some("sf/b1-x"))
+                .unwrap()
+                .0,
             "closed"
         );
-        assert!(facts(&pull("open", false), REPO, 8, "sf/b1-x").is_none());
-        assert!(facts(&pull("open", false), REPO, 7, "sf/b1-y").is_none());
-        assert!(facts(&pull("open", false), "other/repo", 7, "sf/b1-x").is_none());
+        assert!(facts(&pull("open", false), REPO, 8, Some("sf/b1-x")).is_none());
+        assert!(facts(&pull("open", false), REPO, 7, Some("sf/b1-y")).is_none());
+        // One the host didn't open has no branch on record.
+        assert!(facts(&pull("open", false), REPO, 7, None).is_some());
+        assert!(facts(&pull("open", false), REPO, 8, None).is_none());
+        assert!(facts(&pull("open", false), "other/repo", 7, Some("sf/b1-x")).is_none());
         let mut upper = pull("open", false);
         upper["head"]["sha"] = json!("C".repeat(40));
-        assert!(facts(&upper, REPO, 7, "sf/b1-x").is_none());
+        assert!(facts(&upper, REPO, 7, Some("sf/b1-x")).is_none());
         let mut dirty = pull("open", false);
         dirty["mergeable_state"] = json!("dirty");
-        assert_eq!(facts(&dirty, REPO, 7, "sf/b1-x").unwrap().3, Some("dirty"));
+        assert_eq!(
+            facts(&dirty, REPO, 7, Some("sf/b1-x")).unwrap().3,
+            Some("dirty")
+        );
         dirty["mergeable_state"] = json!("<script>");
-        assert_eq!(facts(&dirty, REPO, 7, "sf/b1-x").unwrap().3, None);
+        assert_eq!(facts(&dirty, REPO, 7, Some("sf/b1-x")).unwrap().3, None);
     }
 
     #[test]
@@ -899,6 +965,8 @@ mod tests {
                     vec![]
                 },
             }),
+            seen: vec![],
+            merge_sha: None,
             settling: false,
         }
     }
@@ -943,5 +1011,102 @@ mod tests {
                 ("mergeable", "clean".to_owned(), vec![])
             ]
         );
+    }
+    /// Dependabot's pull request, verified twice, is one row. Merged on GitHub
+    /// it is followed once, and one merged before anyone looked never is.
+    #[tokio::test]
+    async fn merged_on_github_is_followed_once() {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("skipped: no PostgreSQL tools here");
+            return;
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await.unwrap();
+        let runs: Vec<Uuid> = sqlx::query_scalar(
+            "WITH o AS (INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING),
+                p AS (INSERT INTO projects(path,name,mode,dev,verify) VALUES('/x','p','small','Local','') RETURNING id,machine_id),
+                e AS (INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM p),
+                m AS (INSERT INTO members(project_id,login,role) SELECT id,'local','admin' FROM p),
+                g AS (INSERT INTO github_projects(project_id,revision,repository,ci,required)
+                    SELECT id,1,$1,'advisory','[]' FROM p),
+                c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+                    SELECT id,'local','x','DEV' FROM p RETURNING id)
+             INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+             SELECT c.id,'build','x','Local','true','verified' FROM c,generate_series(1,2) RETURNING id",
+        )
+        .bind(REPO)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let source = |head: &str| -> super::super::bot_pr::Source {
+            serde_json::from_value(json!({"number": 7, "id": 1, "repository_id": 2,
+                "repository": REPO, "base": "b".repeat(40), "head": head, "tree": "c".repeat(40),
+                "manifest": "", "lock": "", "package": "x", "section": "", "from": "", "to": "",
+                "refs": ""}))
+            .unwrap()
+        };
+        let head = "a".repeat(40);
+        let mut one = db.acquire().await.unwrap();
+        theirs(&mut one, runs[0], &source(&"d".repeat(40)))
+            .await
+            .unwrap();
+        theirs(&mut one, runs[1], &source(&head)).await.unwrap();
+        drop(one);
+        let rows: Vec<(Uuid, Uuid, String)> =
+            sqlx::query_as("SELECT id,run_id,head_sha FROM pull_requests")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0].0;
+        assert_eq!((rows[0].1, rows[0].2.as_str()), (runs[1], head.as_str()));
+
+        let app = crate::test_db::app(db.clone());
+        let row = load(&db, id).await.unwrap().unwrap();
+        let mut open = reading(&head, "green");
+        open.seen = vec![
+            serde_json::from_value(json!({"source": "check", "issuer": 15368, "name": "Tests"}))
+                .unwrap(),
+        ];
+        record(&app, &row, open).await.unwrap();
+        let mut db_one = db.acquire().await.unwrap();
+        let offered = super::super::seen_checks(&mut db_one, row.project_id, REPO)
+            .await
+            .unwrap();
+        drop(db_one);
+        assert_eq!(
+            offered,
+            [json!({"source": "check", "issuer": 15368, "name": "Tests"})]
+        );
+
+        let squash = "e".repeat(40);
+        let merged = || Reading {
+            state: "merged",
+            draft: false,
+            checks: None,
+            merge_sha: Some(squash.clone()),
+            ..reading(&head, "green")
+        };
+        type Merge = (Option<Uuid>, bool, String, String, bool);
+        let merges = || {
+            sqlx::query_as::<_, Merge>(
+                "SELECT grant_id,by_host,merge_sha,tree,next_follow_at IS NOT NULL FROM merges",
+            )
+            .fetch_all(&db)
+        };
+        for _ in 0..2 {
+            record(&app, &row, merged()).await.unwrap();
+            assert_eq!(
+                merges().await.unwrap(),
+                [(None, false, squash.clone(), "c".repeat(40), true)]
+            );
+        }
+        // On record as merged from before the server followed these.
+        sqlx::query("DELETE FROM merges")
+            .execute(&db)
+            .await
+            .unwrap();
+        record(&app, &row, merged()).await.unwrap();
+        assert!(merges().await.unwrap().is_empty());
     }
 }

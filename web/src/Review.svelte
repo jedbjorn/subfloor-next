@@ -32,13 +32,7 @@
   $effect(() => { if (ws.project && run.delivery) mergeSettings.load(ws.project.id) })
   let files = $derived(parseDiff(run.diff))
   let approved = $derived(run.git_handoff && run.delivery?.rounds.at(-1))
-  let canCheck = $derived(run.kind === 'build' || run.delivery?.stage === 'concluded')
-  let linked = $derived(canCheck && ws.route.review === run.id && ws.route.integration === '1')
   let handoff = $state<string>()
-  function closeHandoff() {
-    handoff = undefined
-    if (linked) ws.closeIntegration()
-  }
   let selected = $state<{ run: string; id: number }>()
   let unit = $derived(selected?.run === run.id && run.delivery?.units?.find(unit => unit.id === selected?.id))
   function inspect(id: number) { selected = { run: run.id, id } }
@@ -191,13 +185,13 @@
   {/if}
 </div>
 
-{#if approved && (linked || handoff === run.id)}
+{#if approved && handoff === run.id}
   <div class="handoff">
-    <Dialog title="Git handoff" close={closeHandoff}>
+    <Dialog title="Git handoff" close={() => handoff = undefined}>
       {#await import('./GitHandoff.svelte')}
         <p class="dim small" role="status">Opening Git handoff…</p>
       {:then panel}
-        {#key run.id}<panel.default {run} {linked} {canCheck} round={approved}/>{/key}
+        {#key run.id}<panel.default {run} round={approved}/>{/key}
       {:catch}
         <p role="alert">Handoff unavailable. Reload or close this panel to download the patch.</p>
       {/await}

@@ -1,9 +1,7 @@
 //! Marks against a real database: who can mark, when, and what counts.
 use super::*;
-use crate::{Config, connections::Access, test_db::Cluster};
-use clap::Parser;
+use crate::test_db::{Cluster, app};
 use serde::Deserialize;
-use tokio::sync::{broadcast, watch};
 
 #[derive(Serialize, Deserialize, Default)]
 struct Verdict {
@@ -27,24 +25,6 @@ impl Mark for Verdict {
         self.said
             .is_none()
             .then(|| "You have not marked the review.".into())
-    }
-}
-
-fn app(db: sqlx::PgPool) -> App {
-    App {
-        cfg: Arc::new(Config::parse_from(["subfloord", "--state", "/nonexistent"])),
-        db,
-        events: broadcast::channel(64).0,
-        input: Arc::default(),
-        permissions: watch::channel(()).0,
-        markdown: Arc::default(),
-        access: Arc::new(std::sync::RwLock::new(Access {
-            owner: "local".into(),
-            host: None,
-            port: None,
-            operators: false,
-        })),
-        harness: Arc::default(),
     }
 }
 

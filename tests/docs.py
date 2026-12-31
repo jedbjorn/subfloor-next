@@ -89,7 +89,7 @@ def before_project(h):
     served = "".join((h.ROOT / "src" / name).read_text() for name in ("main.rs", "decisions.rs"))
     named = set(re.findall(r"`(/api/(?:entries|decisions|preferences|server/decisions)[^`?\s]*)", guides["API.md"]))
     named |= {"/api/projects/{id}" + path for path in re.findall(r"`(/(?:decisions|entries)[^`]*)`", guides["API.md"])}
-    assert len(named) >= 11 and all(f'"{path}"' in served for path in named), sorted(named)
+    assert len(named) >= 9 and all(f'"{path}"' in served for path in named), sorted(named)
     print("✓ The guides say what is built for decisions and preferences, and name only routes the host serves", flush=True)
 
     pages = {f"/help/{name}.html": f"help/{name}.html"
@@ -193,10 +193,9 @@ def exercise(h, project, fresh):
         assert docs_url("help/models.html#consult-other-models-during-a-build") in delta and "Use actual observation" not in delta
         final = turn("How do I add a login to our app?", conversation_id=first["conversation_id"])
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
-        # An Ask's output folder is its own each turn.
-        assert "For shareable outputs, use directory " in prompts(h)[-1]
+        assert "sc output publish FILE" in prompts(h)[-1]
         delta = "\n".join(line for line in prompts(h)[-1].split("\n")
-                          if not line.startswith("For shareable outputs, use directory ")).strip()
+                          if "sc output publish FILE" not in line).strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta

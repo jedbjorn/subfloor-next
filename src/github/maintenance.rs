@@ -1,30 +1,23 @@
 //! Reconfirm the original PR across paid steps and keep its last observation
 //! separate from the independent local approval.
 use super::{
-    Pin, Settings, bot_pr::Source, broker::Repository, checks, invalidate, lookup, receipt, review,
+    Settings,
+    bot_pr::Source,
+    broker::Repository,
+    checks,
+    compare::{self, Pin, Snapshot},
+    invalidate, review,
 };
-use crate::{Api, App, bad, runner::acceptance};
+use crate::{App, runner::acceptance};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
+use std::time::{Duration, SystemTime};
+use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
 const CHANGED: &str =
     "The PR, GitHub settings or maintenance authorization changed. Sync GitHub and check again.";
-
-impl Source {
-    pub(crate) fn allow(&self, number: i32, tree: &str) -> Api<()> {
-        if self.tree == tree && self.number != number {
-            return Err(bad("Use the original Dependabot PR for this exact source."));
-        }
-        if self.tree != tree && self.number == number {
-            return Err(bad(
-                "The local repair differs from the original PR. Use a separate PR for the repaired tree.",
-            ));
-        }
-        Ok(())
-    }
-}
 
 // Acquisition already confirmed the immutable source. Only the required
 // keys under this precise project binding can authorize a paid assignment.
@@ -65,6 +58,34 @@ pub(crate) struct Observation {
     receipt: Value,
 }
 
+async fn lookup(repo: &Repository<'_>, settings: &Settings, pin: Pin<'_>) -> Snapshot {
+    static READS: Semaphore = Semaphore::const_new(2);
+    let ci = settings.ci != "off";
+    let request = async {
+        let _slot = READS.try_acquire()?;
+        compare::compare(repo, pin, ci, &settings.required).await
+    };
+    timeout(Duration::from_secs(25), request)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| Snapshot::empty("unavailable", ci))
+}
+
+fn receipt(snapshot: Snapshot, number: i32, id: Uuid) -> Value {
+    let mut data = json!(snapshot);
+    data["id"] = json!(id);
+    data["number"] = json!(number);
+    data["checked_ms"] = json!(
+        SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_millis()
+    );
+    data["stale"] = json!(false);
+    data
+}
+
 pub(crate) async fn observe(
     app: &App,
     run: Uuid,
@@ -99,15 +120,7 @@ pub(crate) async fn observe(
         .as_deref()
         .filter(|_| boundary == Boundary::Assessment);
     let pin = Pin { source, updated };
-    let snapshot = lookup(
-        &repo,
-        source.number,
-        &source.base,
-        &source.tree,
-        &policy,
-        Some(pin),
-    )
-    .await;
+    let snapshot = lookup(&repo, &policy, pin).await;
     let at_base = acceptance::still_head(&binding.path, &source.base).await;
     if boundary != Boundary::Completion {
         ensure!(
@@ -155,7 +168,7 @@ impl Observation {
         .bind(run)
         .fetch_one(&mut *db)
         .await?;
-        let mut approved = review(db, run, &login, true)
+        let approved = review(db, run, &login, true)
             .await
             .map_err(|_| anyhow::anyhow!(CHANGED))?;
         ensure!(
@@ -165,6 +178,10 @@ impl Observation {
         if !acceptance::still_head(&approved.path, &approved.base).await {
             invalidate(&mut self.receipt);
         }
+        // From here the watcher follows it, until a person merged or closed it
+        // on GitHub.
+        let source = approved.exact().context(CHANGED)?;
+        super::watch::theirs(db, run, source).await?;
         approved.save(db, run, &login, self.receipt).await?;
         Ok(())
     }

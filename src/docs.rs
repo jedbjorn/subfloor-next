@@ -542,12 +542,9 @@ mod tests {
             ("Windows Revit", "admin#add-ons"),
             (
                 "migrate my old subfloor project",
-                "admin#transfer-v1-project-knowledge",
+                "admin#bring-a-v1-project-in",
             ),
-            (
-                "onboard a legacy project",
-                "admin#transfer-v1-project-knowledge",
-            ),
+            ("onboard a legacy project", "admin#bring-a-v1-project-in"),
             ("add-ons", "admin#add-ons"),
             ("configure SSH", "tailscale#what-a-person-does-once"),
             ("local VM", "tailscale#test-boxes"),
@@ -610,7 +607,7 @@ mod tests {
                 "consolidate a feature",
                 "delivery#keep-roadmap-streams-specific",
             ),
-            ("GitHub", "delivery#check-a-github-pull-request"),
+            ("GitHub", "delivery#connect-github-and-choose-ci"),
             ("ntfy", "delivery#get-a-private-ntfy-alert"),
             (
                 "sync security alerts",

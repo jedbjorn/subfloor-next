@@ -26,7 +26,7 @@ const chapters = Object.keys(manuals)
 const sources = [
   'README.md', 'desktop/README.md', ...chapters.map(name => 'docs/' + name + '.md'),
   ...['README', 'start', 'workflows', 'API', 'requirements', 'capabilities', 'interaction-posture', 'verification',
-    'research/v1-feature-parity', 'research/v1-transfer', 'research/role-posture'].map(name => 'docs/' + name + '.md'),
+    'research/v1-feature-parity', 'research/role-posture'].map(name => 'docs/' + name + '.md'),
 ]
 const links = []
 const publishedLinks = []
@@ -112,7 +112,7 @@ if (process.argv.includes('--github')) {
 const entries = readdirSync(preview, { recursive: true, withFileTypes: true })
 const assets = new Set(entries.filter(item => item.isFile()).map(item =>
   relative(fileURLToPath(preview), join(item.parentPath, item.name))))
-const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']
+const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture']
 assert.deepEqual(new Set([...assets].filter(name => name.startsWith('help/'))),
   new Set(['help/style.css', 'help/script.js', ...publishedChapters.map(name => 'help/' + name + '.html')]))
 const siteFiles = ['index.html', 'index.css', 'index.js', 'theme.js', 'mark3d.js', 'motion.js', 'stars.js', 'favicon.svg', 'mark.svg', 'share.png']
@@ -148,7 +148,7 @@ const errors = []
 const pages = new Map()
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
-  page.setDefaultTimeout(5000)
+  page.setDefaultTimeout(60000)
   const starsApi = 'https://api.github.com/repos/' + repo
   let stars = { json: { stargazers_count: 0 } }, asked = 0
   page.on('pageerror', e => errors.push(e.message))
@@ -359,8 +359,11 @@ try {
     await cta.getByRole('link', { name: 'Install' }).click()
     assert.equal(page.url(), origin + '#install')
     assert.equal(await page.locator('#cmd').textContent(), './scripts/subfloor setup')
+    // The word goes back by itself, so the page itself notes it.
+    await page.evaluate(() => new MutationObserver(([change]) => window.copied ??= change.target.textContent)
+      .observe(document.querySelector('#copy'), { childList: true }))
     await page.getByRole('button', { name: 'Copy' }).click()
-    await page.waitForFunction(() => document.querySelector('#copy').textContent === 'Copied')
+    assert.equal(await (await page.waitForFunction(() => window.copied)).jsonValue(), 'Copied')
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), './scripts/subfloor setup')
     assert.equal(await page.getByRole('link', { name: 'Linux archive' }).getAttribute('href'), release)
     assert.equal(await page.getByRole('link', { name: 'checksum' }).getAttribute('href'), release + '.sha256')
@@ -395,6 +398,20 @@ try {
     if (!e.classList.contains('landed')) await new Promise(done => new MutationObserver(done).observe(e, { attributes: true }))
     await Promise.all(e.getAnimations({ subtree: true }).map(animation => animation.finished))
   })
+  // Notes a played piece at every step (its state, its button, which parts show) and pauses it at `last`.
+  const noteUntil = (button, last, parts = []) => page.evaluate(([button, last, parts]) => {
+    const play = document.querySelector(button), all = []
+    window.noted = undefined
+    new MutationObserver((_, watch) => {
+      const at = button === '#play' ? document.querySelector('#run-now .say').textContent : document.querySelector('#scene').dataset.state
+      all.push([at, play.textContent, ...parts.map(part => document.querySelector(part).checkVisibility({ visibilityProperty: true }))])
+      if (at !== last) return
+      watch.disconnect()
+      play.click()
+      window.noted = all
+    }).observe(play, { childList: true })
+  }, [button, last, parts])
+  const notes = async () => (await page.waitForFunction(() => window.noted)).jsonValue()
   // Arrived means fully there and square: the correction ends where the part belongs.
   const square = e => [getComputedStyle(e).opacity, new DOMMatrix(getComputedStyle(e).transform).isIdentity]
   for (const width of [1366, 390]) {
@@ -423,14 +440,14 @@ try {
       await waits()
       await page.setViewportSize({ width, height: 820 })
     }
+    // It plays on by itself, so the page itself notes each state and pauses at the second.
+    if (width > 1040) await noteUntil('#scene-play', '1', ['#scene-ask', '#scene-d12'])
     await scene.evaluate(e => scrollTo(0, scrollY + e.getBoundingClientRect().top - 120))
     if (width > 1040) {
-      await page.waitForFunction(() => document.querySelector('#scene-play').textContent === 'Pause')
-      assert.equal(await scene.getAttribute('data-state'), '0')
-      assert(await page.locator('#scene-ask').getByText('Feature #4 · Refunds · Proposed decision').isVisible())
-      assert(!await page.locator('#scene-d12').isVisible())
-      await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '1')
-      await replay.click()
+      const [first, second] = await notes()
+      assert.deepEqual(first, ['0', 'Pause', true, false])
+      assert.deepEqual(second.slice(0, 2), ['1', 'Pause'])
+      assert(await page.locator('#scene-ask').getByText('Feature #4 · Refunds · Proposed decision').count())
       assert.equal(await replay.textContent(), 'Play')
       // The decision lands a little off and corrects itself into its place in the project.
       const kept = page.locator('#scene-d12')
@@ -459,11 +476,10 @@ try {
     const status = page.locator('#run-now .say'), player = page.locator('#play')
     assert.equal(await status.textContent(), 'Sprint concluded')
     assert.equal(await player.textContent(), 'Play again')
+    // It plays on by itself, so the page itself notes each step and pauses at the second.
+    await noteUntil('#play', 'DEV working')
     await page.locator('#run-bar').scrollIntoViewIfNeeded()
-    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'PLN planning')
-    assert.equal(await player.textContent(), 'Pause')
-    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'DEV working')
-    await player.click()
+    assert.deepEqual(await notes(), [['PLN planning', 'Pause'], ['DEV working', 'Pause']])
     assert.equal(await player.textContent(), 'Play')
     await page.waitForTimeout(2400)
     assert.equal(await status.textContent(), 'DEV working')

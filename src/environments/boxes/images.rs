@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 /// A guest that is saved shuts down by itself: longer than for a reset, and
 /// never powered off instead.
-const SHUTDOWN_WAIT: Duration = Duration::from_secs(120);
+pub(super) const SHUTDOWN_WAIT: Duration = Duration::from_secs(120);
 
 const KINDS: &str = "Save as fresh or ready.";
 const ROLLING: &str = "Only a snapshot box has images to save.";
