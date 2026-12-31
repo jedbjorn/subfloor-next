@@ -254,7 +254,6 @@ d="{folder}"
 sf_dir "$d"
 sf_dir "$d/s"
 sf_dir "$d/files"
-if ! command -v sha256sum >/dev/null; then sha256sum() {{ shasum -a 256; }}; fi
 {body}
 )"#
     )
@@ -270,50 +269,52 @@ fi
 /// Reads `sha256<tab>wanted<tab>path` lines: drops what the project no longer
 /// has, hashes what this work needs and names what is missing. With nothing
 /// missing, the folder `files` then holds exactly what is wanted, read-only.
+/// Thousands of small files are usual: start no program per file but `ln`.
 const CHECK: &str = r#"
 mkdir -p "$d/s"
 cd "$d"
-rm -f -- list
+rm -f -- list want have good gone
 cat > list
 tab=$(printf '\t')
-for f in s/*; do
-    [ -e "$f" ] || continue
-    grep -q "^${f#s/}$tab" list || rm -f -- "$f"
-done
-missing=0
-while IFS=$tab read -r sha take path; do
-    [ "$take" = 1 ] || continue
+sums() { if command -v sha256sum >/dev/null; then xargs sha256sum; else xargs shasum -a 256; fi; }
+ls s | awk -F"$tab" 'names { if (!($0 in listed)) print; next } { listed[$1] = 1 }' list names=1 - > gone
+while IFS= read -r name; do rm -f -- "s/$name"; done < gone
+awk -F"$tab" '$2 == 1 && !seen[$1]++ { print $1 }' list > want
+while read -r sha; do
     [ ! -L "s/$sha" ]
-    if [ -f "s/$sha" ] && [ "$(sha256sum < "s/$sha" | cut -c1-64)" = "$sha" ]; then continue; fi
-    rm -f -- "s/$sha"
-    echo "missing $sha"
-    missing=1
-done < list
-if [ "$missing" = 1 ]; then
+    if [ -f "s/$sha" ]; then echo "$sha"; fi
+done < want > have
+(cd s && sums < ../have 2>/dev/null) | awk '$1 == $2 { print $1 }' > good
+awk 'all { if (!($1 in good)) print $1; next } { good[$1] = 1 }' good all=1 want > gone
+if [ -s gone ]; then
+    while read -r sha; do
+        if [ -e "s/$sha" ]; then rm -f -- "s/$sha"; fi
+        echo "missing $sha"
+    done < gone
     df -Pk . | awk 'NR==2 {print "free " $4}'
     exit 0
 fi
 if [ -d files ]; then find files -type d -exec chmod u+w {} +; rm -rf files; fi
 mkdir files
-while IFS=$tab read -r sha take path; do
+LC_ALL=C awk -F"$tab" '$2 == 1 && sub("/[^/]*$", "", $3) && !seen[$3]++ { print $3 }' list > want
+while IFS= read -r folder; do mkdir -p "files/$folder"; done < want
+while IFS=$tab read -r sha take name; do
     [ "$take" = 1 ] || continue
-    mkdir -p "files/$(dirname -- "$path")"
-    ln "s/$sha" "files/$path"
+    ln "s/$sha" "files/$name"
 done < list
 find files -type d -exec chmod a-w {} +
 echo ready
 "#;
 
-/// Reads `sha256 size` lines, each followed by the file's bytes.
+/// Reads `sha256 size` lines, each followed by the file's bytes. The check
+/// that follows hashes them all, so a spoiled one is never used.
 const RECEIVE: &str = r#"
 cd "$d/s"
-rm -f -- part
+umask 222
 while read -r sha size; do
-    head -c "$size" > part
-    [ "$(sha256sum < part | cut -c1-64)" = "$sha" ]
-    chmod 444 part
-    [ ! -L "$sha" ] && [ ! -d "$sha" ] || exit 1
-    mv -f part "$sha"
+    case "$sha" in *[!0-9a-f]*) exit 1;; esac
+    [ "${#sha}" = 64 ] && [ ! -L "$sha" ] && [ ! -e "$sha" ] || exit 1
+    head -c "$size" > "$sha"
 done
 "#;
 
@@ -483,5 +484,76 @@ mod tests {
             assert!(!run(operation));
         }
         assert_eq!(fs::read(home.join("part")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn a_box_gets_what_it_lacks_and_reuses_only_whole_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let folder = box_folder(Uuid::nil());
+        let dir = home.join(".cache/subfloor/test-files/000000000000");
+        let run = |body: &str, input: &str| {
+            use std::io::Write;
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", &staging(&folder, body)])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            // A script that refuses its input closes it early.
+            let _ = stdin.write_all(input.as_bytes());
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            (out.status.success(), String::from_utf8(out.stdout).unwrap())
+        };
+        let sha = |text: &str| crate::test_files::hex(&Sha256::digest(text));
+        let (door, window, other) = (sha("door"), sha("window"), sha("other"));
+        let missing = |said: &str| -> Vec<String> {
+            said.lines()
+                .filter_map(|l| l.strip_prefix("missing "))
+                .map(str::to_owned)
+                .collect()
+        };
+        // The same content twice, a file at the top and one nobody needs now.
+        let list = format!(
+            "{door}\t1\tmy fams/Door 1.rfa\n{door}\t1\tDoor.rfa\n{window}\t1\ta/b/Window.rfa\n{other}\t0\tother\n"
+        );
+        let (ok, said) = run(CHECK, &list);
+        assert!(
+            ok && said.contains("free ") && !said.contains("ready"),
+            "{said}"
+        );
+        assert_eq!(missing(&said), [door.clone(), window.clone()]);
+        // The connection ends inside the second file.
+        assert!(run(RECEIVE, &format!("{door} 4\ndoor{window} 6\nwin")).0);
+        assert_eq!(missing(&run(CHECK, &list).1), [window.clone()]);
+        assert!(run(RECEIVE, &format!("{window} 6\nwindow")).0);
+        assert_eq!(run(CHECK, &list), (true, "ready\n".into()));
+        let read = |path: &str| fs::read_to_string(dir.join("files").join(path)).unwrap();
+        assert_eq!(read("my fams/Door 1.rfa") + &read("Door.rfa"), "doordoor");
+        assert_eq!(read("a/b/Window.rfa"), "window");
+        assert!(!dir.join("files/other").exists());
+        for path in ["files", "files/a/b", "files/a/b/Window.rfa"] {
+            let kept = fs::metadata(dir.join(path)).unwrap().permissions();
+            assert!(kept.readonly(), "{path}");
+        }
+        // A file changed on the box is asked for again; a dropped one goes.
+        let changed = dir.join("s").join(&door);
+        fs::remove_file(&changed).unwrap();
+        fs::write(&changed, "changed").unwrap();
+        let list = format!("{door}\t1\tDoor.rfa\n");
+        assert_eq!(missing(&run(CHECK, &list).1), [door.clone()]);
+        assert_eq!(fs::read_dir(dir.join("s")).unwrap().count(), 0);
+        // Never written through, or read from, a name the guest made.
+        fs::write(home.join("outside"), "door").unwrap();
+        symlink(home.join("outside"), &changed).unwrap();
+        assert!(!run(RECEIVE, &format!("{door} 4\nspoi")).0);
+        assert!(!run(CHECK, &list).0);
+        assert!(!run(RECEIVE, "../../outside 4\nspoi").0);
+        assert_eq!(fs::read(home.join("outside")).unwrap(), b"door");
     }
 }

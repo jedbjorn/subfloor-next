@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 use uuid::Uuid;
 
 // Only the initial revision check may be repeated by operations. In
@@ -17,6 +18,9 @@ pub(crate) const REFUSED: &str = "The test box revision changed before the opera
 pub(crate) const STALE: &str = "The test box changed. Refresh the server inventory.";
 pub(crate) const BUSY: &str =
     "The host is already checking this box. It will be free when that finishes.";
+/// How long a recheck waits for the host's own check. Longer work, such as a
+/// package update, is answered with BUSY.
+const HOST_CHECK: Duration = Duration::from_secs(120);
 pub(crate) const ROLLING: &str =
     "A rolling box has no VM the server runs. Check it, accept it or release it instead.";
 pub(crate) const LEASED: &str = "A run holds this box. Release it first.";
@@ -52,7 +56,9 @@ pub(crate) fn setup_gap(fingerprint: &transport::Fingerprint) -> Option<&'static
 /// Hold the physical guest, including its dev aliases, through the whole
 /// operation. The host checks lease and cleanup state under this claim.
 pub(super) async fn reserve(app: &App, id: Uuid) -> Api<lease::Claim> {
-    reserve_guest(app, id, false, false).await
+    reserve_guest(app, id, false, false)
+        .await?
+        .ok_or_else(|| conflict(BUSY))
 }
 
 /// A fault may arise after an integration check started, including between
@@ -60,15 +66,25 @@ pub(super) async fn reserve(app: &App, id: Uuid) -> Api<lease::Claim> {
 /// Only the repair worker may take this route. It rechecks the finding
 /// under the claim, and the same gate, runner guard and lease still apply.
 pub(super) async fn reserve_repair(app: &App, id: Uuid) -> Api<lease::Claim> {
-    reserve_guest(app, id, true, false).await
+    reserve_guest(app, id, true, false)
+        .await?
+        .ok_or_else(|| conflict(BUSY))
 }
 
 // Pause closes admission, not a person's or role's repair work.
 async fn act(app: &App, id: Uuid) -> Api<lease::Claim> {
-    reserve_guest(app, id, false, true).await
+    reserve_guest(app, id, false, true)
+        .await?
+        .ok_or_else(|| conflict(BUSY))
 }
 
-async fn reserve_guest(app: &App, id: Uuid, repair: bool, manual: bool) -> Api<lease::Claim> {
+/// None: the host is at work on the box and lets it go by itself.
+async fn reserve_guest(
+    app: &App,
+    id: Uuid,
+    repair: bool,
+    manual: bool,
+) -> Api<Option<lease::Claim>> {
     let _gate = exclusion::gate().await;
     if let Some(until) = sqlx::query_scalar::<_, String>(
         "SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id=$1"
@@ -76,7 +92,7 @@ async fn reserve_guest(app: &App, id: Uuid, repair: bool, manual: bool) -> Api<l
         return Err(conflict(&format!("A run holds this box until {until} UTC. Wait or have the owner release it.")));
     }
     if lease::busy(id) {
-        return Err(conflict(BUSY));
+        return Ok(None);
     }
     if exclusion::checking(id) {
         return Err(conflict(snapshot::CHECKING));
@@ -110,9 +126,43 @@ async fn reserve_guest(app: &App, id: Uuid, repair: bool, manual: bool) -> Api<l
     if busy {
         return Err(conflict(BUSY));
     }
-    let claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
+    let claim = lease::Claim::take(id);
     tx.commit().await?;
     Ok(claim)
+}
+
+/// The guest to recheck, and its revision. Who asks while the host checks the
+/// box waits for that check. None: the host has found the box in order since
+/// the asked revision, which is the answer.
+async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Claim, i64)>> {
+    let until = tokio::time::Instant::now() + HOST_CHECK;
+    let mut waited = false;
+    loop {
+        let (current, idle) = sqlx::query_as::<_, (i64, bool)>(
+            "SELECT revision,live AND state='idle'
+                AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+             FROM test_boxes b WHERE machine_id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .unwrap_or((revision, false));
+        if idle && current != revision {
+            return Ok(None);
+        }
+        if waited {
+            revision = current;
+        }
+        if let Some(claim) = reserve_guest(app, id, false, true).await? {
+            return Ok(Some((claim, revision)));
+        }
+        waited = tokio::time::timeout_at(until, lease::freed(id))
+            .await
+            .is_ok();
+        if !waited {
+            return Err(conflict(BUSY));
+        }
+    }
 }
 
 pub(super) async fn free_to_register(app: &App, id: Uuid) -> Api<()> {
@@ -715,7 +765,10 @@ impl Drop for Open {
 /// Compare a rolling box that needs a look with how it was before its last
 /// run. With nothing left it is idle again; otherwise say what is.
 pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    recheck_guest(app, &act(app, id).await?, revision, false, false).await
+    let Some((claim, revision)) = look(app, id, revision).await? else {
+        return Ok(vec![]);
+    };
+    recheck_guest(app, &claim, revision, false, false).await
 }
 
 pub(crate) async fn recheck_for_admin(
@@ -724,7 +777,9 @@ pub(crate) async fn recheck_for_admin(
     revision: i64,
     project: Uuid,
 ) -> Api<Vec<String>> {
-    let claim = act(app, id).await?;
+    let Some((claim, revision)) = look(app, id, revision).await? else {
+        return Ok(vec![]);
+    };
     // Check attribution under the same reservation as the look. An idle
     // result closes the record; a later loan must not decide visibility.
     let (own, loan) = sqlx::query_as::<_, (bool, bool)>(
@@ -753,7 +808,10 @@ pub(crate) async fn recheck_for_admin(
 }
 
 pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    check_guest(app, &act(app, id).await?, revision, false, true, REFUSED).await
+    let Some((claim, revision)) = look(app, id, revision).await? else {
+        return Ok(vec![]);
+    };
+    check_guest(app, &claim, revision, false, true, REFUSED).await
 }
 
 pub(super) async fn recheck_guest(

@@ -1,4 +1,5 @@
 """Guest-only upkeep. Run solely with the isolated fake tailnet and commands."""
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 from pathlib import Path
 import shutil
@@ -210,12 +211,34 @@ fi
 
     def recheck(ok):
         revision = box.owner()["box"]["revision"]
-        assert box.h.request(endpoint, {"revision": revision}) == {"ok": ok}
+        assert box.h.request(endpoint, {"revision": revision}, timeout=60) == {"ok": ok}
 
     sql(f"""UPDATE test_boxes SET state='needs_look',reference=NULL,revision=revision+1,
              look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
     recheck(True)
     assert sql(f"SELECT reference->'ubuntu-proof' ? 'v2' FROM test_boxes WHERE machine_id='{box.machine}'") == "t"
+
+    # Who asks while the host checks the same finding gets the result of that
+    # check, also with the revision from before it.
+    hold, held = root / "fake-state/hold-check", root / "fake-state/check-held"
+    ports = root / "fakebin/ss"
+    stock_ports = ports.read_text()
+    ports.write_text(f"#!/bin/sh\n[ ! -e '{hold}' ] || touch '{held}'\n"
+                     f"while [ -e '{hold}' ]; do sleep .05; done\n" + stock_ports)
+    hold.touch()
+    with ThreadPoolExecutor() as pool:
+        try:
+            sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+                     look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
+            box.until(held.exists, "the host's own check")
+            seen = {"revision": box.owner()["box"]["revision"]}
+            asked = pool.submit(box.h.request, endpoint, seen, timeout=60)
+            assert not wait([asked], timeout=.5).done, asked.result()
+        finally:
+            hold.unlink()
+        assert asked.result() == {"ok": True} and box.owner()["box"]["state"] == "idle"
+    assert box.h.request(endpoint, seen) == {"ok": True}
+    ports.write_text(stock_ports)
 
     # Report an interrupted return without a note, as when inventory was
     # unavailable. An apparently tidy filesystem cannot attest process exit.

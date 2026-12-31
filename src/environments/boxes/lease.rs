@@ -53,6 +53,7 @@ pub fn unreached(fault: Fault, silent: &'static str) -> &'static str {
 }
 
 static WAKE: Notify = Notify::const_new();
+static FREED: Notify = Notify::const_new();
 static BUSY: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
 
 /// Ask the driver to look at leases and queues now.
@@ -85,11 +86,24 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         BUSY.lock().expect("box claims").remove(&self.0);
+        FREED.notify_waiters();
         poke();
     }
 }
 pub(crate) fn busy(machine: Uuid) -> bool {
     BUSY.lock().expect("box claims").contains(&machine)
+}
+/// Until no host work holds the box.
+pub(super) async fn freed(machine: Uuid) {
+    loop {
+        let mut freed = std::pin::pin!(FREED.notified());
+        // Listen before looking, or a claim dropped in between is missed.
+        freed.as_mut().enable();
+        if !busy(machine) {
+            return;
+        }
+        freed.await;
+    }
 }
 
 pub async fn event(
