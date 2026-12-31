@@ -430,23 +430,18 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
     let session = session_id(&thread["thread"]["id"], known)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
-    let mut params = json!({"threadId":session,"input":message(&job.opening(), &job.pictures)});
-    if let Some(effort) = &job.effort {
-        params["effort"] = json!(effort);
-    }
     // A shell command can finish before we receive the turn ID. For an
     // empty patch the read itself is the evidence, so watch before dispatch.
     let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
-    let started = rpc(&mut server, 4, "turn/start", params)
-        .await
-        .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
-            Some(_) => progress.limited("codex"),
-            None => e,
-        })?;
-    let turn = started["turn"]["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .context("Codex did not identify the active turn")?;
+    let turn = start_turn(
+        &mut server,
+        4,
+        session,
+        job,
+        progress,
+        message(&job.opening(), &job.pictures),
+    )
+    .await?;
     if let Some(input) = &job.inbox {
         input.open().await?;
     }
@@ -461,6 +456,31 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
         reading,
     )
     .await
+}
+
+async fn start_turn(
+    server: &mut Interactive,
+    id: i64,
+    session: Uuid,
+    job: &Job,
+    progress: &Progress,
+    input: Value,
+) -> Result<String> {
+    let mut params = json!({"threadId":session,"input":input});
+    if let Some(effort) = &job.effort {
+        params["effort"] = json!(effort);
+    }
+    let started = rpc(server, id, "turn/start", params).await.map_err(|e| {
+        match e.downcast_ref::<super::limits::Limited>() {
+            Some(_) => progress.limited("codex"),
+            None => e,
+        }
+    })?;
+    started["turn"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .context("Codex did not identify the active turn")
 }
 
 /// The daemon's lead tools as Codex dynamic tools.
@@ -501,7 +521,7 @@ async fn listen(
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    (session, turn): (Uuid, &str),
+    (session, mut turn): (Uuid, String),
     mut telemetry: Telemetry,
     reading: Option<Reading>,
 ) -> Result<Reply> {
@@ -659,7 +679,7 @@ async fn listen(
         if let Some(id) = in_flight
             && frame["id"] == serial
         {
-            let accepted = receipt(&frame, turn)?;
+            let accepted = receipt(&frame, &turn)?;
             open.alongside(inbox.unwrap().settle(id, accepted)).await?;
             in_flight = None;
             if accepted {
@@ -756,7 +776,7 @@ async fn listen(
                         let reply = timeout(Duration::from_secs(2), response(&mut server, serial))
                             .await
                             .context("Codex completed without confirming the live update")??;
-                        let accepted = receipt(&reply, turn)?;
+                        let accepted = receipt(&reply, &turn)?;
                         input.settle(id, accepted).await?;
                         ensure!(
                             !accepted,
@@ -784,6 +804,20 @@ async fn listen(
                         "Check the installed model, local Codex login and sandbox support."
                     )
                 );
+                if let Some(prompt) = progress.request_read(session, &answer, review_read) {
+                    serial += 1;
+                    turn = start_turn(
+                        &mut server,
+                        serial,
+                        session,
+                        job,
+                        progress,
+                        message(&prompt, &[]),
+                    )
+                    .await?;
+                    answer.clear();
+                    continue;
+                }
                 break;
             }
             _ => {}

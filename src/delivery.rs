@@ -25,6 +25,7 @@ mod verify;
 pub(crate) mod yolo;
 use escalation::{Escalation, review_rounds};
 use planning::{Conclusion, Specification};
+pub(crate) use review::ReadCheck;
 use review::{Assessment, Verdict};
 pub(crate) use steps::{Next, Start};
 pub(crate) use units::Unit;

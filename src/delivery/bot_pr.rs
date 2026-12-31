@@ -74,6 +74,7 @@ Return one JSON object for the supplied tree.
         let phase = Phase::Review {
             candidate: &candidate,
             repair: None,
+            receipt: None,
             proofs: None,
         };
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;

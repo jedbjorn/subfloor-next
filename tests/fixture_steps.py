@@ -76,7 +76,11 @@ def probe(prompt, harness, home):
     tag = f"left-over-{harness}-{step}"
     subprocess.Popen(["setsid", "sh", "-c", f"sleep 300; : {tag}"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    note = Path(home) / f"step-{step}.json"
+    record(home, seen)
+
+
+def record(home, seen):
+    note = Path(home) / f"step-{seen['step']}.json"
     note.with_suffix(".part").write_text(json.dumps(seen))
     note.with_suffix(".part").rename(note)
     # OpenCode's own data goes with the step: leave when the test has it.
@@ -86,9 +90,31 @@ def probe(prompt, harness, home):
         time.sleep(.05)
 
 
+def follow_up(home, original, prompt, answer):
+    """A second message in the same process, before any read receipt."""
+    empty = "REV_UNCHANGED" in original
+    path = "candidate/calculator.py" if empty else "changes.patch"
+    if empty:
+        assert "candidate/" in prompt
+    else:
+        for text in (original, prompt):
+            assert "changes.patch itself by that name in ranges" in text
+            assert "copy or a diff you make yourself does not count" in text
+    draft = json.loads(answer)
+    assert "confirm" in prompt and "change" in prompt and draft["tree"] in prompt
+    record(home, {"step": "follow"})
+    if "REV_FOLLOW fail" in original:
+        raise SystemExit(1)
+    if "REV_FOLLOW change" in original:
+        draft.update(verdict="changes_requested", evidence="Missing test in the patch.",
+                     findings=[dict(severity="medium", title="Test addition", body="Cover the new result.")])
+        return path, json.dumps(draft)
+    return (None if "REV_FOLLOW blind" in original else path), json.dumps(dict(tree=draft["tree"], confirm=True))
+
+
 def by_shell(prompt):
     """The command a review reads a long change with, or None for its file tool."""
     if "REV_BY_SHELL" not in prompt:
         return None
-    return {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch",
+    return {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch", "diff": "git -C work diff --cached -- calculator.py",
             "list": "grep -E '^(diff|index|---|[+]{3}|@@) ' changes.patch"}[re.search(r"REV_BY_SHELL (\w+)", prompt).group(1)]

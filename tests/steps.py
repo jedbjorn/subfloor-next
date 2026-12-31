@@ -146,7 +146,30 @@ def exercise(h, project, leads):
         for other in ("count", "list"):
             blind = wait(api(url + "/runs", {**body, "prompt": prompt + other}), "blocked", pid, timeout=120)
             assert "no successful patch read" in blind["delivery"]["rounds"][0]["gaps"], blind["delivery"]
-    print("✓ A long change read through the shell counts on every harness, and one only counted or listed does not", flush=True)
+
+        def follow(task, action, status):
+            rows.clear()
+            run = api(url + "/runs", {**body, "prompt": task + " REV_FOLLOW " + action})
+            result = wait(run, status, pid, timeout=120)
+            assert rows == [{"step": "follow"}], (lead, action, rows)
+            review, = result["delivery"]["rounds"]
+            return review
+
+        large = prompt + "diff"
+        confirmed = follow(large, "confirm", "verified")
+        assert confirmed["verdict"] == "approved" and confirmed["evidence"] == "calculator.py adds"
+        assert confirmed["findings"][0]["body"] == "Checked the sum."
+        changed = follow(large, "change", "blocked")
+        assert changed["verdict"] == "changes_requested" and changed["evidence"] == "Missing test in the patch."
+        assert changed["findings"][0]["title"] == "Test addition"
+        for action in ("blind", "fail"):
+            missed = follow(large, action, "blocked")
+            assert missed["verdict"] == "inconclusive" and "no successful patch read" in missed["gaps"]
+        empty = "Preserve subtraction REV_UNCHANGED"
+        assert follow(empty, "confirm", "verified")["verdict"] == "approved"
+        assert "did not inspect the existing implementation" in follow(empty, "blind", "blocked")["gaps"]
+    print("✓ Each harness accepts a read and confirmation or revised verdict in the same session, "
+          "and stops after one missing or failed read, including for no change", flush=True)
 
     # The server dies in the middle of a step: its processes go at once and
     # its folders, whatever is in them, when the server starts again.

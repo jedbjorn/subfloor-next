@@ -1055,6 +1055,20 @@ elif readonly:
                 {"type":"tool_result","tool_use_id":"toolu_read","content":excerpt}]},
                 tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
         answer = fixture_delivery.review(prompt)
+        if "REV_FOLLOW" in prompt:
+            emit("result", subtype="success", is_error=False, result=answer, num_turns=1, user_message_uuids=[key])
+            key, follow = receive_user()
+            name, answer = fixture_steps.follow_up(_config, prompt, follow, answer)
+            if name:
+                path = Path.cwd() / name
+                excerpt = path.read_text()[:4096]
+                emit("user", message={"role":"user","content":[
+                    {"type":"tool_result","tool_use_id":"toolu_read","content":excerpt}]},
+                    tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
+            emit("result", subtype="success", is_error=False, result=answer, num_turns=1, user_message_uuids=[key])
+            if sys.stdin.readline():
+                fixture_steps.record(_config, {"step":"unexpected third turn"})
+            sys.exit(0)
     elif "MANAGE_DIRECTIVE" in request:
         # PLN acts on a sprint on the operator's word.
         marker = "reply with exactly this one JSON object and nothing else:\n"

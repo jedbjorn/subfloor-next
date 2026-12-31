@@ -1028,7 +1028,16 @@ while True:
                               {"type": "content", "content": {"type": "text", "text": done.stdout}}],
                            "rawOutput": {"output": done.stdout, "metadata": {"exit": done.returncode}}}):
                 send(method="session/update", params={"sessionId": session, "update": {**ran, **event}})
-        elif "REV_BLIND" not in prompt:
+        if "REV_FOLLOW" in prompt:
+            draft = fixture_delivery.review(prompt)
+            message(draft)
+            reply(frame, stopReason="end_turn")
+            frame = receive("session/prompt")
+            assert frame["params"]["sessionId"] == session
+            path, answer = fixture_steps.follow_up(DATA, prompt, frame["params"]["prompt"][0]["text"], draft)
+        else:
+            path = not command and "REV_BLIND" not in prompt
+        if path:
             at = str(Path.cwd() / ("changes.patch" if Path("changes.patch").stat().st_size else "candidate/calculator.py"))
             read = {"toolCallId": "call_read", "kind": "read", "title": "read", "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},
@@ -1040,6 +1049,12 @@ while True:
         if "\nAssigned unit: " in prompt:
             import fixture_units
             assigned = fixture_units.assignment(prompt)
+        if "REV_FOLLOW" in prompt:
+            message(answer)
+            reply(frame, stopReason="end_turn")
+            if sys.stdin.readline():
+                fixture_steps.record(DATA, {"step":"unexpected third turn"})
+            break
         answer = fixture_units.deliver(prompt, assigned, True, False) if assigned else fixture_delivery.review(prompt)
     elif snapshot:
         if prompt.startswith("Subfloor. Role OPS."):

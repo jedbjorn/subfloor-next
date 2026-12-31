@@ -668,6 +668,20 @@ async fn stream(
                     current = id.to_string();
                     continue;
                 }
+                if event["subtype"] == "success"
+                    && (event["is_error"] == false || unchecked(&event))
+                    && let (Some(session), Some(answer)) = (seen, event["result"].as_str())
+                    && let Some(prompt) = progress.request_read(session, answer, review_read)
+                {
+                    if !echoed {
+                        progress.answer(answer);
+                    }
+                    let id = Uuid::new_v4();
+                    user(server, id, prompt).await?;
+                    fault = Value::Null;
+                    current = id.to_string();
+                    continue;
+                }
                 return Ok(Ended {
                     event,
                     echoed,

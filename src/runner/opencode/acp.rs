@@ -852,6 +852,9 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
             "ses_1",
         );
         assert!(!receipt.read, "a request alone is no receipt");
+        if name == "shell" {
+            std::fs::read(root.join("changes.patch")).unwrap();
+        }
         receipt.update(
             &frame(
                 session,
@@ -1072,7 +1075,16 @@ pub(super) async fn prompt<'a>(
             !answer.text.trim().is_empty(),
             "OpenCode finished without an answer. Try again"
         );
-        return Ok((answer.finish(), usage, compacted));
+        let answer = answer.finish();
+        if let Some(receipt) = receipt.as_deref_mut()
+            && let Some(prompt) = progress.request_read(handle, &answer, receipt.read)
+        {
+            receipt.calls.clear();
+            follow = Some(prompt);
+            id += 1;
+            continue;
+        }
+        return Ok((answer, usage, compacted));
     }
 }
 
