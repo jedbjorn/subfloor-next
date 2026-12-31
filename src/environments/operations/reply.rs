@@ -13,7 +13,7 @@ struct Reply {
     operation: Object<Action>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     Setup(Proposal),
@@ -199,7 +199,7 @@ pub(super) enum AuditPart {
     Work,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Proposal {
     pub target: String,
@@ -226,7 +226,7 @@ fn provided<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error>
     String::deserialize(d).map(Some)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Named {
     label: String,
@@ -235,7 +235,7 @@ struct Named {
 
 // Serde accepts positional arrays for records and tagged variants. Require
 // real objects, keeping duplicate keys visible to the derived deserializers.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
@@ -289,6 +289,26 @@ pub(super) enum Who {
 }
 
 impl Action {
+    pub fn target(&self) -> Option<&str> {
+        match self {
+            Self::Setup(p) => Some(&p.target),
+            Self::Check { target }
+            | Self::Wait { target }
+            | Self::Enroll { target }
+            | Self::Attach { target }
+            | Self::Offer { target, .. }
+            | Self::Pause { target, .. }
+            | Self::Resume { target }
+            | Self::RenameMachine { target, .. }
+            | Self::ForgetMachine { target }
+            | Self::RegisterBox { target }
+            | Self::AdoptBox { target, .. }
+            | Self::TestBox { target, .. }
+            | Self::BoxCommand { target, .. } => Some(target),
+            _ => None,
+        }
+    }
+
     pub fn allowed(&self, who: Who) -> bool {
         if who == Who::Project {
             // The machines this project has, and a request for another.

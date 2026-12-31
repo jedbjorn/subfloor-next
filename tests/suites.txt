@@ -18,6 +18,7 @@ limits
 parallel
 decision-learning
 decision-review
+joined-pass
 review-advice
 merge
 compaction
@@ -64,6 +65,7 @@ position
 position-ui
 redline
 sprint-branch
+stopped-unit
 worktrees
 private-details
 launch-form

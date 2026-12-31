@@ -386,6 +386,7 @@ pub enum Activity {
 }
 
 struct Progress {
+    receipt: Option<Box<crate::delivery::ReadCheck>>,
     channel: mpsc::Sender<Activity>,
     readings: crate::models::reserve::Readings,
     count: AtomicUsize,
@@ -404,6 +405,7 @@ struct Progress {
 impl Progress {
     fn new(channel: mpsc::Sender<Activity>, readings: crate::models::reserve::Readings) -> Self {
         Self {
+            receipt: None,
             channel,
             readings,
             count: AtomicUsize::new(0),
@@ -413,6 +415,39 @@ impl Progress {
             context: Default::default(),
             scope: detect::current(),
         }
+    }
+
+    fn request_read(&self, session: Uuid, answer: &str, read: bool) -> Option<String> {
+        if read {
+            return None;
+        }
+        let prompt = self.receipt.as_ref()?.request(session, &scrub(answer))?;
+        self.note("Asking REV once to inspect the source and confirm its verdict");
+        Some(prompt)
+    }
+
+    // A failed or incomplete second turn is still the original review
+    // without a read. Cancellation and the copy checks surround invoke.
+    fn review_reply(&self, result: Result<Reply>) -> Result<Reply> {
+        let Some(check) = &self.receipt else {
+            return result;
+        };
+        let Some((session, first)) = check.first.get() else {
+            return result;
+        };
+        let mut reply = result.unwrap_or_else(|_| Reply {
+            session: *session,
+            answer: String::new(),
+            review_read: false,
+            telemetry: Default::default(),
+            compacted: false,
+        });
+        if reply.review_read && check.revised(&reply.answer) {
+            return Ok(reply);
+        }
+        reply.review_read &= check.confirmed(&reply.answer);
+        reply.answer.clone_from(first);
+        Ok(reply)
     }
 
     /// Hand text that reached the agent's context to the exposure scanner.
@@ -526,9 +561,13 @@ impl Progress {
         let _ = self.channel.try_send(Activity::Stage(message));
     }
 
-    // Providers distinguish public assistant messages from tool events and
-    // private reasoning. Show a bounded excerpt only during the active turn.
-    fn message(&self, text: &str) {
+    // Scan a public message at its provider boundary, not its growing preview
+    // or the copies returned by later phases of the same run.
+    fn answer(&self, text: &str) {
+        self.exposure("answer", Direction::Model, "", text);
+    }
+
+    fn preview(&self, text: &str) {
         self.touch();
         let text = text.trim();
         if text.is_empty() {
@@ -536,7 +575,6 @@ impl Progress {
         }
         // Redact the whole message first so a value cut by the excerpt limit
         // cannot survive as an unmatched prefix.
-        self.exposure("answer", Direction::Model, "", text);
         let text = scrub(text);
         let mut line = text[..text.floor_char_boundary(2048)].replace('\0', "");
         if text.len() > 2048 {
@@ -575,6 +613,7 @@ pub enum Phase<'a> {
     Review {
         candidate: &'a Outcome,
         repair: Option<&'a str>,
+        receipt: Option<Box<crate::delivery::ReadCheck>>,
         proofs: Option<Proofs<'a>>,
     },
 }
@@ -606,7 +645,7 @@ pub fn span(limit: Duration) -> String {
 
 pub async fn run(
     job: &Job,
-    phase: Phase<'_>,
+    mut phase: Phase<'_>,
     progress: mpsc::Sender<Activity>,
     readings: crate::models::reserve::Readings,
     mut cancel: watch::Receiver<bool>,
@@ -623,7 +662,10 @@ pub async fn run(
         (job.kind == "research") == job.research.is_some(),
         "Invalid research permissions"
     );
-    let progress = Progress::new(progress, readings);
+    let mut progress = Progress::new(progress, readings);
+    if let Phase::Review { receipt, .. } = &mut phase {
+        progress.receipt = receipt.take();
+    }
     // A value stored or rotated before this run is already in the needle set.
     scrub::settle().await;
     let waited = || {
@@ -654,13 +696,9 @@ pub async fn run(
     let mut out = done?;
     // Whatever a provider, check or remote runner returned, nothing readable
     // reaches the database with a vault value in it. The diff is blocked, not
-    // rewritten, in `deliver`. Each text is also handed, unchanged, to the
-    // exposure scanner first.
-    progress.exposure("answer", Direction::Model, "", &out.answer);
-    progress.exposure("check", Direction::Command, "", &out.verification);
-    if let Some(question) = &out.question {
-        progress.exposure("question", Direction::Model, "", question);
-    }
+    // rewritten, in `deliver`. Local and remote check output was scanned
+    // before redaction in full::Log. Don't count it again in the report.
+    // A question comes from the answer or from fields already scanned by held.
     out.answer = scrub::scrub_owned(out.answer);
     out.verification = scrub::scrub_owned(out.verification);
     out.question = out.question.map(scrub::scrub_owned);
@@ -739,7 +777,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(staged) = shown {
         staged.hide().await;
     }
-    let mut reply = reply?;
+    let mut reply = progress.review_reply(reply)?;
     if let Some(rules) = &job.rules
         && !job.closing
     {
@@ -750,7 +788,10 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(window) = reply.telemetry.context.window {
         crate::compaction::learn(&job.provider, job.model.as_deref(), window);
     }
-    progress.exposure("answer", Direction::Model, "", &reply.answer);
+    // Research has separate adapters that return only the finished text.
+    if job.research.is_some() {
+        progress.answer(&reply.answer);
+    }
     Ok(Outcome {
         review_read: reply.review_read,
         readings_saved: true,
@@ -953,6 +994,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         candidate,
         repair,
         proofs,
+        ..
     } = phase
     {
         ensure!(

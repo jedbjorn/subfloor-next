@@ -420,7 +420,8 @@ impl Session<'_> {
 
     /// Save a receipt for a step that changed nothing in the database.
     pub(super) async fn note(&mut self, receipt: &str) -> Api<()> {
-        let tx = self.begin(None).await?;
+        // Recording a result must never cause the operation to run again.
+        let tx = self.lock(None, false).await?;
         self.commit(tx, receipt).await
     }
 

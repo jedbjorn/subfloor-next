@@ -1,5 +1,4 @@
-"""Private, bounded planned work units in one disposable calculator checkout,
-one after another: sprints from before the sprint branch (sprint_branch.py)."""
+"""DEV sessions on joined work and sequential units in one disposable checkout."""
 from pathlib import Path
 import uuid
 import time
@@ -12,7 +11,6 @@ def exercise(h, project):
     runs = url+"/runs"
     team = {**project, "mode":"small"}
     request(url,team)
-    h.earlier_flow()
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
     body = {"kind":"sprint","selection":claude,"reviewer":codex,"planner":claude,"max_units":3}
@@ -39,6 +37,18 @@ def exercise(h, project):
     def active(turn,unit):
         return h.await_input(turn,lambda row:row["delivery"].get("active_unit")==unit and row["input_open"])
 
+    def sessions(row,step):
+        return sql(f"""SELECT session_id FROM runs WHERE parent_run='{row['id']}' AND step='{step}'
+                       ORDER BY created_at,id""").splitlines()
+
+    # Each build has its own checkout. Only repairs see the joined candidate.
+    joined=verify("UNITS_PAIR REV_TWO")
+    repairs=sessions(joined,"repair")
+    assert len(repairs)==2 and repairs[0]==repairs[1],repairs
+    assert sql(f"SELECT count(*) FROM work_items WHERE run_id='{joined['id']}' AND unit_run IS NOT NULL")=="2"
+    print("✓ The second repair of joined builds ran in the first repair's session",flush=True)
+
+    h.earlier_flow()
     # PLN array order differs from execution. The only editing session
     # resumes with the previous edit still on disk, in the same checkout.
     key = str(uuid.uuid4())
@@ -69,6 +79,24 @@ def exercise(h, project):
     assert launch(prompt,request_id=key,max_units=5)["id"]==row["id"]
     request(runs,{**body,"prompt":prompt,"request_id":key},status=409)
     print("✓ 2→3→1 dependency order, isolated investigation, compatible session reuse, combined receipt and private retry",flush=True)
+
+    middle=verify("UNITS_BETWEEN")
+    resumed=[u["resumed"] for u in ordered(middle)]
+    assert resumed==[False,False,True],resumed
+    print("✓ A report between builds reaches the original editing session",flush=True)
+
+    turn=launch("UNITS_STEER REV_REPAIR")
+    for unit in (1,2):
+        active(turn,unit)
+        request(f"runs/{turn['id']}/route",{"role":"DEV","provider":"claude","model":"sonnet",
+                                            "effort":"low" if unit==1 else "high"})
+        h.cli("steer",turn["id"],"Keep cents and finish now","--unit",str(unit))
+    changed=wait(turn,"verified")
+    assert [u["developer"]["effort"] for u in ordered(changed)]==["high","low"]
+    assert [u["resumed"] for u in ordered(changed)]==[False,True]
+    assert changed["delivery"]["rounds"][-1]["developer"]["effort"]=="high"
+    assert sessions(changed,"unit")==sessions(changed,"repair")*2
+    print("✓ Changing effort on the same model kept the build and repair session",flush=True)
 
     # Real checked Git patches and two loopback exercises. One fix and one
     # release of project-facing records for the cumulative change.
@@ -278,3 +306,56 @@ def exercise(h, project):
     assert usage(guest)=="plan,unit1" and not count(guest,"delivery_documents")
     assert sql(f"SELECT delivery#>>'{{units,1,state}}' FROM runs WHERE id='{guest['id']}'")=="stopped"
     print("✓ Access revocation while editing a private candidate closes the unit and stops the sprint",flush=True)
+
+    # Only the repair resumes. A missing session gets one attempt, then a
+    # fresh repair with the finding, not a second try at the lost session.
+    for lead,config in ((claude,"CLAUDE_CONFIG_DIR"),(codex,"CODEX_HOME")):
+        home=Path(h.env[config])
+        fault=home/"resume-fault"
+        fault.write_text("gone")
+        done=verify("REV_REPAIR",kind="build",selection=lead,planner=None,max_units=1)
+        fault.unlink()
+        original,=sessions(done,"develop")
+        fresh,=sessions(done,"repair")
+        assert (home/"resume-attempts").read_text().splitlines()==[original]
+        assert fresh and fresh!=original
+    print("✓ Claude Code and Codex each tried a lost DEV session once and verified the fresh repair",flush=True)
+
+    # Hold REV between the build and its repair. The disposable ACP child
+    # counts resume requests in that session, including a rejected request.
+    import opencode
+    import ops_admin
+    from pr_watch import until
+    h.crash()
+    opencode.configure(h)
+    fake=Path(h.env["SF_OPENCODE"])
+    ops_admin.private_copy(fake,fake,"    assert memo.read_text() == session",r'''
+    with (DATA / "attempts").open("a") as log:
+        log.write("resume\n")
+    if (DATA / "reject-once").exists():
+        (DATA / "reject-once").unlink()
+        reject(start)
+''')
+    h.launch()
+    holds=Path(h.env["CODEX_HOME"])/"holds"
+    for mode in ("reject-once","reject-resume","gone"):
+        turn=launch(f"REV_REPAIR HOLD:{mode}",kind="build",selection=opencode.DEV,planner=None,max_units=1)
+        until((holds/(mode+".started")).exists,what="review before repair")
+        original,=sessions(turn,"develop")
+        data=h.state/"profiles/local/opencode"/original/"data"
+        if mode=="gone":
+            data.rename(data.with_name("lost"))
+        else:
+            (data/mode).touch()
+        (holds/mode).touch()
+        done=wait(turn,"blocked" if mode=="reject-resume" else "verified")
+        if mode=="gone":
+            fresh,=sessions(done,"repair")
+            assert fresh!=original
+            continue
+        assert (data/"attempts").read_text().splitlines()==["resume","resume"]
+        if mode=="reject-resume":
+            assert "could not reopen" in done["progress"]
+        else:
+            assert sessions(done,"repair")==[original]
+    print("✓ An early repair error retried the same session once; only a missing session started fresh",flush=True)

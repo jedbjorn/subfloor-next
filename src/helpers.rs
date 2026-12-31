@@ -30,7 +30,31 @@ pub(crate) const TOOL: &str = "consult_helper";
 pub(crate) const DELEGATE: &str = "delegate_subagent";
 pub(crate) const DIRECTION: &str = "Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you.";
 pub(crate) const GUIDANCE: &str = "Ask once when agreeing the work. A model preference alone is not a go. Honor explicit delegation of model choice. Keep your model unless the person directs otherwise. Use delegate_subagent for a scoped assignment, including research in project records. Only DEV in an authorized Build or sprint can delegate edits, in the same candidate. Give separate files to concurrent editors. Ask and review stay read-only. Wait for each result by id, check it and integrate the work yourself. Never send credentials or private logs. Subagents cannot delegate or approve work.\n";
-pub(crate) const CONSULT: &str = "consult_helper asks a subagent on a selected preset for read-only advice. It reads this checkout itself. Name files instead of pasting them. Never treat advice as a review verdict.\n";
+
+pub(crate) fn consult_guidance(choices: &[Choice]) -> String {
+    let names = choices
+        .iter()
+        .map(|c| c.workload.as_str())
+        .collect::<Vec<_>>();
+    format!(
+        "consult_helper asks a subagent on a selected preset for read-only advice. It reads this checkout itself. Name files instead of pasting them. Never treat advice as a review verdict. Allowed helper presets: {}.\n",
+        names.join(", ")
+    )
+}
+
+// Codex freezes the schema at thread/start. Register every ordinary preset,
+// not the subset authorized for the first turn. Keep audit-specific names.
+pub(crate) fn codex_presets(choices: &[Choice]) -> Vec<&str> {
+    let mut names = vec!["quick", "medium", "big"];
+    names.extend(
+        choices
+            .iter()
+            .map(|c| c.workload.as_str())
+            .filter(|w| w.starts_with(ATTACKER)),
+    );
+    names
+}
+
 /// How long one call waits: shorter than any harness gives a tool.
 const WAIT: Duration = Duration::from_secs(240);
 
@@ -303,6 +327,7 @@ pub(crate) struct Turn {
     base: Arc<Base>,
     state: Arc<Mutex<State>>,
     presets: bool,
+    fixed_presets: bool,
 }
 
 fn reply(ok: bool, text: impl Into<String>) -> Reply {
@@ -343,11 +368,16 @@ impl Turn {
             }),
             state,
             presets: !grant.choices.is_empty() && matches!(job.kind.as_str(), "ask" | "build"),
+            fixed_presets: job.provider == "codex" && job.kind != "review",
         }
     }
 
     pub(crate) fn presets(&self) -> bool {
         self.presets
+    }
+
+    pub(crate) fn registers_presets(&self) -> bool {
+        self.fixed_presets || self.presets
     }
 
     pub(crate) fn assignment() -> Value {
@@ -362,6 +392,11 @@ impl Turn {
     }
 
     pub(crate) fn description(&self) -> String {
+        if self.fixed_presets {
+            return format!(
+                "Ask a subagent for read-only advice. Wait by id. Advice cannot approve work. {DIRECTION} Only use presets allowed for this turn; none by default."
+            );
+        }
         let presets: Vec<_> = (self.grant.choices.iter())
             .map(|c| json!({"workload":c.workload,"model":c.expected}))
             .collect();
@@ -372,7 +407,15 @@ impl Turn {
     }
 
     pub(crate) fn schema(&self) -> Value {
-        let names: Vec<_> = self.grant.choices.iter().map(|c| &c.workload).collect();
+        let names = if self.fixed_presets {
+            codex_presets(&self.grant.choices)
+        } else {
+            self.grant
+                .choices
+                .iter()
+                .map(|c| c.workload.as_str())
+                .collect()
+        };
         json!({"type":"object","properties":{
             "workload":{"type":"string","enum":names,"description":"The preset for a new subagent."},
             "question":{"type":"string","description":"One focused question. Name the files that matter."},

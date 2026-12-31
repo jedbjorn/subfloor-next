@@ -445,12 +445,16 @@ def exercise(h, project):
     at.connect()
     print("✓ Opening a chat reads old usage again: once for all screens, never in the way, and only one's own", flush=True)
 
-    # 7. During work, in chat: a limit moves the turn on at once.
+    # 7. A person's turn waits for Continue before using a fallback.
     done = wait(at.ask("DEV", "LIMIT_TURN Fix addition.", selection={"workload": "quick", "provider": "claude", "model": "opus"}),
                 "blocked", timeout=60)
     assert done["limited"]["provider"] == "claude"
     at.clear_limits()
-    done = wait(at.ask("REV", "LIMIT_TURN Look at the total."), "complete", timeout=90)
+    paused = wait(at.ask("REV", "LIMIT_TURN Look at the total."), "blocked")
+    offer = paused["limited"]["offer"]
+    assert paused["resume_ms"] and offer["model"] == KIMI
+    request(f"runs/{paused['id']}/limit", {"choice": "continue", "pick": offer})
+    done = wait(paused, "complete", timeout=90)
     assert (done["provider"], done["model"]) == ("opencode", KIMI), done
     at.clear_limits()
 
@@ -541,10 +545,13 @@ def exercise(h, project):
     print("✓ OpenCode takes over in a checkout with a link out of it", flush=True)
 
     # 9. DevOps: the same behaviour, its own saved choice, and the way back.
-    ops_admin.answer(h, {"Claude at its limit. Go on.": "Codex answered."})
+    ops_admin.answer(h, {"Claude at its limit. Go on.": "Codex answered.", "Keep going.": "Still Codex."})
 
     def devops(prompt, state="complete", **extra):
         row = request("ops/runs", {"prompt": prompt, "request_id": str(uuid.uuid4()), **extra})
+        return ops_result(row, state)
+
+    def ops_result(row, state):
         until = time.monotonic() + 60
         while True:
             turn = next(t for t in request("ops?conversation_id=" + row["conversation_id"])["turns"] if t["id"] == row["id"])
@@ -556,12 +563,15 @@ def exercise(h, project):
 
     turn = devops("Say hello.")
     assert (turn["model"], turn["effort"], turn["answer"]) == ("opus", "medium", "Claude Code answered."), turn
-    turn = devops("Claude at its limit. Go on.")
+    paused = devops("Claude at its limit. Go on.", "blocked")
+    offer = paused["limited"]["offer"]
+    assert paused["resume_ms"] and offer["model"] == ASTRA
+    request(f"runs/{paused['id']}/limit", {"choice": "continue", "pick": offer})
+    turn = ops_result(paused, "complete")
     assert (turn["model"], turn["answer"]) == (ASTRA, "Codex answered."), turn
     at.clear_limits()
-    # The chat's next turn starts on its first choice again.
-    turn = devops("Say hello.", conversation_id=turn["conversation_id"])
-    assert turn["model"] == "opus", turn
+    turn = devops("Keep going.", conversation_id=turn["conversation_id"])
+    assert (turn["model"], turn["answer"]) == (ASTRA, "Still Codex."), turn
     haiku = {"provider": "claude", "model": "haiku", "effort": "low"}
     assert devops("Say hello.", choice=haiku, save_choice=True)["model"] == "haiku"
     page = request("ops")

@@ -40,8 +40,8 @@ type Location = {
   doc?: string
   outputs?: '1'
   decision?: string
-  /** Decisions view preset, from the import's finish screen. */
-  filter?: 'imported'
+  /** Decisions view preset: from the import's finish screen, or a link to an entry that is out of force. */
+  filter?: 'imported' | 'retired'
   flag?: string
   context?: string
   inbox?: '1'
@@ -93,6 +93,7 @@ export type Assignment = {
   expected_scope?: { title: string; summary: string; criteria: string; specs: Record<string, number>; blockers: Record<string, string> }
   /** The turn whose launch proposal the person confirmed. */
   proposal?: string
+  spec?: number
   plan_reply?: string
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }
@@ -132,7 +133,7 @@ function readLocation(): Location {
     doc: params.get('doc') || undefined,
     outputs: tab === 'Docs' && params.get('outputs') === '1' ? '1' : undefined,
     decision: params.get('decision') || undefined,
-    filter: tab === 'Decisions' && params.get('filter') === 'imported' ? 'imported' : undefined,
+    filter: tab === 'Decisions' ? (['imported', 'retired'] as const).find(f => f === params.get('filter')) : undefined,
     flag: params.get('flag') || undefined,
     context: params.get('context') || undefined,
     project: params.get('project') || undefined,

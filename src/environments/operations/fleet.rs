@@ -3,7 +3,7 @@
 //! applies the same checks as the owner's own controls and writes the receipt.
 //! Production devices, VM creation and server packages stay out.
 use super::*;
-use crate::environments::boxes::{manage, upkeep};
+use crate::environments::boxes::upkeep;
 use reply::{BoxVerb, CliVerb, UpdateVerb};
 
 const NOT_LISTED: &str = "Choose a target from the current server picture.";
@@ -284,13 +284,10 @@ impl Session<'_> {
     pub(super) fn test_box_of(&self, choice: &Choice, handles: &Handles) -> Api<(Uuid, i64)> {
         let m = self.tailnet(choice)?;
         let id = m.machine.id;
-        let revision = handles
-            .boxes
-            .iter()
-            .find(|(machine, _)| *machine == id)
-            .map(|(_, r)| *r)
-            .ok_or_else(|| bad(&format!("{} is not a shared test box.", json!(m.name))))?;
-        Ok((id, revision))
+        choice
+            .box_revision(handles)
+            .filter(|b| b.0 == id)
+            .ok_or_else(|| bad(&format!("{} is not a shared test box.", json!(m.name))))
     }
 
     pub(super) async fn test_box(
@@ -340,7 +337,15 @@ impl Session<'_> {
                 format!("{name}'s VM {done}.")
             }
             BoxVerb::Reset => {
-                manage::reset(self.app, id, revision, &["idle", "needs_look"]).await?;
+                manage::reset(self.app, id, revision, &["idle", "needs_look"])
+                    .await
+                    .map_err(|e| {
+                        if e.1 == manage::STALE {
+                            conflict(manage::REFUSED)
+                        } else {
+                            e
+                        }
+                    })?;
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
             BoxVerb::Recheck => match manage::recheck_for_ops(self.app, id, revision).await? {
@@ -395,7 +400,7 @@ impl Session<'_> {
         .fetch_one(&mut *tx)
         .await?;
         if !current {
-            return Err(unavailable());
+            return Err(conflict(manage::REFUSED));
         }
         drop(tx);
         let receipt = match manage::recheck_for_admin(self.app, id, revision).await {
@@ -405,6 +410,7 @@ impl Session<'_> {
             Ok(_) => {
                 format!("The host rechecked {name}. It still needs a look from the server owner.")
             }
+            Err(e) if e.1 == manage::REFUSED => return Err(e),
             Err(_) => {
                 return Err(conflict(
                     "The host could not complete the recheck. Refresh the inventory for the current state.",

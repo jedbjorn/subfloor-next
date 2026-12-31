@@ -784,7 +784,7 @@ pub(crate) async fn set_route(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LimitAnswer {
-    /// continue or wait
+    /// continue, wait or close a chat at an offer
     choice: String,
     #[serde(default)]
     pick: Option<Pick>,
@@ -798,6 +798,9 @@ pub(crate) async fn answer(
     Path(id): Path<Uuid>,
     axum::Json(answer): axum::Json<LimitAnswer>,
 ) -> Api {
+    if answer.choice == "close" && answer.pick.is_none() {
+        return crate::files::retention::close_offer(&app, &login, id).await;
+    }
     if !matches!(
         (answer.choice.as_str(), &answer.pick),
         ("continue", Some(_)) | ("wait", None)

@@ -1,5 +1,6 @@
 """Reviewed delivery through integration.py's disposable database, providers and Git."""
 from pathlib import Path
+import json
 import time
 import subprocess
 import os
@@ -260,21 +261,20 @@ def exercise(h, project):
 
     script = h.CHECK+"\ntouch checking\nsleep 3\nrm checking"
     request(url,{**team,"verify":script})
-    # Approval at capacity displaces a decision without naming it as a predecessor.
-    proposal = uuid.uuid4()
-    sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by,memory,impact)
-            SELECT '{pid}','local','Receipt policy '||n||'.','active','local',true,n/25.0
-            FROM generate_series(1,20) n;
-            INSERT INTO decisions(id,project_id,author,body,status,memory,impact)
-            VALUES('{proposal}','{pid}','local','Use cents on receipts','proposed',true,.95)""")
+    # A decision the person retires, replaces or adds while the check runs.
+    sql(f"""INSERT INTO decisions(project_id,author,body,status,memory,impact)
+            SELECT '{pid}','local','Receipt policy '||n||'.','active',true,n/25.0
+            FROM generate_series(1,20) n""")
     active = launch("REV_CURRENT_DECISIONS",kind="build",selection=claude)
     scratch = h.state / "runner-scratch"
     h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(scratch.glob("work-*/checkout/checking")))
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{active['id']}'")=="t"
     request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
-    request(f"decisions/{proposal}/accept",{})
+    request(url+"/decisions",{"body":"Use cents on receipts"})
+    first = sql(f"SELECT id FROM decisions WHERE project_id='{pid}' AND body='Receipt policy 1.'")
+    request(f"entries/{first}/retire",{"revision":1})
     assert sql(f"""SELECT d.status FROM decisions d JOIN runs r ON d.id=ANY(r.session_decisions)
-                   WHERE r.id='{active['id']}' AND d.body='Receipt policy 1.'""")=="superseded"
+                   WHERE r.id='{active['id']}' AND d.body='Receipt policy 1.'""")=="obsolete"
     env = next(e for e in request(url+"/environments")["environments"] if e["active"])
     request(url+"/environments",{"action":"configure","id":env["id"],"revision":env["settings_revision"],
                                 "verify":script,"packs":env["packs"],"live_drive":"echo unused","activate":True})
@@ -396,7 +396,13 @@ def exercise(h, project):
     assert "profile" in disconnected["progress"] and usage(disconnected)=="lead"
     (profile/"connected").touch()
     request(url,team)
-    assert guest("REV_GUEST","verified")["delivery"]["stage"]=="approved"
+    # Readable, not told: a member's reviewed work is given that member's
+    # decisions, at launch and at each fresh step, and none of the owner's.
+    request(url+"/decisions",{"body":"Guest keeps its own counsel"},remote=h.USER)
+    approved = guest("REV_GUEST","verified")
+    assert approved["delivery"]["stage"]=="approved"
+    assert "Guest keeps its own counsel" in approved["delivery"]["scope"]
+    assert "New rule while queued" not in approved["delivery"]["scope"]
     guest_review = guest("REV_GUEST REV_REPAIR","verified")
     assert b"+    return a + b" in patch(guest_review,1,remote=h.USER)
     patch(guest_review,1,status=404)
@@ -503,11 +509,22 @@ def exercise_roles(h, project):
         assert (b"test_add.py" in patch)==(i>=2) and (b"test_second.py" in patch)==(i==3)
     print("✓ Low-only unlikely issue flagged without churn, zero, one and two authorized follow-up pairs bounded",flush=True)
 
-    steered=launch("REV_REPAIR_STEER REV_TWO",selection=codex,reviewer=claude,repairs=1,**quick)
+    # Each DEV step also files a decision and opens a flag. The request that
+    # launched the work is not the person's words, so a step before any live
+    # update files nothing. Its other record writes are as they were.
+    (Path(h.env["CODEX_HOME"])/"submit.json").write_text(json.dumps([
+        {"body":"Round totals to cents in every step."},
+        {"action":"open_flag","title":"Step flag","body":"Filed from a step of reviewed work."}]))
+    filed=lambda: sql(f"""SELECT count(*)||' '||coalesce(string_agg(DISTINCT e.owner||' '||e.status||' '||(e.sources->0->>'message' LIKE 'input:%'),','),'')
+                          FROM entries e WHERE e.project_id='{pid}' AND e.body='Round totals to cents in every step.'""")
+    flagged=lambda: int(sql(f"SELECT count(*) FROM flags WHERE project_id='{pid}' AND title='Step flag'"))
+    steered=launch("REV_REPAIR_STEER REV_TWO DECIDE_SUBMIT",selection=codex,reviewer=claude,repairs=1,**quick)
     path=f"runs/{steered['id']}/steer"
     pending=None
     for n in (2,3):
         h.await_input(steered,lambda r: r["input_open"] and r["delivery"]["stage"]=="repair" and len(r["delivery"]["rounds"])==n-1)
+        if n==2:
+            assert filed()=="0" and flagged()>=1, (filed(), flagged())
         if pending:
             assert request(path,pending)["status"]=="accepted"
         # Without a round an update means the first repair; later ones name theirs.
@@ -518,6 +535,15 @@ def exercise_roles(h, project):
     result=wait(steered,"verified")
     assert [(i["round"],i["provider"],i["status"]) for i in result["inputs"]]==[(2,"codex","accepted"),(3,"codex","accepted")]
     print("✓ Repair steering reaches only its intended DEV round and retains accepted retry receipts",flush=True)
+    # After a live update the step's decision is the person's, in force, with that update as its evidence.
+    filings,_,state=filed().partition(" ")
+    assert int(filings)>=1 and state=="local active true" and flagged()>=1, (filed(), flagged())
+    assert int(sql(f"SELECT count(*) FROM run_record_writes WHERE run_id='{steered['id']}' AND kind='flag'"))>=1
+    assert sql(f"""SELECT count(*) FROM run_record_writes w JOIN decisions d ON d.id=w.item_id
+                   WHERE w.run_id='{steered['id']}' AND w.kind='decision' AND w.action='noted' AND w.title='Decision recorded'""")==filings
+    assert sql(f"""SELECT count(*) FROM entry_jobs j JOIN decisions d ON d.id=j.entry_id
+                   WHERE j.run_id='{steered['id']}' AND j.why='filed' AND j.finished_at IS NULL""")==filings
+    print("✓ A DEV step files a decision only after the person's live update, and opens flags as before",flush=True)
 
     request(url,{**team,"verify":"test -f test_add.py"})
     repaired=verify("REV_REPAIR")

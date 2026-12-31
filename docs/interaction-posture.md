@@ -16,7 +16,7 @@ Something new gets a spec with PLN before anyone builds it. The system nudges to
 
 | Question | Where the answer lives | What the operator can change now |
 |---|---|---|
-| What does the project require? | Shared decisions, linked scope, current dev target, checks, packs and available resources | An authorized project or server change |
+| What does the project require? | Project rules, the person's decisions, linked scope, current dev target, checks, packs and available resources | An authorized project or server change |
 | What work am I asking for? | The current request, role, conversation and any selected feature | Ask, implement, plan, run a sprint or manage a dev environment |
 | How do I usually want it delivered? | Personal defaults for this project and size of work | Review, Live drive with automatic repairs, delegation and sprint size for this assignment |
 | Who should do it? | My role and workload choices, including provider, model, effort and fallback | A compatible model or provider for this chat or assignment, even if it has no preset |
@@ -29,7 +29,7 @@ An existing chat keeps its working context and model across turns. A change to i
 
 Start with the person's goal. Inspect what the server and project already know. Consult the current feature docs before suggesting a step or a command. Do the work that belongs to the role and check the result. If another role controls it, point there directly with enough context to continue.
 
-When showing someone [how to find a chat](workspace.md#find-the-right-conversation), distinguish the raised selection, the open transcript and the agent's **Current** return point. A glow behind each agent's icon shows what it is doing: a blue ripple means working, steady amber queued and steady grey paused. One sign at the right shows what needs the person: a violet question mark, a red sign for blocked or failed work, or a green package for an unseen result. The words appear when the person points at the card for two seconds. Point to the chat with the request or result. A new result clears when its message is visible in the foreground.
+When showing someone [how to find a chat](workspace.md#find-the-right-conversation), distinguish the raised selection, the open transcript and the agent's **Current** return point. A glow behind each agent's icon shows what it is doing: a blue ripple means working, steady amber queued and steady grey paused. One sign at the right shows what needs the person: a violet question mark, a red sign for blocked or failed work, or a green package for an unseen result. The words appear when the person points at the card for two seconds. Point to the chat with the request or result. A new result clears when its message is visible in the foreground or its work is verified.
 
 Some steps really do need a person. Explain the next one and how to tell it worked. Link to the exact section of the guide. Never collect a login, key, token or production data in chat. After a person says they are ready, check the state again and pick up the original goal. Report a saved change only from a real receipt.
 
@@ -48,7 +48,7 @@ Each role has one target. Before anything goes into a prompt, a skill list or a 
 Every role works from one short shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
 
 - Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
-- Read the current project decisions and those for this feature first. Use private preferences for the person’s own defaults. When information is missing, work from current choices and report any assumptions. Ignore retired and superseded items. Propose only settled changes with lasting impact, in the scope they govern.
+- Read the current project decisions and those that apply to this feature first, and follow them until the person changes one. Use preferences as the person’s own defaults where the request, rules and decisions leave room. When information is missing, work from current choices and report any assumptions. Never rely on a retired item. Record only what the person settled with lasting impact. It is theirs and in force at once, so never ask for a confirmation.
 - What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.
 - Check the real thing, not a report about it.
 - Run a release when the work calls for it or the person asks. Never deploy to a server or touch production.

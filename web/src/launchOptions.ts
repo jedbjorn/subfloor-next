@@ -25,6 +25,7 @@ export function formKinds(team: boolean): LaunchKind[] {
 export interface LaunchProposal {
   kind: LaunchKind
   request: string
+  spec?: number
   criteria?: string
   feature?: { id: string; number: number; title: string }
   presets?: Partial<Record<Seat, Preset>>

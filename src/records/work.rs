@@ -21,7 +21,7 @@ macro_rules! open_work {
 macro_rules! state {
     () => {
         "CASE WHEN r.question IS NOT NULL AND NOT r.question_set_aside THEN 'waits for the person'
-            WHEN r.status='blocked' AND r.resume_at IS NOT NULL THEN 'paused at a usage limit'
+            WHEN r.status='blocked' AND (r.resume_at IS NOT NULL OR r.limited->>'choice'='close') THEN 'paused at a usage limit'
             WHEN r.status IN ('queued','running') THEN r.status
             ELSE CASE r.status WHEN 'verified' THEN 'finished, checks passed' WHEN 'complete' THEN 'finished'
                     WHEN 'blocked' THEN 'stopped' ELSE r.status END

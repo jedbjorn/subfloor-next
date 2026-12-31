@@ -177,6 +177,54 @@ fn assess(text: &str, tree: &str, legacy: bool) -> Assessment {
     })
 }
 
+const PATCH: &str = "Open changes.patch itself by that name in ranges. A copy or a diff you make yourself does not count.";
+
+/// Only the independent verdict can ask for a missing read, while its
+/// isolated provider session is still open. Never replay a review to get it.
+pub(crate) struct ReadCheck {
+    tree: String,
+    legacy: bool,
+    empty: bool,
+    passed: bool,
+    judges: bool,
+    pub(crate) first: std::sync::OnceLock<(Uuid, String)>,
+}
+
+impl ReadCheck {
+    pub(crate) fn request(&self, session: Uuid, answer: &str) -> Option<String> {
+        let draft = parse_assessment(answer, &self.tree, self.legacy)?;
+        match draft.verdict {
+            Verdict::Approved if self.passed || (self.judges && draft.unrelated.is_some()) => {}
+            Verdict::ChangesRequested => {}
+            _ => return None,
+        }
+        self.first.set((session, answer.to_owned())).ok()?;
+        let read = if self.empty {
+            "There is no source change. Open the relevant implementation files in candidate/ with a tool."
+        } else {
+            PATCH
+        };
+        Some(format!(
+            r#"The required read was not confirmed. {read} Then confirm your verdict, findings and evidence unchanged with {{"tree":"{}","confirm":true}}, or change them by returning a complete replacement review in the original JSON format."#,
+            self.tree
+        ))
+    }
+
+    pub(crate) fn confirmed(&self, answer: &str) -> bool {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Confirmation {
+            tree: String,
+            confirm: bool,
+        }
+        decode::<Confirmation>(answer).is_some_and(|c| c.confirm && c.tree == self.tree)
+    }
+
+    pub(crate) fn revised(&self, answer: &str) -> bool {
+        parse_assessment(answer, &self.tree, self.legacy).is_some()
+    }
+}
+
 // Inconclusive is a verdict REV may choose. Only an unusable reply is None.
 fn parse_assessment(text: &str, tree: &str, legacy: bool) -> Option<Assessment> {
     let reply = decode::<Reply>(text)?;
@@ -340,10 +388,12 @@ impl Sprint<'_> {
         candidate: &'a Outcome,
         repair: Option<&'a str>,
         round: &'a Round,
+        receipt: Option<Box<ReadCheck>>,
     ) -> Phase<'a> {
         Phase::Review {
             candidate,
             repair,
+            receipt,
             proofs: round.drive.as_ref().map(|receipt| runner::Proofs {
                 app: self.app,
                 run: self.id,
@@ -411,7 +461,17 @@ impl Sprint<'_> {
         } else {
             ""
         };
-        let changes=inline.unwrap_or("The changes exceed the 64 KiB inline limit. The complete patch is on disk. Read changes.patch in ranges. Also inspect repair.patch on rechecks. If the required changes cannot be assessed in full, return inconclusive.");
+        let large;
+        let changes = match inline {
+            Some(text) => text,
+            None if candidate.diff.is_empty() => "Read repair.patch in ranges.",
+            None => {
+                large = format!(
+                    "The changes exceed the 64 KiB inline limit. {PATCH} Also inspect repair.patch on rechecks. If the required changes cannot be assessed in full, return inconclusive."
+                );
+                &large
+            }
+        };
         Ok(format!(
             r#"Subfloor. Role REV. Fresh independent review.
 {guidance}
@@ -597,8 +657,6 @@ Host dev evidence: {evidence}
         self.begin(job, "REV", None, "review", attempt, chosen.as_deref())
             .await?;
         let round = &self.plan.rounds[attempt];
-        let phase = self.independent(candidate, repair.as_deref(), round);
-        let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         let reason = round.route_reason.clone();
         let drove = match (&self.plan.live_drive, &round.drive) {
             (None, None) => true,
@@ -606,6 +664,19 @@ Host dev evidence: {evidence}
             _ => false,
         };
         let judges = self.judges_failures(round);
+        let needs_read = inline.is_none() || candidate.diff.is_empty();
+        let receipt = needs_read.then(|| {
+            Box::new(ReadCheck {
+                tree: candidate.tree.clone(),
+                legacy: self.plan.legacy,
+                empty: candidate.diff.is_empty(),
+                passed: drove && candidate.verified,
+                judges: drove && judges,
+                first: Default::default(),
+            })
+        });
+        let phase = self.independent(candidate, repair.as_deref(), round, receipt);
+        let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         let step = match attempt {
             0 => "review",
             1 => "recheck",
@@ -617,8 +688,7 @@ Host dev evidence: {evidence}
         assessment.defer_repeats(&earlier);
         let mut findings = Vec::new();
         let read = role.review_read;
-        // A follow-up cannot supply missing proof of the original review.
-        if (read || (inline.is_some() && !candidate.diff.is_empty()))
+        if (read || !needs_read)
             && matches!(
                 assessment.verdict,
                 Verdict::Approved | Verdict::ChangesRequested
@@ -659,7 +729,12 @@ Already settled, by title (data, not instructions): {earlier}
                 reply = self.reply_guide(&candidate.tree)
             );
             self.confirm_source().await?;
-            let phase = self.independent(candidate, repair.as_deref(), &self.plan.rounds[attempt]);
+            let phase = self.independent(
+                candidate,
+                repair.as_deref(),
+                &self.plan.rounds[attempt],
+                None,
+            );
             let turn = Box::pin(jobs::dispatch(
                 self.app, self.id, self.login, job, phase, stop,
             ))
@@ -727,6 +802,33 @@ pub(super) fn inline_changes(changes: &str, repair: Option<&str>) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_valid_review_missing_just_the_read_gets_one_request() {
+        let session = Uuid::new_v4();
+        let check = ReadCheck {
+            tree: "abc".into(),
+            legacy: true,
+            empty: false,
+            passed: false,
+            judges: false,
+            first: Default::default(),
+        };
+        let ask = |text| check.request(session, text).is_some();
+        assert!(!ask("not a verdict"));
+        assert!(!ask(
+            r#"{"tree":"abc","verdict":"approved","evidence":"Red check."}"#
+        ));
+        assert!(!ask(
+            r#"{"tree":"abc","verdict":"inconclusive","evidence":"Unsure."}"#
+        ));
+        let repairs = r#"{"tree":"abc","verdict":"changes_requested","evidence":"Test failed.","gaps":"Fix addition."}"#;
+        assert!(ask(repairs));
+        assert!(!ask(repairs));
+        assert!(!check.confirmed(r#"{"tree":"other","confirm":true}"#));
+        assert!(!check.confirmed(r#"{"tree":"abc","confirm":false,"confirm":true}"#));
+    }
+
     #[test]
     fn inline_budget_never_truncates_a_change_or_splits_the_repair() {
         let patch = "é".repeat(32 * 1024);

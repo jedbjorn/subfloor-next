@@ -95,7 +95,8 @@ def check(h, project, fresh):
     sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
             SELECT '{pid}','local','General guidance '||n,'active','local'
             FROM generate_series(1,21) n""")
-    request(url + "/decisions", {"body": "UNAPPROVED_PROPOSAL"}, remote=h.USER)
+    # A proposal, as a v1 import leaves one: not a rule until an admin accepts it.
+    sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','{h.USER}','UNAPPROVED_PROPOSAL','proposed')")
     body = "# Pricing for qualifying sales\n$plan-feature\n"
     body += "x" * (32768 - len((body + " 🪙\n").encode())) + " 🪙\n"
     title = "Revenue $deliver-sprint " + "é" * 100
@@ -198,6 +199,7 @@ def check(h, project, fresh):
     standard = {"kind": "ask", "role": "REV", "prompt": result["prompt"]}
     for message in (standard, {**standard, "conversation_id": cid, "prompt": "What about cents?"}):
         reply = wait(request(runs, message), "complete")
+        assert reply["context_stats"]["resumed"] == ("conversation_id" in message)
         assert "spec_review" not in reply and "review-change" in reply["skills"]
         request(url + "/spec-reviews/" + reply["id"], status=404)
     assert [r["id"] for r in request(review_list)["reviews"]] == [rid]

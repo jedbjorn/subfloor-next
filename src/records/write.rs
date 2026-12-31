@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, optional feature), record_preference (body, words), propose_rule (body).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -36,6 +36,11 @@ struct Args {
     criteria: Option<String>,
     document_kind: Option<String>,
     revision: Option<Value>,
+    /// The whole project, for a decision. All their projects, for a preference.
+    project: Option<bool>,
+    global: Option<bool>,
+    /// No longer asked for: the app attaches what the person said. A session
+    /// from before still sends it, and it is ignored.
     words: Option<String>,
     /// Who a flag waits for, as the tool names them.
     next: Option<String>,
@@ -569,44 +574,22 @@ async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String
     })
 }
 
-/// Keep the receipt on the originating private turn. Statements and chat
-/// excerpts never become receipt text. Review uses the current record by id.
+/// File what the person settled. It is in force when this answers. The
+/// feature number a session from before may still send is ignored: a
+/// decision belongs to the stream of this chat's card.
 async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
-    let submission = decisions::Submission {
+    let preference = a.action == "record_preference";
+    let filing = decisions::Filing {
         project: g.project,
         login: &g.login,
         run: g.run,
-        body: need(&a.body, "a concise statement")?,
-        words: need(&a.words, "the person's exact words from this chat")?,
-        feature: number(a.feature.as_ref())?,
-        preference: a.action == "record_preference",
+        role: &g.role,
+        feature: g.feature,
+        body: need(&a.body, "one line as body")?,
+        preference,
+        wide: if preference { a.global } else { a.project }.unwrap_or(false),
     };
-    let prepared = decisions::prepare(&g.app, &submission).await?;
-    let failed = |e: crate::ApiError| refusal(&e);
-    let mut tx = g.app.db.begin().await.map_err(|e| failed(e.into()))?;
-    let Some(settled) = decisions::settle(&mut tx, &submission, prepared)
-        .await
-        .map_err(failed)?
-    else {
-        return Ok("Nothing added to memory. Continue without asking or retrying.".into());
-    };
-    let (kind, title) = if submission.preference {
-        ("preference", "Preference logged")
-    } else {
-        ("decision", "Decision submitted")
-    };
-    sqlx::query("INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title,number)
-                 VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT number FROM decision_numbers WHERE decision_id=$5))")
-        .bind(g.run).bind(g.project).bind(&g.role).bind(kind).bind(settled.decision)
-        .bind(settled.action).bind(title)
-        .execute(&mut *tx).await.map_err(|e| failed(e.into()))?;
-    tx.commit().await.map_err(|e| failed(e.into()))?;
-    g.app.changed();
-    Ok(if submission.preference {
-        "Private preference logged. Do not repeat the receipt."
-    } else {
-        "Decision submitted for admin approval. It is not in force yet. The app handles approval without further questions."
-    }.into())
+    decisions::file(&g.app, &filing).await.map(str::to_owned)
 }
 
 /// A project rule in the person's words. Only an admin saves one, by hand.

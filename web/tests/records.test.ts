@@ -19,10 +19,7 @@ test('moves say from where, proposals that they wait for an admin', () => {
 
 test('chat receives a short status for decisions and preferences', () => {
   const write = { kind: 'decision', title: 'Private context', number: 12 } as const
-  assert.equal(memoryReceipt(write), 'Decision submitted')
-  assert.equal(memoryReceipt(write, { status: 'proposed', deferred: false }), 'Decision submitted')
-  assert.equal(memoryReceipt(write, { status: 'proposed', deferred: true }), 'Decision deferred')
-  assert.equal(memoryReceipt(write, { status: 'active', deferred: true }), 'Decision logged')
-  assert.equal(memoryReceipt({ kind: 'preference' }), 'Preference logged')
-  assert.equal(memoryReceipt({ kind: 'document' }), '')
+  assert.equal(memoryReceipt({ ...write, title: 'Decision recorded' }), 'Decision recorded')
+  assert.equal(memoryReceipt({ kind: 'preference', title: 'Global preference recorded' }), 'Global preference recorded')
+  assert.equal(memoryReceipt({ kind: 'document', title: 'Notes' }), '')
 })

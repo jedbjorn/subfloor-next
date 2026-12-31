@@ -10,13 +10,14 @@
 //! pauses, stops or changes a turn or its output. No model is involved and
 //! no text leaves the machine.
 use super::scrub::{self, Needles, Tag};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::Path,
     sync::{
-        Mutex, OnceLock, PoisonError,
+        LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -517,6 +518,7 @@ pub(crate) fn scrub_owned(at: At, text: String) -> String {
 /// One place a secret was seen, as stored (never the value).
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Sighting {
+    pub pattern: Option<Value>,
     pub surface: &'static str,
     pub detail: String,
     pub direction: Direction,
@@ -554,6 +556,16 @@ impl Recent {
     }
 }
 
+static RECENT: LazyLock<Mutex<Recent>> = LazyLock::new(|| Mutex::new(Recent::new()));
+
+/// The original warning must be able to return even in the same run if
+/// the exception is removed or the value appears under another key.
+pub(crate) fn forget(fingerprint: &str) {
+    let mut recent = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
+    recent.seen.retain(|(_, fp, _)| fp != fingerprint);
+    recent.order.retain(|(_, fp, _)| fp != fingerprint);
+}
+
 /// The scanner: one task draining the queue into the findings store.
 /// Called once from `main`, after the vault and its redaction list.
 pub(crate) fn start(app: crate::App) {
@@ -562,7 +574,6 @@ pub(crate) fn start(app: crate::App) {
         return;
     }
     tokio::spawn(async move {
-        let mut recent = Recent::new();
         loop {
             let next = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
             let gaps = std::mem::take(&mut *GAPS.lock().unwrap_or_else(PoisonError::into_inner));
@@ -580,35 +591,163 @@ pub(crate) fn start(app: crate::App) {
                 Err(_) => continue,
             };
             QUEUED.fetch_sub(item.text.len(), Ordering::SeqCst);
-            scan(&app, &mut recent, item).await;
+            scan(&app, item).await;
         }
     });
 }
 
-async fn scan(app: &crate::App, recent: &mut Recent, item: Item) {
+/// Only structural labels, never a sample, a literal separator or a
+/// regular expression from the input. Don't generalize an unknown shape.
+fn value_shape(mut value: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    while !value.is_empty() {
+        if parts.len() >= 64 {
+            return None;
+        }
+        let (part, size) = match value.as_bytes()[0] {
+            _ if value.get(..36).is_some_and(|s| Uuid::try_parse(s).is_ok()) => ("uuid", 36),
+            b'a'..=b'z' | b'A'..=b'Z' => (
+                "word",
+                value.bytes().take_while(u8::is_ascii_alphabetic).count(),
+            ),
+            b'0'..=b'9' => (
+                "digits",
+                value.bytes().take_while(u8::is_ascii_digit).count(),
+            ),
+            b'/' => ("slash", 1),
+            b'.' => ("dot", 1),
+            b'_' => ("underscore", 1),
+            b'-' => ("dash", 1),
+            b'(' => ("open", 1),
+            b')' => ("close", 1),
+            b':' => ("colon", 1),
+            b'+' => ("plus", 1),
+            b'=' => ("equals", 1),
+            b'@' => ("at", 1),
+            b'!' => ("bang", 1),
+            b'#' => ("hash", 1),
+            b'?' => ("question", 1),
+            b'&' => ("and", 1),
+            b'%' => ("percent", 1),
+            b'~' => ("tilde", 1),
+            b'*' => ("star", 1),
+            b'$' => ("dollar", 1),
+            b'[' => ("left bracket", 1),
+            b']' => ("right bracket", 1),
+            b'{' => ("left brace", 1),
+            b'}' => ("right brace", 1),
+            _ => return None,
+        };
+        parts.push(part);
+        value = &value[size..];
+    }
+    Some(parts.join(" "))
+}
+
+/// Keep the full identifier, not just the suffix matched by the detector:
+/// a rule for "token" must not silence "access_token".
+fn pattern(text: &str, hit: &Hit, covered: usize) -> Option<Value> {
+    let Kind::Shape(rule) = hit.kind else {
+        return None;
+    };
+    let before = text[..hit.range.start].trim_end_matches([' ', '"', '\'']);
+    let key = match before.strip_suffix([':', '=']) {
+        Some(left) => left
+            .trim_end_matches([' ', '"', '\''])
+            .rsplit(|c: char| !c.is_ascii_alphanumeric() && !"_-.".contains(c))
+            .next()?
+            .trim_start_matches('-'),
+        None => "",
+    };
+    // A nested assignment can make part of another match look like a key.
+    if (!key.is_empty() && offset(text, key) < covered)
+        || key.len() > 80
+        || scrub::contains_secret(key)
+        || !issuers::like(key).is_empty()
+        || (rule == ASSIGNMENT && key.is_empty())
+    {
+        return None;
+    }
+    let mut pattern = json!({"rule": rule, "key": key});
+    if let Some(shape) = value_shape(&text[hit.range.clone()]) {
+        pattern["shape"] = json!(shape);
+    }
+    Some(pattern)
+}
+
+async fn scan(app: &crate::App, item: Item) {
     let Item { at, text } = item;
-    let hits = if at.real {
+    let mut hits = if at.real {
         let path = matches!(at.direction, Direction::File).then_some(at.detail.as_str());
         real(&scrub::current(), salt(), &text, path.unwrap_or_default())
     } else {
         detect(&text)
     };
-    drop(text);
     if hits.is_empty() {
         return;
     }
-    let mut once: HashMap<String, Kind> = HashMap::new();
-    for hit in hits {
-        once.entry(hit.fingerprint).or_insert(hit.kind);
-    }
-    let sighting = Sighting {
+    // A word with its own issuer rule wins over an assignment at the same range.
+    hits.sort_by_key(|h| (h.range.start, h.range.end));
+    hits.dedup_by(|a, b| a.range == b.range);
+    let mut covered = 0;
+    let hits: Vec<_> = hits
+        .into_iter()
+        .map(|hit| {
+            let pattern = pattern(&text, &hit, covered);
+            covered = covered.max(hit.range.end);
+            (pattern, hit)
+        })
+        .collect();
+    let detail = if hits
+        .iter()
+        .any(|(_, hit)| at.detail.contains(&text[hit.range.clone()]))
+    {
+        "…".into()
+    } else {
+        clean(&at.detail, 80)
+    };
+    drop(text);
+    let mut sighting = Sighting {
+        pattern: None,
         surface: at.surface,
-        detail: clean(&at.detail, 80),
+        detail,
         direction: at.direction,
     };
-    for (fingerprint, kind) in once {
+    // Log every exception before repeated warnings collapse. A logging
+    // failure must leave the warnings visible.
+    let patterns: Vec<_> = hits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (pattern, hit))| match hit.kind {
+            Kind::Vault { .. } => None,
+            Kind::Shape(rule) => Some(json!({
+                "idx": i, "pattern": pattern, "rule": rule, "fp": hit.fingerprint
+            })),
+        })
+        .collect();
+    let quiet = crate::exposure::log_matches(app, at.scope, &sighting, &patterns)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!(
+                "Could not record exposure exceptions: {}",
+                crate::exposure::short(&e)
+            );
+            HashSet::new()
+        });
+    let mut once = HashMap::new();
+    for (i, (pattern, hit)) in hits.into_iter().enumerate() {
+        if quiet.contains(&(i as i64)) {
+            continue;
+        }
+        once.entry(hit.fingerprint).or_insert((hit.kind, pattern));
+    }
+    for (fingerprint, (kind, pattern)) in once {
+        sighting.pattern = pattern;
         if let Some(run) = at.scope.run
-            && !recent.first((run, fingerprint.clone(), at.surface))
+            && !RECENT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .first((run, fingerprint.clone(), at.surface))
         {
             continue;
         }
@@ -620,6 +759,12 @@ async fn scan(app: &crate::App, recent: &mut Recent, item: Item) {
             );
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn scan_command(app: &crate::App, run: Uuid, text: String) {
+    let at = At::new("check", Direction::Command).scope(Scope::run(run));
+    scan(app, Item { at, text }).await;
 }
 
 #[cfg(test)]
@@ -697,6 +842,25 @@ mod tests {
     }
 
     #[test]
+    fn warning_pattern_keeps_no_value_or_nested_key() {
+        let marker = format!("{}/pending/1", Uuid::new_v4());
+        let text = format!("--job_token={marker}");
+        let hits = detect_with(&Needles::default(), &[0; 32], &text);
+        assert_eq!(
+            pattern(&text, &hits[0], 0),
+            Some(json!({
+                "rule": ASSIGNMENT, "key": "job_token", "shape": "uuid slash word slash digits"
+            }))
+        );
+        let nested = format!("password=stage123token={marker}");
+        let hits = detect_with(&Needles::default(), &[0; 32], &nested);
+        assert_eq!(hits.len(), 2);
+        assert!(pattern(&nested, &hits[1], hits[0].range.end).is_none());
+        assert_ne!(value_shape("build.123"), value_shape("build-123"));
+        assert_ne!(value_shape("build-123"), value_shape("123-build"));
+    }
+
+    #[test]
     fn a_vault_value_names_its_entry_and_wins_over_a_shape() {
         let salt = [1u8; 32];
         let entry = Uuid::new_v4();
@@ -758,6 +922,7 @@ mod tests {
         let printed = format!("{hits:?}");
         assert!(!printed.contains(&value) && !printed.contains(&aws()));
         let sighting = Sighting {
+            pattern: None,
             surface: "shell",
             detail: String::new(),
             direction: Direction::Command,

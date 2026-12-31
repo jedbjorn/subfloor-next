@@ -19,6 +19,10 @@ def suite_environment(env):
 
 
 def one(name, command, logs, env):
+    # Chromium must not wake services on the loan account's session bus.
+    # test-all passes its suite environment; test-upgrade inherits ours.
+    env = dict(os.environ if env is None else env)
+    env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     log = logs / f"{name}.log"
     start = time.monotonic()
     with log.open("wb") as out:

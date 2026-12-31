@@ -17,7 +17,7 @@ export type RunView = {
   question?: boolean
   /** The run waits at a review check-in: the operator decides, nothing failed. */
   checkin?: boolean
-  /** The run waits on a usage limit and goes on by itself. */
+  /** The run is paused at a usage limit. */
   held?: boolean
   /** Its finished pull request waits for the person. */
   merge?: boolean
@@ -99,10 +99,11 @@ export function questionLabel(thread: { question?: string | null; live_question_
  * owner is the sign. A turn that failed is history here, so the plain cross:
  * Check in carries the issue while it is new.
  */
-export function chatState(chat: { status?: RunStatus | null; question?: boolean; open_questions?: number | null }, stale = false):
+export function chatState(chat: { status?: RunStatus | null; paused?: boolean; question?: boolean; open_questions?: number | null }, stale = false):
   { state: StatusState; label: string } | undefined {
   if (!chat.status) return undefined
   if (chat.question || chat.open_questions) return { state: 'you', label: 'Question for you' }
+  if (chat.paused) return { state: 'waiting', label: 'Paused · usage limit' }
   const state = runState(chat.status, { stale, past: true })
   const words = { queued: 'Queued', running: 'Working', complete: 'Done', verified: 'Done', cancelled: 'Cancelled',
     failed: 'Failed', blocked: 'Stopped' }[chat.status]

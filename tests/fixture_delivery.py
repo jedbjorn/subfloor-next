@@ -341,6 +341,9 @@ def review(prompt):
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"Looks correct","gaps":""})
     if "REV_LARGE_READ" in prompt:
         assert Path("changes.patch").stat().st_size > 65536
+        if "REV_FOLLOW" in prompt:
+            return json.dumps(dict(tree=tree, verdict="approved", evidence="calculator.py adds", gaps="",
+                                   findings=[dict(severity="note", title="Addition", body="Checked the sum.")]))
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
     inline = json.loads(changes)
     if "REV_UNCHANGED" in prompt:
@@ -375,6 +378,8 @@ def review(prompt):
         assert "New rule while queued" not in current and "Receipt policy 1." not in current
     if "REV_GUEST" in prompt:
         assert Path.home().parent.name == "profiles"
+        # The reviewer of a member's work reads that member's decisions only.
+        assert "New rule while queued" not in scope.get("project_decisions", "")
     if "REV_WAIT" in prompt:
         time.sleep(120)
     if "REV_SLOW" in prompt:

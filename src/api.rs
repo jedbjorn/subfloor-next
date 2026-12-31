@@ -259,32 +259,10 @@ pub async fn state(
     .await?;
     let (cid, threads, agent_work) = chat_index(&app, &login, pid, selected, None).await?;
     let agent_history = crate::team::histories(db, pid, &login).await?;
-    let personal = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('id',id,'body',body,'positive',positive)
-         FROM preferences WHERE login=$1 AND active ORDER BY impact DESC,created_at DESC",
-    )
-    .bind(&login)
-    .fetch_all(db)
-    .await?;
-    let decisions = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(d)-ARRAY['later_changed','feedback_at','sources','impact','rejected','memory_feature']||jsonb_build_object('number',n.number,'title',decision_title(d.body),
-             'author',credit(d.author,NULL,(SELECT sole_member($1)),$3),
-             'accepted_by',credit(nullif(d.accepted_by,d.author),NULL,(SELECT sole_member($1)),$3),
-             'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
-                 WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
-             'replaces',coalesce(CASE WHEN d.supersedes IS NOT NULL THEN decision_replaces_refs(d.id) END,'[]'),
-             'features',coalesce(CASE WHEN d.supersedes IS NOT NULL OR EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
-                 OR EXISTS(SELECT FROM decision_links WHERE decision_id=d.id) THEN decision_feature_refs(d.id) END,'[]'))
-         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-         JOIN members m ON m.project_id=d.project_id AND m.login=$2
-         WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,n.number",
-    )
-    .bind(pid)
-    .bind(&login)
-    .bind(crate::teammates::owner(&app))
-    .fetch_all(db)
-    .await?;
+    // Entries by the read rule: the reader's own, and teammates' decisions.
+    let personal = crate::decisions::store::preferences(db, &login, pid).await?;
+    let decisions = crate::decisions::store::decisions(&app, &login, pid).await?;
+    let entry_receipts = crate::decisions::store::receipts(db, &login, pid).await?;
     let team_work = match pid {
         Some(id) if shared => crate::teammates::work(&app, id, &login).await?,
         _ => Vec::new(),
@@ -309,6 +287,7 @@ pub async fn state(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
+             +(SELECT count(*) FROM standstill_readers WHERE login=$1 AND state='open')
              +(SELECT count(*) FROM waiting_launches WHERE login=$1),
              -- Changes with any of their questions, so a client reads those only then.
              concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',
@@ -333,7 +312,7 @@ pub async fn state(
     };
     Ok(Json(
         json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,"agent_work":agent_work,
-        "personal_preferences":personal,"decisions":decisions,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
+        "personal_preferences":personal,"decisions":decisions,"entry_receipts":entry_receipts,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "server_defaults":crate::server_defaults::shown(db).await?,
@@ -408,7 +387,8 @@ async fn chat_index(
                  ELSE answer END AS preview
             FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
                          question_set_aside,question,input_open,live_message,progress,answer,
-                         CASE WHEN status='blocked' AND delivery IS NULL AND resume_at IS NOT NULL THEN true END AS paused
+                         CASE WHEN status='blocked' AND delivery IS NULL
+                              AND (resume_at IS NOT NULL OR limited->>'choice'='close') THEN true END AS paused
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             LEFT JOIN LATERAL (
                 SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
@@ -772,6 +752,9 @@ pub struct Turn {
     /// Added to this message (src/files.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<Uuid>,
+    /// One saved spec to build, not the list of specs supplied as context.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec: Option<i32>,
     /// The turn whose launch proposal the person confirmed (src/launch.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     proposal: Option<Uuid>,
@@ -823,6 +806,7 @@ fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<b
 pub(crate) struct Mini {
     /// The turn whose reply started it: it starts one.
     pub from: Uuid,
+    pub spec: Option<i32>,
     pub prompt: String,
     pub dev: crate::models::Selection,
     pub reviewer: crate::models::Selection,
@@ -1003,6 +987,7 @@ impl Turn {
         Self {
             request_id: Some(mini.from),
             proposal: Some(mini.from),
+            spec: mini.spec,
             role: Some("DEV".into()),
             selection: Some(mini.dev),
             reviewer: Some(mini.reviewer),
@@ -1079,6 +1064,7 @@ impl Turn {
             feature_id: None,
             starter: None,
             files: Vec::new(),
+            spec: None,
             proposal: None,
             plan_reply: None,
             spec_review: None,
@@ -1411,12 +1397,14 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
-               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19,
+               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$2,$20,$21,$3='sprint') END
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
         .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini).bind(t.mini_return)
+        .bind(t.spec).bind(t.proposal.or(t.plan_reply))
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,
@@ -1622,81 +1610,7 @@ pub struct Decision {
     pub(crate) supersedes: Option<Uuid>,
 }
 
-/// Serialize approval with other approvals, feedback, and roadmap edits.
-/// A chat filing already has a Jev assessment and a fixed set of originals.
-/// Old CLI and v1 submissions have no private source messages or scores.
-async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login: &str) -> Api<()> {
-    let (memory,parent) = sqlx::query_as::<_, (bool,Option<Uuid>)>(
-        "SELECT memory,supersedes FROM decisions WHERE id=$1 AND project_id=$2 AND status='proposed' FOR UPDATE",
-    ).bind(id).bind(pid).fetch_optional(&mut **tx).await?
-        .ok_or_else(|| conflict("This proposal is no longer pending."))?;
-    crate::teammates::acting(tx, login, None).await?;
-    if memory {
-        return crate::decisions::approve(tx, pid, id, login).await;
-    }
-    let links: Vec<Uuid> = sqlx::query_scalar("SELECT feature_id FROM decision_features($1)")
-        .bind(id)
-        .fetch_all(&mut **tx)
-        .await?;
-    if let Some(parent) = parent {
-        sqlx::query(
-            "UPDATE decisions SET status='superseded'
-             WHERE id=$1 AND project_id=$2 AND status='active' AND NOT memory RETURNING id",
-        )
-        .bind(parent)
-        .bind(pid)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or_else(|| {
-            conflict("The original decision is no longer active or requires a chat submission.")
-        })?;
-    }
-    sqlx::query("UPDATE decisions SET status='active',accepted_by=$2 WHERE id=$1")
-        .bind(id)
-        .bind(login)
-        .execute(&mut **tx)
-        .await?;
-    let mut off = Vec::new();
-    if let Some(parent) = parent {
-        sqlx::query(
-            "UPDATE decisions SET status='obsolete' WHERE supersedes=$1 AND status='proposed'",
-        )
-        .bind(parent)
-        .execute(&mut **tx)
-        .await?;
-        off = sqlx::query_as(
-            "SELECT feature_id,decision_id FROM feature_decisions WHERE decision_id=$1",
-        )
-        .bind(parent)
-        .fetch_all(&mut **tx)
-        .await?;
-    } else {
-        crate::legacy::link_accepted(tx, pid, id).await?;
-    }
-    let on: Vec<_> = links.into_iter().map(|feature| (feature, id)).collect();
-    crate::decisions::relink(tx, pid, &off, &on).await?;
-    Ok(())
-}
-
-/// Defer only one's own inline approval. The proposal stays in Decisions.
-pub async fn defer_decision(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(id): Path<Uuid>,
-) -> Api {
-    sqlx::query(
-        "UPDATE decisions d SET deferred=true FROM members m
-         WHERE d.id=$1 AND d.author=$2 AND d.memory AND d.status='proposed'
-           AND m.project_id=d.project_id AND m.login=$2 AND m.role='admin' RETURNING d.id",
-    )
-    .bind(id)
-    .bind(&login)
-    .fetch_one(&app.db)
-    .await?;
-    app.changed();
-    ok()
-}
-
+/// A decision written directly: the member's own, in force at once.
 pub async fn decide(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -1704,64 +1618,8 @@ pub async fn decide(
     Json(d): Json<Decision>,
 ) -> Api {
     let mut tx = app.db.begin().await?;
-    let (id, _) = decide_in(&mut tx, pid, &login, d).await?;
+    let id = crate::decisions::store::write(&mut tx, pid, &login, &d.body, d.supersedes).await?;
     decision_receipt(&app, tx, id).await
-}
-
-/// Record a decision for `login`: an admin publishes it, a member proposes
-/// it. Returns the decision and whether it was published. This is the
-/// person's own form; a shell submits through `decisions` instead.
-async fn decide_in(
-    tx: &mut Transaction<'_, Postgres>,
-    pid: Uuid,
-    login: &str,
-    d: Decision,
-) -> Api<(Uuid, bool)> {
-    let admin = decision_admin(tx, pid, login).await?;
-    let id = propose(tx, pid, login, &d.body, d.supersedes).await?;
-    if admin {
-        publish(tx, pid, id, login).await?;
-    }
-    Ok((id, admin))
-}
-
-/// Lock the project like feature editors. Whether `login` is its admin.
-pub(crate) async fn decision_admin(
-    tx: &mut Transaction<'_, Postgres>,
-    pid: Uuid,
-    login: &str,
-) -> Api<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT m.role='admin' FROM projects p JOIN members m ON m.project_id=p.id
-         WHERE p.id=$1 AND m.login=$2 FOR UPDATE OF p FOR SHARE OF m",
-    )
-    .bind(pid)
-    .bind(login)
-    .fetch_one(&mut **tx)
-    .await?)
-}
-
-/// A new proposal, replacing an active decision or none.
-pub(crate) async fn propose(
-    tx: &mut Transaction<'_, Postgres>,
-    pid: Uuid,
-    login: &str,
-    body: &str,
-    supersedes: Option<Uuid>,
-) -> Api<Uuid> {
-    sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO decisions(project_id,author,body,status,supersedes)
-         SELECT $1,$2,$3,'proposed',$4 WHERE $4::uuid IS NULL OR EXISTS(
-             SELECT FROM decisions WHERE project_id=$1 AND id=$4 AND status='active')
-         RETURNING id",
-    )
-    .bind(pid)
-    .bind(login)
-    .bind(text(body, 4096)?)
-    .bind(supersedes)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| conflict("The original decision is no longer active."))
 }
 
 pub(crate) async fn decision_receipt(
@@ -1781,6 +1639,7 @@ pub(crate) async fn decision_receipt(
     Ok(Json(receipt))
 }
 
+/// Accept a proposal from a v1 import. Nothing else is proposed.
 pub async fn accept(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -1796,7 +1655,7 @@ pub async fn accept(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    publish(&mut tx, pid, id, &login).await?;
+    crate::decisions::store::accept(&mut tx, pid, id, &login).await?;
     decision_receipt(&app, tx, id).await
 }
 
@@ -1838,7 +1697,7 @@ pub async fn accept_many(
     let (mut accepted, mut skipped) = (Vec::new(), Vec::new());
     for id in ids {
         let mut item = tx.begin().await?;
-        match publish(&mut item, pid, id, &login).await {
+        match crate::decisions::store::accept(&mut item, pid, id, &login).await {
             Ok(()) => {
                 item.commit().await?;
                 accepted.push(id);

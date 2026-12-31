@@ -289,8 +289,9 @@ def main(args):
             first = trial.session(S["ask"]["id"])
             if sess is None:
                 return f"answer {ls.short(run['answer'], 60)!r}; session ids need psql, which is not installed"
-            # An Ask after a Build has a different access scope, so a fresh native session is expected.
-            kind = "reused" if sess in (built, first) else "new native session (scope changed after Build)"
+            if not run["context_stats"]["resumed"] or not first == built == sess:
+                raise Fail("Ask, Build and follow-up did not share one native session")
+            kind = "reused"
             return (f"answer {ls.short(run['answer'], 60)!r}; resumed={run['context_stats']['resumed']}, "
                     f"{kind}; sessions ask {first[:8]} build {built[:8]} follow-up {sess[:8]} (read via psql on "
                     f"the trial socket; the API hides them)")

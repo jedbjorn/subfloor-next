@@ -73,6 +73,9 @@
   function usual(seat: 'DEV' | 'REV' | 'PLN', kind: LaunchKind): Selection {
     return { workload: kind === 'sprint' ? models.seat(seat, 'big') : launchKinds[kind].preset }
   }
+  function proposedScope() {
+    return offer?.request || (feature ? featureScope(feature) : '')
+  }
   function initial(): LaunchValues {
     const kind = offer?.kind ?? asked
     const policy = kind === 'sprint' ? defaults.sprint : defaults[launchKinds[kind].preset]
@@ -85,7 +88,7 @@
     const selection = preset('DEV') ?? initialLead ?? usual('DEV', kind)
     const full = !!defaults.sprint || hasCheck
     return {
-      kind, scope: offer ? offer.request || (feature ? featureScope(feature) : '') : originalScope,
+      kind, scope: offer ? proposedScope() : originalScope,
       criteria: offer?.criteria ?? initialCriteria ?? feature?.criteria ?? '',
       selection, reviewer: preset('REV') ?? initialReviewer ?? usual('REV', kind),
       planner: preset('PLN') ?? initialPlanner ?? usual('PLN', kind),
@@ -240,6 +243,8 @@
       expected_environment_revision: project.environment_revision,
       expected_scope: scope,
       proposal: from?.run,
+      // Editing the scope can replace the proposal's target.
+      spec: offer?.spec && v.scope.trim() === proposedScope().trim() ? offer.spec : undefined,
       plan_reply: sprint ? fromPlan : undefined,
       continues: goesOn?.id,
       ...switchFields(v.kind, v.more, offer, review),

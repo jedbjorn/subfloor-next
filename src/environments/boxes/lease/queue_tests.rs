@@ -75,7 +75,7 @@ async fn pool_grants_first_compatible_once_and_rechecks_authority() -> sqlx::Res
     )
     .execute(&db)
     .await?;
-    // A re-invitation or settings change does not revive the old request.
+    // A re-invitation does not revive the old grant.
     assert!(!promote(&db, q, b).await?);
     sqlx::raw_sql(
         "UPDATE box_queue SET grant_id=(SELECT grant_id FROM members WHERE login='tester');
@@ -83,8 +83,9 @@ async fn pool_grants_first_compatible_once_and_rechecks_authority() -> sqlx::Res
     )
     .execute(&db)
     .await?;
-    assert!(!promote(&db, q, b).await?);
-    sqlx::query("UPDATE box_queue SET machine_id=$1,environment_revision=(SELECT environment_revision FROM projects)")
+    // A settings change does not revoke the new grant.
+    assert_eq!(candidates(&db).await?, [(q, a), (q, b)]);
+    sqlx::query("UPDATE box_queue SET machine_id=$1")
         .bind(a)
         .execute(&db)
         .await?;
@@ -109,6 +110,46 @@ async fn pool_grants_first_compatible_once_and_rechecks_authority() -> sqlx::Res
             .await?,
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pause_closes_admission_while_the_current_borrower_finishes() -> sqlx::Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("pause test skipped: PostgreSQL server tools are not installed");
+        return Ok(());
+    };
+    let db = cluster.pool("postgres").await;
+    sqlx::migrate!().run(&db).await.unwrap();
+    sqlx::raw_sql(POOL).execute(&db).await?;
+    sqlx::raw_sql(
+        "DELETE FROM box_leases;
+         UPDATE machine_maintenance SET paused=true;
+         INSERT INTO box_leases(machine_id,holder_kind,run_id,phase,until,heartbeat_until)
+            SELECT d.id,'run',r.id,'held',now()+interval '1 hour',now()+interval '1 hour'
+            FROM dev_machines d CROSS JOIN runs r WHERE d.name='A'",
+    )
+    .execute(&db)
+    .await?;
+    let open = || {
+        sqlx::query_scalar::<_, String>("SELECT name FROM box_pool WHERE NOT paused").fetch_all(&db)
+    };
+    assert_eq!(open().await?, ["A"]);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT FROM box_admission WHERE NOT paused)
+            AND NOT EXISTS(SELECT FROM box_matches)"
+        )
+        .fetch_one(&db)
+        .await?
+    );
+    sqlx::query("UPDATE box_leases SET phase='cleanup'")
+        .execute(&db)
+        .await?;
+    assert_eq!(open().await?, ["A"]);
+    sqlx::query("DELETE FROM box_leases").execute(&db).await?;
+    assert!(open().await?.is_empty());
+    assert!(candidates(&db).await?.is_empty());
     Ok(())
 }
 
@@ -143,66 +184,66 @@ async fn explicit_windows_runner_excludes_box_loans_through_every_alias() -> sql
 }
 
 #[test]
-fn only_new_user_accessibility_and_session_bus_units_can_settle() {
-    let a11y = "unit added: user at-spi-dbus-bus.service running";
-    let dbus = "unit added: user dbus.service running";
-    let broker = "unit added: user dbus-broker.service running";
-    let eligible = |changes: &[&str]| {
-        session_start_only(
-            &changes
-                .iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>(),
-        )
-    };
-    assert!(eligible(&[a11y, dbus]));
-    assert!(eligible(&[a11y, broker]));
-    assert!(!eligible(&[]));
-    for other in [
-        "unit removed: user dbus.service running",
-        "unit added: dbus.service running",
-        "unit added: user dbus.service enabled",
-        "unit added: user other.service running",
-        "path changed: /home/sf-test/work",
-        UNKNOWN,
-    ] {
-        assert!(!eligible(&[dbus, other]));
-    }
+fn return_findings_keep_only_bounded_observations() {
+    let changes: Vec<_> = (0..105).map(|i| format!("path added: /tmp/{i}")).collect();
+    let detail = findings("changes", &changes, &[]);
+    assert_eq!(detail["residue"].as_array().unwrap().len(), 100);
+    assert_eq!(detail["more"], 5);
+    assert_eq!(detail["credentials"], json!([]));
+    let settings = [
+        "cron added: @daily command".into(),
+        "tailscale serve removed: {}".into(),
+    ];
+    assert_eq!(
+        findings("changes", &settings, &[])["residue"],
+        json!(["cron added", "tailscale serve removed"])
+    );
 }
 
 #[tokio::test]
-async fn session_grace_requires_a_successful_receipt_and_is_per_lease() -> sqlx::Result<()> {
+async fn sweep_leaves_a_renewed_loan_alone() -> sqlx::Result<()> {
     let Some(cluster) = Cluster::start() else {
-        eprintln!("queue test skipped: PostgreSQL server tools are not installed");
+        eprintln!("renewal test skipped: PostgreSQL server tools are not installed");
         return Ok(());
     };
     let db = cluster.pool("postgres").await;
     sqlx::migrate!().run(&db).await.unwrap();
     sqlx::raw_sql(POOL).execute(&db).await?;
-    let lease = sqlx::query_scalar::<_, Uuid>(
-        "UPDATE box_leases SET phase='releasing',run_id=(SELECT id FROM runs)
-         WHERE machine_id=(SELECT id FROM dev_machines WHERE name='A') RETURNING id",
+    let machine: Uuid = sqlx::query_scalar(
+        "UPDATE box_leases SET heartbeat_until=now()-interval '1 second'
+         WHERE machine_id=(SELECT id FROM dev_machines WHERE name='A') RETURNING machine_id",
     )
     .fetch_one(&db)
     .await?;
-    assert!(!start_session_settle(&db, lease).await?);
-    sqlx::query(
-        "INSERT INTO machine_commands(machine_id,machine,run_id,login,role,command,state,exit_code,finished_at)
-         SELECT machine_id,'A',run_id,'tester','DEV','Send checkout','exited',0,now()
-         FROM box_leases WHERE id=$1",
+    let (id, heartbeat_until, until, now): (Uuid, f64, f64, f64) = sqlx::query_as(
+        "SELECT id,extract(epoch FROM heartbeat_until)::float8,extract(epoch FROM until)::float8,
+            extract(epoch FROM now())::float8 FROM box_leases WHERE machine_id=$1",
     )
-    .bind(lease)
+    .bind(machine)
+    .fetch_one(&db)
+    .await?;
+    let facts = rules::Facts {
+        phase: Phase::Held,
+        run_alive: true,
+        heartbeat_until,
+        until,
+    };
+    let ending = rules::verdict(&facts, now).unwrap();
+    assert_eq!(ending, Ending::Heartbeat);
+    sqlx::query(
+        "UPDATE box_leases SET heartbeat_until=now()+interval '1 minute' WHERE machine_id=$1",
+    )
+    .bind(machine)
     .execute(&db)
     .await?;
-    assert!(!start_session_settle(&db, lease).await?);
-    sqlx::query("UPDATE machine_commands SET command='fixture',exit_code=1")
-        .execute(&db)
-        .await?;
-    assert!(!start_session_settle(&db, lease).await?);
-    sqlx::query("UPDATE machine_commands SET exit_code=0")
-        .execute(&db)
-        .await?;
-    assert!(start_session_settle(&db, lease).await?);
-    assert!(!start_session_settle(&db, lease).await?);
+    let seen = (id, heartbeat_until, until);
+    assert!(!mark_end(&db, machine, ending, None, Some(seen)).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT phase FROM box_leases WHERE id=$1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?,
+        "held"
+    );
     Ok(())
 }

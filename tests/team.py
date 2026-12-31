@@ -143,10 +143,10 @@ def exercise(h, project):
     assert other_row["worktree"] != before_tree and other["conversation_id"] != task["conversation_id"]
     h.await_input(task, lambda r: r["progress"] == "Waiting for DEV 2", timeout=12)
     assert ("DEV", 1) not in busy()
-    # DEV 1 still has its earlier sprint results while DEV 2 is working.
+    # DEV 1's verified sprints leave no result while DEV 2 is working.
     activity_rows = request("state?project=" + pid)["agent_work"]
     assigned, = [r for r in activity_rows if r["role"] == "DEV" and r.get("work")]
-    assert any(r["role"] == "DEV" and r["lane"] == 1 and r["results"] >= 1 for r in activity_rows)
+    assert not any(r["role"] == "DEV" and r.get("lane") == 1 and r["results"] for r in activity_rows)
     assert assigned["lane"] == 2 and assigned["work"]["id"] == other["id"]
     assert assigned["queued"] == 1 and assigned["next"]["stage"] == "repair"
     request("runs/" + task["id"] + "/hold", {"paused": True})
@@ -276,7 +276,7 @@ def exercise(h, project):
     # Save the exact installed definitions, then put them back after the
     # real pre-seat upgrade, while the disposable host is still stopped.
     activity = "".join(f"CREATE VIEW {view} AS " + sql(f"SELECT pg_get_viewdef('{view}'::regclass)") + "\n"
-                       for view in ("work_activity", "chat_activity"))
+                       for view in ("work_activity", "chat_activity", "visible_activity"))
     history = sql("SELECT pg_get_indexdef('agent_chats'::regclass)") + ";"
     sql("""
         BEGIN;
@@ -288,6 +288,7 @@ def exercise(h, project):
         DROP VIEW seat_work;
         DROP FUNCTION team_size(text,text);
         DROP TABLE project_seats;
+        DROP VIEW visible_activity;
         DROP VIEW chat_activity;
         DROP VIEW work_activity;
         ALTER TABLE conversations DROP COLUMN lane;

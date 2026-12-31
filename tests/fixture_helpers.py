@@ -2,6 +2,7 @@
 OpenCode suite). Everything here is synthetic."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -140,20 +141,18 @@ def consult(request, call):
     return " Consulted twice."
 
 
-def lead(params, session, turn, prompt, request, mixed, kept=False):
+def lead(params, session, turn, prompt, request, resumed):
     """Codex's own calls of the tool, past what `consult` covers."""
     assert not any(val in prompt for val in ("private-question", "private-reply"))
     repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
-    if mixed:
-        tool = next(t for t in params["dynamicTools"] if t["name"] == "consult_helper")
-        workloads = tool["inputSchema"]["properties"]["workload"]["enum"]
-        assert "consult_helper asks a subagent" in prompt or repairing
-    elif kept:
-        assert repairing and "dynamicTools" not in params
-        workloads, mixed = ["quick", "medium"], True
+    if resumed:
+        assert "dynamicTools" not in params
     else:
-        workloads = ["quick"]
-        assert "consult_helper" not in prompt
+        tool = next(t for t in params["dynamicTools"] if t["name"] == "consult_helper")
+        assert tool["inputSchema"]["properties"]["workload"]["enum"] == ["quick", "medium", "big"]
+    # The thread's schema is not a grant. Read this turn's allowed subset.
+    grant = re.search(r"helper presets: ((?:quick|medium|big)(?:, (?:quick|medium|big))*)\.", prompt)
+    workloads = grant[1].split(", ") if grant else ["quick"]
     body = {"workload": workloads[0], "question": "private-question"}
     got = {}
 
@@ -186,7 +185,8 @@ def lead(params, session, turn, prompt, request, mixed, kept=False):
             number(text)
         return text
 
-    if not mixed:
+    if not grant:
+        assert "MIXED-FORGE" in request and "helper presets: none" in prompt
         send(100)
         recv(100, None)
     elif "MIXED-SERIES" in request:

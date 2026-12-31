@@ -89,19 +89,31 @@ def exercise(h, project, fresh):
     print("✓ Single-use authorization, helpers side by side, asking on, long texts, owner privacy and no free-text triggers", flush=True)
 
     cid = turn["conversation_id"]
-    normal = wait(send("MIXED-FORGE require fresh", conversation_id=cid, mixed_helpers=None), "verified")
-    assert normal.get("mixed_helpers") is None and not normal["context_stats"]["resumed"]
+    normal = wait(send("MIXED-FORGE require resume", conversation_id=cid, mixed_helpers=None), "verified")
+    assert normal.get("mixed_helpers") is None and normal["context_stats"]["resumed"]
     again = wait(send("require resume", conversation_id=cid, mixed_helpers=None), "verified")
     assert again["context_stats"]["resumed"]
-    # Its own session again, and the same one while the helpers stay.
-    first = calls(send("MIXED-CALL require fresh", [medium], conversation_id=cid))
+    # Authorize only the selected preset without changing the thread.
+    first = calls(send("MIXED-CALL require resume", [medium], conversation_id=cid), resumed=True)
     more = calls(send("CONSULT medium require resume", [medium], conversation_id=cid), resumed=True)
     assert (len(first), len(more)) == (1, 2)
-    assert len(calls(send("MIXED-CALL require fresh", [quick], conversation_id=cid))) == 1
+    assert len(calls(send("MIXED-CALL require resume", [quick], conversation_id=cid), resumed=True)) == 1
     for call in first + more:
         assert (call["provider"], call["input_tokens"], call["output_tokens"]) == ("claude", 23, 11), call
         assert "unavailable" in call["reason"], call
-    print("✓ Fresh context in both directions, ordinary session resume, private advice from either CLI", flush=True)
+    assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
+    print("✓ One session across clearing and changing presets, private advice from either CLI", flush=True)
+
+    # A pre-update thread without the tool cannot acquire it, even after
+    # another resumed turn records the current marks.
+    old = wait(send("No presets", mixed_helpers=None), "verified")
+    sql(f"""UPDATE runs SET session_parts=NULL,context_stats=context_stats-'codex_presets'
+            WHERE id='{old['id']}'""")
+    legacy = old["conversation_id"]
+    wait(send("require resume", conversation_id=legacy, mixed_helpers=None), "verified")
+    noted = wait(send("repeat context", [quick], kind="ask", conversation_id=legacy), "complete")
+    assert noted["context_stats"]["resumed"] and noted["context_stats"]["codex_presets"] == []
+    assert "helper presets: none" in noted["answer"] and "new Codex chat" in noted["answer"], noted["answer"]
 
     def reset():
         sql("DELETE FROM rate_windows")

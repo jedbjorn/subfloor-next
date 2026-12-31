@@ -14,7 +14,8 @@
 | Read a concluded sprint or mini-sprint report | [Review and offline copies](delivery.md#inspect-and-close) |
 | Let a long check report back in the same chat | [Job follow-up](jobs.md#inspect-jobs-and-continue-automatically) |
 | Use shared test machines and choose defaults across projects | [Test boxes](admin.md#use-test-boxes) · [Global defaults](workspace.md#set-defaults-for-every-project) · [Dependabot](delivery.md#maintain-dependencies-across-projects) |
-| Enable Jev, review a teammate’s proposal or check a private preference | [Decisions and documents](workspace.md#decisions-and-documents) |
+| Record a decision or preference, read its receipt or change it | [Decisions and documents](workspace.md#decisions-and-documents) |
+| Set how many entries a list holds or try the cases against the real Jev | [Decisions and preferences on this server](admin.md#decisions-and-preferences-on-this-server) |
 
 ## Guide
 
