@@ -94,6 +94,12 @@ def exercise(h, project, fresh):
         run = h.wait_for(h.request(path + "/runs", {"prompt": prompt, "kind": kind,
                          "selection": {"provider": "codex", "workload": "question"}, **extra}), "complete", timeout=90)
         said = json.loads(run["answer"].split("RELEASE_SAID ", 1)[1].split(" RELEASE_END", 1)[0])
+        # The turn that waits is told to make room for REV's. The release goes on without it.
+        for answer in said:
+            if answer[0] == 3 and "Live drive" in answer[1]:
+                assert "End your turn" in answer[1], answer
+                row = until(lambda: (r := last())["status"] not in ("waiting", "running") and r, "the live drive", 90)
+                answer[:] = [{"published": 0, "held": 3}.get(row["status"], 1), row["version"] + " · " + row["line"]]
         seen.append(json.dumps(said))
         return said
 
@@ -173,9 +179,10 @@ def exercise(h, project, fresh):
     # The whole way, from a request in a chat.
     tip = commit({".subfloor/release.json": json.dumps(PLAN), "release/build.sh": BUILD, "release/test.sh": TEST}, "Release steps")
     notes = "## Better addition\n\nIt adds now."
-    [[code, said], [waited, done], [_, log], [again, refused]] = agent(
+    [[code, said], [waited, done]] = agent(
         ["start", "1.0.0", "--notes", notes + "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"],
-        ["wait", "--for", "90"], ["log"], ["start", "1.0.0", "--notes", notes])
+        ["wait", "--for", "90"])
+    [[_, log], [again, refused]] = agent(["log"], ["start", "1.0.0", "--notes", notes])
     assert code == 0 and waited == 0 and "Published" in done, (said, done, log)
     assert "building 1.0.0 from " + tip in log and "tested 1.0.0" in log, log
     assert again == 1 and "published already" in refused, refused
@@ -319,6 +326,8 @@ def exercise(h, project, fresh):
     assert waited == 0, why
     published("1.4.0")
     print("✓ A vault value in the notes or two archives deep stops a release before GitHub sees anything.", flush=True)
+
+    live_drives(h, project, agent, last, until, reaches, commit, github, api, look)
 
     # Stopped while it builds, and carried on after the server went away.
     slow = BUILD + "\nwhile [ ! -e /tmp/never ]; do echo waiting; sleep 0.2; done\n"
@@ -484,7 +493,20 @@ def exercise(h, project, fresh):
     assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{skipped}'")
     assert not sql(f"SELECT 1 FROM box_repairs WHERE machine_id='{skipped}'")
     ready, chosen = reveal("zzz-linux", "linux", tools)
-    reaches("held")
+    # REV takes that machine after the tests and gets the release itself.
+    name = sql(f"SELECT name FROM dev_machines WHERE id='{chosen}'")
+    borrow = lambda action, **more: {"tool": "test_box", "args": {"action": action, **more}}
+    home = root / "fixture-codex-home"
+    (home / "drives.jsonl").unlink(missing_ok=True)
+    (home / "drives.json").write_text(json.dumps([{"steps": [borrow("take", machine=name, why="Live drive"), borrow("send"),
+        {"tool": "run_on_machine", "args": {"machine": name, "command":
+            "cd ~/work/*/ && git rev-parse HEAD && cat .subfloor-release/calculator-1.6.3.txt && ls .subfloor-release"}},
+        borrow("release")]}]))
+    reaches("held", 90)
+    [drove] = [json.loads(line) for line in (home / "drives.jsonl").read_text().splitlines()]
+    assert all(ok for ok, _ in drove["calls"]), drove["calls"]
+    built = drove["calls"][2][1]
+    assert git("rev-parse", "refs/heads/main") in built and "Calculator 1.6.3" in built and "SHA256SUMS" not in built, built
     until(lambda: sql(f"SELECT status FROM box_queue WHERE id='{queued}'") == "finished", "returned release box")
     assert sql(f"SELECT string_agg(test_index::text,',' ORDER BY id),count(DISTINCT lease_id),"
                f"bool_and(machine_id='{chosen}' AND state='exited' AND code=0) "
@@ -499,6 +521,7 @@ def exercise(h, project, fresh):
     reaches("cancelled")
     api(path + "/releases", {"deploys": False})
     assert "v1.6.3" not in git("tag").split()
+    print("✓ REV's live drive got the released commit and the built files on a borrowed machine.", flush=True)
     print("✓ Both steps and every file used one late Linux guest. The Mac, wrong CPU, dev target and tags stayed untouched.", flush=True)
 
     # Released after a merge: the pull request of this chat, from its merge commit.
@@ -552,3 +575,93 @@ def exercise(h, project, fresh):
     assert token not in said and stash not in said
     assert branch == git_push.git("-C", str(repo), "symbolic-ref", "--short", "HEAD")
     print("✓ One signing key for all of them. No token and no vault value in any answer or log.", flush=True)
+
+
+def live_drives(h, project, agent, last, until, reaches, commit, github, api, look):
+    """Between the last test and publishing: only REV's go publishes."""
+    root, sql, home = h.state.parent, h.sql, h.state.parent / "fixture-codex-home"
+    log = home / "drives.jsonl"
+
+    def drives(*answers):
+        (home / "drives.json").write_text(json.dumps(answers))
+        log.unlink(missing_ok=True)
+
+    def told():
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def start(version):
+        return agent(["start", version, "--notes", "What is new in " + version], ["wait", "--for", "60"])[1]
+
+    def turns(version):
+        return h.request(f"state?project={project['id']}&conversation=" + sql(
+            f"SELECT conversation_id FROM releases WHERE version='{version}' ORDER BY created_at DESC LIMIT 1"))["runs"]
+
+    def hidden(version):
+        return not [r for r in github()["releases"] if r["tag_name"] == "v" + version]
+
+    # Fixes: nothing is published, every point is a flag, and Try again is no way round it.
+    point = {"title": "Adding prints nothing", "seen": "calculator.py 2 2 printed nothing. I expected 4."}
+    note = {"title": "The help is one line", "seen": "--help shows one line."}
+    drives({"reply": {"answer": "fixes", "fixes": [point], "flags": [note]}})
+    waited, why = start("1.4.1")
+    assert waited == 1 and "1 point to fix. Nothing is published" in why and point["title"] in why, why
+    assert hidden("1.4.1") and last()["step"] == "drive" and not last()["can"]["continue"], last()
+    api(f"releases/{last()['id']}/continue", {}, status=409)
+    assert sql("SELECT string_agg(title||'/'||priority,', ' ORDER BY title) FROM flags WHERE body LIKE '%release 1.4.1.'") \
+        == "Adding prints nothing/high, The help is one line/medium"
+    [turn] = told()
+    first = turn["prompt"]
+    assert "What is new in 1.4.1" in first and "Merged since the last published release" in first and "No leak" not in first, first
+    assert "calculator-1.4.1.txt" in first and "Run no test suites" in first and not turn["resumed"]
+    *_, asked, drove = turns("1.4.1")
+    assert drove["prompt"] == "Live drive of release 1.4.1" and drove["live_drive"] and not asked["live_drive"]
+    assert "```" not in drove["answer"] and "Flag #" in drove["answer"] and point["title"] in drove["answer"], drove["answer"]
+    look("fixes", "1.4.1", "1 point to fix", ["Clean up"], ["REV installs and uses it"])
+    # The chat goes on in its own session, and knows what REV said.
+    h.wait_for(h.request(f"projects/{project['id']}/runs", {"prompt": "require resume", "kind": "ask",
+        "conversation_id": drove["conversation_id"], "selection": {"workload": "question", "continue_from": asked["id"]}}), "complete")
+    before = last()["id"]
+
+    # The fix is merged: every test again, and a drive of only what came since.
+    commit({"sum.py": "from calculator import add\nprint(add(2, 2))\n"}, "Print the sum")
+    drives()
+    waited, why = start("1.4.1")
+    assert waited == 0 and last()["id"] != before, why
+    [turn] = told()
+    assert "Cover only the fixes merged since" in turn["prompt"] and point["seen"] in turn["prompt"], turn["prompt"]
+    assert "Print the sum" in turn["prompt"] and api("releases/" + last()["id"])["log"].count("tested 1.4.1") == 1
+    print("✓ What a live drive finds to fix is flagged and stops the release; the next one covers the fix and publishes.", flush=True)
+
+    # No clear answer: one question in the same session, and never the tests again.
+    drives({"text": "Looks good to me."}, {})
+    waited, why = start("1.4.2")
+    assert waited == 0, why
+    first, second = told()
+    assert not first["resumed"] and second["resumed"] and "Test nothing again" in second["prompt"], second
+    assert "What is new" not in second["prompt"] and api("releases/" + last()["id"])["log"].count("tested 1.4.2") == 1
+    drives({"text": "Looks good to me."}, {"text": "Still good."})
+    waited, why = start("1.4.3")
+    assert waited == 3 and "no clear answer" in why and hidden("1.4.3") and len(told()) == 2, why
+    look("unclear", "1.4.3", "no clear answer", ["Publish", "Stop"], ["REV installs and uses it"], press="Publish")
+    reaches("published")
+    assert api("releases/" + last()["id"])["log"].count("tested 1.4.3") == 1 and len(told()) == 2
+    print("✓ An unclear live drive is asked once in its own session; then the person publishes or stops it.", flush=True)
+
+    # Stopped during it, and the server goes away during it.
+    for version, end in (("1.4.4", "stop"), ("1.4.5", "crash")):
+        drives({"hold": "drive-" + end})
+        agent(["start", version, "--notes", "What is new in " + version])
+        until(lambda: (home / f"drive-{end}.started").exists(), "the live drive")
+        assert last()["line"] == "Live drive · REV uses what was built", last()
+        if end == "stop":
+            api(f"releases/{last()['id']}/stop", {})
+            reaches("cancelled")
+            until(lambda: turns(version)[-1]["status"] == "cancelled", "REV's turn to end")
+            assert hidden(version)
+        else:
+            h.crash()
+            h.launch()
+            reaches("published")
+            assert api("releases/" + last()["id"])["log"].count("tested " + version) == 1
+    drives()
+    print("✓ Stop ends the live drive with its release; a restart goes on with both.", flush=True)

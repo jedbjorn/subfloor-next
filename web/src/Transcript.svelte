@@ -233,7 +233,7 @@
             <span>{featureLabel(run.feature_ref)}</span>
           {/if}
           <time title={timestamp(run.created_at, true)}>{timestamp(run.created_at)}</time>
-          <strong>{run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
+          <strong>{run.live_drive ? 'Release' : run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
         </div>
         {const source = $derived(sourceReference(run.prompt))}
         {#if woke}
@@ -300,7 +300,7 @@
         {/each}
         {#if !pending}
           <div class="meta row wrap">
-            <span class="row role"><Layers size={15}/>{ws.role}{run.lane ? ' ' + run.lane : ''}</span>
+            <span class="row role"><Layers size={15}/>{run.live_drive ? 'REV' : ws.role + (run.lane ? ' ' + run.lane : '')}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
             <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             <ExposureMark run={run.id}/>

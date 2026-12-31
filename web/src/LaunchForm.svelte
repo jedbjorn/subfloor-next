@@ -276,7 +276,7 @@
   <div class="seat">
     <RoleCode code={name}/>
     <ModelPicker role={name} {sprint} build={!sprint} bind:selection={() => selection, s => choose(name, s)}
-      previous={name === 'DEV' && target.conversation ? ws.runs.at(-1) : undefined}/>
+      previous={name === 'DEV' && target.conversation ? ws.previous : undefined}/>
   </div>
 {/snippet}
 

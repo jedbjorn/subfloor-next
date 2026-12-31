@@ -52,7 +52,7 @@
   const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
   ws.drafts[key] ??= {
     kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '',
-    selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
+    selection: initialSelection(ws.role, ws.previous), last: ws.previous?.id,
   }
   const draft = untrack(() => ws.drafts[key])
   const files = untrack(() => attachments(key, ws.project!.id))
@@ -77,7 +77,7 @@
     })
   })
   $effect(() => {
-    const last = ws.runs.at(-1)
+    const last = ws.previous
     // Continue changes the model on the same row, without a new turn id.
     const previous = draft.selection.previous
     const moved = last && previous?.id === last.id && !sameLead(previous, last)
@@ -167,7 +167,7 @@
     try {
       await api('/runs/' + latest!.id + '/limit', { choice: 'continue', pick: { provider, model, effort } }, AbortSignal.timeout(15000))
       await ws.refresh()
-      draft.selection = initialSelection(ws.role, latest)
+      draft.selection = initialSelection(ws.role, ws.previous)
     } catch (e) {
       draft.error = message(e)
     } finally { finish() }
@@ -267,8 +267,8 @@
       draft.literal = true
       draft.sprint = undefined
     }
-    if (draft.selection.previous && draft.selection.previous.id !== latest?.id) {
-      draft.selection = initialSelection(ws.role, latest)
+    if (draft.selection.previous && draft.selection.previous.id !== ws.previous?.id) {
+      draft.selection = initialSelection(ws.role, ws.previous)
     }
     draft.target = target
     capture()
@@ -394,7 +394,7 @@
       files.sent(ids)
       if (submitted === draft.selection && !preview) {
         draft.choseLead = false
-        if (!creating && latest?.id !== prior) draft.selection = initialSelection(ws.role, latest)
+        if (!creating && latest?.id !== prior) draft.selection = initialSelection(ws.role, ws.previous)
       }
       draft.helpers = undefined
       draft.review = undefined
@@ -683,7 +683,7 @@
     {#if !preview && !pending?.sprint_go}
     <div class={['meta row', { build }]} inert={busy}>
       {#if running}<span class="dim">Next</span>{/if}
-      <ModelPicker role={ws.role} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}
+      <ModelPicker role={ws.role} bind:selection={() => draft.selection, select} previous={ws.previous}
         bind:editing={choosing} picked={() => void tick().then(() => input?.focus())}/>
       {#if build}
         <div class="extras row wrap">

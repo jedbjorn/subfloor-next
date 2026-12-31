@@ -1024,6 +1024,11 @@ if "ROLE_MSG" in prompt:
     import fixture_messages
     answer = fixture_messages.final(prompt, request, Path(os.environ["CODEX_HOME"]))
 answer = fixture_questions.put(answer, prompt, can_ask, machine_call)
+if prompt.startswith("Subfloor. Role REV. Live drive"):
+    sys.dont_write_bytecode = True
+    import fixture_jobs
+    assert readonly and "update_project_record" not in prompt
+    answer = fixture_jobs.live_drive(prompt, resumed, Path(os.environ["CODEX_HOME"]), machine_call)
 if "BOARD_ANSWER" in request:
     answer = f"token={uuid.uuid4()}/failed/1234567890"
 emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})

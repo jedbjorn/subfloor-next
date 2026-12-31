@@ -115,6 +115,8 @@ struct Assignment {
     questions: Option<crate::questions::Grant>,
     /// The person's answers to an agent's questions woke this turn.
     answered: bool,
+    /// REV drives a release here (`releases::drive`), on its own instructions.
+    live_drive: bool,
 }
 
 impl Assignment {
@@ -146,7 +148,7 @@ impl Assignment {
 
     fn advice_grant(&self) -> Option<Uuid> {
         self.grant_id
-            .filter(|_| self.role == "ADM" && self.kind == "ask")
+            .filter(|_| self.role == "ADM" && self.kind == "ask" && !self.live_drive)
     }
 
     fn interactive(&self) -> bool {
@@ -154,6 +156,7 @@ impl Assignment {
             && !self.woken
             && self.job_parent.is_none()
             && !self.stream_split
+            && !self.live_drive
             && self.spec_review.is_none()
     }
 
@@ -164,6 +167,7 @@ impl Assignment {
         !reviewed
             && !self.maintenance
             && !self.stream_split
+            && !self.live_drive
             && !self.sprint_go
             && self.spec_review.is_none()
     }
@@ -1063,7 +1067,7 @@ async fn execute(
     }
     let id = step.map_or(id, |s| s.parent);
     let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.job_follow_up,r.job_parent,r.lead_policy,r.delivery,
-        r.role_message IS NOT NULL AS woken,
+        r.role_message IS NOT NULL AS woken,r.live_drive IS NOT NULL AS live_drive,
         EXISTS(SELECT FROM question_answers qa WHERE qa.run_id=r.id AND qa.place='woke') AS answered,
         CASE WHEN r.kind='ask' AND NOT EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id AND w.kind<>'ask') THEN c.starter END AS starter,
         work_line(w) AS work_label,
@@ -1278,6 +1282,7 @@ async fn execute(
         || a.answered
         || a.job_parent.is_some()
         || split.is_some()
+        || a.live_drive
         || a.spec_review.is_some()
     {
         None
@@ -1288,7 +1293,20 @@ async fn execute(
     // every project turn but a stream split and a bot PR check. Set
     // before a delivery's planning runs.
     job.records = (split.is_none() && !bot_pr).then(|| {
-        crate::records::Grant::new(app, &a.owner_login, a.project_id, id, &a.role, a.feature_id)
+        let grant = crate::records::Grant::new(
+            app,
+            &a.owner_login,
+            a.project_id,
+            id,
+            &a.role,
+            a.feature_id,
+        );
+        // Its release records what a live drive finds.
+        if a.live_drive {
+            grant.read_only()
+        } else {
+            grant
+        }
     });
     // Other machines, in every role's own work. A review or planning step of
     // the same delivery carries the grant and is offered nothing.
@@ -1304,7 +1322,7 @@ async fn execute(
         )
         .await?;
         a.machines = job.machines.clone();
-        if matches!(a.kind.as_str(), "ask" | "build" | "sprint") {
+        if matches!(a.kind.as_str(), "ask" | "build" | "sprint") && !a.live_drive {
             job.browser = crate::operator_browser::Grant::new(
                 &a.owner_login,
                 a.project_id,
@@ -1314,8 +1332,9 @@ async fn execute(
             a.browser = job.browser.clone();
         }
         // YOLO work decides by itself, and automatic maintenance has nobody
-        // who follows it (`force_full` is the YOLO flag).
-        job.questions = (!force_full && !a.maintenance).then(|| {
+        // who follows it (`force_full` is the YOLO flag). A live drive that
+        // can't say leaves its release to the person.
+        job.questions = (!force_full && !a.maintenance && !a.live_drive).then(|| {
             crate::questions::Grant::new(
                 app,
                 &a.owner_login,
@@ -1475,6 +1494,28 @@ async fn execute(
             session: None,
             handoff: None,
         }
+    } else if a.live_drive {
+        let house = format!(
+            "{}{}{}{CHAT}",
+            communication(),
+            crate::records::READ_GUIDANCE,
+            crate::commands::guidance(a.commands)
+        );
+        let (prompt, asked) = crate::releases::drive::brief(app, id, &house).await?;
+        a.prompt = prompt;
+        // Cut off in its own session, it has these instructions already.
+        let own = cut.as_ref().and_then(|c| c.session);
+        let note = cut.as_ref().map_or(String::new(), |c| c.note());
+        Context {
+            pending: None,
+            prompt: if own.is_some() {
+                note
+            } else {
+                format!("{note}{}", a.prompt)
+            },
+            session: own.or(asked),
+            handoff: None,
+        }
     } else {
         context(app, &a, &given, cut.as_mut(), false).await?
     };
@@ -1569,13 +1610,14 @@ async fn execute(
     // PLN, DEV and REV have all project rules in every turn. Reviewed work
     // gives each step those of its own seat.
     job.hold(
-        crate::rules::seat(&a.role, &a.kind)
+        crate::rules::seat(if a.live_drive { "REV" } else { &a.role }, &a.kind)
             .map(|seat| crate::rules::Rules::new(app, a.project_id, seat)),
     );
     job.test_files = Some(crate::test_files::Turn::of(app, a.project_id).await?);
     // Matches the guidance context() added for this assignment.
     job.lead_research = (split.is_none()
         && !bot_pr
+        && !a.live_drive
         && crate::research::tool::eligible(&a.role, &a.kind))
     .then(|| {
         crate::research::tool::Grant::new(

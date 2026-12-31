@@ -452,6 +452,7 @@ pub async fn select(
             "SELECT id,workload,provider,model,effort,model_override,
                     coalesce(lead_policy->'original',lead_policy) AS lead_policy FROM runs
              WHERE conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND id<>$1
+               AND live_drive IS NULL -- REV's model for one turn, not the chat's
              ORDER BY created_at DESC,id DESC LIMIT 1",
         )
         .bind(run_id)
@@ -901,7 +902,7 @@ macro_rules! context_sql {
     () => {
         "turn AS (
     SELECT r.id,r.conversation_id,r.provider,coalesce(r.model,'') AS model FROM runs r
-    WHERE r.id=$1 AND $8::text='lead' AND $9::jsonb IS NULL AND EXISTS(SELECT FROM usage)
+    WHERE r.id=$1 AND r.live_drive IS NULL AND $8::text='lead' AND $9::jsonb IS NULL AND EXISTS(SELECT FROM usage)
 ), context AS (
     INSERT INTO chat_context(conversation_id,provider,model,context_tokens,cached_tokens,cache_write_tokens,
         context_window,measured_at,model_activity_at)

@@ -206,6 +206,10 @@ commit, so commit and merge it first:
   Use linux, macos or windows. Omit arch or give a machine name from uname -m for a specific target.
 - Every step has RELEASE_VERSION, RELEASE_TAG, RELEASE_COMMIT and SOURCE_DATE_EPOCH.
 
+After the last test REV installs what was built and uses it: a turn of its own in this chat, once the
+chat is free, so end your turn then. Its go publishes. What it finds to fix ends the release without
+publishing, and each point is a flag.
+
 The server does the rest: it looks for secrets, adds SHA256SUMS with a signature, tags the commit,
 publishes on GitHub and compares what GitHub serves. Raise the version in the project first and merge
 that. Use sc release continue after a confirmed failure. If a test ended without a result, check
@@ -278,7 +282,10 @@ def release(args):
         result = agent("release_" + verb, body)
         if "error" in result:
             raise SystemExit(result["error"])
-        live = result.get("status") in ("waiting", "running")
+        # The live drive is a turn of its own in the chat that started the
+        # release: a turn that waited for it here would keep it from starting.
+        drives = result.get("step") == "drive" and result.get("status") in ("waiting", "running")
+        live = result.get("status") in ("waiting", "running") and not drives
         if args.action != "wait" or not live or time.monotonic() >= until:
             break
         time.sleep(min(2, max(0, until - time.monotonic())))
@@ -289,13 +296,15 @@ def release(args):
     else:
         for r in result.get("releases", [result]):
             print(" · ".join(clean(x) for x in (r["version"], r["line"], r.get("url")) if x))
+            if args.action == "wait" and drives:
+                print("End your turn: REV's live drive needs this chat free. Its go publishes the release.")
             if args.action != "list":
                 for f in r["findings"]:
                     print(f'  {clean(f["place"])}: {f["kind"] or "a vault value"}')
         if not result.get("releases", [result]):
             print("No releases yet.")
     if args.action == "wait":
-        return 124 if live else 0 if result["status"] == "published" else 3 if result["status"] == "held" else 1
+        return 124 if live else 0 if result["status"] == "published" else 3 if drives or result["status"] == "held" else 1
     return 0
 
 
@@ -472,7 +481,7 @@ def main():
                               ("start", "build, test, sign and publish a version from the default branch"),
                               ("list", "the latest releases"),
                               ("status", "where a release stands"),
-                              ("wait", "wait until it is published, failed or waits for a person"),
+                              ("wait", "wait until it is published, failed, waits for a person or for its live drive"),
                               ("log", "the end of its log"),
                               ("continue", "let a failed release go on where it stopped"),
                               ("stop", "stop it and take back its draft; never one that is published")):

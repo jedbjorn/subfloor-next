@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 
 
 def receipts(prompt):
@@ -25,6 +26,27 @@ def release(request):
         done = subprocess.run(["sc", "release", *args], capture_output=True, text=True, timeout=100)
         answers.append([done.returncode, (done.stdout or done.stderr).strip()])
     return " RELEASE_SAID " + json.dumps(answers) + " RELEASE_END"
+
+
+def live_drive(prompt, resumed, home, call):
+    """REV's live drive of a release for tests/releases.py. drives.json holds
+    the next answers in turn; without one it is a go. drives.jsonl keeps what
+    each turn was given and what its machine calls said."""
+    plan = home / "drives.json"
+    answers = json.loads(plan.read_text()) if plan.exists() else []
+    said = answers.pop(0) if answers else {}
+    plan.write_text(json.dumps(answers))
+    if "hold" in said:
+        (home / (said["hold"] + ".started")).touch()
+        while not (home / said["hold"]).exists():
+            time.sleep(.1)
+    calls = [call(step["tool"], step["args"]) for step in said.get("steps", [])]
+    with (home / "drives.jsonl").open("a") as log:
+        log.write(json.dumps({"prompt": prompt, "resumed": resumed, "calls": calls}) + "\n")
+    if "text" in said:
+        return said["text"]
+    reply = said.get("reply", {"answer": "go", "fixes": [], "flags": []})
+    return "I installed it and added two numbers.\n```live-drive\n" + json.dumps(reply) + "\n```"
 
 
 def ask(request, shell="/bin/sh"):

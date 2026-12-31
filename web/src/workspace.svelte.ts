@@ -208,6 +208,8 @@ class Workspace {
   retainedFiles = $derived(this.data?.retained_files && new Set(this.data.retained_files))
   private older = $state.raw<Run[]>([])
   runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
+  /** The last turn of the chat's own model. A release's live drive is REV's. */
+  previous = $derived(this.runs.filter(r => !r.live_drive).at(-1))
   // Only the selected conversation carries the fields. Board rows can
   // identify the waiting run from the lightweight conversation index.
   question = $derived.by(() => {

@@ -94,6 +94,7 @@
         <ol class="small">
           {#each steps.build as step}<li>{step.name}</li>{/each}
           {#each steps.test as step}<li>{step.name}{step.on === 'test box' ? ' · on a test box' : ''}</li>{/each}
+          <li>Live drive: REV installs and uses it</li>
           <li>Check for secrets, sign and publish</li>
         </ol>
         <p class="dim small">From <code>{data.file}</code>.</p>
@@ -102,7 +103,7 @@
       {/if}
       <Checkbox checked={data.deploys} disabled={busy || ws.stale || !data.can_edit}
         onchange={e => deploys(e.currentTarget.checked)}>Publishing deploys to a server</Checkbox>
-      <p class="dim small">{data.deploys ? 'A finished release waits for an admin to publish it.' : 'A finished release is published by itself.'}</p>
+      <p class="dim small">{data.deploys ? 'A finished release waits for an admin to publish it.' : 'A finished release is published by itself after REV’s go.'}</p>
       {#if data.key}
         <h3>Signing key</h3>
         <p class="small"><code>{data.key.fingerprint}</code></p>

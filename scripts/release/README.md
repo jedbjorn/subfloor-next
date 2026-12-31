@@ -16,7 +16,9 @@ After the first pass of **Upgrade** or **All suites**, up to five failures are r
 
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
-Then the app looks for secrets and private details, signs, publishes and compares. The updater needs the archive and the `.sha256` beside it.
+After the last suite comes the live drive, which `release.json` does not name: REV takes a machine from the pool, installs the archive from step one and uses what changed, in the chat that started the release. Its go publishes. What it finds to fix ends the release: merge the fixes and start the same version again. The suites then run on the new commit, and the live drive covers the fixes.
+
+Then the app signs, publishes and compares. It looked for secrets and private details right after the build. The updater needs the archive and the `.sha256` beside it.
 
 Both test steps share one Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU and required executables and runs the Bubblewrap and `unshare -rn true` namespace checks as the guest account.
 

@@ -647,6 +647,8 @@ export interface Run extends WorkRefs {
   jobs: JobSummary[]
   job_wake: 'off' | 'pending' | 'queued' | 'skipped'
   job_parent: string | null
+  /** REV uses a release here before it is published. */
+  live_drive?: boolean
   job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested'> | null
   timing?: Timing | null
   cancel_requested: boolean

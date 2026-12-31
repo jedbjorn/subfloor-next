@@ -73,6 +73,7 @@ WITH selected AS MATERIALIZED (
         CASE WHEN $4 IS NULL THEN answer_items(r.id) END AS answers,
         CASE WHEN $4 IS NULL THEN asked_items(r.id) END AS asked,
         r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.job_wake,r.job_parent,
+        r.live_drive IS NOT NULL AS live_drive,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)
             FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,

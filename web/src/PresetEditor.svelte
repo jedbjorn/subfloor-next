@@ -32,7 +32,7 @@
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
-    ? ws.route.preset as Workload : untrack(() => initialSelection(ws.role, ws.runs.at(-1)).workload))
+    ? ws.route.preset as Workload : untrack(() => initialSelection(ws.role, ws.previous).workload))
   let delivery = $state(untrack(() => !global && !!devSetup.paused?.defaults))
   let suggesting = $state(false)
   let result = $state('')
