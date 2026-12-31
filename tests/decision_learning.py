@@ -226,15 +226,15 @@ def exercise(h, project, fresh, fake, key, submit):
     assert row["answers"][0][0] and shown()[old]["status"] == "active", row
     assert entry(row["records"][0])["evidence"] == ["Two decimals on totals.\n\nDECIDE_SUBMIT"]
 
-    # Refused, and nothing saved: more than one line or 280 characters, an
+    # Refused, and nothing saved: more than 280 characters, an
     # unknown field, an action that no longer exists, a vault value in the line.
     held = "hold" + secrets.token_hex(10)
     api("vault/entries", {"name": "Held", "kind": "custom", "value": held})
     before = stored()
-    row = file("Go on.", {"body": "é" * 281}, {"body": "two\nlines"}, {"body": "Trust me", "score": 1},
+    row = file("Go on.", {"body": "é" * 281}, {"body": "Trust me", "score": 1},
                {"action": "accept_decision", "number": 1}, {"body": "The key is " + held}, {"body": " "})
     assert not any(ok for ok, _ in row["answers"]) and not row["records"] and stored() == before, row["answers"]
-    assert "one line" in row["answers"][0][1] and "one line" in row["answers"][1][1], row["answers"]
+    assert "Nothing recorded yet" in row["answers"][0][1], row["answers"]
     # Where the person said nothing, nothing is recorded: a turn of files alone.
     (home / "submit.json").write_text(json.dumps([{"body": "Nobody said this."}]))
     sent = put(h, f"projects/{pid}/files?name=DECIDE_SUBMIT.txt", b"a file and no words")

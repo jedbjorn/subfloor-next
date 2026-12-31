@@ -786,6 +786,14 @@ fixture_compaction.codex_turn(request, emit, session)
 if "second meter" in request:
     emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
          "windowDurationMins":10080,"resetsAt":int(time.time())+200,"usedPercent":96}})
+if request.startswith("Operator update.") and "then " in request:
+    # The turn that brings an update the last answer had not seen.
+    if "then fail" in request:
+        sys.exit(2)
+    if "then limit" in request:
+        usage_limit(2)
+    if "then hold" in request:
+        time.sleep(120)
 long_running = request.startswith("Long running") or "REV_HOLD_DEV" in request
 if long_running or "hold for steering" in request:
     emit("item/completed",item={"type":"agentMessage","phase":"commentary",
@@ -799,6 +807,7 @@ if long_running or "hold for steering" in request:
         emit("item/completed",item={"type":"agentMessage","phase":"commentary",
             "text":"Using key "+" and ".join(vault_echo())})
 updates = []
+refused = False
 deadline = time.monotonic() + (120 if long_running else 4 if "hold for steering" in request else .7)
 while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
     frame = receive("turn/steer")
@@ -807,12 +816,14 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
     uuid.UUID(params["clientUserMessageId"])
     message = params["input"][0]["text"]
     blocks += params["input"][1:]
-    if message.partition("\n")[0] == "reject this steering":
+    if message.partition("\n")[0] == "reject this steering" and not refused:
+        refused = True
         print(json.dumps({"id":frame["id"],"error":{"code":-32000,"message":"already finished"}}),flush=True)
     elif message == "lose connection":
         sys.exit(2)
     elif message == "acknowledge other turn":
         reply(frame, turnId=str(uuid.uuid4()))
+        break
     elif message in ("answer before update","stream across update"):
         obsolete = {"type":"agentMessage","id":"previous","phase":"final_answer","text":"Obsolete answer"}
         emit("item/started",item={**obsolete,"text":""})
@@ -823,12 +834,13 @@ while early or select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))
             emit("item/completed",item=obsolete)
         emit("turn/completed", turn={"id":turn,"status":"completed"})
         sys.exit(0)
-    elif message.startswith("receipt after completion"):
-        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":"Original answer"})
+    elif message.startswith("receipt after completion") and not resumed:
+        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":"Original answer" + (
+            "\n```subfloor-message\n" + json.dumps({"to":"ADM","kind":"info","body":"Taken back"}) + "\n```" if "with a message" in message else "")})
         emit("turn/completed", turn={"id":turn,"status":"completed"})
-        if message.endswith("rejected"):
+        if "rejected" in message:
             print(json.dumps({"id":frame["id"],"error":{"code":-32000,"message":"already finished"}}),flush=True)
-        elif message.endswith("accepted"):
+        elif "accepted" in message:
             reply(frame, turnId=turn)
         sys.exit(0)
     elif message == "hold acknowledgement":
@@ -893,6 +905,10 @@ if readonly:
         answer = f"{place} has {len(lines)} lines, the last is {lines[-1]}."
     elif "Plan a calculator correction" in request:
         answer = "Correct addition in calculator.py. Cover positive inputs with a regression test."
+elif request.startswith("Operator update."):
+    # The update's own turn in the same session.
+    Path("calculator.py").write_text(Path("calculator.py").read_text().replace("a - b", "a + b"))
+    answer = "Fixed with the update."
 elif request.startswith("Show the calculator fix in a deck and a short demo"):
     import media
     assert "sc media pack-deck" in prompt and "sc media video" in prompt
@@ -1042,3 +1058,7 @@ emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":
 if updates:
     emit("item/completed",turnId=None,item={"type":"agentMessage","phase":"final_answer","text":"unrelated answer"})
 emit("turn/completed",turn={"id":turn,"status":"completed"})
+if "close badly" in request:
+    sys.exit(3)
+if "never close" in request:
+    time.sleep(120)

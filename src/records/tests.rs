@@ -510,16 +510,10 @@ async fn frozen_documents_cannot_change(c: Case) {
     assert_eq!(body, "frozen body");
     let receipts: i64 = c.scalar("SELECT count(*) FROM run_record_writes").await;
     assert_eq!(receipts, 0);
-    // A revision needs the revision read; a stale one is a conflict.
+    // Without a revision it revises the current one; a stale one is a conflict.
     let r = write(
         &g,
-        json!({"action": "save_document", "number": 2, "body": "second"}),
-    )
-    .await;
-    assert!(!r.ok && r.text.contains("revision 1"), "{r:?}");
-    let r = write(
-        &g,
-        json!({"action": "save_document", "number": 2, "revision": 1, "body": "second body"}),
+        json!({"action": "save_document", "number": 2, "body": "second body"}),
     )
     .await;
     assert!(r.ok && r.text.contains("Revised Doc #2 · Guide"), "{r:?}");

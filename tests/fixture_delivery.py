@@ -308,7 +308,7 @@ def judged(prompt):
     if "REV_SERVICE" in scope["assignment"]:
         assert_service_guidance(prompt.partition("\nAgreed requirements: ")[0])
     assert not any(token in prompt for token in (
-        "Conversation history", "reject this steering", "private reasoning", "private tool",
+        "Conversation history", "private reasoning", "private tool",
         "Fixed the arithmetic in", "Claude updated calculator", "do not leak prior chat",
     ))
     if "GITHUB_BOUNDARY" in scope["assignment"] and "CLAUDE_CONFIG_DIR" in os.environ:
@@ -404,7 +404,7 @@ def judged(prompt):
     if "REV_ARRAY" in prompt:
         return json.dumps([tree,"approved","calculator.py adds",""])
     if "REV_SCOPE" in prompt:
-        assert scope["accepted_updates_in_order"] == ["Use euros", "round to cents and finish now"]
+        assert scope["accepted_updates_in_order"] == ["reject this steering", "Use euros", "round to cents and finish now"]
         assert "original-spec-508" in scope["linked_scope"] and "edited-spec-733" not in scope["linked_scope"]
         assert "include decimals" in scope["linked_scope"]
     if "REV_REPAIR_UPDATE" in prompt and Path("repair.patch").is_file():

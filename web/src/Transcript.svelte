@@ -335,7 +335,7 @@
             <RoleMessage message={sent}/>
           {/each}
           {#if run.asked}<AskedEntry asked={run.asked} role={ws.role} show={() => projectQuestions.show(ws.role)}/>{/if}
-          {const warning = $derived(run.progress.includes('Output warning'))}
+          {const warning = $derived(/Output warning|did not close properly|may not have arrived/.test(run.progress))}
           {#if pending}
             <div class="row wrap current">
               <RunStatus {run} {...status} prominent/>

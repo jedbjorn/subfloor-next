@@ -106,3 +106,13 @@ export function reportBody(report: string) {
   const at = report.lastIndexOf('\n## Sources\n')
   return (at < 0 ? report : report.slice(0, at)).trim()
 }
+
+/** The most of a report that opens at once. The rest is one click away. */
+const PREVIEW = 64 * 1024
+
+/** The start of a long report, up to the end of a paragraph; a shorter one whole. */
+export function reportStart(body: string) {
+  if (body.length <= PREVIEW) return body
+  const at = body.lastIndexOf('\n\n', PREVIEW)
+  return body.slice(0, at > 0 ? at : PREVIEW)
+}

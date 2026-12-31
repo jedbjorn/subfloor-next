@@ -1,5 +1,5 @@
-//! The stored report: the agent's Markdown with its own source list
-//! replaced by one the host builds. Each source says whether the host saw
+//! The stored report: the agent's Markdown with the entries of its own source
+//! list replaced by a list the host builds. What else stands there stays. Each source says whether the host saw
 //! its URL during the run (a search result or an opened page) or only the
 //! model reported it. `[n]` citations without a listed source are named.
 //! Page bodies never reach this module.
@@ -7,12 +7,12 @@ use crate::vault::scrub;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
-/// The stored report, host source list included.
-pub(crate) const MAX: usize = 64 * 1024;
+/// The stored report, host source list included. A reader gets it in parts.
+pub(crate) const MAX: usize = 1024 * 1024;
 const MAX_TITLE: usize = 200;
 const MAX_SOURCES: usize = 100;
 pub(crate) const REPORTED: &str = "reported by the model";
-const SHORTENED: &str = "\n\n*Report shortened to fit 64 KiB.*";
+const SHORTENED: &str = "\n\n*Report shortened to fit 1 MiB.*";
 
 /// A URL the host saw during the run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,14 +84,16 @@ fn numbered(line: &str) -> Option<(u32, &str)> {
 }
 
 /// The first http(s) URL in a list entry, and the link text before it.
-fn link(text: &str) -> Option<(String, String)> {
+fn link(text: &str) -> Option<(String, Url)> {
     if let Some(open) = text.find('[')
         && let Some(close) = text[open..].find("](").map(|i| open + i)
         && let Some(end) = text[close + 2..].find(')').map(|i| close + 2 + i)
     {
         let url = text[close + 2..end].trim();
-        if url.starts_with("http://") || url.starts_with("https://") {
-            return Some((text[open + 1..close].to_owned(), url.to_owned()));
+        if (url.starts_with("http://") || url.starts_with("https://"))
+            && let Ok(url) = Url::parse(url)
+        {
+            return Some((text[open + 1..close].to_owned(), url));
         }
     }
     let start = text.find("https://").or_else(|| text.find("http://"))?;
@@ -103,25 +105,33 @@ fn link(text: &str) -> Option<(String, String)> {
         .trim()
         .trim_end_matches([':', '-', '–', '—', '('])
         .trim();
-    Some((title.to_owned(), url))
+    Some((title.to_owned(), Url::parse(&url).ok()?))
 }
 
 /// The report body and the model's numbered sources.
-fn split(answer: &str) -> (String, Vec<(u32, String, String)>) {
+fn split(answer: &str) -> (String, Vec<(u32, String, Url)>) {
     let lines: Vec<&str> = answer.lines().collect();
     let Some(at) = lines.iter().rposition(|l| heading(l)) else {
         return (answer.trim_end().to_owned(), Vec::new());
     };
     let mut listed = Vec::new();
+    let mut rest = Vec::new();
     for line in &lines[at + 1..] {
         if let Some((n, text)) = numbered(line)
             && let Some((title, url)) = link(text)
+            && listed.len() < MAX_SOURCES
             && listed.iter().all(|(m, _, _)| *m != n)
         {
             listed.push((n, title, url));
+        } else {
+            rest.push(*line);
         }
     }
-    (lines[..at].join("\n").trim_end().to_owned(), listed)
+    let body = lines[..at].join("\n");
+    let rest = rest.join("\n");
+    let parts = [body.trim_end(), rest.trim_matches('\n').trim_end()];
+    let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    (parts.join("\n\n"), listed)
 }
 
 /// Every `[n]` in the text that is not a Markdown link label.
@@ -176,11 +186,7 @@ pub(crate) fn build(answer: &str, seen: &[Seen]) -> Built {
     let answer = scrub::scrub(answer);
     let (body, listed) = split(&answer);
     let mut sources = Vec::new();
-    for (n, title, raw) in listed.into_iter().take(MAX_SOURCES) {
-        let Ok(url) = Url::parse(&raw) else { continue };
-        if !matches!(url.scheme(), "http" | "https") {
-            continue;
-        }
+    for (n, title, url) in listed {
         let key = normal(url.as_str());
         let hits: Vec<&Seen> = seen
             .iter()
@@ -314,16 +320,17 @@ mod tests {
                 (3, "Made up", false, false),
             ]
         );
-        assert_eq!(built.unlisted, [7]);
+        assert_eq!(built.unlisted, [7, 4]);
         assert!(built.report.starts_with("Rust 1.100 shipped [1]."));
         assert!(
             built
                 .report
                 .contains("\n3. [Made up](https://invented.example/page) (reported by the model)")
         );
-        assert!(built.report.contains("Cited without a listed source: [7]."));
-        assert!(!built.report.contains("javascript:"));
-        assert!(!built.report.contains("garbage line"));
+        assert!(built.report.contains("Cited without a listed source: [7]"));
+        // What is no source entry stays in the text, above the host's list.
+        let (text, _) = built.report.split_once("## Sources").unwrap();
+        assert!(text.contains("garbage line\n") && text.contains("[4] [Ignored]"));
         // Exactly one Sources section: the host's.
         assert_eq!(built.report.matches("## Sources").count(), 1);
     }
@@ -342,7 +349,28 @@ mod tests {
     }
 
     #[test]
-    fn reports_fit_64_kib_and_drop_vault_values() {
+    fn a_conclusion_below_the_sources_stays() {
+        let built = build(
+            "Findings [1].\n\n## Sources\n1. [A](https://a.example/)\n\n## Conclusion\nTake the first one.\n",
+            &[],
+        );
+        assert_eq!(built.sources.len(), 1);
+        assert!(
+            built
+                .report
+                .starts_with("Findings [1].\n\n## Conclusion\nTake the first one.\n\n## Sources")
+        );
+        // More entries than the list holds stay as text.
+        let list: String = (1..=MAX_SOURCES + 1)
+            .map(|n| format!("{n}. [S{n}](https://a.example/{n})\n"))
+            .collect();
+        let built = build(&format!("Text.\n\n## Sources\n{list}"), &[]);
+        assert_eq!(built.sources.len(), MAX_SOURCES);
+        assert!(built.report.contains("[S101](https://a.example/101)"));
+    }
+
+    #[test]
+    fn reports_fit_1_mib_and_drop_vault_values() {
         let secret = "sk-test-research-0123456789abcdef";
         let needles = scrub::Needles::new([secret]);
         let answer = format!(

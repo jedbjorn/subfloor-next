@@ -201,8 +201,8 @@ def exercise(h, project, fresh):
     assert adm["launch"]["kind"] == "quick-fix" and "feature" not in adm["launch"], adm
     # A Solo project has no sprint.
     lone = turn("PLN", opening(SPRINT), project_id=solo)
-    assert "launch" not in lone and lone["answer"] == \
-        "Launch form not opened: sprints need a Team project. A mini-sprint works here.", lone["answer"]
+    assert "launch" not in lone and lone["answer"].startswith(
+        "Launch form not opened: sprints need a Team project. A mini-sprint works here.\n\n> "), lone["answer"]
     assert NOW + "mini-sprint." in prompts()[-1]["prompt"]
     alone = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}), project_id=solo)
     assert alone["launch"]["kind"] == "quick-fix", alone
@@ -230,9 +230,10 @@ def exercise(h, project, fresh):
     quoted = turn("DEV", "LAUNCH_FORM echo")
     assert "```subfloor-launch" in quoted["answer"] and "not opened" not in quoted["answer"], quoted["answer"]
     broken = turn("DEV", "LAUNCH_FORM say Hm.\nLAUNCH_FORM raw {\"kind\":")
-    assert broken["answer"] == "Hm.\n\nNothing started: use one JSON object with kind and request."
+    assert broken["answer"].startswith("Hm.\n") and '{"kind":' in broken["answer"], broken["answer"]
+    assert broken["answer"].endswith("\n\nNothing started: use one JSON object with kind and request."), broken["answer"]
     vague = turn("DEV", opening({"kind": "epic", "request": "Everything."}))
-    assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint."
+    assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint.\n\n> Everything."
     asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?")
     assert asking["asked"] == {"count": 1, "open": 1} and asking["launch"]["request"] == "Fix it.", asking
     two = turn("DEV", opening({"kind": "quick-fix", "request": "First."}) + "\n"
@@ -266,19 +267,19 @@ def exercise(h, project, fresh):
     runs = count("kind<>'ask'")
     talk = turn("PLN", "Correct the total. Let's go through it first.\n" + unseen(mini))
     not_yet = "Mini-sprint not started: say in your next message that it should start, and it does."
-    assert "launch" not in talk and talk["answer"].endswith(not_yet), talk["answer"]
+    assert "launch" not in talk and not_yet + "\n\n> " in talk["answer"], talk["answer"]
     # Not a word nobody typed, a quoted line, an earlier message or what a role said.
     for prompt, go in (("Looks fine.", "go ahead"), ("Looks fine.\n> go ahead", "go ahead"), ("Hm.", "Let's go")):
         held = turn("PLN", prompt + "\n" + unseen({**mini, "go": go}), cid=talk["conversation_id"])
-        assert "launch" not in held and held["answer"].endswith(not_yet), (prompt, held["answer"])
+        assert "launch" not in held and not_yet in held["answer"], (prompt, held["answer"])
     stopped = turn("PLN", "Go ahead.\n" + unseen({**mini, "go": "Go ahead"}) + "\nLAUNCH_FORM ask Which total?",
                    cid=talk["conversation_id"])
     assert stopped["asked"] == {"count": 1, "open": 1}
-    assert stopped["answer"].endswith("Mini-sprint not started: answer the question first."), stopped["answer"]
+    assert "Mini-sprint not started: answer the question first." in stopped["answer"], stopped["answer"]
     assert "launch" not in stopped and count("kind<>'ask'") == runs, stopped
     # A model that fits nothing is said, instead of another one starting.
     wrong = turn("PLN", "Go ahead, DEV on huge.\n" + unseen({**mini, "go": "Go ahead", "seats": {"DEV": "huge"}}))
-    assert wrong["answer"].endswith("Mini-sprint not started: DEV: no model you can use now matches “huge”."), wrong["answer"]
+    assert "Mini-sprint not started: DEV: no model you can use now matches “huge”." in wrong["answer"], wrong["answer"]
     assert count("kind<>'ask'") == runs
     print("✓ A mini-sprint never starts without the person's own words of that turn, or on a model it did not find", flush=True)
 
@@ -310,7 +311,7 @@ def exercise(h, project, fresh):
         passed = passes_on(run, text, asked)
         assert (": DEV has your answer." if asked else ": DEV gets it in the turn") in passed, passed
         held = finished(run, expect="verified", timeout=60)
-        assert "launch" not in held and held["answer"].endswith(not_yet), (text, held["answer"])
+        assert "launch" not in held and not_yet in held["answer"], (text, held["answer"])
     assert sql("SELECT count(*) FROM run_inputs WHERE passed_on") == "1"
     assert sql("SELECT count(*) FROM question_answers WHERE passed_on AND place='live'") == "2"
     assert sql("SELECT count(*) FROM questions WHERE status='answered' AND choice=1") == "1"

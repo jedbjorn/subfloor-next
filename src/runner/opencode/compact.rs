@@ -57,7 +57,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
         }
         done |= acp::compaction(&frame) == Some("completed");
     }
-    cli.finish().await?;
+    cli.finish().await;
     let mut spent = Value::Null;
     if let Some(export) = export(launch.bare(&room, model, &account)?, sid).await {
         acp::exported(&mut spent, &export, started);

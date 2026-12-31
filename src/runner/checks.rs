@@ -128,6 +128,7 @@ pub(crate) fn labels(verify: &str, value: &Value) -> Result<Vec<String>, &'stati
     Ok(parse(verify, value)?.into_iter().map(|c| c.label).collect())
 }
 
+#[derive(Clone)]
 pub(crate) struct Binding {
     pub app: crate::App,
     pub run: uuid::Uuid,

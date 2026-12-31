@@ -8,6 +8,7 @@ use crate::{
     environments::{advice, operations},
     history, outputs, resume,
     runner::{self, Activity, Job},
+    steering::Offered,
     teammates,
 };
 use anyhow::{Result, bail, ensure};
@@ -329,6 +330,8 @@ pub(crate) async fn execute_step(
     // `force_full`, so YOLO work runs with Full access.
     started(app, step.id, Some(step), stop).await
 }
+
+const UNACTED: &str = "Nothing this answer asked the app to do was done: your last update may not have reached the agent. Say what still holds.";
 
 type Turn<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>>;
 
@@ -1374,6 +1377,7 @@ async fn execute(
     }
     // Take the authorized inventory after model routing and login checks.
     let receipt = cut.as_ref().and_then(|c| c.receipt.clone());
+    let answered = cut.as_ref().map(|c| c.earlier.clone()).unwrap_or_default();
     let setup = if a.setup {
         // Changed settings stop an operation, never the person's question.
         Some(
@@ -1527,6 +1531,13 @@ async fn execute(
             .then(|| crate::held::Grant::new(grant_id, a.conversation_id, a.role.clone())),
         rules: None,
         spoke: Default::default(),
+        opening: Default::default(),
+        offered: match &setup {
+            Some(Ok(snapshot)) => Offered::Setup(snapshot.handle().to_owned()),
+            _ if a.advice_grant().is_some() => Offered::NoSetup,
+            _ if routes.is_some() => Offered::Routes,
+            _ => Offered::Nothing,
+        },
         place: Default::default(),
     });
     // PLN, DEV and REV have all project rules in every turn. Reviewed work
@@ -1594,6 +1605,7 @@ async fn execute(
         return sprint.run_step(job, next, context, &mut stop).await;
     }
     let mut result = chat.start(app, &mut job, None, &mut stop).await?;
+    let mut earlier = runner::below(&answered, &result.earlier);
     let pending = ctx.pending.filter(|_| job.session.is_some());
     job.pictures.clear();
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", "", None).await {
@@ -1601,6 +1613,7 @@ async fn execute(
     }
     if let Some(offer) = &routes
         && result.question.is_none()
+        && !result.unheard
         && let Some(receipt) = offer.apply(app, &result.answer).await
     {
         result.answer = receipt;
@@ -1615,7 +1628,7 @@ async fn execute(
     if let Some(Ok(mut snapshot)) = setup {
         let mut ledger = operations::Ledger::from_saved(receipt.clone());
         let mut steps = 0;
-        while snapshot.proposes(&result.answer) {
+        while !result.unheard && snapshot.proposes(&result.answer) {
             steps += 1;
             let next =
                 operations::step(app, snapshot, &result.answer, stop.clone(), &mut ledger).await?;
@@ -1650,6 +1663,9 @@ async fn execute(
                 a.prompt
             );
             job.session = result.session.or(job.session);
+            if let Some(inbox) = &mut job.inbox {
+                inbox.offered = Offered::Setup(snapshot.handle().to_owned());
+            }
             let direct = runner::Phase::Direct;
             let step = dispatch_inner(
                 app,
@@ -1661,6 +1677,7 @@ async fn execute(
                 a.dispatch_mode(),
             );
             result = step.await?;
+            earlier = runner::below(&earlier, &result.earlier);
             if let Err(e) = crate::models::record_more(app, id, &result.telemetry).await {
                 eprintln!("Failed to record usage for {id}: {e}");
             }
@@ -1676,15 +1693,26 @@ async fn execute(
         } else if ledger.taken {
             receipt = Some(ledger.receipts().to_owned());
         }
-    } else if a.advice_grant().is_some() && operations::proposal(&result.answer) {
+    } else if !result.unheard && a.advice_grant().is_some() && operations::proposal(&result.answer)
+    {
         operation = true;
         result.answer = "No setup operation ran: this turn could not start one. Ask ADM again in your own message, as a project admin.".into();
         receipts = Some(operations::units(&result.answer) as i32);
         result.blocked = true;
     }
+    if result.unheard {
+        // Its requests may be what the update took back.
+        let words = job.words(&result.answer);
+        let line = if words == result.answer.trim() {
+            ""
+        } else {
+            UNACTED
+        };
+        result.answer = runner::below(&words, line);
+    }
     // Message blocks leave the reply and go to their receivers; a woken
     // turn answers its thread.
-    if !operation && a.messaging(false) && split.is_none() {
+    if !result.unheard && !operation && a.messaging(false) && split.is_none() {
         // These blocks leave the reply first, so they never travel in a
         // message. A turn that stops on a held command opens no form.
         result.answer = crate::launch::after_turn(
@@ -1699,8 +1727,9 @@ async fn execute(
         result.answer = crate::handoff::after_turn(app, id, &result.answer, a.interactive()).await;
         // Work that waits for the person is not done yet for who asked.
         let waits = result.question.is_some() || crate::questions::asking(app, id).await;
-        result.answer = crate::messages::after_turn(app, id, &result.answer, waits).await;
+        result.answer = crate::messages::after_turn(app, id, &earlier, &result.answer, waits).await;
     }
+    result.answer = runner::below(&earlier, &result.answer);
     if let Some(done) = &receipt {
         receipts = Some(operations::units(done) as i32);
         result.answer = format!("{done}\n\n{}", result.answer);
@@ -1712,6 +1741,9 @@ async fn execute(
             "blocked",
             "Check the setup result before continuing.".into(),
         )
+    } else if result.unheard && a.live_drive {
+        // Its verdict may be what the update took back: the person decides.
+        ("blocked", "The live drive gave no verdict".to_owned())
     } else if ask {
         ("complete", "Answered".to_owned())
     } else if result.blocked && (local || job.named_checks.is_some()) {
@@ -1739,6 +1771,9 @@ async fn execute(
     } else {
         ("complete", "Candidate ready for review · unverified".into())
     };
+    if let Some(note) = &result.note {
+        progress += &format!(" · {note}");
+    }
     let aside = outputs::aside(a.conversation_id).filter(|_| a.aside(app));
     let aside = aside.filter(|folder| folder.exists());
     if result.question.is_none()
@@ -1796,6 +1831,7 @@ async fn execute(
         save.execute(&app.db).await?;
     }
     if status == "complete"
+        && !result.unheard
         && let Some(starter) = a.starter()
         && crate::starters::sorts_instructions(starter.key)
         && !crate::project_guidance::waiting(app, a.project_id, &a.owner_login)
@@ -1833,7 +1869,7 @@ impl ChatStart<'_> {
             } else {
                 runner::Phase::Direct
             };
-            dispatch_inner(
+            let done = dispatch_inner(
                 app,
                 a.id,
                 &a.owner_login,
@@ -1842,7 +1878,8 @@ impl ChatStart<'_> {
                 stop,
                 a.dispatch_mode(),
             )
-            .await
+            .await?;
+            anyhow::Ok(if plan.is_some() { done.whole() } else { done })
         };
         let mut retried = false;
         loop {
@@ -1891,7 +1928,9 @@ pub(crate) async fn dispatch(
     phase: runner::Phase<'_>,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<runner::Outcome> {
-    dispatch_inner(app, id, login, job, phase, stop, Dispatch::Ordinary).await
+    dispatch_inner(app, id, login, job, phase, stop, Dispatch::Ordinary)
+        .await
+        .map(runner::Outcome::whole)
 }
 
 pub(crate) async fn dispatch_operations(

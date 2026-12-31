@@ -229,9 +229,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         work.await?
     };
-    if let Some(inbox) = &job.inbox {
-        inbox.close().await?;
-    }
     // Error text, usage metadata and permission failures may include prompt
     // or tool data. Expose only fixed messages and allowlisted metric fields.
     let unchecked = job.kind == "review" && unchecked(&event);
@@ -249,12 +246,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         }
         bail!(reason);
     }
-    if unchecked {
+    let clean = if unchecked {
         // That exits non-zero too.
-        let _ = session.close().await;
+        session.close().await.is_ok()
     } else {
-        session.finish().await?;
-    }
+        session.finish().await
+    };
     let answer = event["result"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -269,6 +266,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         telemetry,
         session: session_id(&event["session_id"], job.session)?,
         compacted,
+        clean,
+        ..Reply::default()
     })
 }
 
@@ -522,7 +521,7 @@ async fn stream(
                     && event["isReplay"] == true
                     && event["uuid"] == current))
         {
-            inbox.unwrap().settle(id, true).await?;
+            inbox.unwrap().settle(id).await?;
             progress.note("Claude accepted your update");
             awaiting = None;
         }
@@ -606,7 +605,7 @@ async fn stream(
                     && response["request_id"] == input.native_id.to_string()
                     && response["subtype"] != "success"
                 {
-                    inbox.unwrap().settle(input.id, false).await?;
+                    // It stays queued and opens the next turn.
                     interrupt = None;
                 }
             }
@@ -628,13 +627,10 @@ async fn stream(
                         .as_str()
                         .is_some_and(|s| Sha256::digest(s.trim()) == last)
                 });
-                if let Some(update) = interrupt.take() {
-                    // A normal result can win the race with interrupt. In
-                    // either case send the correction exactly once in this
-                    // same session, before verification or another turn.
+                let answered = event["subtype"] == "success";
+                if let Some(update) = interrupt.take_if(|_| !answered) {
                     ensure!(
-                        event["subtype"] == "error_during_execution"
-                            || event["subtype"] == "success",
+                        event["subtype"] == "error_during_execution",
                         "Claude stopped before the update could be delivered"
                     );
                     // A research call of the interrupted message is over
@@ -648,10 +644,17 @@ async fn stream(
                     awaiting = Some(update.id);
                     continue;
                 }
-                ensure!(
-                    awaiting.is_none(),
-                    "Claude did not acknowledge the live update. Inspect the conversation before retrying."
-                );
+                if answered {
+                    // The answer won the race with the interrupt, or nothing
+                    // says that it saw the update. It stands, and the update
+                    // goes into what follows it.
+                    if interrupt.take().is_some() {
+                        inbox.unwrap().signal.notify_one();
+                    }
+                    if let Some(id) = awaiting.take() {
+                        inbox.unwrap().again(id).await?;
+                    }
+                }
                 // The run keeps its place until the person answers a
                 // stopped command, then continues in this same session.
                 if let Some(id) = stopped.settle(job, server).await? {

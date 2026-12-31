@@ -762,3 +762,20 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     api(f"releases/{last()['id']}/stop", {})
     reaches("cancelled")
     print("✓ A turn paused at a usage limit goes on after a live drive, and a message leaves a paused live drive waiting.", flush=True)
+
+    # The person takes it back as REV ends with its go, and that turn fails.
+    drives({"hold": "drive-late"})
+    agent(["start", "1.4.10", "--notes", "What is new in 1.4.10"])
+    until(lambda: (home / "drive-late.started").exists(), "the live drive")
+    drove = turns("1.4.10")[-1]
+    h.request(f"runs/{drove['id']}/steer", h.update("Stop, then fail"))
+    h.await_input(drove, lambda r: r["inputs"][0]["status"] == "sending")
+    (home / "drive-late").touch()
+    drove = h.wait_for(drove, "blocked")
+    assert drove["answer"].startswith("I installed it and added two numbers.\n\nNothing this answer asked")
+    assert "live-drive" not in drove["answer"] and drove["progress"].startswith("The live drive gave no verdict"), drove
+    reaches("held")
+    assert hidden("1.4.10")
+    api(f"releases/{last()['id']}/stop", {})
+    reaches("cancelled")
+    print("✓ A go that the person's late update may have taken back publishes nothing.", flush=True)

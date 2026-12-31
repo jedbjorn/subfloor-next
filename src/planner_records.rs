@@ -30,6 +30,21 @@ pub(crate) async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// What a card holds, in bytes.
+const CARD: usize = 16 * 1024;
+const MORE: &str = "\n\n… The spec has the rest.";
+
+/// Criteria as a card holds them. The spec has them whole. They come out of
+/// JSON, where an escaped vault value was not seen yet.
+fn on_card(text: &str) -> String {
+    let text = crate::vault::scrub::scrub(text);
+    if text.len() <= CARD {
+        return text.into_owned();
+    }
+    let kept = &text[..text.floor_char_boundary(CARD - MORE.len())];
+    format!("{}{MORE}", kept.trim_end())
+}
+
 /// Save the acceptance criteria PLN wrote on the work's card. What a person
 /// saved there meanwhile stays.
 pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<()> {
@@ -37,10 +52,10 @@ pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<
     let (project, feature) = scope(&mut tx, run, "PLN").await?;
     let saved = sqlx::query(
         "UPDATE features SET criteria=$2,revision=revision+1,updated_at=now()
-         WHERE id=$1 AND btrim(criteria)='' AND octet_length($2)<=16384",
+         WHERE id=$1 AND btrim(criteria)=''",
     )
     .bind(feature)
-    .bind(text)
+    .bind(on_card(text))
     .execute(&mut *tx)
     .await?;
     if saved.rows_affected() > 0 {
@@ -176,7 +191,7 @@ pub(crate) async fn move_card(
     Ok(from)
 }
 
-fn title<'a>(body: &'a str, fallback: &'a str) -> &'a str {
+pub(crate) fn title<'a>(body: &'a str, fallback: &'a str) -> &'a str {
     // Use the public heading or a short lead sentence. Never use the chat title.
     let first = body.trim_start().lines().next().unwrap_or_default();
     let heading = if first.starts_with('#') {
@@ -232,4 +247,11 @@ pub(crate) async fn conclude(tx: &mut Tx<'_>, run: Uuid, spec: &str, docs: &str)
     .await?;
     changed(tx, project).await?;
     Ok(json!({"spec_id":spec_id, "doc_id":doc_id}))
+}
+
+#[test]
+fn long_criteria_reach_the_card_cut() {
+    assert_eq!(on_card("Adds up."), "Adds up.");
+    let card = on_card(&"é".repeat(CARD));
+    assert!(card.len() <= CARD && card.ends_with(MORE));
 }

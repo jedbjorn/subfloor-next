@@ -94,17 +94,19 @@ Open your active conversation from Chats on the desktop or phone browser connect
 
 Codex sends updates into the active turn. Claude Code and OpenCode interrupt the current response and continue in the same native session. Each receipt stays with the original run and, for reviewed work, the relevant DEV round. Provider acceptance confirms receipt. An accepted correction is supplied to independent REV. Inspect the final response and review to confirm the correction was applied.
 
+When an update arrives too late for the answer, or the provider does not confirm it, the answer stays and the update opens one more turn in the same session. Its reply appears below the first.
+
 | Receipt | Meaning |
 | --- | --- |
 | Queued for Codex | Subfloor has saved the update and will send it when the provider is ready. |
 | Sending to Codex… | Dispatch has started. Subfloor is waiting for the provider to confirm receipt. |
 | Accepted by Codex / Claude Code / OpenCode | The provider acknowledged the update. Accepted text joins later history of answered turns. |
-| Not delivered | The update was rejected or the turn closed before dispatch. |
+| Not delivered | The turn ended before Subfloor could send the update. |
 | Delivery unconfirmed | The provider connection or turn ended before Subfloor could establish delivery. Check the reply before resending. |
 
 If the browser loses the submission response, check the transcript. If there is no receipt yet, retry the unchanged update in the same tab. Subfloor uses the original message ID to recover a submission that already reached the server.
 
-**Not delivered** and **Delivery unconfirmed** stay with the original turn. Subfloor never automatically resends them. **Use as draft** copies the text into an empty composer for you to edit and send. It leaves existing drafts and uploads alone. Add files again yourself if needed. A files-only update has no text to recover.
+**Not delivered** and **Delivery unconfirmed** stay with the original turn. Subfloor never resends them after the turn has ended. **Use as draft** copies the text into an empty composer for you to edit and send. It leaves existing drafts and uploads alone. Add files again yourself if needed. A files-only update has no text to recover.
 
 If a turn ends while you are typing, the composer keeps your draft and asks whether to use it as the next message. If a different turn takes over, confirm **Use for this turn**. Queued and verification-stage work may have **Live input unavailable**. Model changes during active work apply to the next turn. Each update is limited to 16 KiB, with up to 64 updates and 64 KiB total per run. Use the conversation's **Cancel** control to stop the turn when needed.
 

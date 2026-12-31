@@ -458,7 +458,10 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
     let body = need(&a.body, "the whole document as body").map_err(Refused)?;
     let kind = a.document_kind.as_deref();
     let Some(n) = number(a.number.as_ref()).map_err(Refused)? else {
-        let title = need(&a.title, "title").map_err(Refused)?;
+        let title = match a.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => title,
+            _ => crate::planner_records::title(body, "Untitled"),
+        };
         let kind = kind.unwrap_or("doc");
         // A spec belongs to the chat's feature unless another is named.
         let feature_id = match number(a.feature.as_ref()).map_err(Refused)? {
@@ -503,11 +506,10 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             "Spec #{n} is frozen and cannot change. Save a new draft (save_document without number) to continue it."
         )));
     }
-    let revision = revision_of(a.revision.as_ref().ok_or_else(|| {
-        Refused(format!(
-            "Send the revision you read. Document #{n} is at revision {current}."
-        ))
-    })?)?;
+    let revision = match &a.revision {
+        Some(v) => revision_of(v)?,
+        None => current,
+    };
     let feature_id = match number(a.feature.as_ref()).map_err(Refused)? {
         Some(f) => Some(find(g, tx, "feature", f).await?),
         None => feature_id,
@@ -554,7 +556,8 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
     })
 }
 
-/// Attach the named redlines to the saved spec, and say how many.
+/// Attach the named redlines to the saved spec, and say how many. A name that
+/// is not one of this chat's does not hold up the spec.
 async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String, Stop> {
     let Some(names) = a.redlines.as_ref().filter(|names| !names.is_empty()) else {
         return Ok(String::new());
@@ -562,16 +565,21 @@ async fn redlines(g: &Grant, tx: &mut Tx, a: &Args, spec: Uuid) -> Result<String
     let ids = crate::files::redlines_named(tx, g.run, names)
         .await
         .map_err(crate::ApiError::from)?;
-    if ids.len() != names.len() {
-        return Err(Refused(
-            "Name redline pictures of this chat as they are in your files folder.".to_owned(),
-        ));
+    if !ids.is_empty() {
+        crate::files::attach_spec(tx, &g.login, g.project, &ids, spec).await?;
     }
-    crate::files::attach_spec(tx, &g.login, g.project, &ids, spec).await?;
-    Ok(match ids.len() {
+    let mut said = match ids.len() {
+        0 => "no redline attached".to_owned(),
         1 => "1 redline attached".to_owned(),
         n => format!("{n} redlines attached"),
-    })
+    };
+    if ids.len() < names.len() {
+        said += &format!(
+            ", {} not found: name them as they are in your files folder",
+            names.len() - ids.len()
+        );
+    }
+    Ok(said)
 }
 
 /// File what the person settled. It is in force when this answers. The

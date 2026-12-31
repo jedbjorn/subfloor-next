@@ -253,14 +253,9 @@ async fn response(server: &mut Interactive, id: i64) -> Result<Value> {
     }
 }
 
-fn receipt(frame: &Value, turn: &str) -> Result<bool> {
-    let accepted = frame["result"]["turnId"] == turn;
-    ensure!(
-        accepted && frame["error"].is_null()
-            || frame["result"].is_null() && frame["error"]["code"].is_i64(),
-        "Codex returned an unexpected steering receipt. Check the conversation before retrying."
-    );
-    Ok(accepted)
+/// Whether Codex says the update went into this turn.
+fn receipt(frame: &Value, turn: &str) -> bool {
+    frame["result"]["turnId"] == turn && frame["error"].is_null()
 }
 
 // The prompt is withheld unless Codex confirms the requested sandbox,
@@ -494,6 +489,8 @@ async fn listen(
     let mut in_flight: Option<Uuid> = None;
     let mut serial = 4i64;
     let mut answer = String::new();
+    // Updates Codex took after the latest answer began: it cannot have seen them.
+    let mut unseen: Vec<Uuid> = Vec::new();
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;
@@ -644,17 +641,18 @@ async fn listen(
         if let Some(id) = in_flight
             && frame["id"] == serial
         {
-            let accepted = receipt(&frame, turn)?;
-            open.alongside(inbox.unwrap().settle(id, accepted)).await?;
             in_flight = None;
-            if accepted {
-                // A response produced before this correction cannot be the
-                // final answer, even if the CLI closes immediately afterward.
-                answer.clear();
+            if receipt(&frame, turn) {
+                open.alongside(inbox.unwrap().settle(id)).await?;
+                unseen.push(id);
                 if let Some((_, stale)) = &mut streaming {
                     *stale = true;
                 }
                 progress.note("Codex accepted your update");
+            } else {
+                // It goes along with the person's next update, or opens the
+                // next turn.
+                open.alongside(inbox.unwrap().again(id)).await?;
             }
             continue;
         }
@@ -696,11 +694,9 @@ async fn listen(
             },
             "item/completed" => match item["type"].as_str() {
                 Some("agentMessage") => {
-                    if let Some((id, true)) = streaming.take()
-                        && item["id"] == id
-                    {
-                        continue;
-                    }
+                    let stale = streaming
+                        .take()
+                        .is_some_and(|(id, stale)| stale && item["id"] == id);
                     let text = item["text"].as_str().unwrap_or_default();
                     if item["phase"] == "commentary" && !job.isolated() {
                         progress.answer(text);
@@ -708,6 +704,9 @@ async fn listen(
                     } else if item["phase"].is_null() || item["phase"] == "final_answer" {
                         progress.answer(text);
                         answer = text.to_string();
+                        if !stale {
+                            unseen.clear();
+                        }
                     }
                 }
                 Some("commandExecution") if item["status"] == "failed" => {
@@ -727,23 +726,6 @@ async fn listen(
             }
             "turn/completed" if params["turn"]["id"] == turn => {
                 open.clear();
-                if let Some(input) = inbox {
-                    if let Some(id) = in_flight {
-                        // The terminal notification can precede the reply to
-                        // turn/steer. A rejection leaves the answer valid.
-                        // Never verify a stale answer on a late or lost ACK.
-                        let reply = timeout(Duration::from_secs(2), response(&mut server, serial))
-                            .await
-                            .context("Codex completed without confirming the live update")??;
-                        let accepted = receipt(&reply, turn)?;
-                        input.settle(id, accepted).await?;
-                        ensure!(
-                            !accepted,
-                            "Codex accepted the update after its final answer. Inspect the conversation before retrying."
-                        );
-                    }
-                    input.close().await?;
-                }
                 if let Some(reason) = issue {
                     bail!(reason);
                 }
@@ -772,12 +754,18 @@ async fn listen(
         !answer.trim().is_empty(),
         "Codex completed without an answer"
     );
-    server.finish().await?;
+    // An update without a receipt is as unseen as one taken too late.
+    for id in unseen.into_iter().chain(in_flight) {
+        inbox.unwrap().again(id).await?;
+    }
+    let clean = server.finish().await;
     Ok(Reply {
         answer,
         telemetry,
         session,
         compacted,
+        clean,
+        ..Reply::default()
     })
 }
 const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval";
@@ -1052,6 +1040,18 @@ mod tests {
             let mut weaker = confirmed.clone();
             *weaker.pointer_mut(path).unwrap() = value;
             assert!(sandbox(&weaker, cwd, Policy::Closing, None).is_err());
+        }
+    }
+
+    #[test]
+    fn only_the_turn_s_own_receipt_confirms_an_update() {
+        assert!(receipt(&json!({"id":5,"result":{"turnId":"t"}}), "t"));
+        for other in [
+            json!({"id":5,"result":{"turnId":"another"}}),
+            json!({"id":5,"error":{"code":-32000,"message":"already finished"}}),
+            json!({"id":5}),
+        ] {
+            assert!(!receipt(&other, "t"));
         }
     }
 }

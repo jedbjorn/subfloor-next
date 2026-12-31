@@ -5,7 +5,7 @@
   import { api, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import {
-    activeResearch, counts, leadLabel, reportBody, researchMessage, researchTitle, researchLabel, type ResearchRun,
+    activeResearch, counts, leadLabel, reportBody, reportStart, researchMessage, researchTitle, researchLabel, type ResearchRun,
   } from './research'
   import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
@@ -22,6 +22,8 @@
   let failure = $state('')
   let question = $state('')
   let confirming = $state(false)
+  /** The run whose long report is open to its end. */
+  let whole = $state('')
   const webs: Record<string, string> = { native: 'Harness web tools', ollama: 'Ollama', brave: 'Brave', tavily: 'Tavily' }
 
   // Research changes refresh the workspace; reread while the run is open.
@@ -104,7 +106,12 @@
         {:else if run.status !== 'complete' || !run.report}
           <p class="empty warn" role="status">{researchMessage(run)}</p>
         {:else}
-          <MarkdownReader text={reportBody(run.report)}>
+          {const body = $derived(reportBody(run.report))}
+          {const start = $derived(whole === run.id ? body : reportStart(body))}
+          <MarkdownReader text={start}>
+            {#if start.length < body.length}
+              <div class="rest"><Button size="sm" onclick={() => whole = run!.id}>Show the whole report</Button></div>
+            {/if}
             {#if run.sources?.length}
               <section class="sources" aria-label="Sources">
                 <h3>Sources</h3>
@@ -150,6 +157,7 @@
   .alert { margin-top: 8px }
   .content { overflow: auto; flex: 1 }
   .empty { padding: var(--gutter) }
+  .rest { margin-top: 14px }
   .sources { margin: auto; padding-top: 18px; overflow-wrap: anywhere; font-size: 14px }
   .sources h3 { font-size: 14px; margin-bottom: 6px }
   .sources ol { padding-left: 1.6em; display: grid; gap: 6px }

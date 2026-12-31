@@ -2,6 +2,7 @@
 //! the shape the database holds, the one limit, and each engine action with
 //! its Undo and its refusal.
 use super::*;
+use crate::test_db::app;
 use crate::test_db::Cluster;
 use sqlx::migrate::Migrator;
 
@@ -217,29 +218,6 @@ async fn upgrade_gives_every_entry_to_its_person() {
                    '00000000-0000-0000-0000-000000000001') WHERE kind='decision'")).await,
         "d2,d3"
     );
-}
-
-fn app(db: PgPool) -> App {
-    use clap::Parser;
-    App {
-        cfg: std::sync::Arc::new(crate::Config::parse_from([
-            "subfloord",
-            "--state",
-            "/nonexistent",
-        ])),
-        db,
-        events: tokio::sync::broadcast::channel(4).0,
-        input: Default::default(),
-        permissions: tokio::sync::watch::channel(()).0,
-        markdown: Default::default(),
-        access: std::sync::Arc::new(std::sync::RwLock::new(crate::connections::Access {
-            owner: "local".into(),
-            host: None,
-            port: None,
-            operators: false,
-        })),
-        harness: Default::default(),
-    }
 }
 
 const P: &str = "00000000-0000-0000-0000-000000000001";
@@ -458,8 +436,12 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     .await;
     let before = c.text("SELECT count(*)::text FROM entries").await;
     assert_eq!(c.file_in(OWNER, silent, "Nobody said this.", false, false).await.unwrap_err(), UNSAID);
-    assert_eq!(c.file_in(OWNER, run, "two\nlines", false, false).await.unwrap_err(), "Give one line of at most 280 characters.");
+    assert_eq!(c.file_in(OWNER, run, &"long ".repeat(60), false, false).await.unwrap_err(), "Nothing recorded yet. Send it again as one line of at most 280 characters.");
     assert_eq!(c.text("SELECT count(*)::text FROM entries").await, before);
+    // Line breaks are layout: the entry is filed as one line.
+    let wrapped = c.turn(OWNER, "What I said about it").await;
+    c.file_in(OWNER, wrapped, "Totals are\n  rounded to cents.", false, false).await.unwrap();
+    assert_eq!(c.filed(wrapped).await.body, "Totals are rounded to cents.");
     // A step of reviewed work: the launch request is not the person's words,
     // a live update is.
     let work = c.turn(OWNER, "Launch request a role filled in").await;

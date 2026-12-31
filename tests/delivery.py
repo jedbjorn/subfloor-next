@@ -163,7 +163,7 @@ def exercise(h, project):
     report = wait(scoped,"verified")
     scope = report["delivery"]["scope"]
     assert "original-spec-508" in scope and "edited-spec-733" not in scope and "Use exact decimals" in scope
-    assert [i["status"] for i in report["inputs"]]==["missed","accepted","accepted"]
+    assert [i["status"] for i in report["inputs"]]==["accepted"]*3
     request(url+"/docs",{**spec,"id":doc,"revision":2,"body":"x"*32769})
     # A spec too long for the prompts is named there and given to REV as a file.
     long = wait(request(runs,{**body,"feature_id":feature}),"verified")

@@ -39,13 +39,14 @@ pub(crate) fn patience() -> Duration {
 /// allow one, so it waits in Check in after its time runs out.
 pub const COMMAND: &str = "Command";
 
+#[derive(Clone)]
 pub struct Grant {
     id: Uuid,
     conversation: Uuid,
     role: String,
     // Empty for the common path. Only an invocation that actually asked a
     // question needs to finalize anything before returning its result.
-    invocation: Mutex<Option<Uuid>>,
+    invocation: Arc<Mutex<Option<Uuid>>>,
     /// Milliseconds this turn spent waiting for the person. They do not
     /// count toward the turn's own time limit.
     waited: Arc<AtomicU64>,
@@ -57,7 +58,7 @@ impl Grant {
             id,
             conversation,
             role,
-            invocation: Mutex::default(),
+            invocation: Arc::default(),
             waited: Arc::default(),
         }
     }

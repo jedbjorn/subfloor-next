@@ -1,6 +1,7 @@
 //! An update belongs to one active run, and its UUID identifies retries.
-//! An acknowledged correction joins the conversational history. An ambiguous
-//! delivery stays visible but is never replayed to a provider.
+//! An acknowledged correction joins the conversational history. One that the
+//! turn's answer cannot have seen, or whose receipt never came, opens the next
+//! turn of the same session (`Inbox::rest`). The answer stays.
 use crate::{Api, App, api::text, auth::Operator, bad, conflict};
 use anyhow::Result;
 use axum::{
@@ -206,6 +207,32 @@ fn receipt(id: Uuid, status: &str, unit: Option<i32>, titles: Option<Value>) -> 
     item
 }
 
+/// What a turn may answer with instead of words.
+#[derive(Clone)]
+pub(crate) enum Offered {
+    Nothing,
+    /// A setup operation with this handle.
+    Setup(String),
+    /// ADM without a setup turn: an operation is refused, never shown.
+    NoSetup,
+    /// An instruction for active work.
+    Routes,
+}
+
+impl Offered {
+    /// Whether the host takes the whole answer as such an instruction.
+    pub(crate) fn takes(&self, answer: &str) -> bool {
+        use crate::{delivery::routes, environments::operations};
+        match self {
+            Self::Nothing => false,
+            Self::Setup(handle) => operations::proposes(answer, handle),
+            Self::NoSetup => operations::proposal(answer),
+            Self::Routes => routes::instruction(answer).is_some(),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Inbox {
     pub app: App,
     pub run: Uuid,
@@ -215,11 +242,17 @@ pub struct Inbox {
     /// The project rules this turn has.
     pub rules: Option<crate::rules::Rules>,
     /// The model answered something in this attempt.
-    pub spoke: std::sync::atomic::AtomicBool,
+    pub spoke: Arc<std::sync::atomic::AtomicBool>,
+    /// The update this turn opens with, until the model answers something.
+    pub(crate) opening: Arc<Mutex<Option<Uuid>>>,
+    /// What the host would carry out instead of showing it.
+    pub(crate) offered: Offered,
     /// The folder this turn finds the chat's files in, and whether it lies
     /// beside the project instead of in a checkout.
-    pub(crate) place: std::sync::Mutex<Option<(crate::full::Stage, bool)>>,
+    pub(crate) place: Arc<Mutex<Option<(crate::full::Stage, bool)>>>,
 }
+
+const CLOSE: &str = "UPDATE runs SET input_open=false WHERE id=$1 AND input_open";
 
 #[derive(sqlx::FromRow)]
 pub struct Input {
@@ -248,6 +281,7 @@ impl Inbox {
     /// here on a cut turn continues instead of starting over (src/resume.rs).
     /// Reviewed work records its steps itself.
     pub async fn began(&self, session: Option<Uuid>) -> Result<()> {
+        self.opened().await?;
         if self.spoke.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
@@ -261,11 +295,19 @@ impl Inbox {
         .await?;
         Ok(())
     }
+    /// The turn that opened with an update reached the model with it.
+    pub(crate) async fn opened(&self) -> Result<()> {
+        let update = self.opening.lock().expect("a turn's opening").take();
+        match update {
+            Some(id) => self.settle(id).await,
+            None => Ok(()),
+        }
+    }
     pub fn said(&self) -> bool {
         self.spoke.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub async fn close(&self) -> Result<()> {
-        sqlx::query("UPDATE runs SET input_open=false WHERE id=$1 AND input_open")
+        sqlx::query(CLOSE)
             .bind(self.run)
             .execute(&self.app.db)
             .await?;
@@ -275,6 +317,57 @@ impl Inbox {
     /// One adapter reads this run. An interrupt only stops the current
     /// answer. Keep the correction queued until the adapter can send it.
     pub async fn next(&self) -> Result<Option<Input>> {
+        self.oldest(&self.app.db).await
+    }
+
+    /// The oldest update the turn that just answered did not see. With none
+    /// left the inbox closes, in the same step, so none can slip in between.
+    pub async fn rest(&self) -> Result<Option<Input>> {
+        let mut tx = self.app.db.begin().await?;
+        // Sending an update takes this row first.
+        sqlx::query("SELECT FROM runs WHERE id=$1 FOR UPDATE")
+            .bind(self.run)
+            .execute(&mut *tx)
+            .await?;
+        let left = self.oldest(&mut *tx).await?;
+        if left.is_none() {
+            sqlx::query(CLOSE).bind(self.run).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        self.app.private_changed(&self.login);
+        Ok(left)
+    }
+
+    /// Keep an update for the next turn: the answer cannot have seen it, or
+    /// nothing says that it did. It does not go into this turn by itself.
+    pub async fn again(&self, id: Uuid) -> Result<()> {
+        sqlx::query(
+            "UPDATE run_inputs SET status='pending',accepted_at=NULL
+             WHERE run_id=$1 AND id=$2 AND status IN ('sending','accepted')",
+        )
+        .bind(self.run)
+        .bind(id)
+        .execute(&self.app.db)
+        .await?;
+        self.app.private_changed(&self.login);
+        Ok(())
+    }
+
+    /// A person's own turn keeps what it answered so far, whatever becomes of
+    /// the turn that follows. Reviewed work and setup keep their own records.
+    pub async fn stands(&self, answer: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE runs SET answer=concat_ws(E'\\n\\n',nullif(answer,''),$2)
+             WHERE id=$1 AND status='running' AND delivery IS NULL AND NOT setup_taken",
+        )
+        .bind(self.run)
+        .bind(answer.replace('\0', ""))
+        .execute(&self.app.db)
+        .await?;
+        Ok(())
+    }
+
+    async fn oldest(&self, db: impl sqlx::PgExecutor<'_>) -> Result<Option<Input>> {
         Ok(sqlx::query_as::<_, Input>(
             "SELECT i.id,i.body,gen_random_uuid() AS native_id,r.input_invocation AS invocation
              FROM run_inputs i JOIN runs r ON r.id=i.run_id
@@ -286,7 +379,7 @@ impl Inbox {
              ORDER BY i.position LIMIT 1",
         )
         .bind(self.run)
-        .fetch_optional(&self.app.db)
+        .fetch_optional(db)
         .await?)
     }
 
@@ -353,18 +446,17 @@ impl Inbox {
             update.body += &told;
         }
     }
-    pub async fn settle(&self, id: Uuid, accepted: bool) -> Result<()> {
+    /// The provider confirmed this update.
+    pub async fn settle(&self, id: Uuid) -> Result<()> {
         let update = sqlx::query_scalar::<_, String>(
-            "UPDATE run_inputs SET status=CASE WHEN $3 THEN 'accepted' ELSE 'missed' END,
-            accepted_at=CASE WHEN $3 THEN now() END WHERE run_id=$1 AND id=$2
-            AND (status='sending' OR (NOT $3 AND status='pending')) RETURNING body",
+            "UPDATE run_inputs SET status='accepted',accepted_at=now()
+             WHERE run_id=$1 AND id=$2 AND status='sending' RETURNING body",
         )
         .bind(self.run)
         .bind(id)
-        .bind(accepted)
         .fetch_optional(&self.app.db)
         .await?;
-        if accepted && let Some(guide) = update.as_deref().and_then(crate::doc_context::requested) {
+        if let Some(guide) = update.as_deref().and_then(crate::doc_context::requested) {
             // Keep the most recent accepted selection for “continue”.
             sqlx::query(
                 "UPDATE runs SET skills=array_append(array_remove(skills,'subfloor-docs'),'subfloor-docs'),
@@ -391,6 +483,22 @@ pub async fn notified(inbox: Option<&Inbox>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_is_an_instruction_only_where_the_turn_was_offered_one() {
+        let router = r#"{"route":"/api","operation":"proxy"}"#;
+        let fenced = format!("```json\n{router}\n```");
+        for answer in [router, &fenced] {
+            assert!(!Offered::Nothing.takes(answer));
+            assert!(Offered::Routes.takes(answer));
+        }
+        let setup = Offered::Setup("1a-2b".into());
+        assert!(setup.takes(router) && Offered::NoSetup.takes(router));
+        assert!(setup.takes(r#"Now: {"turn":"1a-2b"}"#));
+        for offered in [setup, Offered::NoSetup, Offered::Routes] {
+            assert!(!offered.takes("All is well."));
+        }
+    }
     use std::time::Duration;
     use tokio::time::timeout;
 
@@ -423,5 +531,80 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    // Late, lost and refused receipts all end here: the update waits for the
+    // next turn, and the inbox closes only when none is left.
+    #[tokio::test]
+    async fn an_unseen_update_waits_for_the_next_turn_and_answers_add_up() {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            return;
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await.unwrap();
+        let app = crate::test_db::app(db.clone());
+        let (run, first, second) = (Uuid::from_u128(7), Uuid::from_u128(8), Uuid::from_u128(9));
+        sqlx::raw_sql(&format!(
+            "ALTER TABLE projects DROP CONSTRAINT active_assignment;
+             INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING;
+             INSERT INTO projects(id,path,name,mode,dev,verify) VALUES('{run}','/nowhere/p','p','small','true','true');
+             INSERT INTO members(project_id,login,role) VALUES('{run}','local','admin');
+             INSERT INTO conversations(id,project_id,owner_login,role,title) VALUES('{run}','{run}','local','DEV','chat');
+             INSERT INTO runs(id,conversation_id,kind,prompt,dev,verify,status) VALUES('{run}','{run}','ask','x','true','true','running');
+             UPDATE runs SET input_open=true,input_invocation=gen_random_uuid() WHERE id='{run}';
+             INSERT INTO run_inputs(id,run_id,body) VALUES('{first}','{run}','one'),('{second}','{run}','two')"
+        ))
+        .execute(&db)
+        .await
+        .unwrap();
+        let inbox = Inbox {
+            app,
+            run,
+            signal: Arc::new(Notify::new()),
+            login: "local".into(),
+            questions: None,
+            rules: None,
+            spoke: Default::default(),
+            opening: Default::default(),
+            offered: Offered::Nothing,
+            place: Default::default(),
+        };
+        let status = async || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT string_agg(status,',' ORDER BY position) FROM run_inputs WHERE run_id=$1",
+            )
+            .bind(run)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        };
+        // Accepted after the answer, then without any receipt.
+        for confirmed in [true, false] {
+            let update = inbox.rest().await.unwrap().unwrap();
+            assert_eq!(update.id, first);
+            inbox.dispatch(update).await.unwrap();
+            if confirmed {
+                inbox.settle(first).await.unwrap();
+            }
+            inbox.again(first).await.unwrap();
+            assert_eq!(status().await, "pending,pending");
+        }
+        for id in [first, second] {
+            let update = inbox.rest().await.unwrap().unwrap();
+            assert_eq!(update.id, id);
+            inbox.dispatch(update).await.unwrap();
+            inbox.stands("Answer.").await.unwrap();
+            *inbox.opening.lock().unwrap() = Some(id);
+            inbox.began(None).await.unwrap();
+        }
+        assert_eq!(status().await, "accepted,accepted");
+        assert!(inbox.rest().await.unwrap().is_none());
+        let (open, answer): (bool, String) =
+            sqlx::query_as("SELECT input_open,answer FROM runs WHERE id=$1")
+                .bind(run)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!((open, answer.as_str()), (false, "Answer.\n\nAnswer."));
     }
 }

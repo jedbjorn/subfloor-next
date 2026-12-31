@@ -248,10 +248,20 @@ impl Context {
         &self.prompt
     }
 
+    /// What marks an operation as one of this turn.
+    pub(crate) fn handle(&self) -> &str {
+        &self.turn
+    }
+
     /// Whether a reply tries to run an operation rather than answer.
     pub(crate) fn proposes(&self, reply: &str) -> bool {
-        reply.contains(&self.turn) || proposal(reply)
+        proposes(reply, &self.turn)
     }
+}
+
+/// Whether a reply tries to run an operation of the turn with this handle.
+pub(crate) fn proposes(reply: &str, handle: &str) -> bool {
+    reply.contains(handle) || proposal(reply)
 }
 
 /// A reply shaped like an operation, whatever its turn.

@@ -55,8 +55,11 @@ def lead(session, turn, request, prompt):
         name = re.search(r"name=(\S+)", request)[1]
         spec = {"action": "save_document", "title": "Drawn spec", "body": "As drawn.", "document_kind": "spec",
                 "feature": int(numbers["feature"])}
-        assert "your files folder" in change(False, **spec, redlines=["not-there.png"])
-        text = change(**spec, redlines=[name])
+        # A wrong name does not hold up the spec; the right one follows.
+        text = change(**spec, redlines=["not-there.png"])
+        assert "your files folder" in text, text
+        saved = int(re.search(r"#(\d+)", text)[1])
+        text = change(action="save_document", number=saved, body="As drawn.", redlines=[name])
         assert "1 redline attached" in text, text
         return " Redline attached."
     if "RECORDS_FLAGS" in request:

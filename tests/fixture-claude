@@ -1160,3 +1160,8 @@ print(json.dumps({
         "cacheCreationInputTokens": spent.get("cache_creation_input_tokens", 0), **context_window}},
     "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
 }))
+sys.stdout.flush()
+if "close badly" in request:
+    sys.exit(3)
+if "never close" in request:
+    time.sleep(120)

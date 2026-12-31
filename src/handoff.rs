@@ -16,7 +16,7 @@ use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-const FENCE: &str = "subfloor-handoff";
+pub(crate) const FENCE: &str = "subfloor-handoff";
 /// The line the guidance shows as its example.
 const EXAMPLE: &str = "The work in one line.";
 /// The longest line, in characters.
@@ -27,6 +27,7 @@ const NOTES: usize = 8 * 1024;
 #[derive(Deserialize)]
 pub(crate) struct Offer {
     pub to: String,
+    #[serde(default)]
     pub what: String,
     #[serde(default)]
     pub notes: String,
@@ -66,9 +67,16 @@ pub(crate) fn guidance(role: &str) -> String {
 }
 
 fn read(json: &str) -> Block<Offer> {
-    match serde_json::from_str::<Offer>(json) {
-        Ok(offer) if offer.what == EXAMPLE => Block::Example,
-        parsed => Block::Read(parsed.ok()),
+    match blocks::json::<Offer>(json) {
+        Some(offer) if offer.what == EXAMPLE => Block::Example,
+        mut parsed => {
+            // Without its line, the notes say what the work is.
+            if let Some(offer) = parsed.as_mut().filter(|o| o.what.trim().is_empty()) {
+                let first = offer.notes.trim().lines().next().unwrap_or_default();
+                offer.what = first.to_owned();
+            }
+            Block::Read(parsed)
+        }
     }
 }
 
@@ -144,8 +152,8 @@ pub(crate) async fn save(db: &PgPool, run: Uuid, offer: &Offer) -> sqlx::Result<
 }
 
 /// After a project role's turn: take the block out of the reply and, when a
-/// person is there to read it (`accept`), save the offer. A block that makes
-/// no sense is dropped: the reply says in words what it offered.
+/// person is there to read it (`accept`), save the offer. What a block that
+/// makes no offer says stays in the reply.
 pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, accept: bool) -> String {
     let (text, offers) = blocks::take(answer, FENCE, read);
     let Some(mut offer) = offers.into_iter().flatten().next().filter(|_| accept) else {
@@ -159,12 +167,27 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, accept: bool)
     .await
     .unwrap_or_default();
     offer.to = offer.to.trim().to_ascii_uppercase();
-    if !may(&role, &offer.to) || offer.what.trim().is_empty() {
-        return text;
+    let what = offer.what.trim();
+    let notes = offer.notes.trim();
+    let stays = |why: &str| {
+        let said = if notes.starts_with(what) {
+            notes.to_owned()
+        } else {
+            format!("{what}\n{notes}")
+        };
+        match said.trim() {
+            "" => text.clone(),
+            said => format!("{text}\n\n{}", blocks::kept(why, said))
+                .trim()
+                .to_owned(),
+        }
+    };
+    if !may(&role, &offer.to) || what.is_empty() {
+        return stays("No button for this one: it names no other role of this project.");
     }
     if let Err(error) = save(&app.db, run, &offer).await {
         eprintln!("Could not save the handoff offer of {run}: {error}");
-        return text;
+        return stays("No button for this one: the server could not save it.");
     }
     // A reply that was only the block still answers in the chat.
     if text.is_empty() {
@@ -197,8 +220,13 @@ mod tests {
             let (text, offers) = blocks::take(&guidance(role), FENCE, read);
             assert!(offers.is_empty() && text.contains(EXAMPLE));
         }
-        let (_, offers) = blocks::take("```subfloor-handoff\nPLN\n```", FENCE, read);
-        assert!(matches!(offers.as_slice(), [None]));
+        let (text, offers) = blocks::take("```subfloor-handoff\nPLN\n```", FENCE, read);
+        assert!(matches!(offers.as_slice(), [None]) && text.contains("PLN"));
+        // Without its line the notes say what the work is.
+        let notes =
+            "```subfloor-handoff\n{\"to\":\"PLN\",\"notes\":\"Tax by region\nTwo rates.\"}\n```";
+        let (_, offers) = blocks::take(notes, FENCE, read);
+        assert_eq!(offers[0].as_ref().unwrap().what, "Tax by region");
     }
 
     #[test]

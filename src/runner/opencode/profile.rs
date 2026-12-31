@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -267,6 +267,7 @@ struct Held {
     minted: Instant,
 }
 
+#[derive(Clone)]
 pub(crate) struct Launch {
     pub(super) binary: PathBuf,
     /// This daemon's own executable, the sandbox entrypoint.
@@ -279,7 +280,7 @@ pub(crate) struct Launch {
     pub(super) login: String,
     project: Option<Uuid>,
     limit: Option<Duration>,
-    held: Mutex<Option<Held>>,
+    held: Arc<Mutex<Option<Held>>>,
 }
 
 impl Launch {
@@ -322,7 +323,7 @@ impl Launch {
             login: login.to_owned(),
             project,
             limit,
-            held: Mutex::default(),
+            held: Arc::default(),
         };
         if model.is_some() {
             let account = launch.account(model).await?;

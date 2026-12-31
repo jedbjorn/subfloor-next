@@ -116,6 +116,23 @@ def exercise(h, project, fresh):
     assert nxt["context_stats"]["resumed"], nxt["context_stats"]
     print("✓ DEV escalates to ADM, ADM's chat wakes once and its answer reaches DEV's next turn", flush=True)
 
+    # ---- The person writes to a woken turn as it ends: who asked gets both answers.
+    home = Path(h.env["CODEX_HOME"])
+    late = turn("DEV", send({"to": "ADM", "kind": "request", "body": "Which image now?\nROLE_MSG late"}))
+    until = time.monotonic() + 30
+    while not (home / "msg-late.started").exists():
+        assert time.monotonic() < until, "ADM was not woken"
+        time.sleep(.1)
+    asked, = rows(f"from_run='{late['id']}'")
+    woken = {"id": asked["woke_run"], "conversation_id": asked["to_conversation"]}
+    api(f"runs/{woken['id']}/steer", h.update("ROLE_MSG say Keep the old one too."))
+    h.await_input(woken, lambda r: r["inputs"][0]["status"] == "sending")
+    (home / "msg-late").touch()
+    assert h.wait_for(woken, "complete")["answer"] == "Use image #8.\n\nKeep the old one too."
+    back, = rows(f"thread_id='{asked['thread_id']}' AND from_role='ADM'")
+    assert back["body"] == "Use image #8.\n\nKeep the old one too.", back
+    print("✓ A woken turn that goes on with the person's update answers its thread with both answers", flush=True)
+
     # ---- ADM escalates to DevOps, and the answer comes back.
     adm = turn("ADM", "Builder is down. " + send({
         "to": "DevOps", "kind": "escalation", "body": "Builder is offline for the Calculator checks.\nROLE_MSG answer"}),
@@ -176,20 +193,21 @@ def exercise(h, project, fresh):
          "Not sent: ADM can write to DevOps, and to DEV only after you allow it in this chat."),
     ):
         row = turn(role, send(target), cid=cid)
-        assert row["answer"].endswith(line), (role, row["answer"])
+        # What it wanted to say stays in the reply.
+        assert row["answer"].endswith(f"{line}\n\n> {target['body']}"), (role, row["answer"])
         assert not sent_by(row)
     assert count() == total
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     guest = turn("DEV", send({"to": "ADM", "kind": "info", "body": "Other project", "project": other}),
                  remote=h.USER)
-    assert guest["answer"].endswith("Not sent: DEV can write only to ADM in this project.") and count() == total
+    assert guest["answer"].endswith("Not sent: DEV can write only to ADM in this project.\n\n> Other project") and count() == total
     print("✓ DEV→DEV, DEV→DevOps, PLN→REV, ADM→DEV without permission and a member into another project are refused", flush=True)
 
     # ---- ADM→DEV on the operator's word only, once.
     grants = count("message_grants")
     said = turn("ADM", "ROLE_MSG say allow adm dev\n" + send({"to": "DEV", "kind": "info", "body": "Model says allowed"}),
                 cid=adm_cid)
-    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after you allow it in this chat.")
+    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after you allow it in this chat.\n\n> Model says allowed")
     assert count("message_grants") == grants and count() == total
     api(f"projects/{pid}/messages/allow", {"text": "please allow adm dev"}, status=400)
     api(f"projects/{other}/messages/allow", {}, remote=h.USER, status=404)
@@ -203,7 +221,7 @@ def exercise(h, project, fresh):
     assert down["woke_run"] and down["to_conversation"] == dev["conversation_id"]
     assert sql(f"SELECT used_by FROM message_grants ORDER BY created_at DESC LIMIT 1") == down["id"]
     again = turn("ADM", send({"to": "DEV", "kind": "request", "body": "And once more"}), cid=adm_cid)
-    assert again["answer"].endswith("only after you allow it in this chat.") and not sent_by(again), again["answer"]
+    assert again["answer"].endswith("only after you allow it in this chat.\n\n> And once more") and not sent_by(again), again["answer"]
     typed = api(f"projects/{pid}/messages/allow", {"text": "allow adm dev"})
     assert typed["line"] == granted["line"]
     assert sql("SELECT via FROM message_grants ORDER BY created_at DESC LIMIT 1") == "chat"

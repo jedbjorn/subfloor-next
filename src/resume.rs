@@ -163,6 +163,8 @@ pub(crate) struct Resume {
     pub session: Option<Uuid>,
     /// The setup operation of this turn already ran: its receipt.
     pub receipt: Option<String>,
+    /// What it had answered in full before the cut (`Inbox::stands`).
+    pub earlier: String,
     in_flight: Option<String>,
     last: String,
     /// What the person added while it ran.
@@ -179,6 +181,7 @@ pub(crate) async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Resume>> {
     sqlx::query_as(
         "SELECT r.resume AS why,r.live_session AS session,r.in_flight,
             CASE WHEN r.setup_taken THEN r.answer END AS receipt,
+            CASE WHEN r.setup_taken THEN '' ELSE r.answer END AS earlier,
             r.live_message AS last,r.crashes,r.commands,
             ARRAY(SELECT body FROM (
                 SELECT i.body,i.created_at FROM run_inputs i WHERE i.run_id=r.id AND i.status='accepted'
@@ -574,6 +577,7 @@ mod tests {
             why: why.into(),
             session: Some(Uuid::nil()),
             receipt: None,
+            earlier: String::new(),
             in_flight: None,
             last: "Halfway there.".into(),
             updates: vec!["use euros".into()],

@@ -185,6 +185,19 @@ def check(h, project, fresh):
         assert row["answer"].endswith(" Approval accept." if allow else " Approval decline."), row["answer"]
         assert last(codex_log) == {"harness": "codex", "approval": "on-request", "sandbox": "workspace-write",
                                    "reviewer": "auto_review"}
+    # The person's update comes too late for the answer after such a question.
+    # The turn goes on with it, and one that expired still waits in Check in.
+    asks = "Codex wants to run: git push --force origin main (Writes outside the sandbox)"
+    for allow in (True, None):
+        turn = launch("Long running PERM_APPROVAL", CODEX)
+        batch = question(turn, asks)
+        if allow:
+            answer(turn, batch, allow)
+        h.await_input(turn, lambda r: r["live_message"], timeout=90)
+        api(f"runs/{turn['id']}/steer", h.update("receipt after completion accepted"))
+        row = wait(turn, "verified" if allow else "blocked", timeout=60)
+        assert row["answer"].startswith("Original answer\n\nFixed with the update."), row["answer"]
+        assert row.get("question") == (None if allow else asks), row
     print("✓ Codex Approve for me: workspace-write, on-request, auto reviewer, approvals asked in Check in", flush=True)
 
     # ---- Approve for me on OpenCode: the shell with OpenCode's own asks.
