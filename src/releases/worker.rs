@@ -52,7 +52,7 @@ pub(super) type Outcome<T = ()> = Result<T, Halt>;
 pub(super) enum Halt {
     /// One or two sentences for whoever asked, with what must not be sent.
     Problem(String, Vec<Finding>),
-    /// Ready, and publishing waits for a person.
+    /// Publishing waits for a person: all is ready, or REV gave no clear go.
     Held,
     /// An earlier step has to run again.
     Back(&'static str),
@@ -529,6 +529,9 @@ impl Work {
 
     /// Stop for good: nothing stays on GitHub or here.
     async fn clean_up(&mut self) -> sqlx::Result<()> {
+        if self.row.step == "drive" {
+            self.leave().await?;
+        }
         if self.row.release_id.is_some()
             || self.row.tag_made
             || matches!(self.row.step.as_str(), "upload" | "publish")
@@ -576,7 +579,8 @@ impl Work {
             "check" => self.check().await.map(|()| "build"),
             "build" => self.build().await.map(|()| "files"),
             "files" => self.guard().await.map(|()| "test"),
-            "test" => self.test().await.map(|()| "sign"),
+            "test" => self.test().await.map(|()| "drive"),
+            "drive" => self.drive().await.map(|()| "sign"),
             "sign" => self.sign().await.map(|()| "upload"),
             "upload" => {
                 let key = self.key().await?;
@@ -738,18 +742,21 @@ impl Work {
     }
 
     async fn record(&mut self, files: Vec<Built>) -> Outcome {
-        sqlx::query("UPDATE releases SET files=$2,
-            test_batch=CASE WHEN step='build' THEN gen_random_uuid() ELSE test_batch END WHERE id=$1")
-            .bind(self.row.id)
-            .bind(Json(&files))
-            .execute(&self.app.db)
-            .await?;
+        sqlx::query(
+            "UPDATE releases SET files=$2,
+            test_batch=CASE WHEN step='build' THEN gen_random_uuid() ELSE test_batch END,
+            drive=CASE WHEN step<>'build' THEN drive END WHERE id=$1",
+        )
+        .bind(self.row.id)
+        .bind(Json(&files))
+        .execute(&self.app.db)
+        .await?;
         self.row.files = files;
         Ok(())
     }
 
     /// The files are here and are the ones that were recorded.
-    fn whole(&self) -> Outcome {
+    pub(super) fn whole(&self) -> Outcome {
         let same = !self.row.files.is_empty()
             && tokio::task::block_in_place(|| {
                 self.row.files.iter().all(|f| {

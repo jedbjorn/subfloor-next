@@ -376,7 +376,7 @@ async fn chat_index(
         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
         LEFT JOIN current_chats h ON h.conversation_id=c.id AND h.project_id=c.project_id
             AND h.login=c.owner_login AND h.role=c.role AND h.lane=c.lane
-        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,
+        JOIN LATERAL (SELECT status,coalesce(asked_as,kind) AS kind,w.work_ref,w.feature_ref,setup,people.subagents,CASE WHEN status='running' THEN id END AS running_id,paused,
             CASE WHEN NOT question_set_aside THEN question END AS question,
             CASE WHEN question_set_aside THEN true END AS set_aside,
             CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
@@ -385,13 +385,19 @@ async fn chat_index(
                  WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(work_progress(kind,status,progress,c.project_id),240)
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
                  ELSE answer END AS preview
-            FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
+            FROM (SELECT id,job_parent,live_drive,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
                          question_set_aside,question,input_open,live_message,progress,answer,
                          CASE WHEN status='blocked' AND delivery IS NULL
                               AND (resume_at IS NOT NULL OR limited->>'choice'='close') THEN true END AS paused
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
+            -- After a release's live drive the chat keeps the work of the turn before.
             LEFT JOIN LATERAL (
-                SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
+                SELECT coalesce(job_parent,id) AS work,kind AS asked_as FROM runs
+                WHERE r.live_drive IS NOT NULL AND conversation_id=c.id AND live_drive IS NULL
+                ORDER BY created_at DESC,id DESC LIMIT 1
+            ) before ON true
+            LEFT JOIN LATERAL (
+                SELECT * FROM work_references WHERE run_id=coalesce(before.work,r.job_parent,r.id) LIMIT 1
             ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
             LEFT JOIN (
                 SELECT coalesce(source.conversation_id,e.conversation_id) AS chat,sum(a.running) AS subagents
@@ -1274,7 +1280,9 @@ pub(crate) async fn enqueue(
     }
     let feature_id = if t.conversation_id.is_some() {
         let (linked, last, active) = sqlx::query_as::<_, (Option<Uuid>, Uuid, bool)>(
-            "SELECT feature_id,id,status IN ('running','queued') FROM runs
+            // The card is the chat's own, not of a release's live drive in it.
+            "SELECT (SELECT feature_id FROM runs WHERE conversation_id=$1 AND live_drive IS NULL
+                 ORDER BY created_at DESC,id DESC LIMIT 1),id,status IN ('running','queued') FROM runs
              WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1",
         )
         .bind(cid)

@@ -975,7 +975,7 @@ async fn wake_one(app: &App, id: Uuid) -> Result<bool> {
         let kept = sqlx::query(
             "UPDATE runs n SET workload=o.workload,provider=o.provider,model=o.model,effort=o.effort,
                 model_override=o.model_override,lead_policy=o.lead_policy
-             FROM (SELECT * FROM runs WHERE conversation_id=$2 AND id<>$1
+             FROM (SELECT * FROM runs WHERE conversation_id=$2 AND id<>$1 AND live_drive IS NULL
                    ORDER BY created_at DESC,id DESC LIMIT 1) o WHERE n.id=$1",
         )
         .bind(rid)

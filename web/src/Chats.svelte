@@ -165,7 +165,7 @@
     if (compact.current) projectQuestions.fold(ws.role)
     ws.openThread(q.conversation_id!)
   }
-  let featureId = $derived(ws.thread ? ws.runs.at(-1)?.feature_id : ws.route.context)
+  let featureId = $derived(ws.thread ? ws.previous?.feature_id : ws.route.context)
   let feature = $derived(ws.plan.features.find(f => f.id === featureId))
   let title = $derived(current ? 'Run history' : ws.thread?.work_ref ? workLabel(ws.thread) : ws.thread?.title ?? 'New chat')
 

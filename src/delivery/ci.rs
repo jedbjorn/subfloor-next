@@ -199,7 +199,9 @@ pub(super) const OPEN: &str = "FROM runs r
            AND EXISTS(SELECT FROM branch_commits b WHERE b.run_id=r.id AND b.head_sha=q.head_sha)
            AND NOT EXISTS(SELECT FROM merges WHERE pull_request=q.id)
            AND NOT EXISTS(SELECT FROM runs l WHERE l.conversation_id=c.id
-               AND (l.created_at,l.id)>(r.created_at,r.id))
+               AND (l.created_at,l.id)>(r.created_at,r.id)
+               -- A release's live drive only holds it up while it runs.
+               AND (l.live_drive IS NULL OR l.status IN ('queued','running')))
            AND NOT EXISTS(SELECT FROM runs s WHERE r.kind='sprint' AND s.kind='sprint'
                AND s.feature_id=r.feature_id AND s.id<>r.id AND s.status IN ('queued','running'))
            AND p.machine_id=r.machine_id AND p.verify=r.verify

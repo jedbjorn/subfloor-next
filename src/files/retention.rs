@@ -70,7 +70,7 @@ async fn manual(app: &App, login: &str, chat: Option<Uuid>, run: Option<Uuid>) -
         "UPDATE runs SET status=status,resume_at=NULL,
             limited=(limited-'offer')||jsonb_build_object('choice','close'),
             progress='Paused at a usage limit. Send a message to continue.'
-         WHERE id=(SELECT id FROM runs WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1)
+         WHERE id=(SELECT id FROM runs WHERE conversation_id=$1 AND (live_drive IS NULL OR id=$2) ORDER BY created_at DESC,id DESC LIMIT 1)
            AND ($2::uuid IS NULL OR id=$2) AND status='blocked' AND NOT cancel_requested
            AND delivery IS NULL AND ((resume_at IS NOT NULL AND limited->>'offer' IS NOT NULL)
                OR ($2 IS NULL AND limited->>'choice'='close'))",

@@ -14,7 +14,7 @@
     apply: (choice?: BuildReview) => void; close: () => void
   } = $props()
   const project = untrack(() => ws.project!)
-  const feature = ws.plan.features.find(f => f.id === (ws.thread ? ws.runs.at(-1)?.feature_id : ws.route.context))
+  const feature = ws.plan.features.find(f => f.id === (ws.thread ? ws.previous?.feature_id : ws.route.context))
   const previous = untrack(() => current)
   const initial = initialReview(false)
   if (previous) {

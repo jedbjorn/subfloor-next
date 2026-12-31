@@ -104,7 +104,7 @@
   let unavailable = $derived(turn && (!turnId.test(turn) || exhausted || ws.runs.length < 50))
   let batch = $derived(ws.question?.status === 'pending' ? ws.question : undefined)
   let start = $derived(ws.runs.length < 50 || exhausted ? startedWith(ws.thread?.starter) : undefined)
-  let scope = $derived(ws.plan.features.find(feature => feature.id === ws.runs.at(-1)?.feature_id))
+  let scope = $derived(ws.plan.features.find(feature => feature.id === ws.previous?.feature_id))
   // What the engine did to the person's entries, under the reply each belongs to.
   let engine = $derived(receiptsByRun(ws.data?.entry_receipts ?? []))
 
@@ -229,7 +229,7 @@
         {const replies = $derived(run.answers?.filter(a => a.place === 'woke') ?? [])}
         <div class="meta row wrap user">
           {#if start && run === ws.runs[0]}<span class="started"><QuickIcon name={start.key} size={16}/>{start.label}</span>{/if}
-          {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
+          {#if !run.work_ref || run.id !== ws.previous?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
             <span>{run.setup ? 'Setup' : workLabel(run)}</span>
           {/if}
           {#if !run.spec_review && (run.feature_ref || run.feature_id) &&
@@ -237,7 +237,7 @@
             <span>{featureLabel(run.feature_ref)}</span>
           {/if}
           <time title={timestamp(run.created_at, true)}>{timestamp(run.created_at)}</time>
-          <strong>{run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
+          <strong>{run.live_drive ? 'Release' : run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
         </div>
         {const source = $derived(sourceReference(run.prompt))}
         {#if woke}
@@ -304,7 +304,7 @@
         {/each}
         {#if !pending}
           <div class="meta row wrap">
-            <span class="row role"><Layers size={15}/>{ws.role}{run.lane ? ' ' + run.lane : ''}</span>
+            <span class="row role"><Layers size={15}/>{run.live_drive ? 'REV' : ws.role + (run.lane ? ' ' + run.lane : '')}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
             <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             <ExposureMark run={run.id}/>

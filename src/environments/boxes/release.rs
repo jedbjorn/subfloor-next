@@ -51,6 +51,27 @@ fn beat(app: &App, release: Uuid) -> Beat {
     }))
 }
 
+/// Send one built file into `.subfloor-release` in the checkout on the box.
+pub(super) async fn beside(target: &Target, project: Uuid, file: &Path) -> anyhow::Result<Outcome> {
+    let name = file.file_name().context("file name")?.to_string_lossy();
+    let size = tokio::fs::metadata(file).await?.len();
+    let dir = transport::work_dir(project);
+    let ran = transport::exec_file(
+        target,
+        &format!(
+            "( {}sf_dir {dir}; cd {dir} && sf_dir .subfloor-release && mkdir -p .subfloor-release && \
+             rm -f -- .subfloor-release/{file} && cat > .subfloor-release/{file} )",
+            transport::STAGING, file = transport::quote(&name)
+        ),
+        file,
+        size,
+        4096,
+        Duration::from_secs(600 + (size >> 20)),
+    )
+    .await?;
+    Ok(ran.outcome)
+}
+
 pub(crate) struct TestBox {
     app: App,
     project: Uuid,
@@ -250,25 +271,10 @@ impl TestBox {
             let _ = self.tests.set(path);
         }
         self.finished(Outcome::Exited(0)).await?;
-        let dir = transport::work_dir(self.project);
         for file in files {
-            let name = file.file_name().context("file name")?.to_string_lossy();
-            let size = tokio::fs::metadata(file).await?.len();
             self.start("file", None).await?;
-            let ran = transport::exec_file(
-                &self.target,
-                &format!(
-                    "( {}sf_dir {dir}; cd {dir} && sf_dir .subfloor-release && mkdir -p .subfloor-release && \
-                     rm -f -- .subfloor-release/{file} && cat > .subfloor-release/{file} )",
-                    transport::STAGING, file = transport::quote(&name)
-                ),
-                file,
-                size,
-                4096,
-                Duration::from_secs(600 + (size >> 20)),
-            )
-            .await?;
-            if self.finished(ran.outcome).await? != Some(0) {
+            let sent = beside(&self.target, self.project, file).await?;
+            if self.finished(sent).await? != Some(0) {
                 return Ok(false);
             }
         }

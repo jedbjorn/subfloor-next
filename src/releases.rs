@@ -1,8 +1,9 @@
 //! Releases: a project's own files, published on GitHub. An agent starts one
 //! and follows it; the server builds it from one recorded commit with the
-//! project's own steps, checks, signs, publishes and compares. The agent
+//! project's own steps, checks, has REV use it, signs, publishes and compares. The agent
 //! never sees the signing key or a GitHub sign-in. A release is never a
 //! server deploy: where publishing deploys, a person publishes.
+pub(crate) mod drive;
 mod github;
 mod plan;
 mod scan;
@@ -73,6 +74,8 @@ struct Row {
     admin: bool,
     cancel_requested: bool,
     test_interrupted: bool,
+    /// Its live drive found something to fix: only another commit helps.
+    sent_back: bool,
     /// GitHub was away: the step goes again by itself.
     retrying: bool,
     at: i64,
@@ -96,10 +99,15 @@ impl Row {
             ("running", "build") => with("Building"),
             ("running", "files") => "Looking for secrets".into(),
             ("running", "test") => with("Testing"),
+            ("running", "drive") => with("Live drive"),
             ("running", "sign") => "Signing".into(),
             ("running", "upload") => with("Uploading"),
             ("running", "publish") => "Publishing".into(),
             ("running", _) => with("Comparing the downloads"),
+            ("held", "drive") => {
+                "The live drive gave no clear answer. A project admin can publish it or stop it."
+                    .into()
+            }
             ("held", _) if self.deploys => {
                 "Ready. Publishing deploys to a server, so a project admin does it.".into()
             }
@@ -140,7 +148,7 @@ impl Row {
             "can": {
                 "stop": own && !self.cancel_requested && open && !public
                     && !(self.status == "running" && self.step == "publish"),
-                "continue": own && failed && !self.test_interrupted && findings.is_empty(),
+                "continue": own && failed && !self.test_interrupted && !self.sent_back && findings.is_empty(),
                 "clean_up": own && failed && !public,
                 "publish": self.admin && self.status == "held" && !self.cancel_requested,
                 "allow": self.admin && failed && findings.iter().any(|f| !f["key"].is_null()),
@@ -155,7 +163,8 @@ const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,
         m.role='admin' AS admin,v.cancel_requested,v.retry_at IS NOT NULL AS retrying,run_ms(coalesce(v.finished_at,v.created_at)) AS at,
         v.step='test' AND EXISTS(SELECT FROM box_release_actions a WHERE a.release_id=v.id AND a.action='test'
             AND (a.test_batch=v.test_batch OR a.test_batch IS NULL)
-            AND a.state IN ('started','timed_out','uncertain')) AS test_interrupted
+            AND a.state IN ('started','timed_out','uncertain')) AS test_interrupted,
+        coalesce(v.drive->>'answer'='fixes',false) AS sent_back
     FROM releases v JOIN members m ON m.project_id=v.project_id AND m.login=$1";
 
 /// The project's latest releases, newest first.
@@ -336,6 +345,11 @@ async fn again(app: &App, row: &Row, login: &str) -> Api<Value> {
             "A test may still have effects. Check what ran before starting a new release.",
         ));
     }
+    if row.sent_back {
+        return Err(conflict(
+            "The live drive found something to fix. Merge the fixes, then start this version again.",
+        ));
+    }
     let going = sqlx::query(
         "UPDATE releases v SET status='waiting',problem=NULL,findings=NULL,finished_at=NULL,crashes=0
          WHERE id=$1 AND status='failed' AND NOT cancel_requested AND NOT EXISTS(SELECT FROM releases o
@@ -482,7 +496,7 @@ pub struct Caller {
 impl Caller {
     pub async fn handle(&self, request: Request) -> Api<Value> {
         let role = sqlx::query_scalar::<_, String>(
-            "SELECT c.role FROM runs r JOIN conversations c ON c.id=r.conversation_id
+            "SELECT CASE WHEN r.live_drive IS NULL THEN c.role ELSE 'REV' END FROM runs r JOIN conversations c ON c.id=r.conversation_id
              JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
              WHERE r.id=$1 AND c.id=$2 AND c.project_id=$3 AND c.owner_login=$4
                 AND r.status='running' AND NOT r.cancel_requested",

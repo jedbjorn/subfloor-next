@@ -48,7 +48,7 @@
   const target = untrack(() => {
     if (resume || !proposal) return { conversation, feature: featureId ?? null }
     const chat = ws.role === 'DEV' ? ws.thread : undefined
-    const linked = chat ? ws.runs.at(-1)?.feature_id ?? null : null
+    const linked = chat ? ws.previous?.feature_id ?? null : null
     const named = proposal.value.feature?.id
     return chat && (!named || named === linked) ? { conversation: chat.id, feature: linked } : { conversation: undefined, feature: named ?? null }
   })
@@ -276,7 +276,7 @@
   <div class="seat">
     <RoleCode code={name}/>
     <ModelPicker role={name} {sprint} build={!sprint} bind:selection={() => selection, s => choose(name, s)}
-      previous={name === 'DEV' && target.conversation ? ws.runs.at(-1) : undefined}/>
+      previous={name === 'DEV' && target.conversation ? ws.previous : undefined}/>
   </div>
 {/snippet}
 

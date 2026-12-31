@@ -526,6 +526,9 @@ struct Turn {
     id: Uuid,
     request_id: Option<Uuid>,
     workload: Option<String>,
+    /// REV drove a release in this turn. The chat goes on from the one before.
+    #[serde(default)]
+    live_drive: bool,
 }
 
 #[derive(Deserialize)]
@@ -552,9 +555,9 @@ async fn predecessor(
     }
     let mut runs = chat.runs;
     let Some(key) = request_id else {
-        return Ok(runs.pop());
+        return Ok(runs.into_iter().rfind(|r| !r.live_drive));
     };
-    let latest = runs.last().cloned();
+    let latest = runs.iter().rfind(|r| !r.live_drive).cloned();
     loop {
         let found = runs.iter().position(|r| r.request_id == Some(key));
         if let Some(position) = found

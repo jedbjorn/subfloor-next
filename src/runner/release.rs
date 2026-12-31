@@ -121,6 +121,16 @@ pub(crate) async fn commit(repo: &Path, name: &str) -> Result<(String, String, i
     Ok((next()?.to_owned(), next()?.to_owned(), next()?.parse()?))
 }
 
+/// What was merged into the default branch after `from`, up to `to`: a line
+/// for each commit on it, newest first.
+pub(crate) async fn merged(repo: &Path, from: &str, to: &str) -> Result<String> {
+    let mut cmd = git::git(repo);
+    cmd.args(["log", "--first-parent", "--format=%h %s", "--max-count=300"])
+        .arg(format!("{from}..{to}"))
+        .arg("--");
+    process::output(&mut cmd, 256 << 10).await
+}
+
 /// Whether the commit's own files hold this text, in any case.
 pub(crate) async fn mentions(repo: &Path, commit: &str, text: &str) -> Result<bool> {
     let mut cmd = git::git(repo);

@@ -20,7 +20,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(600);
 /// running in the chat, and its reading taken on that same model.
 const READY: &str = "FROM chat_context x JOIN conversations c ON c.id=x.conversation_id";
 const READY_WHERE: &str = "r.resumable AND c.role<>'OPS' AND r.provider IN ('claude','codex','opencode')
-    AND (c.auto_close OR (SELECT a.limited->>'choice' FROM runs a WHERE a.conversation_id=c.id
+    AND (c.auto_close OR (SELECT a.limited->>'choice' FROM runs a WHERE a.conversation_id=c.id AND a.live_drive IS NULL
          ORDER BY a.created_at DESC,a.id DESC LIMIT 1) IS DISTINCT FROM 'close')
     AND x.provider=r.provider AND x.model=coalesce(r.model,'')
     AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=c.id AND a.status IN ('queued','running'))";
