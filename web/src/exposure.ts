@@ -72,6 +72,21 @@ export function exposedRuns(findings: Exposure[]) {
   return runs
 }
 
+/** "15 characters": all that is known of the value. */
+export function hiddenLength(length: number) {
+  return length + (length === 1 ? ' character' : ' characters')
+}
+
+/** Where Open in chat goes: that turn, in the reader's own chat. DevOps has its own page. */
+export function chatRoute(finding: Exposure) {
+  const place = finding.places[0]
+  if (!place?.own || !place.chat) return undefined
+  if (place.role === 'OPS') return { ops: place.chat, project: finding.project_id }
+  return finding.project_id
+    ? { tab: 'Chats' as const, project: finding.project_id, conversation: place.chat, turn: place.run }
+    : undefined
+}
+
 /** Where the Rotate button goes: the entry's vault, global or the project's tokens. */
 export function rotateRoute(finding: Exposure) {
   if (finding.kind !== 'vault' || !finding.entry_id || finding.entry_exists === false) return undefined

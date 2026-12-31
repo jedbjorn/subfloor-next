@@ -7,6 +7,11 @@
 //! open or handled. A vault value's finding closes by itself once that entry
 //! is rotated after the finding was first seen.
 //!
+//! A place keeps the line the secret stood in, without the secret and
+//! anything else in doubt (`detect::Passage`). It follows the place's access
+//! rules and goes when the finding is handled or the chat is deleted
+//! (migration 0181).
+//!
 //! Who sees what: a vault value's finding and every server-wide finding go
 //! to the owner only (the vault is theirs alone and only they can rotate).
 //! A token-shape finding in a project goes to that project's admins, and to
@@ -16,7 +21,7 @@ use crate::{
     Api, App,
     auth::{LOCAL, Operator},
     conflict, missing,
-    vault::detect::{self, Kind, Scope, Sighting},
+    vault::detect::{self, Kind, Passage, Scope, Sighting},
 };
 use axum::{
     Json, Router,
@@ -159,6 +164,7 @@ async fn store(
         "chat": place.chat,
         "run": place.run,
         "owner": place.owner,
+        "passage": sighting.passage,
     });
     let reopen = "f.status='handled' AND f.handled_by<>'rotation'";
     let sql = format!(
@@ -321,6 +327,7 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
                 'excepted',f.entry_id IS NULL AND EXISTS(SELECT FROM exposure_exceptions e
                     WHERE coalesce(e.project_id,{NIL})=coalesce(f.project_id,{NIL}) AND e.enabled
                       AND e.pattern=exposure_pattern(s->'pattern',f.rule,f.fingerprint)),
+                'passage',s->'passage','own',CASE WHEN c.owner_login=$1 THEN true END,
                 'chat',s->'chat','run',s->'run','role',c.role,'chat_title',left(c.title,200)))
                 ORDER BY i),'[]')
               FROM jsonb_array_elements(f.sightings) WITH ORDINALITY t(s,i)
@@ -347,7 +354,13 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
             .map(crate::vault::key_pages::key_page);
         row["key_page"] = page.unwrap_or(Value::Null);
         if let Some(places) = row["places"].as_array_mut() {
-            for place in places {
+            for (i, place) in places.iter_mut().enumerate() {
+                // The card shows the newest place's lines.
+                if i > 0 {
+                    place.as_object_mut().map(|p| p.remove("passage"));
+                } else if place["passage"].is_object() {
+                    Passage::scrub(place);
+                }
                 if let Some(title) = place["chat_title"].as_str() {
                     place["chat_title"] = json!(detect::clean(title, 60));
                 }

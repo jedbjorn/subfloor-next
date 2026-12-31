@@ -62,6 +62,7 @@ impl Case {
             surface,
             detail: format!("{surface} detail"),
             direction: Direction::Command,
+            passage: None,
         };
         record(&self.app, Scope::run(run), kind, fingerprint, &sighting)
             .await
@@ -177,7 +178,121 @@ fn findings_store() {
         who_sees_and_handles(case().await).await;
         steps_mark_their_envelope_and_titles_are_cleaned(case().await).await;
         places_kept_before_are_cleaned_once(case().await).await;
+        passages_hold_no_value_and_go_with_the_warning(case().await).await;
     });
+}
+
+async fn passages_hold_no_value_and_go_with_the_warning(c: Case) {
+    let value = ["Winter", "Garden", "4711"].concat();
+    let beside = ["Summer", "Harbour", "0815"].concat();
+    let text =
+        format!("$ ./deploy {value}\nDB_PASS={beside} password={value} --now\nthen again\n{value}");
+    let alice = c.run(ALICE, Some(c.project), "deploy").await;
+    let bob = c.run(BOB, Some(c.project), "other").await;
+    let open = async |login: &str| {
+        let mut list = c.list(login).await;
+        list.retain(|f| f["status"] == "open");
+        list
+    };
+    let kept = async || -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM exposure_findings f,jsonb_array_elements(f.sightings) p
+             WHERE jsonb_typeof(p->'passage')='object'",
+        )
+        .fetch_one(&c.app.db)
+        .await
+        .unwrap()
+    };
+    // The whole rows and the whole answers, searched for every piece of both.
+    let clean = async |place: &str| {
+        let rows: String = sqlx::query_scalar(
+            "SELECT coalesce(string_agg(to_jsonb(f)::text,' '),'') FROM exposure_findings f",
+        )
+        .fetch_one(&c.app.db)
+        .await
+        .unwrap();
+        let mut all = rows;
+        for login in [LOCAL, ADMIN, ALICE, BOB] {
+            all += &list(State(c.app.clone()), Extension(Operator(login.into())))
+                .await
+                .unwrap()
+                .0
+                .to_string();
+        }
+        for secret in [&value, &beside] {
+            for i in 0..=secret.len() - 4 {
+                let piece = &secret[i..i + 4];
+                // Digits alone also turn up in times and IDs.
+                let own = !piece.bytes().all(|b| b.is_ascii_hexdigit());
+                assert!(!own || !all.contains(piece), "{place}: piece {i}");
+            }
+        }
+    };
+    detect::scan_command(&c.app, alice, text.clone()).await;
+    clean("found").await;
+    let mine = open(ALICE).await.remove(0);
+    let place = &mine["places"][0];
+    assert_eq!(place["passage"]["length"], 16);
+    assert_eq!(place["passage"]["before"], "…\n… password=");
+    assert_eq!(place["passage"]["after"], "…\nthen again");
+    assert_eq!(place["own"], true);
+    // The place's own access: an admin may read it, not open the chat; Bob neither.
+    let admin = &open(ADMIN).await[0]["places"][0];
+    assert_eq!(admin["passage"], place["passage"]);
+    assert!(admin.get("own").is_none());
+    assert!(open(BOB).await.is_empty());
+    // Seen by Bob too: each gets the lines of a place they may see.
+    detect::scan_command(&c.app, bob, format!("bobs line\npassword={value}")).await;
+    clean("seen twice").await;
+    assert_eq!(kept().await, 2);
+    assert_eq!(
+        open(BOB).await[0]["places"][0]["passage"]["before"],
+        "bobs line\npassword="
+    );
+    assert_eq!(
+        open(ALICE).await[0]["places"][0]["passage"],
+        place["passage"]
+    );
+    let admin = &open(ADMIN).await[0]["places"];
+    assert!(admin[0]["passage"].is_object() && admin[1].get("passage").is_none());
+    // A deleted chat takes its lines, and only its own.
+    c.exec(&format!(
+        "DELETE FROM runs WHERE id='{bob}'; DELETE FROM conversations WHERE title='other'"
+    ))
+    .await;
+    assert_eq!(kept().await, 1);
+    let left = &open(ADMIN).await[0]["places"];
+    assert!(left[0].get("passage").is_none());
+    assert_eq!(left.as_array().unwrap().len(), 2);
+    // Handled: gone. Reopened: a warning without lines, as an older one.
+    let id = mine["id"].as_str().unwrap();
+    c.handle(ALICE, id).await.unwrap();
+    assert_eq!(kept().await, 0);
+    let again = c.reopen(ALICE, id).await.unwrap();
+    assert!(again["finding"]["places"][0].get("passage").is_none());
+    // An exception and a rotation take them as well.
+    let next = c.run(ALICE, Some(c.project), "next").await;
+    detect::scan_command(&c.app, next, text).await;
+    assert_eq!(kept().await, 1);
+    let _ = except(
+        State(c.app.clone()),
+        Extension(Operator(ALICE.into())),
+        Path(id.parse().unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept().await, 0);
+    let entry = Uuid::new_v4();
+    c.exec(&format!(
+        "INSERT INTO exposure_findings(fingerprint,entry_id,first_seen,sightings) VALUES
+            ('999999999999','{entry}',now()-interval '1 minute','[{{\"at\":1,\"passage\":{{\"before\":\"\",\"length\":9,\"after\":\"\"}}}}]');
+         INSERT INTO vault_events(entry_id,action,remote) VALUES('{entry}','rotate',false)"
+    ))
+    .await;
+    assert_eq!(kept().await, 1);
+    assert_eq!(c.list(LOCAL).await[0]["handled_by"], "rotation");
+    assert_eq!(kept().await, 0);
+    clean("handled").await;
 }
 
 async fn places_kept_before_are_cleaned_once(c: Case) {
@@ -469,6 +584,7 @@ async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {
             surface: "error",
             detail: String::new(),
             direction: Direction::Host,
+            passage: None,
         },
     )
     .await

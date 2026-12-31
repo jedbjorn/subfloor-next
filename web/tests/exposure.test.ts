@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { exposedRuns, handledHistory, handledLine, headline, placeDetail, placeName, rotateRoute, ruleLabel, seenCount } from '../src/exposure.ts'
+import { chatRoute, exposedRuns, handledHistory, handledLine, headline, hiddenLength, placeDetail, placeName, rotateRoute, ruleLabel, seenCount } from '../src/exposure.ts'
 import type { Exposure } from '../src/api.ts'
 
 const base: Exposure = {
@@ -38,6 +38,18 @@ test('counts, handled words and the turns that get a mark', () => {
   assert.equal(handledLine({ ...base, status: 'handled', handled_by: 'tester@example.com' }), 'Handled by tester@example.com')
   const runs = exposedRuns([base, { ...base, id: 'f2', status: 'handled', places: [{ ...base.places[0], run: 'r2' }] }])
   assert.deepEqual([...runs], ['r1'])
+})
+
+test('Open in chat goes to the turn, only in the reader\'s own chat', () => {
+  const own = (place: object, finding: object = {}) =>
+    chatRoute({ ...base, ...finding, places: [{ ...base.places[0], own: true, ...place }] })
+  assert.deepEqual(own({}), { tab: 'Chats', project: 'p', conversation: 'c', turn: 'r1' })
+  assert.deepEqual(own({ role: 'OPS' }, { project_id: undefined }), { ops: 'c', project: undefined })
+  assert.equal(chatRoute(base), undefined)
+  assert.equal(own({ chat: undefined }), undefined)
+  assert.equal(chatRoute({ ...base, places: [] }), undefined)
+  assert.equal(hiddenLength(1), '1 character')
+  assert.equal(hiddenLength(15), '15 characters')
 })
 
 test('history excludes open warnings and sorts by when they were handled', () => {

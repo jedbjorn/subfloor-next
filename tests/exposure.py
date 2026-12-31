@@ -112,6 +112,11 @@ def check(h, project, fresh):
     assert any(p["direction"] == "command" and p["surface"] == "check" for p in f["places"]), f["places"]
     job_warning = finding(lambda x: x["places"][0].get("pattern", {}).get("key") == "job_token")
     assert len([x for x in findings() if x.get("rule") == "password or token assignment"]) == 1
+    # The line of each without the value. The other secret's line is left out.
+    seen = f["places"][0]["passage"]
+    assert (seen["length"], seen["after"]) == (len(check_key), "\n…"), seen
+    seen = job_warning["places"][0]["passage"]
+    assert seen["length"] == len(job) and seen["before"] == "…\njob_token=", seen
     log = api("exposure/exceptions")
     absent(json.dumps(log), every, "exceptions API")
     assert len(log) == 1 and log[0]["builtin"] == "Board marker" and log[0]["count"] == 1
@@ -171,7 +176,7 @@ def check(h, project, fresh):
     # Rotate from a separate client after the browser is already watching Check in.
     answer = finding(entry("Answer key"))
     with subprocess.Popen(["node", "tests/exposure.mjs", str(h.port), "open",
-                           json.dumps({"project": pid, "entry": "Answer key"})],
+                           json.dumps({"project": pid, "entry": "Answer key", "length": len(job)})],
                           text=True, stdout=subprocess.PIPE) as browser:
         try:
             assert select.select([browser.stdout], [], [], 120)[0], "Check in did not open"
@@ -187,13 +192,13 @@ def check(h, project, fresh):
     assert (closed["status"], closed["handled_by"]) == ("handled", "rotation"), closed
     print("✓ Rotate goes to the entry and rotating it closes the finding", flush=True)
 
-    # Mark handled closes a finding and records who.
+    # Dismiss closes a finding and records who.
     check_finding = finding(entry("Check key"))
     done = api(f"exposure/{check_finding['id']}/handle", {})["finding"]
     assert (done["status"], done["handled_by"]) == ("handled", "local"), done
     info_finding = finding(lambda x: x["kind"] == "shape" and x["status"] == "open")
     assert api(f"exposure/{info_finding['id']}/handle", {})["finding"]["handled_by"] == "local"
-    print("✓ Mark handled closes a finding and records who", flush=True)
+    print("✓ Dismiss closes a finding and records who", flush=True)
 
     # Members: a member sees findings from their own chats only; never a vault key.
     sql(f"""INSERT INTO operators(login) VALUES ('{h.USER}'),('{MEMBER}') ON CONFLICT DO NOTHING;
