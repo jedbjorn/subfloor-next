@@ -115,11 +115,9 @@ def run(h, url):
     held = copies[0]
     assert all(i == held for i in copies) and held["kept_at"]
     assert api("outputs/usage") == {**host, "bytes": size, "kept_bytes": video["size"]}
-    # The unread receipt belongs to the chat. Releasing a file neither
-    # returns that receipt in the retention response nor marks it read.
-    original = video.copy()
-    original.pop("result_id")
-    assert release(held) == release(held) == original
+    # Verification removes the receipt, not the output or its retention controls.
+    assert "result_id" not in video
+    assert release(held) == release(held) == video
     assert api("state?conversation=" + cid)["runs"][0]["outputs"] == run["outputs"]
     kept = {kind: keep(item) for kind, item in files.items()}
     release(held, confirm=True, status=409)

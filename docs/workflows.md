@@ -37,7 +37,7 @@ Checks U04 S03 S04 U08 W06
 ## Switch projects from the drawer
 
 1. Select the **Subfloor logo** at the top left. Search by project name or checkout path. Pick a project to switch. Return to it in this window to pick up your chat or draft.
-2. Point at or tap a sign under a project to inspect it without switching. Amber means you have a request. A green package marks an unread result. Bring its message into view in the foreground chat to clear it. [Check in](#check-in-across-projects) takes you to waiting work.
+2. Point at or tap a sign under a project to inspect it without switching. Amber means you have a request. A green package marks an [unread result](workspace.md#switch-projects). Verification clears notices for that work. You can also clear one by bringing its message into view in the foreground chat. [Check in](#check-in-across-projects) takes you to waiting work.
 3. To open the current repository, choose **Status → Repository**. For a local checkout, **Copy path** gives you the path on the server.
 4. Choose **Global settings** from the drawer for personal preferences and connections. Its **Defaults** set models, delivery, team size and command access once for every project. Change a project that differs in its **Settings**, where **Use global default** gives it back. **Commands** is **Approve for me** or **Full access**.
 5. Keep your provider keys in **Global settings → Vault** and one project's in its **Settings → Tokens**. They serve your own runs; the server owner also keeps project tokens such as GitHub there. Use **Rotate** to change a value. See the [token vault](workspace.md#token-vault).

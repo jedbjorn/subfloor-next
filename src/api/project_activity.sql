@@ -15,6 +15,15 @@ WITH facts AS MATERIALIZED (
     WHERE i.owner_login=$1 AND i.project_id IS NOT NULL AND i.role<>'OPS'
       AND i.status IN ('failed','blocked') AND i.question IS NULL
       AND NOT EXISTS(SELECT FROM facts a WHERE a.run_id=i.id AND a.state IN ('paused','needs'))
+      -- check_in already supersedes a stop on the next turn in that chat.
+      -- A fresh check, a replacement unit or a linked sprint can be elsewhere.
+      AND NOT EXISTS(SELECT FROM acceptance_checks a WHERE a.run_id=r.id AND a.login=i.owner_login
+                     AND a.created_at>i.updated_at)
+      AND NOT EXISTS(SELECT FROM work_items w WHERE w.id=r.sprint_item AND w.unit_run<>r.id)
+      AND NOT EXISTS(SELECT FROM runs s WHERE s.id=r.sprint_run AND s.status='verified')
+      AND NOT EXISTS(SELECT FROM runs n JOIN conversations nc ON nc.id=n.conversation_id
+                     WHERE n.kind='sprint' AND n.sprint_run IS NULL AND n.delivery#>>'{linked,run}'=r.id::text
+                       AND nc.project_id=i.project_id AND nc.owner_login=i.owner_login)
     UNION ALL
     SELECT j.project_id,CASE WHEN j.state IN ('queued','running') THEN j.state ELSE 'failed' END,
            NULL,NULL,'job',NULL,j.created_at,'job-'||j.id
@@ -22,7 +31,14 @@ WITH facts AS MATERIALIZED (
     LEFT JOIN runs r ON r.id=j.source_run
     WHERE j.owner_login=$1 AND (j.state IN ('queued','running')
         OR (j.finished_at>now()-interval '24 hours' AND j.state IN ('failed','timed_out','lost')
-            AND coalesce(r.job_wake,'off') IN ('off','skipped')))
+            AND coalesce(r.job_wake,'off') IN ('off','skipped')
+            -- A retry of this command, not another parallel job on the turn.
+            AND NOT EXISTS (SELECT FROM background_jobs n WHERE n.source_run=j.source_run
+                AND n.label=j.label AND n.id>j.id AND n.created_at>=j.finished_at)
+            AND NOT EXISTS (SELECT FROM runs n WHERE r.kind IN ('build','sprint') AND n.kind=r.kind
+                AND n.conversation_id=r.conversation_id AND n.sprint_item IS NOT DISTINCT FROM r.sprint_item
+                AND n.id<>r.id AND n.created_at>=j.finished_at)
+            AND (r.status='verified' AND r.finished_at>=j.finished_at) IS NOT TRUE))
     UNION ALL
     SELECT a.project_id,CASE WHEN a.status IN ('queued','running') THEN a.status ELSE 'failed' END,
            NULL,NULL,'check',NULL,a.created_at,'check-'||a.id

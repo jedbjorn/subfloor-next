@@ -545,14 +545,14 @@ async function checkActivity({ question, pause, file, work, holds }) {
   }
   const observed = id => page.waitForResponse(r => r.url().endsWith('/conversations/' + id + '/seen') && r.ok())
   const selection = {provider: 'codex', workload: 'medium'}
-  const start = prompt => api('projects/' + project + '/runs', {kind:'ask', role:'PLN', lane:1, prompt, selection})
-  const spec = title => start(title + '\nBENCH ' + JSON.stringify({call:[['update_project_record',
-    { action:'save_document', title, document_kind:'spec', body:'Check each invoice amount.' }]]}))
+  const start = (prompt, feature_id) => api('projects/' + project + '/runs', {kind:'ask', role:'PLN', lane:1, prompt, selection, feature_id})
+  const spec = (title, feature) => start(title + '\nBENCH ' + JSON.stringify({call:[['update_project_record',
+    { action:'save_document', title, document_kind:'spec', body:'Check each invoice amount.' }]]}), feature)
   const row = projectRow('Receipts').locator('..')
   const results = n => row.getByRole('button', { name:'New result' + (n > 1 ? ' · ' + n : ''), exact:true })
 
-  // Only the message in the actual work transcript clears this result.
-  await Promise.all([observed(work.chat), page.goto(chat(work.chat))])
+  // A verified build has no receipt left for the foreground observer.
+  await page.goto(chat(work.chat))
   await count(1)
   await agent('needs')
   await page.goto(local + '/?project=' + other + '&tab=settings')
@@ -642,15 +642,21 @@ async function checkActivity({ question, pause, file, work, holds }) {
   }
   const reviewer = {provider:'claude', workload:'medium', model:'sonnet'}
   for (const [kind, name] of [['sprint', 'Sprint'], ['build', 'Mini-sprint']]) {
-    const turn = await api('projects/' + project + '/runs', {
-      kind, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
+    const feature = await api('projects/' + project + '/features', {title:'Totals ' + kind, status:'next'})
+    await spec('Amounts ' + kind, feature.id)
+    await openNavigation()
+    await results(1).waitFor()
+    await closeNavigation()
+    await api('projects/' + project + '/runs', {
+      kind, feature_id:feature.id, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
     })
     await stage('DEV 1', name + ' · Development')
     await shot('activity-' + kind)
     writeFileSync(holds + '/activity-' + kind, 'finish')
     await stage('REV 1', name + ' · Review')
-    await page.locator('.rail .seat[data-activity=result]').filter({hasText:'DEV 1'}).waitFor({timeout:25_000})
-    await Promise.all([observed(turn.conversation_id), page.goto(chat(turn.conversation_id))])
+    await openNavigation()
+    await row.locator('.signal.result').waitFor({state:'detached', timeout:25_000})
+    await closeNavigation()
     await count(0)
     await page.goto(projectURL + '&draft=ADM')
   }

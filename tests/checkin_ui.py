@@ -176,13 +176,13 @@ def activity(h, fresh, root):
         INSERT INTO runs(conversation_id,kind,prompt,answer,status,finished_at,dev,verify,lane)
             VALUES ('{file["chat"]}','ask','Summarize',repeat(E'More rows.\\n\\n',180),'complete',now(),'Local','',1)""")
     owner = api("attention")["activity"][pid]
-    assert owner["result"]["total"] == 2 and owner["needs"]["total"] == owner["paused"]["total"] == 1, owner
+    assert owner["result"]["total"] == 1 and owner["needs"]["total"] == owner["paused"]["total"] == 1, owner
     assert pid not in api("attention", remote=h.USER)["activity"]
     assert not api("state?project=" + pid, remote=h.USER)["agent_work"]
     receipt = sql(f"SELECT id FROM unseen_results WHERE run_id='{file['id']}'")
     api(f"conversations/{file['chat']}/seen", {"results": [receipt]}, remote=h.USER, status=404)
     api(f"conversations/{work['chat']}/seen", {"results": [receipt]})
-    assert api("attention")["activity"][pid]["result"]["total"] == 2
+    assert api("attention")["activity"][pid]["result"]["total"] == 1
     holds = Path(h.env["CODEX_HOME"]) / "holds"
     holds.mkdir(exist_ok=True)
     # Only the developer fixture waits for the browser to observe its seat.
@@ -215,7 +215,7 @@ def late_mini(h, pid):
     hidden = f"SELECT lane IS NULL AND NOT agent_history_chat(c) FROM conversations c WHERE id='{checkout}'"
     linked = f"""SELECT launch_chat FROM chat_activity
         WHERE conversation_id='{checkout}' AND run_id='{work}' AND state='result' AND detail='work'"""
-    assert sql(hidden) == "t" and sql(linked) == origin
+    assert sql(hidden) == "t" and not sql(linked)
     qid = sql(f"""INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,topic,body)
         VALUES ('{pid}','local','DEV','{checkout}','{work}',1,'Header','Which heading?') RETURNING id""").splitlines()[0]
     assert sql(f"""SELECT conversation_id FROM chat_activity WHERE source_id='{qid}'
@@ -231,6 +231,9 @@ def late_mini(h, pid):
     assert returned
     h.wait_for({"id": returned, "conversation_id": checkout}, "complete")
     assert sql(f"SELECT lane IS NULL FROM runs WHERE id='{returned}'") == "t"
+    sql(f"""INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+        VALUES ('{returned}','late.md','markdown','text/markdown','a',now()+interval '5 days')""")
+    linked = f"SELECT launch_chat FROM chat_activity WHERE run_id='{returned}' AND detail='file'"
     assert sql(hidden) == "t" and sql(linked) == origin
     # A direct named message can still start a numbered history. It cannot
     # remove or reroute the prior delivery on its original launch.
@@ -239,14 +242,8 @@ def late_mini(h, pid):
     h.wait_for(named, "complete")
     assert sql(f"SELECT lane=1 AND agent_history_chat(c) FROM conversations c WHERE id='{checkout}'") == "t"
     assert sql(linked) == origin
-    sql(f"""BEGIN;
-        DELETE FROM unseen_results WHERE conversation_id='{checkout}';
-        DO $$ BEGIN
-            ASSERT chat_ready_to_close('{origin}');
-            INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
-                VALUES ('{returned}','late.md','markdown','text/markdown','a',now()+interval '5 days');
-            ASSERT NOT chat_ready_to_close('{origin}');
-            ASSERT NOT chat_ready_to_close('{checkout}');
-        END $$;
-        ROLLBACK;""")
+    assert sql(f"SELECT chat_ready_to_close('{origin}') OR chat_ready_to_close('{checkout}')") == "f"
+    receipt = sql(f"SELECT id FROM unseen_results WHERE run_id='{returned}'")
+    api(f"conversations/{checkout}/seen", {"results": [receipt]})
+    assert sql(f"SELECT chat_ready_to_close('{origin}')") == "t"
     print("✓ Late mini answer stays in its unnumbered checkout, delivery stays with its launcher after named work", flush=True)

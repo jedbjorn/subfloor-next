@@ -49,7 +49,7 @@ const lines = () => list.locator('li').evaluateAll(rows => rows.map(li =>
   [li.querySelector('[data-git]').dataset.git, li.querySelector('.title').textContent, li.querySelector('small')?.textContent ?? '', li.querySelector('a')?.href ?? '']))
 
 try {
-  // Start without opening a delivered result, so every finished chat is still unread.
+  // Start without visiting any of the finished chats.
   await page.goto(origin + '/?project=' + pid + '&draft=DEV&lane=1')
   await page.getByRole('heading', { name: 'DEV 1 history', exact: true }).waitFor()
   await row('Add a tax rate').waitFor()
@@ -65,10 +65,8 @@ try {
   for (const [title, [state, name]] of Object.entries(states)) {
     assert.equal(await icon(title).getAttribute('data-git'), state, title)
     assert.equal(await button(title).getAttribute('aria-label'), name)
-    // The unread result is distinct from Git. No additional completion check.
-    const status = row(title).locator('.item [data-status]')
-    assert.equal(await status.getAttribute('data-status'), 'result', title)
-    assert.equal(await status.getAttribute('aria-label'), 'DEV 1 · Finished work', title)
+    // Verification leaves only the Git status, even before visiting the chat.
+    assert.equal(await row(title).locator('.item [data-status]').count(), 0, title)
   }
   // Work that stopped keeps its sign; a question and work without a pull request have no icon.
   assert.equal(await icon('Speed up totals').getAttribute('data-git'), 'ready')
@@ -80,7 +78,7 @@ try {
   assert.equal(await page.locator('.threads button button, .threads a button, .threads button a').count(), 0)
   await fits(1920, 1080)
   await shot('chats')
-  // Reading the result leaves only the Git icon in the finished chat.
+  // Opening the finished chat leaves its Git icon alone.
   const finished = row('Add a tax rate')
   await finished.locator('.item').click()
   await finished.locator('.item [data-status]').waitFor({ state: 'detached' })

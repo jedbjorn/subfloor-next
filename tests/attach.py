@@ -328,18 +328,10 @@ def exercise(h, project, fresh):
     api("files/" + kept[0], status=410)
     print("✓ A reply resumes the closed chat on DEV 2 without bringing back its deleted files", flush=True)
 
-    # Nothing but a fresh result keeps a finished Build open. A plain
-    # state read does not mark the result seen. Clear the synthetic
-    # receipts here as the viewer does when the result becomes visible.
+    # Verification leaves no unread result holding the chat open.
     build_chat = built["conversation_id"]
     wrong = built["files"][0]["id"]
-    receipts = sql(f"SELECT id FROM unseen_results WHERE conversation_id='{build_chat}'").split()
-    assert receipts and sql(f"SELECT chat_ready_to_close('{build_chat}')") == "f"
-    assert api("files/" + wrong, raw=True)[1] == shot
-    if len(receipts) > 1:
-        api(f"conversations/{build_chat}/seen", {"results": receipts[1:]})
-        assert sql(f"SELECT chat_ready_to_close('{build_chat}')") == "f"
-    api(f"conversations/{build_chat}/seen", {"results": receipts[:1]})
+    assert not sql(f"SELECT id FROM unseen_results WHERE conversation_id='{build_chat}'")
     closed(build_chat)
     api("files/" + wrong, status=410)
     assert (store / mine["id"]).exists() and built["worktree"] and Path(built["worktree"]).exists()
@@ -454,8 +446,9 @@ def check_blockers(sql, project, chat, run, built):
             job_follow_up=false,verify='check' WHERE id='{built["id"]}';
         INSERT INTO launch_proposals(run_id,proposal,launched_run) VALUES('{run}','{{}}','{built["id"]}')"""
     blocked(launch)
-    blocked(launch + f"""; INSERT INTO unseen_results(owner_login,project_id,conversation_id,run_id,kind,source_id,role)
-              VALUES('local','{project}','{built["conversation_id"]}','{built["id"]}','work','{built["id"]}','DEV')""", "f")
+    blocked(launch + f"""; UPDATE runs SET status='blocked' WHERE id='{built["id"]}';
+        INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+        VALUES ('{built["id"]}','blocked-report.md','markdown','text/markdown','a',now()+interval '1 day')""", "f")
     print("✓ Jobs, follow-ups, subagents, answers, pauses and linked mini-sprint results all protect chats", flush=True)
 
 
