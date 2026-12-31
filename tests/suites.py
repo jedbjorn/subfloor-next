@@ -15,6 +15,13 @@ def skip(reason):
     raise SystemExit(SKIPPED)
 
 
+def needs_history():
+    """For a suite that uses this checkout's own commits: a release's copy on the server has none."""
+    git = ROOT / ".git"
+    if git.is_file() and not git.stat().st_size:
+        skip("this copy of the commit has no Git history")
+
+
 def note_files():
     """Write down which files of this checkout this process opens, lists or names to a program it
     starts. scripts/release/earlier_results.py reads it to tell what a later change can matter to."""

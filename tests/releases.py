@@ -26,6 +26,7 @@ BUILD = """set -eu
 test "$RELEASE_TAG" = "v$RELEASE_VERSION"
 test -z "$(env | grep -iE 'token|secret|ssh|SF_' || true)"
 test ! -s .git
+if unshare -rn true 2>/dev/null; then echo "a build can start sandboxes"; exit 8; fi
 echo "building $RELEASE_VERSION from $RELEASE_COMMIT"
 mkdir -p dist/calculator
 cp calculator.py dist/calculator/
@@ -38,6 +39,7 @@ cd "$(mktemp -d)"
 tar -xzf "$RELEASE_FILES/calculator-$RELEASE_VERSION-linux.tar.gz"
 test "$(cat calculator/VERSION)" = "$RELEASE_VERSION"
 if ( echo x >> "$RELEASE_FILES/calculator-$RELEASE_VERSION.txt" ) 2>/dev/null; then exit 9; fi
+unshare -rn true
 echo "tested $RELEASE_VERSION"
 """
 

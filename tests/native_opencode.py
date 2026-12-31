@@ -96,11 +96,16 @@ def check(*, questions=False, continuity_only=False):
         binaries = Path(tmp) / "bin"
         binaries.mkdir()
         shutil.copy2(host/"subfloord", binaries/"subfloord")
+        cli = Path(cli).resolve()
+        if cli.stat().st_uid not in (0, os.getuid()):
+            # In a release's sandbox root's files belong to nobody, and Subfloor
+            # refuses such an OpenCode.
+            cli = Path(shutil.copy2(cli, Path(tmp) / "opencode"))
         args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
                 "--dir", "/home/fixture", "--setenv", "HOME", "/home/fixture",
                 "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8",
-                "--ro-bind", passwd, "/etc/passwd", "--ro-bind", Path(cli).resolve(), "/h/opencode",
+                "--ro-bind", passwd, "/etc/passwd", "--ro-bind", cli, "/h/opencode",
                 "--bind", binaries, "/app/bin"]
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])

@@ -32,8 +32,10 @@ import threading
 import time
 
 from scratch import folder
+from suites import needs_history
 
 ROOT = Path(__file__).resolve().parents[1]
+needs_history()
 OWNER = "admin@example.test"
 USER = "operator@example.test"
 HOST = "subfloor.example.ts.net"

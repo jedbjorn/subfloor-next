@@ -2964,6 +2964,7 @@ if __name__=="__main__":
             elif "--ops-onboard" in ops_test:
                 import ops_onboard as ops_fixture
             elif "--ops-fleet" in ops_test:
+                suites.needs_history()  # It checks for an update of this checkout.
                 import ops_fleet as ops_fixture
             elif "--ops-limits" in ops_test:
                 import ops_limits as ops_fixture

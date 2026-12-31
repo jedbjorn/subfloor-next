@@ -13,6 +13,7 @@ Name suites to run only those, such as: scripts/release/test-all vault "report -
 """
 import argparse
 import os
+from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -27,6 +28,18 @@ def command(suite):
     if suite == "pilot":
         return [sys.executable, "-B", "tests/pilot.py"]
     return [sys.executable, "-B", "tests/integration.py", *flags(suite)]
+
+
+def leave_workspace():
+    """Subfloor runs a release's steps in /workspace. The sandboxes it makes for an agent have a
+    /workspace too, which would cover the stand-ins of this checkout. So go on under another path.
+    /tmp is on disk there. Ten databases that wait for the disk are slower than the suites allow
+    for, so /tmp goes to memory: about 200 MB for each suite."""
+    if ROOT == Path("/workspace"):
+        there = "/checkout"
+        os.execvp("bwrap", ["bwrap", "--dev-bind", "/", "/", "--bind", str(ROOT), there, "--chdir", there,
+                            "--perms", "1777", "--tmpfs", "/tmp", "--",
+                            sys.executable, "-B", there + "/scripts/release/test-all", *sys.argv[1:]])
 
 
 def unit_tests(home):
@@ -45,12 +58,14 @@ def unit_tests(home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--jobs", type=int, default=width(), help="suites side by side (default: SF_SUITES_AT_ONCE, or what this machine carries)")
+    parser.add_argument("--jobs", type=int, help="suites side by side (default: SF_SUITES_AT_ONCE, or what this computer carries now)")
     parser.add_argument("--no-build", action="store_true", help="use the builds that are there")
     parser.add_argument("--list", action="store_true", help="show exact selections and exit")
     parser.add_argument("suites", nargs="*", metavar="SUITE")
     args = parser.parse_args()
+    leave_workspace()
     os.chdir(ROOT)
+    os.nice(10)  # The app and its people work on this computer too.
     # npm opts into Node's compile cache separately from npm_config_cache.
     # The host build and suites must leave the guest's shared /tmp alone.
     os.environ["NODE_DISABLE_COMPILE_CACHE"] = "1"
@@ -80,12 +95,13 @@ def main():
                 sys.exit("The build failed.")
     # A suite is no step of this release: it leaves nothing in its folders.
     env = suite_environment({k: v for k, v in os.environ.items() if k not in ("RELEASE_RESULTS", "RELEASE_EARLIER")})
+    jobs = max(1, args.jobs or width())  # After the build, so that its memory is free again.
     with TemporaryDirectory() as home:
         units = {} if args.suites else {n: argv for n, argv in unit_tests(home).items() if n not in kept}
         first = f"{len(units)} groups of unit tests, one at a time, then " if units else ""
-        print(f"{first}{len(parts[0])} suites, {args.jobs} side by side, then {len(parts[1])} alone. Logs: {logs}", flush=True)
-        results = [result for group, jobs in ((units, 1), (parts[0], max(1, args.jobs)), (parts[1], 1))
-                   for result in run(group, logs, jobs, env, tries.ended)]
+        print(f"{first}{len(parts[0])} suites, {jobs} side by side, then {len(parts[1])} alone. Logs: {logs}", flush=True)
+        results = [result for group, at_once in ((units, 1), (parts[0], jobs), (parts[1], 1))
+                   for result in run(group, logs, at_once, env, tries.ended)]
         return finish(results, units | parts[0] | parts[1], logs, env, tries.ended, kept, tries.summary)
 
 

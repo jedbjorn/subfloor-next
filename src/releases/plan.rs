@@ -184,7 +184,8 @@ mod tests {
         assert_eq!(needs.platform, "linux");
         assert_eq!(needs.arch.as_deref(), Some(std::env::consts::ARCH));
         assert!(needs.user_namespaces && needs.tools.iter().any(|tool| tool == "cargo"));
-        assert_eq!(plan.test.iter().filter(|s| s.on == On::TestBox).count(), 2);
+        let tests: Vec<_> = plan.test.iter().map(|s| (s.run.as_str(), s.on)).collect();
+        assert_eq!(tests, [("scripts/release/test-upgrade", On::TestBox)]);
         for step in plan.build.iter().chain(&plan.test) {
             let script = step.run.split_whitespace().next().unwrap();
             assert!(root.join(script).is_file(), "{}", step.run);

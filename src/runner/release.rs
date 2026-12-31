@@ -35,6 +35,9 @@ impl Copy {
     /// One step. `files` are the built files, read-only at `/release`, and
     /// `tests` the project's test files, for test steps only. So are the
     /// folder a step leaves its results in and the one with earlier results.
+    /// A build makes what gets signed, so it cannot start sandboxes of its
+    /// own. A test works on another copy and gets what a project's check
+    /// gets: its suites start sandboxes and databases.
     pub(crate) fn command(
         &self,
         script: &str,
@@ -44,7 +47,11 @@ impl Copy {
         results: Option<&Path>,
         earlier: Option<&Path>,
     ) -> Result<Command> {
-        let mut cmd = super::sandbox(&self.dir, &self.scratch, super::Sandbox::Release)?;
+        let mode = match files {
+            Some(_) => super::Sandbox::Tests,
+            None => super::Sandbox::Release,
+        };
+        let mut cmd = super::sandbox(&self.dir, &self.scratch, mode)?;
         for (name, value) in env {
             cmd.args(["--setenv", name, value]);
         }

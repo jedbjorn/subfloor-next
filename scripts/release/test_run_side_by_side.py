@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from run_side_by_side import ROOT, Result, finish, run
+from run_side_by_side import ROOT, Result, finish, run, width
 
 
 FAKE = """
@@ -92,6 +92,17 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual([c for c in calls[4:] if c in units], [broken], "and once, but for the retry")
             self.assertEqual(calls.count("default"), 1)
             self.assertTrue({"report", "planner-records", "retries", "revoke", "context"}.isdisjoint(calls))
+
+
+class WidthTest(unittest.TestCase):
+    def test_processors_and_the_memory_that_is_free_now(self):
+        for processors, free, suites in ((32, 100, 10), (32, 30, 7), (32, 3, 1), (8, 14, 2), (64, 200, 10)):
+            with (patch.dict(os.environ), patch("os.cpu_count", return_value=processors),
+                  patch("run_side_by_side.free_memory", return_value=free)):
+                os.environ.pop("SF_SUITES_AT_ONCE", None)
+                self.assertEqual(width(), suites, (processors, free))
+                os.environ["SF_SUITES_AT_ONCE"] = "12"
+                self.assertEqual(width(), 12, "a person's own number wins")
 
 
 class RetryTest(unittest.TestCase):
