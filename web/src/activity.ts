@@ -26,8 +26,9 @@ export async function readActivity(data: State, signal: AbortSignal): Promise<St
   }
   if (!targets.size) return data
   const updates = await Promise.all([...targets.values()].map(async target => {
-    const update = await api<Activity>('/runs/' + target.id + '/activity', undefined, signal)
-    const fresh = update.id === target.id && update.conversation_id === target.conversation &&
+    // Null when the turn ended since state was read.
+    const update = await api<Activity | null>('/runs/' + target.id + '/activity', undefined, signal)
+    const fresh = !!update && update.id === target.id && update.conversation_id === target.conversation &&
       (!target.run || update.input_open === target.run.input_open) &&
       (update.active_unit ?? null) === (target.row?.delivery?.active_unit ?? null)
     return fresh ? update : null

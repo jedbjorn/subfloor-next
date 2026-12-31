@@ -24,7 +24,7 @@
   import DevOpsReference from './DevOpsReference.svelte'
   import RunStatus from './RunStatus.svelte'
   import LimitPause from './LimitPause.svelte'
-  import { resumeLine } from './resume'
+  import { pauseLine, resumeLine } from './resume'
   import ExposureMark from './ExposureMark.svelte'
   import ExposureCard from './ExposureCard.svelte'
   import { exposures } from './exposure.svelte'
@@ -292,7 +292,7 @@
                 {:else if turn.resume_ms && turn.limited?.offer}
                   <LimitPause run={turn.id} turn offer={{ from: turn.provider, lead: turn.limited.offer }} pause={{ seat: 'OPS' }}/>
                 {:else if !turn.answer || turn.status === 'failed' || turn.status === 'blocked'}
-                  <p class={turn.status === 'failed' ? 'bad' : 'dim'}>{turn.progress}</p>
+                  <p class={turn.status === 'failed' ? 'bad' : 'dim'}>{pauseLine(turn.progress, turn)}</p>
                   {#if turn.resume_ms}<LimitPause run={turn.id} turn pause={{ seat: 'OPS', reset_at: turn.limited?.reset_at }}/>{/if}
                 {/if}
               </div>

@@ -92,7 +92,7 @@ pub(super) async fn pass(app: &App, job: &Job, e: &Entry, told: &mut Judged) -> 
 
 /// A pass left the record as it is: it rests, with the reason. From now on
 /// it counts as one entry of its list, so it is asked how much it matters,
-/// as a hand edit is. Not where Jev could not be reached just now.
+/// as a hand edit is. Not where a model could not be reached just now.
 pub(super) async fn rest(app: &App, job: &Job, e: &Entry, reason: &'static str, told: &mut Judged) {
     match store::left_as_is(app, &job.pass(), e.seen(), reason).await {
         Ok(Some(())) => {}
@@ -101,7 +101,7 @@ pub(super) async fn rest(app: &App, job: &Job, e: &Entry, reason: &'static str, 
     }
     if matches!(
         reason,
-        "limited" | "timeout" | "unavailable" | "rejected" | "no_key"
+        "limited" | "timeout" | "unavailable" | "writer_unavailable" | "rejected" | "no_key"
     ) {
         return;
     }

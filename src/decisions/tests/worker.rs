@@ -683,6 +683,18 @@ async fn queues_neighbours_and_what_an_interruption_leaves() {
                 WHERE event<>'action'").await,
         "judged:no_key,judged:too_long,judged:unavailable,refused:distilled:too_long,refused:distilled:unavailable"
     );
+    // A research model that did not answer is a reason of its own, and the
+    // queue rests after it the same way.
+    c.exec("UPDATE entry_jobs SET ended='writer_unavailable' WHERE ended='unavailable'")
+        .await;
+    c.exec("UPDATE decisions SET distil_why='writer_unavailable' WHERE distil_why='unavailable'")
+        .await;
+    worker::round(&c.app).await.unwrap();
+    assert_eq!(
+        c.text("SELECT distil FROM decisions WHERE body LIKE 'The third%'")
+            .await,
+        "waits"
+    );
     // Try again starts exactly one more pass.
     let rested: (Uuid, i32) =
         sqlx::query_as("SELECT id,revision FROM decisions WHERE distil_why='too_long'")

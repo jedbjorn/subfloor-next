@@ -294,7 +294,7 @@ async fn take_record(db: &PgPool, queue: &Queue) -> sqlx::Result<Option<Job>> {
          WHERE coalesce(d.accepted_by,d.author)=$1 AND d.project_id=$2 AND d.status='active'
            AND d.distil='waits' AND d.distil_from<=clock_timestamp()
            AND NOT EXISTS(SELECT FROM entry_jobs p WHERE p.owner=$1 AND p.project_id=$2 AND p.why='record'
-                AND p.ended IN ('limited','timeout','unavailable','rejected','no_key')
+                AND p.ended IN ('limited','timeout','unavailable','writer_unavailable','rejected','no_key')
                 AND p.finished_at>clock_timestamp()-make_interval(secs=>$3))
          ORDER BY d.created_at,d.id LIMIT 1
          ON CONFLICT DO NOTHING RETURNING *",
@@ -498,7 +498,12 @@ pub(super) async fn write(
     let begun = Instant::now();
     let Some((_, answer)) = crate::research::note(app, login, prompt, WRITER_WAIT).await else {
         let late = begun.elapsed() >= WRITER_WAIT;
-        return Err(Stop(if late { "timeout" } else { "unavailable" }));
+        let why = if late {
+            "timeout"
+        } else {
+            "writer_unavailable"
+        };
+        return Err(Stop(why));
     };
     // The runner redacts a secret in what a model wrote before it gets here.
     // A line with a redaction in it is no line of the person's: it ends the

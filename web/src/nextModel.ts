@@ -35,7 +35,7 @@ export function modelLine(lead: Lead) {
 }
 
 /** The time today, or the day with it. */
-function clock(seconds: number, now: Date) {
+export function clock(seconds: number, now: Date) {
   const at = new Date(seconds * 1000)
   const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
   return at.toDateString() === now.toDateString() ? time
