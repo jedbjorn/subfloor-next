@@ -6,11 +6,10 @@ CREATE FUNCTION launch_specs(project uuid, feature uuid, assignment text, select
 RETURNS uuid[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
     scope text := split_part(assignment,E'\n\nAcceptance criteria\n',1);
-    mentions_spec boolean := scope ~* '\mspec\s*#\s*[0-9]';
     named text := selected::text;
     saved uuid[];
 BEGIN
-    IF named IS NULL AND mentions_spec THEN
+    IF named IS NULL AND scope ~* '\mspec\s*#\s*[0-9]' THEN
         -- An assignment heading, not a mention in instructions, a quoted
         -- reference or a list of specs. Never guess between two numbers.
         named := substring(scope FROM '(?i)^\s*(?:please\s+)?(?:(?:build|implement|deliver)\s+(?:part\s+[0-9]+\s+of\s+)?)?spec\s*#\s*([1-9][0-9]{0,9})\M');
@@ -27,11 +26,9 @@ BEGIN
         -- references nor the specs saved on the launching turn define it.
         RETURN ARRAY(SELECT id FROM documents WHERE project_id=project AND feature_id=feature
                      AND kind='spec' AND NOT retired AND NOT frozen);
-    ELSIF mentions_spec THEN
-        RETURN '{}';
     END IF;
-    -- Keep a direct link to a single save, not to a proposal whose
-    -- scope the person replaced in the form.
+    -- Prose references don't break a direct link to a single save.
+    -- Replacing the proposal's scope in the form does.
     IF reply IS NOT NULL AND NOT EXISTS (
         SELECT FROM launch_proposals WHERE run_id=reply
           AND split_part(proposal->>'request',E'\n\nAcceptance criteria\n',1)<>scope

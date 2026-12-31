@@ -601,3 +601,17 @@ def exercise(h, project, fresh):
     feature_sprint(f"Show tax as described in Spec #{first} and Spec #{second}.")
     feature_sprint(f"Build Spec #{first}.", remaining=str(second))
     print("✓ Whole-feature sprints clear both saves, but a numbered heading narrows the sprint to one", flush=True)
+
+    # PLN revises the first spec and launches the mini in the very same reply.
+    # The second spec is still waiting, even when cited for its rounding rule.
+    requests = (f"Correct the invoice total as described in Spec #{first}.",
+                f"Build Spec #{first}. Keep the rounding of Spec #{second}.")
+    for revision, request in enumerate(requests, 1):
+        reply = turn("PLN", f"Go ahead. RECORDS_LAUNCH spec={first} revision={revision}\n" +
+                     unseen({**mini, "go": "Go ahead", "request": request}),
+                     selection={"provider": "codex", "workload": "medium"})
+        h.wait_for(reply["launch"]["launched"], "verified", timeout=90)
+        assert sql(f"SELECT built FROM unseen_results WHERE run_id='{reply['id']}' AND kind='spec'") == "t", request
+        assert sql(f"""SELECT count(*) FROM unseen_results u JOIN document_numbers n ON n.document_id=u.source_id
+                       WHERE n.project_id='{pid}' AND n.number={second} AND u.kind='spec' AND NOT u.built""") == "1"
+    print("✓ Mini-sprints keep the saving turn's link despite prose references to the same or another spec", flush=True)
