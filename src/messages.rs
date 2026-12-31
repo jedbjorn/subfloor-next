@@ -58,7 +58,7 @@ const BODY: usize = 16 * 1024;
 const INBOX: i64 = 64 * 1024;
 /// How long the operator's ADM→DEV grant lasts, for one message.
 const GRANT_MINUTES: i32 = 30;
-const FENCE: &str = "subfloor-message";
+pub(crate) const FENCE: &str = "subfloor-message";
 /// The body the guidance shows as its example. A reply that only repeats the
 /// instructions must not send it.
 const EXAMPLE: &str = "What you need and why, with item numbers.";
@@ -134,12 +134,13 @@ pub(crate) fn allow_command(text: &str) -> bool {
 
 /// One message block in a project role's final reply.
 #[derive(Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Directive {
     #[serde(default)]
     pub to: Option<String>,
     #[serde(default)]
     pub seat: Option<i32>,
+    /// Without one it wakes nobody.
+    #[serde(default = "info")]
     pub kind: String,
     pub body: String,
     #[serde(default)]
@@ -149,17 +150,23 @@ pub(crate) struct Directive {
     pub project: Option<String>,
 }
 
+fn info() -> String {
+    "info".into()
+}
+
 /// The reply without its message blocks, and each block.
 pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
     blocks::take(answer, FENCE, |json| {
-        match serde_json::from_str::<Directive>(json) {
+        match blocks::json::<Directive>(json) {
             // A reply that quotes the instructions' example is prose about
             // the format, not a message.
-            Ok(d) if d.body == EXAMPLE => Block::Example,
-            parsed => Block::Read(parsed.ok()),
+            Some(d) if d.body == EXAMPLE => Block::Example,
+            parsed => Block::Read(parsed),
         }
     })
 }
+
+const DUPLICATE: &str = "Not sent again: the same message is already open.";
 
 /// When a message is worth its cost. Every role that can send reads this.
 pub(crate) const WHEN: &str = "Send a message only when it moves work forward. Check the records first. Never relay a shared test VM request, wait, repair or return. ADM and DevOps: act on the machine yourself, one real try, never pass it to the other role. Tell the person in one line what remains, what you found and tried. Answer a role on its thread as done, which wakes nobody. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
@@ -328,9 +335,13 @@ pub(crate) async fn send(
         }
         Some(p)
     } else {
-        woken.clone().filter(|w| {
-            m.to_role.as_deref() == Some(w.from_role.as_str())
-                && (w.from_role != "ADM" || s.role != "OPS" || m.to_project == w.from_project)
+        // One that names nobody answers whoever woke this turn.
+        woken.clone().filter(|w| match m.to_role.as_deref() {
+            None => true,
+            Some(role) => {
+                role == w.from_role
+                    && (role != "ADM" || s.role != "OPS" || m.to_project == w.from_project)
+            }
         })
     };
     // Another admin has a DevOps of their project. Everyone else's ADM writes
@@ -466,7 +477,7 @@ pub(crate) async fn send(
     .await
     .map_err(fail)?;
     if duplicate {
-        return Err("Not sent again: the same message is already open.".into());
+        return Err(DUPLICATE.into());
     }
     // Hops count wakes since the last turn a person started, for the record.
     let hops = match (&s.woken_by, &woken) {
@@ -555,8 +566,15 @@ pub(crate) async fn send(
 
 /// After a project role's turn: send its message blocks and, for a woken
 /// turn, answer the thread with done. Returns the reply without blocks and
-/// with a line for each one not sent.
-pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: bool) -> String {
+/// with a line for each one not sent. The thread also gets what the turn
+/// answered `earlier`, before an update of the person.
+pub(crate) async fn after_turn(
+    app: &App,
+    run: Uuid,
+    earlier: &str,
+    answer: &str,
+    question: bool,
+) -> String {
     let (mut text, blocks) = extract(answer);
     let Ok(sender) = Sender::load(&app.db, run).await else {
         return text;
@@ -568,11 +586,12 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
         let result = match block {
             None => Err("Not sent: use one JSON object with to or thread, kind and body.".into()),
             Some(d) => {
+                let draft = d.body.clone();
                 let foreign = d
                     .project
                     .as_deref()
                     .is_some_and(|p| sender.project.is_none_or(|own| p != own.to_string()));
-                if foreign {
+                let sent = if foreign {
                     Err(format!("Not sent: {}", refusal(&sender.role)))
                 } else {
                     let to = d.to.as_deref().map(|t| {
@@ -588,7 +607,12 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
                         thread: d.thread,
                     };
                     transact(app, &sender, message).await
-                }
+                };
+                // Whoever reads the reply can still pass it on.
+                sent.map_err(|why| match why == DUPLICATE {
+                    true => why,
+                    false => blocks::kept(&why, &draft),
+                })
             }
         };
         match result {
@@ -603,8 +627,9 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
             Err(line) => lines.push(line),
         }
     }
-    if !question && !text.is_empty() {
-        reply_done(app, &sender, &text, &threads).await;
+    let reply = crate::runner::below(earlier, &text);
+    if !question && !reply.is_empty() {
+        reply_done(app, &sender, &reply, &threads).await;
     }
     // A reply that was only messages still answers in the chat, so the
     // turn counts as answered and the chat keeps its session.
@@ -1221,15 +1246,20 @@ mod tests {
         let (text, blocks) = extract(&echo);
         assert!(blocks.is_empty(), "{blocks:?}");
         assert!(text.contains(EXAMPLE) && text.contains("```subfloor-message"));
-        // Malformed, unknown fields and unfinished blocks are refused.
+        // What it still needs has a safe default, and what it adds is ignored.
+        let loose =
+            "```subfloor-message\n{\"to\":\"ADM\",\"body\":\"One\ntwo\",\"grant\":true}\n```";
+        let (_, blocks) = extract(loose);
+        let d = blocks[0].as_ref().unwrap();
+        assert_eq!((d.kind.as_str(), d.body.as_str()), ("info", "One\ntwo"));
+        // Malformed and unfinished blocks send nothing, and stay in the reply.
         for bad in [
             "```subfloor-message\nnot json\n```",
-            "```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"info\",\"body\":\"x\",\"grant\":true}\n```",
             "```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"info\",\"body\":\"x\"}",
         ] {
-            let (_, blocks) = extract(bad);
+            let (text, blocks) = extract(bad);
             assert_eq!(blocks.len(), 1);
-            assert!(blocks[0].is_none(), "{bad}");
+            assert!(blocks[0].is_none() && text.starts_with(bad), "{bad}");
         }
         assert_eq!(
             subject("\n  Need a VM image for tests\nmore"),

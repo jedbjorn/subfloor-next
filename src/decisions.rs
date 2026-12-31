@@ -76,8 +76,11 @@ pub(crate) struct Filing<'a> {
 /// messages of the turn as its evidence. No model is asked and nothing waits.
 /// The answer tells the lead what to say.
 pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<&'static str, String> {
+    // Line breaks are the model's layout, never a reason to lose the entry.
+    let body = f.body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let f = &Filing { body: &body, ..*f };
     if !store::one_line(f.body) {
-        return Err("Give one line of at most 280 characters.".into());
+        return Err("Nothing recorded yet. Send it again as one line of at most 280 characters.".into());
     }
     let sources = said(&app.db, f.run).await.map_err(failed)?;
     if sources.is_empty() {

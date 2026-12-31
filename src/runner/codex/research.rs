@@ -306,7 +306,6 @@ async fn listen(
                     if item["phase"].is_null() || item["phase"] == "final_answer" =>
                 {
                     let text = item["text"].as_str().unwrap_or_default();
-                    ensure!(text.len() <= 128 * 1024, "Codex response exceeds 128 KiB");
                     answer = text.to_owned();
                 }
                 _ => {}
@@ -329,12 +328,13 @@ async fn listen(
         !answer.trim().is_empty(),
         "Codex completed without an answer"
     );
-    server.finish().await?;
+    let clean = server.finish().await;
     Ok(Reply {
         answer,
         telemetry,
         session,
-        compacted: false,
+        clean,
+        ..Reply::default()
     })
 }
 

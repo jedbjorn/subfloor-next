@@ -605,3 +605,54 @@ async fn a_dead_process_is_noticed_while_its_output_is_still_held_open() {
         .unwrap();
     assert!(error.to_string().contains("closed before completing"));
 }
+
+// The answer is complete before the harness closes, whatever its exit says.
+#[tokio::test]
+async fn closing_badly_after_the_answer_is_only_noted() {
+    let dir = tempfile::tempdir().unwrap();
+    let close = async |script: &str| {
+        let mut cmd = process::command(Path::new("/bin/sh"), dir.path());
+        cmd.args(["-c", script]);
+        process::Interactive::spawn(&mut cmd)
+            .unwrap()
+            .finish()
+            .await
+    };
+    let (well, failed, hung) = tokio::join!(
+        close("cat >/dev/null"),
+        close("cat >/dev/null; exit 3"),
+        close("exec sleep 60"),
+    );
+    assert_eq!((well, failed, hung), (true, false, false));
+}
+
+#[test]
+fn earlier_answers_stand_above_the_last() {
+    let done = Outcome {
+        earlier: below("First.", "Second."),
+        answer: "Third.".into(),
+        ..Outcome::default()
+    };
+    assert_eq!(done.whole().answer, "First.\n\nSecond.\n\nThird.");
+    assert_eq!(below("", "Only."), "Only.");
+}
+
+// Nothing in it is acted on: not one block or instruction stays, and a
+// release's live drive reads only the last verdict.
+#[test]
+fn an_earlier_answer_keeps_its_words_alone() {
+    let ask = test_job("ask", "codex", false);
+    let launch = "Agreed.\n```subfloor-launch\n{\"kind\":\"sprint\",\"request\":\"x\"}\n```";
+    assert_eq!(ask.words(launch), "Agreed.");
+    let verdict = |answer: &str| {
+        format!(
+            "Used it.\n```live-drive\n{{\"answer\":\"{answer}\",\"fixes\":[],\"flags\":[]}}\n```"
+        )
+    };
+    let both = below(&ask.words(&verdict("go")), &verdict("go"));
+    assert!(crate::releases::drive::clear(&both));
+    assert!(!crate::releases::drive::clear(&below(
+        &verdict("go"),
+        &verdict("go")
+    )));
+}

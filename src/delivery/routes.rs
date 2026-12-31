@@ -178,18 +178,22 @@ pub(crate) async fn offer(
     }))
 }
 
+/// The object of a reply that manages work, or None for an ordinary one.
+pub(crate) fn instruction(answer: &str) -> Option<&str> {
+    let text = answer.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|t| t.strip_suffix("```"))
+        .map_or(text, str::trim);
+    (text.starts_with('{') && ["\"route\"", "\"manage\""].iter().any(|k| text.contains(k)))
+        .then_some(text)
+}
+
 impl Offer {
     /// The receipt that replaces a route reply, or None for an ordinary one.
     pub(crate) async fn apply(&self, app: &App, answer: &str) -> Option<String> {
-        let text = answer.trim();
-        let text = text
-            .strip_prefix("```json")
-            .or_else(|| text.strip_prefix("```"))
-            .and_then(|t| t.strip_suffix("```"))
-            .map_or(text, str::trim);
-        if !text.starts_with('{') || !["\"route\"", "\"manage\""].iter().any(|k| text.contains(k)) {
-            return None;
-        }
+        let text = instruction(answer)?;
         let reply = match serde_json::from_str::<Reply>(text) {
             Ok(reply) if reply.version == 1 && reply.turn == self.turn.to_string() => reply,
             Ok(_) => return Some(format!("{NOTHING} That instruction was not for this turn.")),

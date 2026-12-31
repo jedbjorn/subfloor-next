@@ -873,7 +873,7 @@ pub(super) async fn prompt<'a>(
         // Notifications are untagged. Only this prompt's matching terminal
         // reply proves that the CLI accepted the correction in this session.
         if let Some(input) = current.take() {
-            inbox.unwrap().settle(input.id, true).await?;
+            inbox.unwrap().settle(input.id).await?;
             progress.note("OpenCode accepted your update");
         }
         if cancelled && let Some(input) = interrupt.take() {
@@ -887,10 +887,8 @@ pub(super) async fn prompt<'a>(
             continue;
         }
         approvals.refused = None;
-        if let Some(input) = interrupt {
-            // A completed answer won the race with cancellation.
-            inbox.unwrap().settle(input.id, false).await?;
-        }
+        // A completed answer can win the race with cancellation. The update
+        // is still queued then and opens the next turn.
         ensure!(
             !answer.text.trim().is_empty(),
             "OpenCode finished without an answer. Try again"

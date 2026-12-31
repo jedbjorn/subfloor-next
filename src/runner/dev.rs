@@ -242,6 +242,7 @@ pub struct Machine {
     target: Option<Target>,
 }
 
+#[derive(Clone)]
 pub struct Remote {
     pub app: App,
     pub machine: Machine,

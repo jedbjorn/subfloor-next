@@ -102,3 +102,27 @@ impl Cluster {
         panic!("PostgreSQL did not start");
     }
 }
+
+/// An App on this database, with nothing else behind it.
+pub(crate) fn app(db: PgPool) -> crate::App {
+    use clap::Parser;
+    crate::App {
+        cfg: std::sync::Arc::new(crate::Config::parse_from([
+            "subfloord",
+            "--state",
+            "/nonexistent",
+        ])),
+        db,
+        events: tokio::sync::broadcast::channel(4).0,
+        input: Default::default(),
+        permissions: tokio::sync::watch::channel(()).0,
+        markdown: Default::default(),
+        access: std::sync::Arc::new(std::sync::RwLock::new(crate::connections::Access {
+            owner: "local".into(),
+            host: None,
+            port: None,
+            operators: false,
+        })),
+        harness: Default::default(),
+    }
+}

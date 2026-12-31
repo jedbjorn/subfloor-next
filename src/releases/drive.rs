@@ -20,7 +20,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const FENCE: &str = "live-drive";
+pub(crate) const FENCE: &str = "live-drive";
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +92,11 @@ fn read(answer: &str) -> Option<(String, Verdict)> {
     });
     let verdict = found.pop()??;
     (found.is_empty() && verdict.clear()).then_some((text, verdict))
+}
+
+#[cfg(test)]
+pub(crate) fn clear(answer: &str) -> bool {
+    read(answer).is_some()
 }
 
 #[derive(FromRow)]

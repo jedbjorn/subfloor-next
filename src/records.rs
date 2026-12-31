@@ -294,7 +294,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "criteria":{"type":"string","description":"Acceptance criteria."},
                 "document_kind":{"type":"string","enum":["spec","doc"]},
                 "redlines":{"type":"array","items":{"type":"string"},"description":"File names, as in your files folder, of redline pictures that belong with this spec."},
-                "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
+                "revision":{"type":"integer","description":"The revision you read, when you revise a document or a card."},
                 "project":{"type":"boolean","description":"With record_decision: it is about the whole project."},
                 "global":{"type":"boolean","description":"With record_preference: it holds in all their projects."}
             },"required":["action"],"additionalProperties":false}),

@@ -29,7 +29,7 @@ use crate::{
     },
 };
 use context::{Choice, Project, Registered, Request};
-pub(crate) use context::{Context, proposal, reference, snapshot};
+pub(crate) use context::{Context, proposal, proposes, reference, snapshot};
 use reply::{Action, Proposal, Who};
 use serde_json::{Value, json};
 use server::{Handles, Known};

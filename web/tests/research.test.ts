@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { counts, leadLabel, reportBody, researchMessage, researchTitle } from '../src/research.ts'
+import { counts, leadLabel, reportBody, reportStart, researchMessage, researchTitle } from '../src/research.ts'
 
 test('receipts read as Research #N with counts and the lead used', () => {
   assert.equal(researchTitle({ number: 4, title: 'What changed in Rust?' }), 'Research #4 · What changed in Rust?')
@@ -24,4 +24,12 @@ test('failures show the fixed sentence for their code', () => {
 test('the report view lists sources itself', () => {
   assert.equal(reportBody('Rust 1.100 is out [1].\n\n## Sources\n1. [A](https://a.example/)\n'), 'Rust 1.100 is out [1].')
   assert.equal(reportBody('No list here.'), 'No list here.')
+})
+
+test('a long report opens with whole paragraphs, a shorter one in full', () => {
+  assert.equal(reportStart('Short.'), 'Short.')
+  const long = Array(5000).fill('A paragraph of a long report.').join('\n\n')
+  const start = reportStart(long)
+  assert(start.length <= 64 * 1024 && start.length > 60 * 1024 && start.endsWith('report.') && long.startsWith(start))
+  assert.equal(reportStart('x'.repeat(70000)).length, 64 * 1024)
 })

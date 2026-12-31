@@ -775,16 +775,18 @@ impl Interactive {
         let after = self.started.elapsed().as_secs_f32();
         eprintln!("Harness ended after {after:.1} s: {exit}; {trail}");
     }
-    pub async fn finish(mut self) -> Result<()> {
-        let status = self.stop().await?;
-        if !status.success() {
-            self.log(Some(status)).await;
-            anyhow::bail!(Died("The provider exited unsuccessfully"));
+    /// Close the session after its final answer, and say whether that went
+    /// well. The answer stands either way; the server's log has the cause.
+    pub async fn finish(mut self) -> bool {
+        let exit = self.stop().await.ok();
+        let clean = exit.is_some_and(|status| status.success());
+        if !clean {
+            self.log(exit).await;
         }
-        Ok(())
+        clean
     }
     /// Close input and wait for the exit without judging its status. Only for
-    /// adapters that already received the provider's own failure report.
+    /// adapters that know already how the turn ended.
     pub async fn close(mut self) -> Result<ExitStatus> {
         self.stop().await
     }

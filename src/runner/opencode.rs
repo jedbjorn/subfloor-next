@@ -220,10 +220,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         fresh.keep = awake.slept() || error.is::<super::limits::Limited>();
     }
     let (answer, usage, compacted) = reply?;
-    if let Some(inbox) = &job.inbox {
-        inbox.close().await?;
-    }
-    cli.finish().await?;
+    let clean = cli.finish().await;
     if let Some(fresh) = &mut fresh {
         fresh.keep = true;
     }
@@ -232,5 +229,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         compacted,
         session: handle,
         telemetry: Telemetry::opencode(model, &usage),
+        clean,
+        ..Reply::default()
     })
 }

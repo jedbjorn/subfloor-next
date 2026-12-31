@@ -85,13 +85,7 @@ export async function live(page, browser, shot) {
     await shot('steering')
     await prompt.fill('reject this steering')
     await prompt.press('Enter')
-    await transcript.getByText('Not delivered', {exact:true}).waitFor()
-    await prompt.fill('Keep this draft')
-    assert(await button('Use as draft').isDisabled())
-    assert.equal(await prompt.inputValue(),'Keep this draft')
-    await prompt.fill('')
-    await button('Use as draft').click()
-    assert.equal(await prompt.inputValue(),'reject this steering')
+    await transcript.getByLabel('Queued for Codex', { exact: true }).waitFor()
     sleeping = true
     await phone.context().setOffline(true)
     await phone.getByText(/Showing last known activity/).waitFor()
@@ -104,7 +98,7 @@ export async function live(page, browser, shot) {
     await prompt.fill('Apply the currency rule and finish now. Which currency?')
     await button('Steer agent').click()
     await transcript.locator('article .markdown').waitFor()
-    assert.match(await transcript.locator('article').innerText(),/Applied Give me totals in euros\. \/ Apply the currency rule and finish now/)
+    assert.match(await transcript.locator('article').innerText(),/Applied Give me totals in euros\. \/ reject this steering \/ Apply the currency rule and finish now/)
     await phone.context().setOffline(false)
     await resume()
     await statusDrawer.getByRole('status').filter({ hasText: /^\s*Connected\s*$/ }).waitFor()
@@ -253,7 +247,7 @@ export async function receipts(page, url, { project, turn }) {
 
   await prompt.fill('reject this steering')
   await steer.click()
-  await updates.nth(1).getByText('Not delivered', { exact: true }).waitFor()
+  await updates.nth(1).getByLabel('Queued for Codex', { exact: true }).waitFor()
   await prompt.fill('hold acknowledgement')
   await steer.click()
   await updates.nth(2).getByLabel('Sending to Codex…').waitFor()
@@ -284,13 +278,12 @@ export async function receipts(page, url, { project, turn }) {
   assert.equal(sent.length, 5)
   await page.reload()
   await uncertain.getByText('Delivery unconfirmed', { exact: true }).waitFor()
-  assert.equal(await updates.getByText('Not delivered', { exact: true }).count(), 2)
+  assert.equal(await updates.getByText('Not delivered', { exact: true }).count(), 1)
   assert.equal(await updates.count(), 4)
   assert.equal(sent.length, 5)
   console.log('✓ Lost POST recovery, rejection, interrupted and queued receipts, files-only drafts and no automatic resend')
 
   // The next DEV stage opens while this device still has a file-only draft.
-  // The review fixture rejects any prompt containing the refused update.
   const sprint = await page.request.post(url + '/api/projects/' + project + '/runs', { data: {
     kind: 'sprint', prompt: 'Correct addition. REV_HOLD_DEV REV_REPAIR_STEER',
     selection: { provider: 'codex', workload: 'medium' },
@@ -302,7 +295,7 @@ export async function receipts(page, url, { project, turn }) {
   await steer.waitFor()
   await prompt.fill('reject this steering')
   await steer.click()
-  await updates.getByText('Not delivered', { exact: true }).waitFor()
+  await updates.getByLabel('Queued for Codex', { exact: true }).waitFor()
   await attach('development.txt')
   const path = url + '/api/runs/' + work.id + '/steer'
   const original = { id: crypto.randomUUID(), stage: 'development', round: 1, body: 'Keep decimals and finish now' }
@@ -319,11 +312,11 @@ export async function receipts(page, url, { project, turn }) {
   await button('Review changes').click({ timeout: 20000 })
   const review = page.getByRole('region', { name: 'Sprint review' })
   await review.getByText('Review approved', { exact: true }).waitFor()
-  await review.locator('summary').filter({ hasText: /Requirements · 2 accepted updates/ }).click()
+  await review.locator('summary').filter({ hasText: /Requirements · 3 accepted updates/ }).click()
   const history = await review.innerText()
   assert.match(history, /Keep decimals and finish now/)
   assert.match(history, /Add the regression test and finish now/)
-  assert.doesNotMatch(history, /reject this steering|development.txt/)
+  assert.doesNotMatch(history, /development.txt/)
   assert.equal(sent.length, 7)
   assert.equal(sent.at(-1).stage, 'repair')
   assert.equal(sent.at(-1).round, 2)

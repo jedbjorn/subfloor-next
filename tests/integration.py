@@ -198,7 +198,10 @@ def steering_interrupt(url):
             copies = state / "asides" / turn["conversation_id"] / ".subfloor-outputs" / "files"
             dispatched = phase == "hold acknowledgement"
             if phase == "reject interrupt":
+                # The answer won the race. It stands, and a turn of its own
+                # brings the update.
                 result = wait_for(turn, "complete")
+                assert result["answer"].count("\n\n") == 1, result
             else:
                 marker = "Correction received" if dispatched else "Interrupt received"
                 row = await_input(turn, lambda r: marker in r["live_message"])
@@ -207,7 +210,8 @@ def steering_interrupt(url):
                 request(path + "/cancel", {})
                 result = wait_for(turn, "cancelled")
             receipt, = result["inputs"]
-            assert receipt["status"] == ("unconfirmed" if dispatched else "missed")
+            assert receipt["status"] == ("accepted" if phase == "reject interrupt" else
+                                         "unconfirmed" if dispatched else "missed")
             assert request(path + "/steer", item)["status"] == receipt["status"]
             assert not copies.exists()
     print("✓ Claude and OpenCode distinguish a stopped interrupt from a sent correction without acknowledgement", flush=True)
@@ -226,12 +230,13 @@ def steering_files(url):
     request(path, {**update(""), "files": [add("confirmed.txt")]})
     request(path, update("finish now"))
     row = wait_for(turn, "verified")
-    assert [i["status"] for i in row["inputs"]] == ["missed", "accepted", "accepted"]
+    assert [i["status"] for i in row["inputs"]] == ["accepted"] * 3
     other = request(url + "/runs", {"kind": "ask", "prompt": "SHOW FILES", "selection": attach.CLAUDE,
                                    "conversation_id": turn["conversation_id"]})
     seen = json.loads(wait_for(other, "complete")["answer"])
-    assert list(seen["files"]) == ["confirmed.txt"] and seen["earlier"] == ["confirmed.txt"], seen
-    print("✓ Only accepted update files follow the chat to another provider", flush=True)
+    names = ["confirmed.txt", "rejected.txt"]
+    assert sorted(seen["files"]) == names and seen["earlier"] == ["rejected.txt, confirmed.txt"], seen
+    print("✓ Files of a refused update arrive with its second try and follow the chat to another provider", flush=True)
 
 
 def steering(url):
@@ -256,12 +261,13 @@ def steering(url):
                        env=env,check=True,stdout=subprocess.PIPE)
         result=wait_for(turn,"complete")
         assert not result["input_open"] and not result["live_message"]
-        assert result["answer"].endswith("Applied Use euros / round to cents and finish now"),result
+        refused="reject this steering / " if provider=="codex" else ""
+        assert result["answer"].endswith(f"Applied {refused}Use euros / round to cents and finish now"),result
         inputs=result["inputs"]
         assert [i["id"] for i in inputs[-2:]]==[first["id"],second["id"]]
         assert all(i["accepted_at"] and i["status"]=="accepted" for i in inputs[-2:])
         if provider=="codex":
-            assert len(inputs)==3 and inputs[0]["status"]=="missed"
+            assert len(inputs)==3 and inputs[0]["status"]=="accepted"
         else:
             assert len(inputs)==2
         assert request(path,first)["status"]=="accepted"
@@ -270,19 +276,63 @@ def steering(url):
                              "prompt":"repeat context","selection":selection(other)}),"complete")
         assert handoff["context_stats"]["switched"] and handoff["context_stats"]["turns"]==1
         assert "Operator update: Use euros" in handoff["answer"] and "Operator update: round to cents" in handoff["answer"]
-        assert all(t not in handoff["answer"] for t in ("reject this steering","I’m checking","private tool","private reasoning"))
+        assert all(t not in handoff["answer"] for t in ("I’m checking","private tool","private reasoning"))
     print("✓ Live Codex and Claude steering, private CLI/API, ordered retries, late rejection and clean handoff",flush=True)
 
-    for reply,status in (("accepted","accepted"),("rejected","missed"),("lost","unconfirmed")):
+    for reply in ("accepted","rejected","lost"):
         turn=request(url+"/runs",{"kind":"ask","prompt":"Long running","selection":selection("codex")})
         await_input(turn)
         path="runs/"+turn["id"]+"/steer"
         message=update("receipt after completion "+reply)
         request(path,message)
-        report=wait_for(turn,"complete" if status=="missed" else "failed")
-        assert report["answer"]==("Original answer" if status=="missed" else ""),report
-        assert not report["input_open"] and request(path,message)["status"]==status
-    print("✓ Codex terminal event racing a receipt preserves explicit rejection and blocks stale success",flush=True)
+        report=wait_for(turn,"complete")
+        assert report["answer"]=="Original answer\n\nInvestigated in read-only mode.",report
+        assert not report["input_open"] and request(path,message)["status"]=="accepted"
+    print("✓ A late, refused or lost Codex receipt keeps the answer and brings the update in the next turn",flush=True)
+
+    for kind,after,expected in (("ask","fail","complete"),("build","fail","blocked"),("ask","hold","cancelled"),("ask","limit","complete"),
+                                ("ask","fail, with a message","complete"),("ask","go on with a message","complete")):
+        turn=request(url+"/runs",{"kind":kind,"prompt":"Long running","selection":selection("codex")})
+        await_input(turn)
+        path="runs/"+turn["id"]
+        message=update("receipt after completion accepted, then "+after)
+        request(path+"/steer",message)
+        if after=="hold":
+            # The answer is there while the next turn runs, and after a stop.
+            await_input(turn,lambda row: row["answer"]=="Original answer" and row["inputs"][0]["status"]=="sending")
+            request(path+"/cancel",{})
+        if after=="limit":
+            until=time.monotonic()+60
+            while (row:=next(r for r in request("state?conversation="+turn["conversation_id"])["runs"] if r["id"]==turn["id"]))["status"]!="complete":
+                assert row["status"] in ("queued","running","blocked") and time.monotonic()<until,row
+                time.sleep(.2)
+            assert row["answer"].startswith("Original answer\n\nInvestigated"),row
+            assert row["inputs"][0]["status"]=="accepted",row
+            continue
+        report=wait_for(turn,expected)
+        if after.endswith("with a message"):
+            # The answer's own request is not carried out, and only its words stay.
+            assert not report.get("role_messages") and "Taken back" not in report["answer"],report
+            assert report["answer"]=="Original answer\n\n"+(
+                "Nothing this answer asked the app to do was done: your last update may not have reached the agent. Say what still holds."
+                if after.startswith("fail") else "Investigated in read-only mode."),report
+            continue
+        assert report["answer"]=="Original answer",report
+        assert report["inputs"][0]["status"]=="unconfirmed",report
+        if after=="fail":
+            assert "may not have" in (report["progress"] if kind=="ask" else report["question"]),report
+    print("✓ A finished answer outlives a failed, stopped or paused turn on the update after it, and edits wait for the person",flush=True)
+
+    # Neither a bad exit nor a session that never closes costs the answer.
+    turns=[]
+    for pick in ("codex","claude","opencode"):
+        chosen=selection(pick) if pick!="opencode" else {"provider":"opencode","workload":"quick","model":"demo/office-8107"}
+        for way in ("close badly","never close"):
+            turns.append(request(url+"/runs",{"kind":"ask","prompt":way,"selection":chosen}))
+    for turn in turns:
+        report=wait_for(turn,"complete")
+        assert report["answer"] and "did not close properly" in report["progress"],report
+    print("✓ All three harnesses keep the final answer when closing fails or hangs",flush=True)
 
     for operation in ("cancel","failure","wrong receipt","stale answer","stale stream"):
         turn=request(url+"/runs",{"kind":"ask","prompt":"Long running","selection":selection("codex")})
@@ -292,7 +342,9 @@ def steering(url):
                  "stale answer":"answer before update","stale stream":"stream across update"}
         item=update(problem.get(operation,"hold acknowledgement"))
         request(path+"/steer",item)
-        if operation in problem:
+        if operation in ("wrong receipt","stale answer","stale stream"):
+            expected="complete"
+        elif operation in problem:
             expected="failed"
         else:
             request(path+"/steer",update("pending second update"))
@@ -300,14 +352,16 @@ def steering(url):
             request(path+"/cancel",{})
             expected="cancelled"
         report=wait_for(turn,expected)
-        if operation in ("stale answer","stale stream"):
-            assert report["inputs"][0]["status"]=="accepted" and "Obsolete answer" not in json.dumps(report)
+        if expected=="complete":
+            first="Investigated in read-only mode." if operation=="wrong receipt" else "Obsolete answer"
+            assert report["answer"]==first+"\n\nInvestigated in read-only mode.",report
+            assert report["inputs"][0]["status"]=="accepted",report
             continue
         assert not report["input_open"] and report["inputs"][0]["status"]=="unconfirmed"
         assert request(path+"/steer",item)["status"]=="unconfirmed"
         if operation not in problem:
             assert report["inputs"][1]["status"]=="missed"
-    print("✓ Ambiguous and pending updates are closed on failure or cancellation and never silently replayed",flush=True)
+    print("✓ Ambiguous and pending updates are closed on failure or cancellation, and an answer from before an update stands above the one after it",flush=True)
 
 
 def sql(stmt):
@@ -2398,7 +2452,7 @@ def exercise(root):
         subprocess.run(["node", "tests/browser.mjs", str(port), "--steering-ui",
                         json.dumps({"project": pid, "turn": held})], check=True, timeout=60)
         done = wait_for(held, "cancelled")
-        assert [i["status"] for i in done["inputs"]] == ["accepted", "missed", "unconfirmed", "missed"]
+        assert [i["status"] for i in done["inputs"]] == ["accepted", "accepted", "unconfirmed", "missed"]
         assert [i["files"][0]["name"] for i in done["inputs"] if i.get("unspoken")] == ["confirmed.txt", "queued.txt"]
         accepted, _, _, missed = done["inputs"]
         path = "runs/" + held["id"] + "/steer"

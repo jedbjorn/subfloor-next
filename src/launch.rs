@@ -35,7 +35,7 @@ use sqlx::{Postgres, Transaction};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const FENCE: &str = "subfloor-launch";
+pub(crate) const FENCE: &str = "subfloor-launch";
 /// The request the guidance shows as its example. A reply that only repeats
 /// the instructions must not open the form.
 const EXAMPLE: &str = "What to change, in the person's terms.";
@@ -647,9 +647,9 @@ fn capital(text: &str) -> String {
 /// The reply without its launch blocks, and each block.
 fn extract(answer: &str) -> (String, Vec<Option<Map<String, Value>>>) {
     blocks::take(answer, FENCE, |json| {
-        match serde_json::from_str::<Map<String, Value>>(json) {
-            Ok(d) if d.get("request").and_then(Value::as_str) == Some(EXAMPLE) => Block::Example,
-            parsed => Block::Read(parsed.ok()),
+        match blocks::json::<Map<String, Value>>(json) {
+            Some(d) if d.get("request").and_then(Value::as_str) == Some(EXAMPLE) => Block::Example,
+            parsed => Block::Read(parsed),
         }
     })
 }
@@ -686,7 +686,17 @@ pub(crate) async fn after_turn(
     let extra = blocks.len() > 1;
     let result = match blocks.swap_remove(0) {
         None => Err("Nothing started: use one JSON object with kind and request.".to_owned()),
-        Some(draft) => propose(app, run, &draft, person, accepts).await,
+        // The work it describes stays in the chat when nothing came of it.
+        Some(draft) => {
+            let work = ["request", "criteria"].map(|key| draft.get(key).and_then(Value::as_str));
+            let work = work.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            propose(app, run, &draft, person, accepts)
+                .await
+                .map_err(|why| match work.trim() {
+                    "" => why,
+                    work => blocks::kept(&why, work),
+                })
+        }
     };
     let line = match &result {
         Ok(_) if extra => Some("One start a turn. Took the first.".to_owned()),

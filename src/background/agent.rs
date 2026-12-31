@@ -13,6 +13,7 @@ use std::{
 use tokio::{process::Command, time::sleep};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Agent {
     pub app: App,
     pub source: Uuid,

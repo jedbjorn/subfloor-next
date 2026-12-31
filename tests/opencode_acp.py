@@ -1122,4 +1122,8 @@ while True:
     if "cached usage" in request:
         usage = {"inputTokens": 857, "outputTokens": 716, "totalTokens": 10021, "cachedReadTokens": 8448}
     reply(frame, stopReason="end_turn", usage=usage if "missing usage" not in request else None)
+    if "close badly" in request:
+        sys.exit(3)
+    if "never close" in request:
+        time.sleep(120)
     break

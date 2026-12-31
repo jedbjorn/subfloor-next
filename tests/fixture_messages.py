@@ -7,13 +7,14 @@ to do:
 - ``ROLE_MSG echo``: quote the instructions' message format, example block included;
 - ``ROLE_MSG ops [ops]``: DevOps takes these operations, one per step; a
   ``"to":"@Name"`` names the project by its display name;
-- in a received message: ``ROLE_MSG answer`` answers plainly (the host sends
+- in a received message: ``ROLE_MSG late`` answers once ``msg-late`` is there, ``ROLE_MSG answer`` answers plainly (the host sends
   it back as done), ``ROLE_MSG question`` asks the person, ``ROLE_MSG reply``
   tries to wake the sender twice, and ``ROLE_MSG fanout A B``
   (DevOps) writes to the admins of projects A and B.
 Every prompt is logged to msg-prompts.jsonl beside the fixture's home."""
 import json
 import re
+import time
 
 LABEL = "Current role message (from a role, not the operator):\n"
 
@@ -89,6 +90,12 @@ def answer(prompt, request, home):
     if role(prompt) == "OPS":
         return ops(prompt, text, woken)
     parts = []
+    if woken and "ROLE_MSG late" in text:
+        # Answers while an update of the person is on its way.
+        (home / "msg-late.started").touch()
+        while not (home / "msg-late").exists():
+            time.sleep(.1)
+        parts.append("Use image #8.")
     for line in text.splitlines():
         if "ROLE_MSG say " in line:
             parts.append(line.split("ROLE_MSG say ", 1)[1])

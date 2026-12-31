@@ -619,22 +619,19 @@ pub(super) async fn invoke(
                     let _ = server.close().await;
                     bail!(failure(&fault, &event, job.model.as_deref()));
                 }
-                server.finish().await?;
+                let clean = server.finish().await;
                 let answer = event["result"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
                     .context("Claude Code completed without a final answer")?;
-                ensure!(
-                    answer.len() <= 128 * 1024,
-                    "Claude Code answer exceeds 128 KiB"
-                );
                 let mut telemetry = Telemetry::default();
                 telemetry.observe_claude(&event, None, None);
                 return Ok(Reply {
                     answer: answer.to_owned(),
                     telemetry,
                     session: session.expect("confirmed session"),
-                    compacted: false,
+                    clean,
+                    ..Reply::default()
                 });
             }
             _ => {}

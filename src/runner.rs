@@ -61,6 +61,7 @@ use crate::vault::{
     scrub::{self, scrub},
 };
 
+#[derive(Clone)]
 pub struct Job {
     /// The hidden turn that writes where a chat stopped (`crate::position`):
     /// the chat's own session and tools, so it reads the prompt cache, but
@@ -128,6 +129,23 @@ pub struct Job {
 }
 
 impl Job {
+    /// An answer the host does not act on, as the person reads it: without
+    /// its blocks, and nothing of one that is an instruction as a whole.
+    pub(crate) fn words(&self, answer: &str) -> String {
+        if self.inbox.as_ref().is_some_and(|i| i.offered.takes(answer)) {
+            return String::new();
+        }
+        crate::blocks::without(
+            answer,
+            &[
+                crate::launch::FENCE,
+                crate::handoff::FENCE,
+                crate::messages::FENCE,
+                crate::releases::drive::FENCE,
+            ],
+        )
+    }
+
     /// The first message of this turn. A session that goes on and knows
     /// other project rules reads the current ones ahead of it.
     pub(crate) fn opening(&self) -> String {
@@ -207,6 +225,14 @@ pub struct Outcome {
     pub base: String,
     pub tree: String,
     pub answer: String,
+    /// What it had answered before an update of the person opened another turn.
+    /// It stands above `answer`. The host acts on `answer` alone.
+    pub earlier: String,
+    /// What the person should know about how the turn ended.
+    pub note: Option<String>,
+    /// An update of the person may not have reached the agent. The answer is
+    /// shown, but the host acts on nothing in it.
+    pub unheard: bool,
     pub question: Option<String>,
     pub telemetry: crate::models::Telemetry,
     pub session: Option<Uuid>,
@@ -228,11 +254,37 @@ pub struct Outcome {
 /// tests and builds that write where the project is. Dropped with the step.
 const WORK: &str = "work";
 
+#[derive(Default)]
 struct Reply {
     answer: String,
+    earlier: String,
     telemetry: crate::models::Telemetry,
     session: Uuid,
     compacted: bool,
+    /// The harness closed properly after its answer.
+    clean: bool,
+    /// An update of the person that the agent may not have got.
+    unheard: bool,
+    /// A command of an earlier turn that waited for the person in vain.
+    question: Option<String>,
+}
+
+/// Put `answer` below what was answered `earlier`.
+pub(crate) fn below(earlier: &str, answer: &str) -> String {
+    let both = [earlier, answer];
+    both.into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+impl Outcome {
+    /// Everything it answered as one text, where the host reads no requests
+    /// from it.
+    pub(crate) fn whole(mut self) -> Self {
+        self.answer = below(&std::mem::take(&mut self.earlier), &self.answer);
+        self
+    }
 }
 
 // The database supplies an exact, previously observed native ID. Do not
@@ -663,6 +715,7 @@ pub async fn run(
     // before redaction in full::Log. Don't count it again in the report.
     // A question comes from the answer or from fields already scanned by held.
     out.answer = scrub::scrub_owned(out.answer);
+    out.earlier = scrub::scrub_owned(out.earlier);
     out.verification = scrub::scrub_owned(out.verification);
     out.question = out.question.map(scrub::scrub_owned);
     Ok(out)
@@ -728,12 +781,17 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     crate::scheduler::subagents::executing(true).await?;
     let provider = async {
-        match job.provider.as_str() {
-            "claude" => claude::invoke(job, cwd, progress).await,
-            "opencode" => opencode::invoke(job, cwd, progress).await,
-            "codex" => codex::invoke(job, cwd, progress).await,
-            _ => bail!("Unknown provider"),
+        let mut reply = provide(job, cwd, progress).await?;
+        if let Some(inbox) = &job.inbox {
+            while let Some(update) = inbox.rest().await? {
+                reply = Box::pin(go_on(job, inbox, cwd, progress, reply, update)).await?;
+                if reply.unheard {
+                    inbox.close().await?;
+                    break;
+                }
+            }
         }
+        Ok::<_, anyhow::Error>(reply)
     };
     // Keep the largest provider future out of both the helper scope and
     // its wrapper. Carrying it inline can exhaust the debug runner's stack.
@@ -757,13 +815,27 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if job.research.is_some() {
         progress.answer(&reply.answer);
     }
+    let asked = crate::held::finish(job).await?;
+    // Edits that an update should have changed wait for the person.
+    let waits = (reply.unheard && job.kind != "ask").then(|| UNHEARD.to_owned());
+    let note = if reply.unheard {
+        Some("Your last update may not have arrived. Check the reply.".to_owned())
+    } else {
+        (!reply.clean).then(|| {
+            let name = limits::provider_name(&job.provider);
+            format!("{name} did not close properly after this answer.")
+        })
+    };
     Ok(Outcome {
         readings_saved: true,
         base: String::new(),
         tree: String::new(),
         telemetry: reply.telemetry,
         answer: scrub::scrub_owned(reply.answer),
-        question: crate::held::finish(job).await?,
+        earlier: scrub::scrub_owned(reply.earlier),
+        note,
+        unheard: reply.unheard,
+        question: reply.question.or(asked).or(waits),
         session: (!job.snapshot()).then_some(reply.session),
         compacted: reply.compacted,
         diff: String::new(),
@@ -775,6 +847,77 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         blocked: false,
         success: true,
     })
+}
+
+async fn provide(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    match job.provider.as_str() {
+        "claude" => claude::invoke(job, cwd, progress).await,
+        "opencode" => opencode::invoke(job, cwd, progress).await,
+        "codex" => codex::invoke(job, cwd, progress).await,
+        _ => bail!("Unknown provider"),
+    }
+}
+
+/// Opens the turn that brings an update the last answer did not see.
+const LATE: &str = "Operator update. It came while you were finishing your last answer. The person reads that answer above your next one. If you had not taken this update into account, do so now and say what changed. No block for the host in your last answer was acted on: repeat the ones that still hold.\n";
+
+const UNHEARD: &str = "Your last update may not have reached the agent, so this work stops here. Should it be sent again, or does the work go on without it?";
+
+/// One more turn in the session that just answered, with an update the answer
+/// did not see. The answer stays, also when this turn fails.
+async fn go_on(
+    job: &Job,
+    inbox: &crate::steering::Inbox,
+    cwd: &Path,
+    progress: &Progress,
+    mut reply: Reply,
+    update: crate::steering::Input,
+) -> Result<Reply> {
+    progress.stage("Going on with your update");
+    let id = update.id;
+    let words = job.words(&reply.answer);
+    inbox.stands(&scrub(&words)).await?;
+    // The next turn is another invocation, with questions of its own.
+    let asked = crate::held::finish(job).await?;
+    reply.question = reply.question.or(asked);
+    let later = async {
+        let update = inbox.dispatch(update).await?;
+        *inbox.opening.lock().expect("a turn's opening") = Some(id);
+        let next = Job {
+            prompt: format!("{LATE}{}", update.body),
+            pictures: update.pictures,
+            session: Some(reply.session),
+            ..job.clone()
+        };
+        provide(&next, cwd, progress).await
+    }
+    .await;
+    match later {
+        Ok(mut later) => {
+            inbox.opened().await?;
+            later.telemetry.after(reply.telemetry);
+            later.compacted |= reply.compacted;
+            later.earlier = below(&reply.earlier, &words);
+            later.question = reply.question;
+            Ok(later)
+        }
+        // The turn goes on after the limit, and opens with what waits.
+        Err(error) if error.is::<limits::Limited>() => {
+            let unread = inbox.opening.lock().expect("a turn's opening").take();
+            if let Some(id) = unread {
+                inbox.again(id).await?;
+                // Another model may take over, without this session.
+                progress.preview(&words);
+            }
+            Err(error)
+        }
+        Err(error) => {
+            let reason = scrub::scrub_owned(format!("{error:#}"));
+            eprintln!("An answer stands, but the turn on the update after it failed: {reason}");
+            reply.unheard = true;
+            Ok(reply)
+        }
+    }
 }
 
 async fn confirm(checkout: &git::Checkout, candidate: &Outcome) -> Result<()> {
@@ -1094,6 +1237,9 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     // Even with a question pending, a candidate holding a vault value stops here.
     out.diff = clean(std::mem::take(&mut out.diff))?;
     out.verification = captured(&out.base, &out.tree, &left);
+    if let Some(note) = &out.note {
+        out.verification += &format!("{note}\n");
+    }
     if out.question.is_some() {
         out.verification
             .push_str("Stopped before verification for an operator decision.");

@@ -354,8 +354,8 @@ impl Session<'_> {
                     self.message = Some(id.to_owned());
                 }
                 ensure!(
-                    self.text.len() + text.len() <= 128 * 1024,
-                    "OpenCode answer exceeds 128 KiB"
+                    self.text.len() + text.len() <= crate::scheduler::memory::room(),
+                    "OpenCode's answer is larger than the free memory allows"
                 );
                 self.text.push_str(text);
             }
@@ -587,13 +587,15 @@ pub(super) async fn invoke(
     };
     let (answer, usage) =
         converse(&mut cli, &mut session, &sid, model, &host, job, progress).await?;
-    cli.finish().await?;
+    let clean = cli.finish().await;
     drop(research);
     Ok(Reply {
         answer,
         compacted: false,
         session: Uuid::new_v4(),
         telemetry: Telemetry::opencode(model, &usage),
+        clean,
+        ..Reply::default()
     })
 }
 
