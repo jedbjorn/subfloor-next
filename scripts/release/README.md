@@ -10,11 +10,17 @@
 | Build and package | on the server | `scripts/release/build`: web UI, host and Linux desktop, then the archive and its `.sha256` in `dist/` |
 | Check the package | on the server | `scripts/release/test-package`: every file in the archive is the one just built, and its links, notices and checksum are right |
 | Upgrade | on a test box | `scripts/release/test-upgrade`: installs over the last release, and upgrades copies of five earlier ones with the records they hold |
-| All suites | on a test box | `scripts/release/test-all`: host, desktop, web and runner unit tests one group at a time, then the integration suites in `tests/suites.txt` side by side, then timing-sensitive suites alone |
+| All suites | by hand, on the server | `scripts/release/test-all`: host, desktop, web and runner unit tests one group at a time, then the integration suites in `tests/suites.txt` side by side, then timing-sensitive suites alone |
+
+**All suites** is not in `release.json` for this release: it runs on the server beforehand, on the release's own commit, because the installed 0.4.0-alpha.35 cannot give the suites the sandboxes they need. The next release runs them itself.
 
 After the first pass of **Upgrade** or **All suites**, up to five failures are retried once, one at a time. Suites that passed do not run again. For each retry, `NAME.first.log` holds the first attempt and `NAME.log` the second, under `target/upgrades` or `target/suites`. The summary lists suite times slowest first, splitting out retries, and names tests that passed on retry. If a test fails twice, the step fails and prints the end of both logs. More than five first-pass failures fail the step without a retry.
 
 A suite that needs a tool the computer lacks calls `skip(reason)` from `tests/suites.py`, which ends it with exit code 77. It does not fail the step. The summary counts it apart from those that passed and lists it with its reason. The `native-*` suites skip where Codex, Claude Code or OpenCode is not installed.
+
+**All suites** takes a place for every three processors and every 4 GB of memory that is free when it starts, at most ten. `--jobs N` or `SF_SUITES_AT_ONCE` sets another number. It runs at low priority, so the app and other work on the computer go first.
+
+It also runs in the sandbox a test step gets on the server, from the first version after 0.4.0-alpha.35. That sandbox has no home folder, so only tools installed for the whole computer count, and no Git history: `update` and `ops-fleet` call `needs_history()` and are skipped there. They need a checkout or a test box.
 
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
@@ -36,7 +42,7 @@ The summary says where each result is from: `187 of 187 passed. 12 run now, 175 
 
 ## The test machine
 
-Both test steps share one Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU and required executables and runs the Bubblewrap and `unshare -rn true` namespace checks as the guest account.
+The test step on a test box uses a Linux guest with the build server’s architecture. The release waits for a match in the pool and leaves the project’s dev target unchanged. Before sending the checkout or archives, the host checks the CPU and required executables and runs the Bubblewrap and `unshare -rn true` namespace checks as the guest account.
 
 The guest needs the [source install dependencies](../../INSTALL.md), [desktop build packages](../../desktop/README.md), Firefox, Chromium, FFmpeg and Xvfb. The analytics replay uses Firefox. The one-server suite uses `unshare` to create a user and network namespace. If either prerequisite fails, the release waits for a compatible guest and the current guest stays in the pool. Keep its `/tmp` in memory if possible. Each test starts a database there.
 

@@ -17,6 +17,7 @@ from suites import SKIPPED
 # A test that hangs: it gets Ctrl-C to clean up after itself, then a minute.
 LIMIT = 1200
 RETRY_LIMIT = 5
+MOST = 10  # More at once only wait for each other.
 
 
 def suite_environment(env):
@@ -171,9 +172,9 @@ def finish(results, commands, logs, env=None, ended=lambda result: None, kept={}
 
 
 def width():
-    """How many suites this machine carries: each has a server, a database and often a browser.
-    SF_SUITES_AT_ONCE sets another number."""
+    """How many suites this computer carries now: each has a server, a database and often a browser.
+    What the app and other work hold in memory is not counted on. SF_SUITES_AT_ONCE sets another number."""
     if chosen := os.environ.get("SF_SUITES_AT_ONCE"):
         return max(1, int(chosen))
-    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
-    return max(1, min((os.cpu_count() or 1) // 4, int(memory // 6)))
+    memory = free_memory() or os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    return max(1, min(MOST, (os.cpu_count() or 1) // 3, int(memory // 4)))

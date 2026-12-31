@@ -1527,6 +1527,8 @@ fn sandbox(
         // On Debian, even shared libraries under /usr (e.g. FFmpeg's
         // libblas) link through the system alternatives directory.
         cmd.args(["--ro-bind-try", "/etc/alternatives", "/etc/alternatives"]);
+        // A page or window under test has the fonts it has outside.
+        cmd.args(["--ro-bind-try", "/etc/fonts", "/etc/fonts"]);
         // Suites start their own sandboxes and parallel databases. Use
         // disposable disk space rather than sizing a tmpfs for the whole run.
         for path in ["tmp", "var/tmp"] {
