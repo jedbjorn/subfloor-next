@@ -123,6 +123,8 @@ def check(h, project, fresh):
         browser("pages", fresh=pid, older=older, current=current)
         assert sql(f"SELECT count(*) FROM unseen_results WHERE project_id='{pid}'") == "204"
         merge_waits(h, pid)
+        built_results(h, pid)
+        failed_checks(h, pid)
     finally:
         expires.unlink(missing_ok=True)
     print("✓ Drawer dot, Global settings and segment badges follow sign-in, vault and project levels", flush=True)
@@ -155,3 +157,117 @@ def merge_waits(h, pid):
         END $$;
         ROLLBACK;""")
     print("✓ Parallel and merge parents do not queue, merge actions keep all four reasons", flush=True)
+
+
+def built_results(h, pid):
+    """Exercise upgrade and live verification without letting the scheduler take the sprint."""
+    h.sql(f"""BEGIN;
+        -- Recreate receipts from before the update.
+        ALTER TABLE unseen_results DISABLE TRIGGER already_built;
+        ALTER TABLE runs DISABLE TRIGGER verified_results;
+        DO $$
+        DECLARE
+            plan uuid;
+            spec uuid;
+            chat uuid;
+            sprint uuid;
+            first_chat uuid;
+            earlier uuid;
+            continuation jsonb;
+            unit_chat uuid;
+            item bigint;
+            retry uuid;
+            writer uuid;
+            scope text;
+        BEGIN
+            INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES ('{pid}','local','Plan','PLN') RETURNING id INTO plan;
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify)
+                VALUES (plan,'ask','Plan','complete','Local','') RETURNING id INTO writer;
+            INSERT INTO documents(project_id,kind,title,body)
+                VALUES ('{pid}','spec','Invoices','Add totals') RETURNING id INTO spec;
+            INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+                VALUES (writer,'{pid}','PLN','document',spec,'saved','Invoices');
+            scope := 'Project links (feature then specs) ?tab=roadmap&feature='||gen_random_uuid()||' ?tab=docs&doc='||spec;
+            INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES ('{pid}','local','Invoices','DEV') RETURNING id INTO chat;
+            INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES ('{pid}','local','First plan','DEV') RETURNING id INTO first_chat;
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify)
+                VALUES (first_chat,'sprint','First plan','cancelled','Local','true') RETURNING id INTO earlier;
+            continuation := jsonb_build_object('linked',jsonb_build_object('run',earlier));
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,feature_context,on_hold,delivery)
+                VALUES (chat,'sprint','Invoices','blocked','Local','true',scope,true,continuation) RETURNING id INTO sprint;
+            INSERT INTO conversations(project_id,owner_login,title,role)
+                VALUES ('{pid}','local','Totals','DEV') RETURNING id INTO unit_chat;
+            INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id)
+                VALUES (sprint,1,1,'Totals','Add totals','build',unit_chat) RETURNING id INTO item;
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,delivery,sprint_run,sprint_item,feature_context,created_at)
+                SELECT unit_chat,'build','Totals',s,'Local','true','{{}}',sprint,item,scope,now()-interval '1 minute'
+                FROM unnest(ARRAY['failed','blocked','cancelled']) s;
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,delivery,sprint_run,sprint_item,feature_context)
+                VALUES (unit_chat,'build','Totals','verified','Local','true',continuation,sprint,item,scope) RETURNING id INTO retry;
+            INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+                SELECT id,'report.md','markdown','text/markdown','a',now()+interval '1 day'
+                FROM runs WHERE conversation_id IN (plan,first_chat,chat,unit_chat);
+            ASSERT (SELECT count(*) FROM unseen_results WHERE conversation_id=unit_chat)=5;
+            PERFORM clear_built_results(NULL);
+            ASSERT NOT EXISTS(SELECT FROM visible_activity WHERE conversation_id=unit_chat AND state='result');
+            ASSERT NOT chat_ready_to_close(unit_chat);
+            ASSERT (SELECT count(*) FROM visible_activity WHERE state='result' AND conversation_id IN (plan,first_chat,chat))=4;
+            ALTER TABLE unseen_results ENABLE TRIGGER already_built;
+            ALTER TABLE runs ENABLE TRIGGER verified_results;
+
+            -- A quick fix receives the feature header too. Only a launch
+            -- from the saving turn itself connects a build to this spec.
+            INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,feature_context)
+                VALUES (first_chat,'build','Fix spacing','verified','Local','true',scope);
+            ASSERT (SELECT count(*) FROM visible_activity WHERE conversation_id=plan AND state='result')=2;
+
+            -- A late unit file must not re-light the icon. A revision
+            -- written during the sprint isn't part of its snapshot.
+            INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+                VALUES (retry,'late.md','markdown','text/markdown','a',now()+interval '1 day');
+            INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title,created_at)
+                VALUES (writer,'{pid}','PLN','document',spec,'revised','More',now()+interval '1 second');
+            UPDATE runs SET status='verified',on_hold=false WHERE id=sprint;
+            ASSERT (SELECT count(*) FROM visible_activity WHERE state='result'
+                AND conversation_id IN (plan,first_chat,chat,unit_chat))=1;
+            ASSERT EXISTS (SELECT FROM unseen_results u JOIN run_record_writes w ON u.receipt=w.id
+                WHERE u.run_id=writer AND w.action='revised' AND NOT u.built);
+            ASSERT NOT chat_ready_to_close(chat);
+            ASSERT (SELECT count(*) FROM outputs o JOIN runs r ON r.id=o.run_id
+                WHERE r.conversation_id IN (plan,first_chat,chat,unit_chat) AND o.bytes IS NOT NULL)=8;
+        END $$;
+        ROLLBACK;""")
+    print("✓ Upgrade clears verified units and earlier tries; the paused sprint keeps its spec until verified", flush=True)
+
+
+def failed_checks(h, pid):
+    """The hover is live state, not a series of unread failures."""
+    def failed():
+        page = h.request("attention")["activity"][pid]["failed"]
+        return sorted(i["detail"] for i in page["items"])
+
+    def work(status):
+        return h.sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+              VALUES ('{pid}','local','Invoices','DEV') RETURNING id)
+            INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,created_at,finished_at)
+              SELECT id,'build','Totals','Local','true','{status}',now()-interval '2 minutes',now()-interval '1 minute'
+              FROM c RETURNING id""").splitlines()[0]
+
+    stopped = work("failed")
+    work("blocked")
+    checked = work("verified")
+    check = f"""INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,status,finished_at)
+        VALUES ('{checked}','{pid}','local',gen_random_uuid(),gen_random_uuid(),'1','{{}}','fixture',"""
+    job = f"""INSERT INTO background_jobs(project_id,owner_login,source_run,request_key,label,tree,timeout_seconds,state,finished_at)
+        VALUES ('{pid}','local','{stopped}',gen_random_uuid(),'Totals','work',90,"""
+    h.sql(check + "'failed',now());" + job + "'failed',now())")
+    assert failed() == ["blocked", "check", "failed", "job"]
+    h.sql(check + "'running',NULL);" + job + "'running',NULL)")
+    assert failed() == ["blocked", "failed"]
+    h.sql(f"""INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,started_at)
+        SELECT conversation_id,kind,'Retry',dev,verify,'running',now() FROM runs WHERE id='{stopped}'""")
+    assert failed() == ["blocked"]
+    print("✓ Only the unrelated block remains when checks, jobs and work restart", flush=True)

@@ -176,13 +176,13 @@ def activity(h, fresh, root):
         INSERT INTO runs(conversation_id,kind,prompt,answer,status,finished_at,dev,verify,lane)
             VALUES ('{file["chat"]}','ask','Summarize',repeat(E'More rows.\\n\\n',180),'complete',now(),'Local','',1)""")
     owner = api("attention")["activity"][pid]
-    assert owner["result"]["total"] == 2 and owner["needs"]["total"] == owner["paused"]["total"] == 1, owner
+    assert owner["result"]["total"] == 1 and owner["needs"]["total"] == owner["paused"]["total"] == 1, owner
     assert pid not in api("attention", remote=h.USER)["activity"]
     assert not api("state?project=" + pid, remote=h.USER)["agent_work"]
     receipt = sql(f"SELECT id FROM unseen_results WHERE run_id='{file['id']}'")
     api(f"conversations/{file['chat']}/seen", {"results": [receipt]}, remote=h.USER, status=404)
     api(f"conversations/{work['chat']}/seen", {"results": [receipt]})
-    assert api("attention")["activity"][pid]["result"]["total"] == 2
+    assert api("attention")["activity"][pid]["result"]["total"] == 1
     holds = Path(h.env["CODEX_HOME"]) / "holds"
     holds.mkdir(exist_ok=True)
     # Only the developer fixture waits for the browser to observe its seat.
@@ -193,7 +193,7 @@ def activity(h, fresh, root):
     fixture = dict(project=pid, other=fresh["id"],
                    activity=dict(question=question, pause=pause, file=file, work=work, holds=str(holds)))
     subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True, timeout=160)
-    assert sql(f"SELECT count(*) FROM unseen_results WHERE project_id='{pid}'") == "0"
+    assert sql(f"SELECT count(*) FROM visible_activity WHERE project_id='{pid}' AND state='result'") == "0"
     late_mini(h, pid)
 
 
@@ -216,6 +216,8 @@ def late_mini(h, pid):
     linked = f"""SELECT launch_chat FROM chat_activity
         WHERE conversation_id='{checkout}' AND run_id='{work}' AND state='result' AND detail='work'"""
     assert sql(hidden) == "t" and sql(linked) == origin
+    assert not sql(f"SELECT 1 FROM visible_activity WHERE run_id='{work}' AND state='result'")
+    assert sql(f"SELECT chat_ready_to_close('{origin}') OR chat_ready_to_close('{checkout}')") == "f"
     qid = sql(f"""INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,topic,body)
         VALUES ('{pid}','local','DEV','{checkout}','{work}',1,'Header','Which heading?') RETURNING id""").splitlines()[0]
     assert sql(f"""SELECT conversation_id FROM chat_activity WHERE source_id='{qid}'

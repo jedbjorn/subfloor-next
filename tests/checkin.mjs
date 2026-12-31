@@ -545,13 +545,14 @@ async function checkActivity({ question, pause, file, work, holds }) {
   }
   const observed = id => page.waitForResponse(r => r.url().endsWith('/conversations/' + id + '/seen') && r.ok())
   const selection = {provider: 'codex', workload: 'medium'}
-  const start = prompt => api('projects/' + project + '/runs', {kind:'ask', role:'PLN', lane:1, prompt, selection})
-  const spec = title => start(title + '\nBENCH ' + JSON.stringify({call:[['update_project_record',
-    { action:'save_document', title, document_kind:'spec', body:'Check each invoice amount.' }]]}))
+  const start = (prompt, feature_id) => api('projects/' + project + '/runs', {kind:'ask', role:'PLN', lane:1, prompt, selection, feature_id})
+  const spec = (title, feature) => start(title + '\nBENCH ' + JSON.stringify({call:[['update_project_record',
+    { action:'save_document', title, document_kind:'spec', body:'Check each invoice amount.' }]]}), feature)
   const row = projectRow('Receipts').locator('..')
   const results = n => row.getByRole('button', { name:'New result' + (n > 1 ? ' · ' + n : ''), exact:true })
 
-  // Only the message in the actual work transcript clears this result.
+  // A verified build still has a foreground receipt, but no notice.
+  await count(1)
   await Promise.all([observed(work.chat), page.goto(chat(work.chat))])
   await count(1)
   await agent('needs')
@@ -641,17 +642,33 @@ async function checkActivity({ question, pause, file, work, holds }) {
     assert.equal(await page.locator('.rail .striped').count(), 0)
   }
   const reviewer = {provider:'claude', workload:'medium', model:'sonnet'}
+  const finished = (turn, status) => page.waitForFunction(async ([chat, status]) => {
+    const data = await (await fetch('/api/state?conversation=' + chat)).json()
+    return data.runs[0].status === status
+  }, [turn.conversation_id, status], {polling:500, timeout:25_000})
   for (const [kind, name] of [['sprint', 'Sprint'], ['build', 'Mini-sprint']]) {
+    const feature = await api('projects/' + project + '/features', {title:'Totals ' + kind, status:'next'})
+    const plan = await spec('Amounts ' + kind, feature.id)
+    // The receipt arrives during the turn. Let PLN finish before counting active seats.
+    await finished(plan, 'complete')
+    await openNavigation()
+    await results(1).waitFor()
+    await closeNavigation()
     const turn = await api('projects/' + project + '/runs', {
-      kind, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
+      kind, feature_id:feature.id, prompt:'Add the two invoice amounts REV_SLOW HOLD:activity-' + kind, lane:1, selection, planner:reviewer, reviewer,
     })
     await stage('DEV 1', name + ' · Development')
     await shot('activity-' + kind)
     writeFileSync(holds + '/activity-' + kind, 'finish')
     await stage('REV 1', name + ' · Review')
-    await page.locator('.rail .seat[data-activity=result]').filter({hasText:'DEV 1'}).waitFor({timeout:25_000})
-    await Promise.all([observed(turn.conversation_id), page.goto(chat(turn.conversation_id))])
-    await count(0)
+    // Both receive the feature's specs, but only the sprint builds them.
+    await openNavigation()
+    await finished(turn, 'verified')
+    if (kind === 'sprint') await row.locator('.signal.result').waitFor({state:'detached'})
+    else await results(1).waitFor()
+    await closeNavigation()
+    await count(kind === 'sprint' ? 0 : 1)
+    if (kind === 'build') await Promise.all([observed(plan.conversation_id), page.goto(chat(plan.conversation_id))])
     await page.goto(projectURL + '&draft=ADM')
   }
   assert.deepEqual(issues, [])

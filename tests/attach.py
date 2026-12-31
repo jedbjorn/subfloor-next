@@ -328,11 +328,11 @@ def exercise(h, project, fresh):
     api("files/" + kept[0], status=410)
     print("✓ A reply resumes the closed chat on DEV 2 without bringing back its deleted files", flush=True)
 
-    # Nothing but a fresh result keeps a finished Build open. A plain
-    # state read does not mark the result seen. Clear the synthetic
-    # receipts here as the viewer does when the result becomes visible.
+    # A verified Build no longer shows a notice, but its unseen receipts
+    # still protect the sent file until the viewer acknowledges each one.
     build_chat = built["conversation_id"]
     wrong = built["files"][0]["id"]
+    assert not sql(f"SELECT 1 FROM visible_activity WHERE conversation_id='{build_chat}' AND state='result'")
     receipts = sql(f"SELECT id FROM unseen_results WHERE conversation_id='{build_chat}'").split()
     assert receipts and sql(f"SELECT chat_ready_to_close('{build_chat}')") == "f"
     assert api("files/" + wrong, raw=True)[1] == shot
