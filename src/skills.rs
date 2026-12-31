@@ -54,7 +54,7 @@ const BUILTINS: &[&str] = &[
 const ROLES: [&str; 4] = ["PLN", "DEV", "REV", "ADM"];
 
 /// Who a built-in is for. Another role is not offered it, so each reads only
-/// what its own work needs. Naming a skill usually overrides this filter.
+/// what its own work needs. A person can still name any of them in a request.
 fn roles(name: &str) -> &'static [&'static str] {
     match name {
         "plan-feature" => &["PLN"],
@@ -300,7 +300,6 @@ pub async fn context(
         // The docs skill is always part of the role guidance.
         if name == "subfloor-docs"
             || (name == "configure-dev" && !matches!(purpose, Purpose::Setup))
-            || (name == "test-audit" && !roles(name).contains(&role))
         {
             continue;
         }

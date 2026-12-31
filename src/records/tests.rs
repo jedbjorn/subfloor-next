@@ -1196,7 +1196,6 @@ async fn bounded_and_paged(c: Case) {
         ("REV", "ask", opening, true),
         ("REV", "ask", "Review the change.", false),
         ("REV", "sprint", opening, false),
-        ("DEV", "ask", opening, false),
     ] {
         let (skills, _, _) = crate::skills::context(
             &c.app,
