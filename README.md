@@ -18,9 +18,9 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 
 ## What you get
 
-- **Decisions from chat.** Tell an agent what future work should follow. A project admin approves shared decisions in their own chat or in Decisions. Private preferences take effect automatically.
-- **One memory for the team.** Every member's agents read the same roadmap, specs, docs, decisions and flags. Chats and accounts stay each person's own.
-- **Optional chat memory.** [Jev](docs/workspace.md#decisions-and-documents) scores lasting choices and flags changes for a single rewrite. TypeSafe receives relevant chat context using the server owner’s key. Review current items and leave feedback when you want to.
+- **Decisions from chat.** Tell an agent what future work should follow. It is recorded and in force at once, and it is yours: nobody approves it. Preferences stay private.
+- **One memory for the team.** Every member's agents read the same project rules, roadmap, specs, docs and flags, and follow their own person's decisions. Chats and accounts stay each person's own.
+- **Memory that distils itself.** After the chat has gone on, [Jev](docs/workspace.md#decisions-and-documents) judges each entry by your intent: it is reworded, combined or replaced, and a receipt offers Edit and Undo. TypeSafe receives relevant chat context using the server owner’s key. Without it entries are in force all the same.
 - **Roles.** Each chat has one job and a code: `PLN` plans, `DEV` builds, `REV` reviews. `ADM` sets up the project, `OPS` the servers.
 - **Sprints with verification.** A planner cuts the work into units. Developers build in their own worktrees; your checkout is left alone. Your checks run, an independent reviewer judges the evidence, and you decide what merges.
 - **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. Everyone uses OpenCode with their own provider keys.

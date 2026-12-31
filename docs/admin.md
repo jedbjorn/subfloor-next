@@ -121,6 +121,48 @@ A partial reading covers only the work the server could finish within the scan l
 
 **Last 30 days** on that card counts the turns that ran, stalled and died. A turn stalled when it showed nothing new for two hours while its processes did next to nothing; a long command that keeps the processor busy is not a stall, but one that only waits for another machine looks like one. A turn died when its CLI ended before the turn did, or the server went down under it.
 
+## Decisions and preferences on this server
+
+What a person settles in chat is [recorded and in force at once, and theirs](workspace.md#decisions-and-documents). No admin approves, reviews or accepts it, and **Check in** shows nothing from it. A project admin's part is the [project rules](workspace.md#project-rules). The server owner's part is two controls under **Global settings → Server → Decisions**:
+
+- **Use Jev for decisions and preferences.** With it on and a global TypeSafe key in the [Vault](workspace.md#token-vault), Jev works on each entry [after the chat has gone on](workspace.md#what-happens-after-an-entry-is-recorded). With it off, or without a key, entries are still recorded and in force. Nothing is reworded, combined, marked, placed or distilled, nothing fails and nothing waits. Switching it on later starts the [long records](workspace.md#long-records) that wait, oldest first.
+- **Entries in each list.** A slider from 5 to 50, at 20 to start. It is [one number for every list](workspace.md#the-limit) of every person on this server. Lowering it retires nothing when you save: each list comes down the next time the engine works on it, with a receipt for its owner. Raising it brings nothing back. The limit holds without Jev: a marked entry leaves first, then the lowest score, and where nothing has a score the oldest.
+
+The work on entries is no run, job or build. It takes no machine, no place in the queue and no model slot, shows on no agent card and never stops running work or ends a chat's session.
+
+### What the upgrade changes
+
+The release that brings this changes existing entries once and ends no session:
+
+- A decision in force becomes the person's who accepted it, else who wrote it. Its text, number, card links and stream stay.
+- A decision from chat that was waiting for an approval is in force for its author.
+- A short decision made on a feature holds for that feature's stream. A long one stays in force as it is and is [distilled](workspace.md#long-records) once Jev is on.
+- Every preference is global, since it applied in all of that person's projects before.
+- Proposals from a v1 import stay proposals. Retired and replaced entries stay readable.
+
+**In a project with several members** every member's agents were given each decision in force. Afterwards only its owner's agents are, and the others read it by name. Put what everyone's agents must follow in a [project rule](workspace.md#project-rules). For a project with one person nothing changes.
+
+### See how it is going
+
+Each person sees their own counts under **Decisions → How it is going**: what the engine did, what they undid or corrected soon after, what was left as it was and why, and how many long records wait. The server owner reads totals by reason for the whole server through the [API](API.md#decisions-and-preferences): numbers only, no entry and no name. The log holds numbers and codes, never a line or a message.
+
+An Undo, or a hand edit soon after the engine wrote a line, means the engine got that kind of action wrong. **Left as it was** with a reason such as no key or no answer in time points to the setup.
+
+### Try the cases against the real Jev
+
+Automated tests use scripted scores. To see how the real Jev reads the cases the pipeline was built on, the server owner runs this on the server:
+
+```bash
+./scripts/subfloor cli jev-cases
+```
+
+- **It sends** the requests of the built-in cases, made by the same code as in the pipeline, through the server's own Jev client with the key the server already holds. The key is never an argument and is never printed. It sends fixture text only and no project data. The research model is not called.
+- **It says first** how many requests it will send and sends nothing without your yes on the command line. Requests to TypeSafe can incur charges.
+- **It prints** one Markdown table: the case, the request, the question, the score, the line the score is compared with, how the engine reads it, and whether that is the reading the case expects.
+- **It changes** no entry and writes no receipt.
+
+Read the scores beside the lines. A score close to its line decides by a hair.
+
 ## Choose a dev environment
 
 The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.
@@ -496,7 +538,7 @@ The exporter finds the project's v1 database, copies it to the new private file 
 1. Open the desired Git repository in a clean Next project before work chats, jobs, invitations, sharing, skills or planning records exist. Its **ADM** chat can walk you through the transfer without blocking it. Keep v1's runtime paused for the project during transfer.
 2. Open **Admin → Import from v1 → Choose JSON**. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.
 3. Current legacy decisions import as proposals by default. To enable them immediately, explicitly select **Activate all current decisions** after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. Imports skip Jev scoring. The preview flags features with more than 20 active decisions. Review these before activating them. Choose **Import records** and confirm the preview. The import is atomic and saves a receipt. If a response is lost, **Refresh** the receipt before attempting a new import. Exact retries are deduplicated.
-4. On the finish screen, **Review decisions** opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so **Undo import** is gone afterward. **Docs** hides the checklists made from v1 tasks behind a count and a **Show** switch. Flags keep the v1 open or resolved state and their priority, so nothing needs sorting there. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use **Environments** to check your separately selected dev setup.
+4. On the finish screen, **Review decisions** opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so **Undo import** is gone afterward. An accepted decision is in force and yours. A long one is then [distilled](workspace.md#long-records) like any long record. **Docs** hides the checklists made from v1 tasks behind a count and a **Show** switch. Flags keep the v1 open or resolved state and their priority, so nothing needs sorting there. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use **Environments** to check your separately selected dev setup.
 5. The receipt offers **Undo import** only before later activity, sharing or changes. Confirm to remove the imported records, with any later update from v1, while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.
 
 ### Bring in newer v1 records

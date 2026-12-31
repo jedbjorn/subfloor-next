@@ -12,6 +12,11 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     def publish(body, prior=None, remote=None):
         return request(url + "/decisions", {"body": body, "supersedes": prior}, remote=remote)["id"]
 
+    def propose(body, prior):
+        """A proposal to replace a decision, as a v1 import leaves one. Nothing else is ever proposed."""
+        return sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
+                       VALUES('{pid}','{user}','{body}','proposed','{prior}') RETURNING id""").split()[0]
+
     def feature():
         return next(f for f in request(url + "/plan")["features"] if f["id"] == fid)
 
@@ -23,14 +28,16 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
                                       "decisions": [original]})["id"]
     second = request(url + "/features", {"title": "Unicode display", "status": "next",
                                          "decisions": [original]})["id"]
+    # A member's decision is theirs and in force. A teammate's is not theirs to replace.
     unrelated = publish("Different question", remote=user)
+    request(url + "/decisions", {"body": "Not mine to replace", "supersedes": original}, remote=user, status=403)
     prior = original
     for via_proposal, rule in [(False, "Keep grapheme clusters"), (True, "Store normalized clusters")]:
         before = feature()
         revision = plan_revision()
-        competing = publish("Discarded alternative", prior, user)
+        competing = propose("Discarded alternative", prior)
         if via_proposal:
-            current = publish(rule, prior, user)
+            current = propose(rule, prior)
             assert feature() == before and plan_revision() == revision
             request(url + "/features", {**before, "decisions": [current]}, status=400)
             request("decisions/" + current + "/accept", {}, remote=user, status=404)
@@ -45,7 +52,7 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
         request(url + "/features", {**after, "decisions": [prior]}, status=400)
         request("decisions/" + competing + "/accept", {}, status=409)
         states = {d["id"]: d["status"] for d in request("state?project=" + pid)["decisions"]}
-        assert prior not in states and competing not in states and states[unrelated] == "proposed"
+        assert prior not in states and competing not in states and states[unrelated] == "active"
         assert sql(f"SELECT status FROM decisions WHERE id='{competing}'") == "obsolete"
         # More relevant, more recent candidates would crowd out an unlinked replacement.
         sql(f"""INSERT INTO decisions(project_id,author,body,status,accepted_by)
@@ -60,7 +67,7 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
         prior = current
 
     # Competing accept operations serialize with edits and cannot publish twice.
-    options = [publish("Option " + n, prior, user) for n in ("A", "B")]
+    options = [propose("Option " + n, prior) for n in ("A", "B")]
 
     def accept(candidate):
         try:
@@ -131,7 +138,7 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     print("✓ Authorized historical links across 501 newer chats and 105 turns, expiry and private cross-project denial", flush=True)
 
     if browser_port:
-        candidates = [publish(name, winners[0], user) for name in ("Selected Unicode proposal", "Competing Unicode proposal")]
+        candidates = [propose(name, winners[0]) for name in ("Selected Unicode proposal", "Competing Unicode proposal")]
         # A fresh workspace legitimately selects the most recent chat.
         # Use a different valid chat for the mismatched output link.
         wrong = next(c["id"] for c in recent["conversations"] if c["id"] != recent["conversation_id"])
@@ -197,6 +204,36 @@ def continuity(h, project):
         assert "kind feature" in turn() and "kind feature" not in turn()
         sql(f"INSERT INTO preferences(login,body,impact) VALUES ('local','Keep notes short for {provider}',0.8)")
         assert "Keep notes short" in turn() and "Keep notes short" not in turn()
+        # Decisions and preferences: one note at the end names what is new,
+        # changed and no longer in force for this chat, and nothing else. The
+        # message after carries none. What a teammate decides is never in it.
+        kept = api(url + "/decisions", {"body": f"Round half up for {provider}"})
+        gone = api(url + "/decisions", {"body": f"Old rule for {provider}"})
+        api(url + "/decisions", {"body": f"A teammate's rule for {provider}"}, remote=h.USER)
+        note = turn()
+        assert note.count("- New whole-project decision: ") == 2 and "teammate" not in note, note
+        assert not turn().strip()
+        sql(f"UPDATE decisions SET read_as='one_case',revision=revision+1 WHERE id='{kept['id']}'")
+        api(f"entries/{gone['id']}/retire", {"revision": api(f"entries/{gone['id']}")["entry"]["revision"]})
+        added = api(url + "/decisions", {"body": f"Tax shows per line for {provider}"})
+        sql(f"UPDATE preferences SET project_id='{pid}',revision=revision+1 WHERE body='Keep notes short for {provider}'")
+        note = turn()
+        head, *lines = note.strip().splitlines()
+        assert head == "This person's decisions and preferences changed. Only these differ; the rest stand.", note
+        assert sorted(lines) == sorted([
+            f"- Changed, whole-project decision: Decision #{kept['number']} · Round half up for {provider} "
+            "· One case: it changes nothing else",
+            f"- No longer in force: Decision #{gone['number']} · Old rule for {provider}",
+            f"- New whole-project decision: Decision #{added['number']} · Tax shows per line for {provider}",
+            f"- Changed, project preference: Keep notes short for {provider}"]), note
+        assert not turn().strip()
+        # A session from before this part existed has its lists from its
+        # start: it goes on, takes the part up and is sent nothing again.
+        sql(f"""UPDATE runs SET session_parts=session_parts-'entries'||'{{"preferences":"old mark"}}'
+                WHERE conversation_id='{cid}' AND session_parts IS NOT NULL""")
+        assert not turn().strip()
+        assert sql(f"""SELECT session_parts->'entries'->'has' ? '{added['id']}' FROM runs
+                       WHERE conversation_id='{cid}' ORDER BY created_at DESC LIMIT 1""") == "t"
         skill = {"name": "notes-" + provider, "description": "Notes", "trigger": "manual",
                  "users": [], "everyone": True, "enabled": True, "body": "Check the invoice first."}
         sid = api(url + "/skills", skill)["id"]
@@ -239,4 +276,91 @@ def continuity(h, project):
                                    "conversation_id": cid, "prompt": "Switch model"})
         h.wait_for(moved, "complete")
         assert sql(f"SELECT session_reason FROM runs WHERE id='{moved['id']}'") == "model_switch"
-        print(f"✓ {provider}: card, preferences, skill, target, tools, access and checkout deltas on one thread", flush=True)
+        print(f"✓ {provider}: card, decisions, preferences, skill, target, tools, access and checkout deltas on one thread", flush=True)
+    lists(h, project)
+
+
+def lists(h, project):
+    """What a new session is given: its own person's lists, by the stream of its feature."""
+    api, sql = h.request, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
+    order = ("Within a list the newest is first, and a newer entry holds over an older one. A stream's own decision "
+             "holds over a related one, a related one over a whole-project one, a project preference over a global one. "
+             "An entry marked Later, One case or Taken back is not applied.\n")
+
+    def told(feature=None, remote=None):
+        extra = {"feature_id": feature} if feature else {}
+        turn = api(url + "/runs", {"kind": "ask", "prompt": "repeat context", **extra,
+                                   "selection": {"provider": "codex", "workload": "question", "model": "first"}})
+        return h.wait_for(turn, "complete")["answer"]
+
+    def decide(body, stream=None, remote=None, relate=()):
+        made = {**api(url + "/decisions", {"body": body}, remote=remote), "body": body}
+        if stream:
+            made = api(f"entries/{made['id']}", {"revision": 1, "place": "stream", "stream": stream["id"],
+                                                  "relate": [s["id"] for s in relate]}, remote=remote)["entry"]
+        return made
+
+    def between(text, start, end):
+        return text.partition(start)[2].partition(end)[0]
+
+    ledger = api(url + "/streams", {"name": "Ledger", "purpose": "What is booked"})
+    printing = api(url + "/streams", {"name": "Printing", "purpose": "What is printed"})
+    book = api(url + "/features", {"title": "Booking", "status": "next", "stream_id": ledger["id"]})
+    slips = api(url + "/features", {"title": "Slips", "status": "next", "stream_id": printing["id"]})
+    name = lambda s: f"Stream #{s['number']} · {s['name']}"
+    first = decide("Ledger lines are never changed", ledger)
+    shared = decide("Amounts print with a thousands separator", ledger, relate=[printing])
+    marked = decide("Reprint a slip on request", printing)
+    sql(f"UPDATE decisions SET later=true,revision=revision+1 WHERE id='{marked['id']}'")
+    local = decide("Slips print on A6", printing)
+    decide("A teammate prints on A4", printing, remote=h.USER)
+    replaced = decide("Slips carry a logo")
+    current = {**api(url + "/decisions", {"body": "Slips carry no logo", "supersedes": replaced["id"]}),
+               "body": "Slips carry no logo"}
+    sql(f"INSERT INTO preferences(login,body,impact,project_id) VALUES ('local','Answer in the list form',0.5,'{pid}')")
+    line = lambda d: f"- Decision #{d['number']} · {d['body']}"
+
+    slip = told(slips["id"])
+    # The stream's own, newest first, with the mark. Then the related one,
+    # with the stream it is from, and not in the stream's own list.
+    assert between(slip, f"Stream decisions, {name(printing)}:\n", "Related decisions:\n") == (
+        line(local) + "\n" + line(marked) + " · Later: plan for it, do not build it now\n"), slip
+    assert between(slip, "Related decisions:\n", "Whole-project decisions:\n") == (
+        line(shared) + f" · from {name(ledger)}\n"), slip
+    whole = between(slip, "Whole-project decisions:\n", "\nPrivate personal preferences.")
+    assert line(current) + "\n" in whole and whole.count("Slips carry") == 1 and first["body"] not in slip, slip
+    assert "teammate" not in slip and "who decided" not in slip
+    assert slip.count("Current project decisions:\n") == 1 and slip.count(order) == 1
+    assert slip.index("Current project decisions:") < slip.index("Private personal preferences.") < slip.index(order)
+    assert between(slip, "Project preferences:\n", "Global preferences:\n").startswith("- Answer in the list form\n"), slip
+    # The other stream: both are its own, and it has no related list.
+    booked = told(book["id"])
+    assert between(booked, f"Stream decisions, {name(ledger)}:\n", "Whole-project decisions:\n") == (
+        line(shared) + "\n" + line(first) + "\n"), booked
+    assert "Related decisions" not in booked and local["body"] not in booked
+    # No card: the whole project and the preferences, and no stream list.
+    plain = told()
+    assert "Stream decisions" not in plain and "Related decisions" not in plain and line(current) in plain
+    assert first["body"] not in plain and order in plain
+    # The teammate's new chat holds the teammate's own and none of these.
+    assert sql(f"SELECT count(*) FROM entries_given('{h.USER}','{pid}') e WHERE e.body LIKE 'A teammate prints%'") == "1"
+    assert sql(f"SELECT count(*) FROM entries_given('{h.USER}','{pid}') e WHERE e.owner<>'{h.USER}'") == "0"
+    print("✓ A new session holds its own person's lists: the stream's decisions, the related ones with their stream, "
+          "the whole project's, marks, preferences and the order text. Nothing replaced, nothing of a teammate's.", flush=True)
+
+    # A stream that was split: its decisions and its related marks hold for
+    # each substream, as that substream's own. Twenty of a substream's own
+    # stand beside them.
+    api(url + "/split", {"id": printing["id"], "children": [
+        {"name": "Paper", "purpose": "What goes on paper", "features": [slips["id"]]},
+        {"name": "Screens", "purpose": "What goes on screens", "features": []}]})
+    paper = next(s for s in api(url + "/plan")["streams"] if s["name"] == "Paper")
+    for n in range(20):
+        decide(f"Paper rule {n}", paper)
+    after = told(slips["id"])
+    own = between(after, f"Stream decisions, {name(paper)}:\n", "Related decisions:\n")
+    assert own.count("- Decision #") == 22 and line(local) in own and own.count("Paper rule") == 20, after
+    assert between(after, "Related decisions:\n", "Whole-project decisions:\n") == line(shared) + f" · from {name(ledger)}\n"
+    print("✓ A split stream passes its decisions and related marks on to its substreams, beside twenty of their own.", flush=True)

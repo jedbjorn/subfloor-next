@@ -74,7 +74,7 @@ try {
   await shots('selection', async () => { await page.locator('.page-body').evaluate(el => { el.scrollTop = 0 }) })
   // A search narrows what "all" means.
   await page.getByLabel('Search decisions').fill('Bulk ruling 5:')
-  await bar.waitFor({ state: 'detached' })  // one match: no bar, nothing hidden is selected
+  await bar.getByText(/^(Select all 1 proposed|1 of 1 selected)$/).waitFor()  // one match: nothing hidden is selected
   await page.getByLabel('Search decisions').fill('')
   await bar.getByText('4 of ' + pending + ' selected').waitFor()
   // From a partial selection the box completes it. Clear starts over.

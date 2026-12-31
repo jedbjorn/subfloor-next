@@ -39,6 +39,8 @@
   import HelperReceipt from './HelperReceipt.svelte'
   import ResearchReceipt from './ResearchReceipt.svelte'
   import RecordReceipts from './RecordReceipts.svelte'
+  import EntryReceipts from './EntryReceipts.svelte'
+  import { receiptsByRun } from './entries'
   import CardOutcome from './CardOutcome.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
@@ -103,6 +105,8 @@
   let batch = $derived(ws.question?.status === 'pending' ? ws.question : undefined)
   let start = $derived(ws.runs.length < 50 || exhausted ? startedWith(ws.thread?.starter) : undefined)
   let scope = $derived(ws.plan.features.find(feature => feature.id === ws.runs.at(-1)?.feature_id))
+  // What the engine did to the person's entries, under the reply each belongs to.
+  let engine = $derived(receiptsByRun(ws.data?.entry_receipts ?? []))
 
   // Handoff links identify exact turns. A thread's latest assignment can
   // change, so only label a source that is present in this private view.
@@ -382,9 +386,11 @@
               {#each run.research as receipt (receipt.id)}<ResearchReceipt {receipt}/>{/each}
             </div>
           {/if}
+          {const stream = $derived(ws.plan.features.find(f => f.id === (run.feature_ref?.id ?? run.feature_id))?.stream_id)}
           {#if run.records?.length}
-            <RecordReceipts writes={run.records}/>
+            <RecordReceipts writes={run.records} {stream}/>
           {/if}
+          {#if engine.get(run.id)}<EntryReceipts receipts={engine.get(run.id)!} {stream}/>{/if}
           {#if run.card && !pending}<CardOutcome run={run.id} card={run.card} name={featureLabel(run.feature_ref ?? run.card.feature)}/>{/if}
           {#if run.launch && !pending}<LaunchCard turn={run.id} proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
           {#if run.handoff && !run.handoff.replaced && !pending}<HandoffCard {run} offer={run.handoff}/>{/if}

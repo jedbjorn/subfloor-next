@@ -72,6 +72,26 @@ def before_project(h):
         assert value not in cli(value, valid=False)
     print("✓ Bundled help and offline topic lookup from outside the installation", flush=True)
 
+    # Decisions and preferences read as they are built: the person's, in force at once.
+    told = cli("decisions")
+    assert "in force at once" in told and "Nobody approves it" in told
+    assert "three more of your turns" in cli("workspace#what-happens-after-an-entry-is-recorded")
+    assert "**Edit** and **Undo**" in cli("decision receipt")
+    assert "project rule" in cli("team decisions") and "Try again" in cli("long records")
+    server = cli("entries in each list")
+    assert "slider from 5 to 50" in server and "holds without Jev" in server
+    assert "./scripts/subfloor cli jev-cases" in cli("jev cases")
+    guides = {path.name: path.read_text() for path in (h.ROOT / "docs").glob("*.md")}
+    for old in ("Decision logged", "Preference logged", "Decision submitted", "Decisions → Proposed",
+                "Feedback is optional", "/defer", "/feedback"):
+        assert not [name for name, text in guides.items() if old in text], old
+    # Every route the API guide names for them is one the host serves.
+    served = "".join((h.ROOT / "src" / name).read_text() for name in ("main.rs", "decisions.rs"))
+    named = set(re.findall(r"`(/api/(?:entries|decisions|preferences|server/decisions)[^`?\s]*)", guides["API.md"]))
+    named |= {"/api/projects/{id}" + path for path in re.findall(r"`(/(?:decisions|entries)[^`]*)`", guides["API.md"])}
+    assert len(named) >= 11 and all(f'"{path}"' in served for path in named), sorted(named)
+    print("✓ The guides say what is built for decisions and preferences, and name only routes the host serves", flush=True)
+
     pages = {f"/help/{name}.html": f"help/{name}.html"
              for name in ("admin", "delivery", "jobs", "models", "tailscale", "workspace")}
     pages.update({"/help": "help/workspace.html", "/help/": "help/workspace.html",

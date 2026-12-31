@@ -16,9 +16,18 @@ Run `scripts/release/test-all sprint-branch` to exercise reviewer routing and us
 
 ## Decision review
 
-Run `scripts/release/test-all decision-review decision-learning` for the decision workflow. These exercises use disposable projects, PostgreSQL, Chromium and scripted responses from the agents and Jev. They cover inline admin approval and deferral, review of member proposals, privacy across users and projects, one-pass consolidation at 60% confidence, failures, competing replacements and the 20-item limit in each scope. The fake provider should never receive a stored secret.
+Run `scripts/release/test-all decision-learning decision-review teammates context` for decisions and preferences. These exercises use disposable projects, PostgreSQL, Chromium and scripted responses from the agents, the research model and Jev. No suite uses a TypeSafe key, and the fake provider should never receive a stored secret.
 
-The scripted scores exercise what happens when Jev reports a match or misses a check. They do not measure its accuracy on a real project's decisions.
+| Suite | What it shows |
+| --- | --- |
+| `decision-learning` | An entry is in force at once and its owner's, as admin and as member, with Jev off, timing out and scoring it low. Nothing is proposed outside a v1 import, and the removed routes answer 404. The tool takes no words of the person: a line that shares no word with their message is accepted with their messages of that turn as evidence, and a chat where they said nothing records nothing. Kind and place change in place, a preference holds in one project or in all, and the database refuses a global decision. |
+| `decision-review` | Jev is asked only after three more turns, or at five minutes when none follows; the suite moves the stored times. Each request holds what it should and no secret. Rewording, the three marks, a repeat, replaced whole, combined, placed and related come out of the scripted scores as the lines say. A failed line is written once more and checked once more, and a second miss leaves everything as it was. Every failure leaves the entries in force with a logged reason, and an edit during the work wins. The limit retires the weakest entry with a receipt, also with Jev off, and Undo restores each action. Long records are distilled, left as they are with a reason, and tried again. The log holds no text. |
+| `teammates` | A member reads a teammate's decision line by name, read-only and without evidence, and never their preferences. No session, note or reviewed work of one member holds the other's entries. Neither edits or retires the other's. |
+| `context` | A new session holds its person's stream, related and whole-project lists with marks and the order between them, under the unchanged project rules. A running chat keeps its session and gets one note at the end with only the difference, once. |
+
+`delivery` covers recording from a step of a sprint after a live update, `project-rules` the unchanged rules, and `legacy` with `legacy-ui` the v1 import with its proposals.
+
+The scripted scores exercise what the engine does with an answer. They do not measure how the real Jev reads a real statement. `decision-review` runs the built-in cases against a local stand-in for Jev. The server owner sends the same cases to the real one with [`./scripts/subfloor cli jev-cases`](admin.md#try-the-cases-against-the-real-jev) and reads the scores beside the lines.
 
 ## Linux pilot
 
