@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import threading
 import time
 
 # A test that hangs: it gets Ctrl-C to clean up after itself, then a minute.
@@ -43,14 +44,42 @@ def one(name, command, logs, env):
     return name if code else None
 
 
+def free_memory():
+    """In GiB, or None where the system has no /proc/meminfo."""
+    try:
+        text = Path("/proc/meminfo").read_text()
+    except FileNotFoundError:
+        return None
+    return int(text.split("MemAvailable:")[1].split()[0]) / 2**20
+
+
+def watch(ended, seen):
+    """Note the highest load and the least free memory until `ended`."""
+    while True:
+        seen.append((os.getloadavg()[0], free_memory()))
+        if ended.wait(2):
+            return
+
+
 def run(commands, logs, jobs, env=None):
     """First pass: `commands` is {name: argv}, started in that order. Returns the names that failed."""
     logs.mkdir(parents=True, exist_ok=True)
     for name in commands:
         (logs / f"{name}.first.log").unlink(missing_ok=True)
+    ended, seen = threading.Event(), []
+    watcher = threading.Thread(target=watch, args=(ended, seen), daemon=True)
+    watcher.start()
     with ThreadPoolExecutor(jobs) as pool:
         ends = [pool.submit(one, name, command, logs, env) for name, command in commands.items()]
-        return [end.result() for end in ends if end.result()]
+        failed = [end.result() for end in ends if end.result()]
+    ended.set()
+    watcher.join()
+    if commands:
+        line = f"{jobs} side by side: load up to {max(load for load, _ in seen):.1f}"
+        if seen[0][1] is not None:
+            line += f", least free memory {min(free for _, free in seen):.1f} GiB"
+        print(line + ".", flush=True)
+    return failed
 
 
 def tail(name, log):
@@ -86,7 +115,10 @@ def finish(failed, commands, logs, env=None):
 
 
 def width():
-    """How many suites this machine carries: each has a server, a database and often a browser."""
+    """How many suites this machine carries: each has a server, a database and often a browser.
+    SF_SUITES_AT_ONCE sets another number."""
+    if chosen := os.environ.get("SF_SUITES_AT_ONCE"):
+        return max(1, int(chosen))
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     return max(1, min((os.cpu_count() or 1) // 4, int(memory // 6)))
 

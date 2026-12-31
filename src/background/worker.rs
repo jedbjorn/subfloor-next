@@ -237,7 +237,7 @@ async fn run(
     mut stop: watch::Receiver<bool>,
 ) -> Result<(&'static str, Option<i32>)> {
     let scratch = process::scratch()?;
-    let mut cmd = runner::background_command(
+    let (mut cmd, _folder) = runner::background_command(
         Path::new(&task.repo),
         &task.tree,
         &task.argv,

@@ -268,8 +268,8 @@ def exercise(h, project):
             INSERT INTO decisions(id,project_id,author,body,status,memory,impact)
             VALUES('{proposal}','{pid}','local','Use cents on receipts','proposed',true,.95)""")
     active = launch("REV_CURRENT_DECISIONS",kind="build",selection=claude)
-    scratch = h.state / "runner-scratch"
-    h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(scratch.glob("work-*/checkout/checking")))
+    kept = h.state / "kept-builds"
+    h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(kept.glob("*/*/checkout/checking")))
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{active['id']}'")=="t"
     request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
     request(f"decisions/{proposal}/accept",{})

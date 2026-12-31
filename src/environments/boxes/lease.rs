@@ -443,6 +443,7 @@ pub(super) async fn tidy(
     machine: Uuid,
     target: &Target,
     project: Option<Uuid>,
+    keep: Option<Uuid>,
 ) -> sqlx::Result<Option<&'static str>> {
     let aliases = sqlx::query_scalar::<_, Uuid>(
         "SELECT machine_id FROM box_aliases WHERE box_id=$1 UNION SELECT $1",
@@ -450,7 +451,7 @@ pub(super) async fn tidy(
     .bind(machine)
     .fetch_all(&app.db)
     .await?;
-    match transport::tidy(target, &aliases, project).await {
+    match transport::tidy(target, &aliases, project, keep).await {
         Ok(Outcome::Exited(0)) => {}
         Ok(Outcome::NotStarted(fault)) => return Ok(Some(unreached(fault, NO_ANSWER))),
         _ => return Ok(Some(NEEDS_LOOK)),
@@ -465,6 +466,45 @@ pub(super) async fn tidy(
     .execute(&app.db)
     .await?;
     Ok(None)
+}
+
+/// After a release of `project`: take its compiled code off the idle rolling
+/// boxes. A managed one is reset after each loan. Returns the bytes that went
+/// and the boxes that did not answer.
+pub(crate) async fn clear(app: &App, project: Uuid) -> sqlx::Result<(u64, Vec<String>)> {
+    type Idle = (Uuid, String, Option<String>, String, String);
+    let boxes: Vec<Idle> = sqlx::query_as(
+        "SELECT p.machine_id,p.name,b.peer_id,m.address,b.account FROM box_pool p
+         JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=p.machine_id
+         WHERE p.live AND p.online AND p.state='idle' AND p.reset='rolling'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let (mut freed, mut silent) = (0, Vec::new());
+    for (machine, name, peer_id, address, account) in boxes {
+        // Held or being handed over: its project may be at work there.
+        let Some(_claim) = Claim::take(machine) else {
+            continue;
+        };
+        let held: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)")
+                .bind(machine)
+                .fetch_one(&app.db)
+                .await?;
+        if held {
+            continue;
+        }
+        let target = Target {
+            peer_id,
+            address,
+            account,
+        };
+        match transport::clear(&target, project).await {
+            Ok(bytes) => freed += bytes,
+            Err(_) => silent.push(name),
+        }
+    }
+    Ok((freed, silent))
 }
 
 /// Check the device and fingerprint the box before handing it over. Every
@@ -527,7 +567,7 @@ pub(super) async fn prepare(
     } else {
         (None, None)
     };
-    if let Some(message) = tidy(app, machine, &w.target, None).await? {
+    if let Some(message) = tidy(app, machine, &w.target, None, w.project).await? {
         if message == NEEDS_LOOK || w.snapshots {
             let gap = transport::fingerprint(&w.target)
                 .await
@@ -1069,8 +1109,14 @@ async fn inspect(
     w: &Work,
     before: Option<&Fingerprint>,
 ) -> sqlx::Result<Result<Inspection, &'static str>> {
-    if tidy(app, machine, &w.target, w.project).await?.is_some()
-        && tidy(app, machine, &w.target, w.project).await?.is_some()
+    // What did not report back may still write there.
+    let keep = w.project.filter(|_| !w.uncertain);
+    if tidy(app, machine, &w.target, w.project, keep)
+        .await?
+        .is_some()
+        && tidy(app, machine, &w.target, w.project, keep)
+            .await?
+            .is_some()
     {
         return Ok(Err(STAGING));
     }

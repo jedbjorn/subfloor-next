@@ -257,7 +257,7 @@ async fn target(app: &App, id: Uuid) -> Api<Target> {
 }
 
 async fn cleaned(app: &App, id: Uuid, target: &Target) -> Api<transport::Fingerprint> {
-    if lease::tidy(app, id, target, None).await?.is_some() {
+    if lease::tidy(app, id, target, None, None).await?.is_some() {
         return Err(conflict(
             "The host could not remove private files from the box.",
         ));

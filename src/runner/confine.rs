@@ -476,6 +476,8 @@ fn masks(profile: Option<&Path>) -> Masks {
                 // Every project's test files: a turn gets its own back.
                 crate::test_files::FOLDER,
                 super::scratch::RELEASES,
+                // Every project's compiled code and the files it came from.
+                super::kept::FOLDER,
                 // Connections the owner approved, and the server's key for them.
                 "trusted-devices",
                 "dev-ssh",

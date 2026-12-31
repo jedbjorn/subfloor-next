@@ -514,11 +514,20 @@ pub fn valid_account(account: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(c))
 }
 
-/// The host-owned directory a `put` writes to. Named from the project ID,
-/// never from user text.
-pub fn work_dir(project: uuid::Uuid) -> String {
-    format!("\"$HOME/work/{}\"", &project.simple().to_string()[..12])
+/// A project's name on a box: from its ID, never from user text.
+fn short(project: uuid::Uuid) -> String {
+    project.simple().to_string()[..12].to_owned()
 }
+
+/// The host-owned directory a `put` writes to.
+pub fn work_dir(project: uuid::Uuid) -> String {
+    format!("\"$HOME/work/{}\"", short(project))
+}
+
+/// Where the checkout waits for the project's next loan.
+const KEPT: &str = ".cache/subfloor/kept";
+/// A checkout that takes more kilobytes than this starts over at a send.
+const MOST: u64 = 15 << 20;
 
 /// The run's checkout as a git bundle: the commit at HEAD with its history,
 /// plus one commit on top holding uncommitted changes when there are any.
@@ -617,15 +626,13 @@ pub struct Put {
     pub uncommitted: bool,
 }
 
-/// The box-side unpack: a fresh git checkout of the bundle's one ref in the
-/// work dir. It prints the checked-out commit. No remote is configured.
-fn unpack(dir: &str, reference: &str) -> String {
+/// The box-side unpack: a git checkout of the bundle's one ref in the work
+/// dir, exactly its files beside the compiled code of an earlier one. It
+/// prints the checked-out commit. No remote is configured.
+fn unpack(dir: &str, kept: &str, reference: &str) -> String {
     format!(
-        "( set -e; {SCRATCH}sf_dir {dir}; b=$(mktemp); trap 'rm -f \"$b\"' EXIT; cat > \"$b\"; \
-         [ -d \"$HOME/work\" ] || mkdir -p \"$sf_work/new-work\"; rm -rf -- {dir}; mkdir -p -- {dir}; \
-         cd {dir}; git -c init.defaultBranch=main init -q; \
-         git fetch -q --no-tags \"$b\" '+{reference}:refs/heads/work'; \
-         git -c advice.detachedHead=false checkout -q work; git rev-parse HEAD )"
+        "( set -e; {SCRATCH}dir={dir} kept={kept} reference='{reference}' most={MOST}\n{})",
+        include_str!("boxes/unpack.sh")
     )
 }
 
@@ -644,11 +651,12 @@ pub async fn put(
 pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Result<Put> {
     let size = std::fs::metadata(bundle.file.path())?.len();
     let dir = work_dir(project);
+    let kept = format!("\"$HOME/{KEPT}/{}\"", short(project));
     // Ten minutes, and a second for every further megabyte: a slow line may
     // take its time, a dead one is noticed.
     let ran = exec_file(
         target,
-        &unpack(&dir, &bundle.reference),
+        &unpack(&dir, &kept, &bundle.reference),
         bundle.file.path(),
         size,
         16 * 1024,
@@ -668,24 +676,47 @@ pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Resu
 
 /// Before grant, after use and before any capture. No project needed to
 /// clear private guest inputs; never depend on a list of known copies.
+/// `project`: whose checkout to take away. `keep`: whose compiled code may
+/// wait for its next loan; every other project's goes.
 pub async fn tidy(
     target: &Target,
     aliases: &[uuid::Uuid],
     project: Option<uuid::Uuid>,
+    keep: Option<uuid::Uuid>,
 ) -> Result<Outcome> {
     let machine = aliases
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let command = match project {
-        Some(id) => format!(
-            "sh -s -- remove {} {machine}",
-            &id.simple().to_string()[..12]
-        ),
-        None => format!("sh -s -- remove '' {machine}"),
-    };
+    let name = |id: Option<uuid::Uuid>| id.map(short).unwrap_or_default();
+    let command = format!(
+        "sh -s -- remove '{}' {machine} '{}'",
+        name(project),
+        name(keep)
+    );
     staging(target, &command).await
+}
+
+/// After a release: remove the project's compiled code and what a loan left
+/// in its scratch. Nobody holds the box. Returns the bytes that went.
+pub async fn clear(target: &Target, project: uuid::Uuid) -> Result<u64> {
+    let command = format!(
+        "( set -e; {STAGING}cd \"$HOME\"; sum=0\n\
+         for old in {KEPT}/{} .cache/subfloor/scratch; do\n\
+         sf_dir \"$old\"; [ -d \"$old\" ] || continue\n\
+         sum=$((sum + $(du -sk \"$old\" | cut -f1)))\n\
+         find \"$old\" -type d -exec chmod u+rwx {{}} +; rm -rf -- \"$old\"\n\
+         done; echo \"$sum\" )",
+        short(project)
+    );
+    let wait = Duration::from_secs(300);
+    let ran = exec(target, &command, Vec::new(), 4096, wait).await?;
+    ensure!(
+        ran.outcome == Outcome::Exited(0),
+        "the box did not confirm it"
+    );
+    Ok(ran.stdout.trim().parse::<u64>()? * 1024)
 }
 
 /// Check the image as it booted, without cleaning away evidence.
@@ -1384,7 +1415,7 @@ mod tests {
 
         // What the box does with it, minus the transport.
         let file = dirty.file.path();
-        let unpack = unpack("\"$WORK\"", &dirty.reference);
+        let unpack = unpack("\"$WORK\"", "\"$KEPT\"", &dirty.reference);
         let out = std::process::Command::new("/bin/sh")
             .args(["-c", &unpack])
             .env_clear()

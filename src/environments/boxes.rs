@@ -21,7 +21,7 @@ pub(super) mod rules;
 mod snapshot;
 pub(crate) mod upkeep;
 
-pub(crate) use lease::{driver, heartbeat};
+pub(crate) use lease::{clear, driver, heartbeat};
 use rules::{Viewer, may_take};
 
 use crate::{

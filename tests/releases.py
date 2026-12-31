@@ -180,6 +180,13 @@ def exercise(h, project, fresh):
     assert "building 1.0.0 from " + tip in log and "tested 1.0.0" in log, log
     assert again == 1 and "published already" in refused, refused
     release, folder = published("1.0.0")
+    # Afterwards, on its own, the server clears away what the work left.
+    log = Path(h.state) / "releases" / sql("SELECT id FROM releases WHERE version='1.0.0' AND status='published'") / "log"
+    end = time.monotonic() + 30
+    while "Cleaned up after the release: " not in log.read_text():
+        assert time.monotonic() < end, log.read_text()
+        time.sleep(0.1)
+    assert "Not cleaned" not in log.read_text(), log.read_text()
     assert release["body"].startswith(notes + "\n\n---\n") and release["prerelease"] is False, release["body"]
     assert git("rev-parse", "refs/tags/v1.0.0") == tip and release["target_commitish"] == tip
     assert git_push.git("-C", str(repo), "rev-parse", "HEAD") == base, "the checkout is left alone"

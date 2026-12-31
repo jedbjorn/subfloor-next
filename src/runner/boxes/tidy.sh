@@ -37,12 +37,25 @@ done
 if [ "$mode" = remove ]; then
     rmdir .sf-tests 2>/dev/null || :
 fi
+# Only the project of this or the next loan ($4) finds its compiled code
+# again. A checkout without any goes whole.
+kept=.cache/subfloor/kept
+for old in "$kept"/*; do
+    [ "$old" = "$kept/${4:-}" ] || remove "$old"
+done
 if [ -n "${2:-}" ]; then
+    if [ "$2" = "${4:-}" ] && [ -d "work/$2" ] &&
+        (cd "work/$2" && [ -n "$(sf_tagged)" ] && sf_clean) </dev/null >/dev/null 2>&1; then
+        remove "$kept/$2"
+        mkdir -p -m 700 "$kept"
+        mv -- "work/$2" "$kept/$2"
+    fi
     remove "work/$2"
     # Keep an empty work directory if it predated the checkout.
     if [ -d .cache/subfloor/scratch/new-work ]; then rmdir work 2>/dev/null || :; fi
 fi
 remove .cache/subfloor/scratch
+if [ "$mode" = remove ]; then rmdir "$kept" 2>/dev/null || :; fi
 
 # Inspect the actual disk after cleanup, including interrupted transfers,
 # workspaces the paired runner never finished and former accounts. Without
@@ -165,6 +178,11 @@ RUNNER
         for parent in .config .config/subfloor-next .cache .cache/subfloor work; do
             [ ! -L "$home/$parent" ]
         done
+        # A former account borrows no more, so nobody would use this again.
+        if [ "$home" != "$1" ]; then
+            [ "$4" != remove ] || rm -rf -- "$home/.cache/subfloor/kept"
+            [ ! -e "$home/.cache/subfloor/kept" ]
+        fi
         # A disconnected runner may hold its lock before creating .sf-tests.
         state="$home/.config/subfloor-next"
         if [ "$4" = remove ] && [ -n "$3" ] && [ -f "$state/dev-machine" ] &&

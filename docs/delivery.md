@@ -347,6 +347,8 @@ Changes in merged work that are neither in the merge nor in the run's patch are 
 
 Files under `shared/` that Git does not have go to `shared/` in the project's own checkout, at the same path. Nothing there is overwritten: a different file of that name gets the start of the chat's ID in its name. They are for a little while, so the server removes each 30 days later unless it was changed.
 
+Cargo's `target` folders in all worktrees together take up to 40 GB. Over that, the server removes those of the chats that were quiet longest, and the next build there starts cold.
+
 A worktree in use is left alone: a turn, a background job or a check, an open terminal in it, or a question that waits for you, for up to seven days. What cannot be removed or saved now is tried again later. The server only touches worktrees and refs it made itself.
 
 ### Private details
@@ -451,6 +453,8 @@ For guest tests, an optional `test_box` object names the `platform` (`linux`, `m
 The server does what no agent may do. It checks that the commit is on the default branch and the version is new, looks for secrets and private details in the notes, the files and the archives in them, writes `SHA256SUMS`, signs it with a key only the server has, uploads everything as a draft, makes the tag, publishes, downloads every file again and compares it. Nobody sees half a release, and an existing tag never moves.
 
 One line on the project's chat page says where it stands, with **Stop**. When GitHub is away for a moment or asks to wait, the server tries again by itself. After a confirmed failure, **Try again** goes on at the step that failed and **Clean up** takes the draft away. If a test ended without a result, check what ran before starting a new release. When the code has to change, merge the fix and start the same version again. **Settings → Releases** lists them with their logs. An admin can choose **Allow** there for a value that is safe to publish.
+
+Once a release is published, the server cleans up after the work in the background: Cargo's `target` folders in the project's worktrees and its own checkout, the [kept folders](jobs.md#compiled-code-that-stays) of its checks and jobs, its compiled code on idle test machines, copies an unfinished server update left, and provider session files of reviews and other steps that ended more than 14 days ago. What is in use stays, and so does the session of every chat you can still continue. A checkout this server itself runs from keeps its `target`. One line in the release's log says how much was freed and what could not be cleaned. The release is over by then, whatever comes of it.
 
 Publishing never deploys to a server. If it does in your project, say so under **Settings → Releases → Publishing deploys to a server**. Then everything is made ready and waits for an admin's **Publish**. Until someone answers, the answer for merging counts. A release started by a member who is no admin waits as well.
 

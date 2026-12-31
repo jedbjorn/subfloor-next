@@ -289,6 +289,7 @@ async fn rolling_handoff() {
         release(&second).await;
         assert_eq!(disk(), baseline);
     }
+    warm_checkout(&app, a, b, &home).await;
     application_data(&app, machine, a, b, &root).await;
     restored_setting(&app, machine, a, &home).await;
     verified_drift(&app, machine, b, &root).await;
@@ -570,6 +571,60 @@ async fn restored_setting(app: &App, machine: Uuid, project: Uuid, home: &Path) 
             .unwrap()
             .is_empty()
     );
+}
+
+// Compiled code waits for the same project's next loan, with files that did
+// not change left as they were. Nothing else does, and nobody else gets it.
+async fn warm_checkout(app: &App, a: Uuid, b: Uuid, home: &Path) {
+    let name = a.simple().to_string()[..12].to_owned();
+    let kept = home.join(".cache/subfloor/kept").join(&name);
+    let source = app.cfg.state.join("A");
+    fs::write(source.join(".gitignore"), "/target/\n.env\n").unwrap();
+    fs::write(source.join("same"), "same").unwrap();
+    fs::write(source.join("changed"), "one").unwrap();
+    let build = r#"cd ~/work/*/
+        mkdir -p target/debug; echo tag > target/CACHEDIR.TAG; echo compiled > target/debug/object
+        echo private > .env; echo left > left; touch -d 2020-01-01 same"#;
+
+    let first = turn(app, a).await;
+    borrow(&first, "Pool").await.unwrap();
+    assert_eq!(first.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&first, build).await;
+    fs::write(source.join("changed"), "two").unwrap();
+    let check = r#"cd ~/work/*/
+        test "$(cat target/debug/object)" = compiled && test "$(cat changed)" = two
+        test "$(date -r same +%Y)" = 2020 && test ! -e .env && test ! -e left
+        test -z "$(git status --porcelain)""#;
+    // A second send in the same loan, then one in the next.
+    assert_eq!(first.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&first, check).await;
+    run(&first, build).await;
+    release(&first).await;
+    assert!(kept.join("target/debug/object").exists() && !home.join("work").exists());
+    assert!(!kept.join(".env").exists() && !kept.join("left").exists());
+
+    let next = turn(app, a).await;
+    borrow(&next, "Pool").await.unwrap();
+    assert_eq!(next.handle(Request::Put).await.unwrap()["state"], "put");
+    assert!(!kept.exists());
+    run(&next, check).await;
+    release(&next).await;
+    assert!(kept.exists());
+
+    let other = turn(app, b).await;
+    borrow(&other, "Pool").await.unwrap();
+    assert!(!kept.exists(), "another project's loan found it");
+    release(&other).await;
+
+    let last = turn(app, a).await;
+    borrow(&last, "Pool").await.unwrap();
+    assert_eq!(last.handle(Request::Put).await.unwrap()["state"], "put");
+    run(&last, build).await;
+    // Held: a release that is published now leaves it alone.
+    assert_eq!(lease::clear(app, a).await.unwrap(), (0, vec![]));
+    release(&last).await;
+    let (freed, silent) = lease::clear(app, a).await.unwrap();
+    assert!(freed > 0 && silent.is_empty() && !kept.exists());
 }
 
 async fn verified_drift(app: &App, machine: Uuid, project: Uuid, root: &Path) {

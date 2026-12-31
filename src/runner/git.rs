@@ -189,6 +189,48 @@ pub(super) async fn task_copy(repo: &Path, tree: &str, dir: &Path) -> Result<()>
     Ok(())
 }
 
+/// The file that marks a folder as a cache its tool can make again
+/// (<https://bford.info/cachedir>). Cargo puts it in `target`.
+pub(super) const CACHE: &str = "CACHEDIR.TAG";
+
+/// The ignored folders of `dir` that carry the tag. `git` reads its files.
+pub(super) async fn tagged(mut git: Command, dir: &Path) -> Result<Vec<String>> {
+    git.args(["ls-files", "--others", "--ignored", "--exclude-standard"])
+        .args(["--directory", "-z"]);
+    let names = process::output(&mut git, 64 << 20).await?;
+    Ok(names
+        .split_terminator('\0')
+        .filter(|name| name.ends_with('/') && dir.join(name).join(CACHE).is_file())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Bring a copy of an earlier tree to `tree`. Only files that differ are
+/// written: the others keep their times, by which a compiler sees what
+/// changed. Of everything else in the copy, only tagged folders stay.
+pub(super) async fn renew_copy(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
+    let scratch = process::scratch()?;
+    let index = scratch.path().join("index");
+    let run = || {
+        let mut cmd = git(repo);
+        cmd.env("GIT_INDEX_FILE", &index).env("GIT_WORK_TREE", dir);
+        cmd
+    };
+    process::output(run().args(["read-tree", tree]), 16384).await?;
+    // By content, whatever the times say. What differs is written next.
+    let mut compare = run();
+    compare.args(["update-index", "-q", "--refresh"]);
+    process::execute(&mut compare, &[], |p| process::capture(p, 1024)).await?;
+    process::output(run().args(["checkout-index", "--all", "--force"]), 16384).await?;
+    let mut clean = run();
+    clean.args(["clean", "-ffdxq"]);
+    for name in tagged(run(), dir).await? {
+        clean.args(["-e", &format!("/{name}")]);
+    }
+    process::output(&mut clean, 16384).await?;
+    Ok(())
+}
+
 /// A second copy for a review to run things in, with the candidate's history:
 /// a repository of its own at the base revision with the candidate staged.
 /// It reads the project's objects and has none of its settings, remotes or

@@ -14,7 +14,8 @@ if ! command -v initdb >/dev/null; then
         unset pg_bin
     fi
 fi
-export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+# Half of the processors: other work shares the computer.
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$((($(getconf _NPROCESSORS_ONLN) + 1) / 2))}
 export SF_STATE="${SF_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next}"
 # An explicit SF_PORT wins. Otherwise use the port a first start stored when
 # 39170 was taken, else 39170. SF_PORT_DEFAULT marks a port nobody chose.

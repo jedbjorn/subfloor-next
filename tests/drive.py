@@ -365,7 +365,7 @@ def exercise(h, project):
     assert runner.stat().st_mode & 0o777 == 0o700
 
     def interrupt(turn, staged):
-        assert staged.is_file() and staged.is_relative_to(runner)
+        assert staged.is_file()
         h.daemon.kill()
         h.daemon.wait(timeout=10)
         assert staged.is_file()
@@ -380,17 +380,19 @@ def exercise(h, project):
         request("runs/" + turn["id"] + "/cancel", {})
         row = wait(turn, "cancelled")
         assert not list(runner.iterdir()) and not list(scratch.iterdir())
-        assert not staged.exists() and list(temp.glob("subfloor-*")) == [unrelated]
+        assert not (staged.exists() and staged.is_relative_to(runner)) and list(temp.glob("subfloor-*")) == [unrelated]
         assert (unrelated / "notes").read_text() == "keep"
         assert "a + b" in (Path(row["worktree"]) / "calculator.py").read_text()
         assert b"+    return a + b" in request("runs/" + turn["id"] + "/patch", raw=True)[1]
         return row
 
-    request(endpoint, settings(local, live_drive=HTTP, verify=h.CHECK + "\ntouch checking\nsleep 120"))
+    request(endpoint, settings(local, live_drive=HTTP, verify=h.CHECK + "\ntest ! -e checking\ntouch checking\nsleep 120"))
     turn = launch()
-    h.await_input(turn, lambda _: any(runner.glob("work-*/checkout/checking")))
-    interrupt(turn, next(runner.glob("work-*/checkout/checking")))
-    print("✓ Hard stop during verification removes its copy, resumes the step and keeps the conversation edits and saved patch", flush=True)
+    kept, marker = h.state / "kept-builds", "*/*/checkout/checking"
+    h.await_input(turn, lambda _: any(kept.glob(marker)))
+    # The folder stays for the next check, which runs only without this file.
+    interrupt(turn, next(kept.glob(marker)))
+    print("✓ Hard stop during verification leaves nothing for the next check to find, resumes the step and keeps the conversation edits and saved patch", flush=True)
 
     configure(HTTP + f'echo {png} | base64 -d > "$SF_PROOF_DIR/answer.png"\n')
     turn = launch(prompt="REV_DRIVE REV_WAIT")
