@@ -1804,7 +1804,6 @@ async fn execute(
         Some(snapshot) if status == "complete" => snapshot.answer(result.answer),
         _ => (result.answer, None),
     };
-    // Decide at publication, not when the worker later finds the jobs finished.
     // Missing usage readings may prevent a new turn, never undo this answer.
     let can_continue = result.readings_saved || a.lead_policy.is_none();
     let save = sqlx::query("WITH draft AS (
@@ -1819,12 +1818,12 @@ async fn execute(
         question=CASE WHEN NOT cancel_requested THEN $9 END,
         job_wake=CASE WHEN job_wake<>'pending' THEN job_wake
             WHEN $9::text IS NOT NULL OR cancel_requested THEN 'skipped'
-            WHEN NOT EXISTS (SELECT FROM background_jobs WHERE source_run=$1 AND state IN ('queued','running')) THEN 'off'
+            WHEN NOT $15 THEN 'off'
             WHEN NOT $14 THEN 'skipped' ELSE 'pending' END
         FROM conversations c JOIN projects p ON p.id=c.project_id WHERE runs.id=$1 AND c.id=runs.conversation_id")
         .bind(id).bind(status).bind(progress).bind(answer.replace('\0',"")).bind(result.diff).bind(result.verification.replace('\0',""))
         .bind(result.session).bind(result.compacted).bind(result.question).bind(draft).bind(sqlx::types::Json(result.checks))
-        .bind(receipts).bind(pending).bind(can_continue);
+        .bind(receipts).bind(pending).bind(can_continue).bind(result.jobs_left);
     if let Some(mut tx) = publication {
         save.execute(&mut *tx).await?;
         tx.commit().await?;

@@ -130,6 +130,17 @@ impl Agent {
         }
     }
 
+    /// Whether a job of this turn is still queued or running.
+    pub(crate) async fn unfinished(&self) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM background_jobs
+                WHERE source_run=$1 AND state IN ('queued','running'))",
+        )
+        .bind(self.source)
+        .fetch_one(&self.app.db)
+        .await
+    }
+
     fn caller(&self) -> crate::environments::boxes::Caller {
         crate::environments::boxes::Caller {
             app: self.app.clone(),

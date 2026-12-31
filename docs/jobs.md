@@ -34,7 +34,7 @@ As the local server operator, use the packaged CLI directly with the desired pro
 
 In **Chats**, choose **Jobs** (Background jobs on small screens) to list your latest 100 jobs in the project. Open a job to view its live log and status. Agent-started jobs also appear below the originating chat response and can link back to its conversation. A sprint with a pending follow-up remains on the running board and offers **View jobs** when the original turn finishes.
 
-When an ordinary Ask, Direct Build or unreviewed Team sprint leaves a job queued or running, Subfloor queues one **Job follow-up** in the same chat after the turn and all its jobs finish. The follow-up sees a summary of all those results together, can read the job logs and can resume a compatible native session. Jobs that finished before the answer do not trigger another turn, regardless of how the agent checked them.
+When an ordinary Ask, Direct Build or unreviewed Team sprint leaves a job queued or running when it answers, Subfloor queues one **Job follow-up** in the same chat after the turn and all its jobs finish. The follow-up sees a summary of all those results together, can read the job logs and can resume a compatible native session. This also holds when the job ends while the host still runs its own check. Jobs that finished before the answer do not trigger another turn, regardless of how the agent checked them.
 
 Reviewed and integrated work keeps its own continuation and verification flow, including planner handoffs and Live drive. Setup-authorized ADM turns and host-started turns, including automatic follow-ups, do not trigger another turn.
 

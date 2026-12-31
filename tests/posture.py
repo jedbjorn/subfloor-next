@@ -95,6 +95,18 @@ def exercise(h, project, fresh):
             time.sleep(.1)
         assert len(rows) == 2 and rows[-1]["job_parent"] == turn["id"], (number, rows)
         assert "Job said changed." in rows[-1]["answer"], (number, rows[-1])
+    # A job the answer left running wakes the chat, though the host check outlasts it.
+    api(url, {**project, "verify": "sleep 6\n" + h.CHECK})
+    turn = ask("queue background while the check runs", status="verified", kind="build")
+    job = api(f"jobs/{turn['jobs'][0]['id']}")
+    assert job["state"] == "succeeded" and job["finished_at"] < turn["finished_at"], turn
+    until = time.monotonic() + 60
+    while len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) < 2 or rows[-1]["status"] in ("queued", "running"):
+        assert time.monotonic() < until, rows
+        time.sleep(.1)
+    assert len(rows) == 2 and rows[0]["job_wake"] == "queued" and rows[1]["job_parent"] == turn["id"], rows
+    assert rows[1]["status"] == "verified" and rows[1]["job_wake"] == "off", rows
+    api(url, project)
     api("server/commands", {"mode": "approve"})
     assert before == (ops_admin.git(root, "rev-parse", "HEAD"), (root / "calculator.py").read_text())
     assert ops_admin.git(root, "status", "--porcelain") == ""
