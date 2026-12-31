@@ -218,7 +218,7 @@ def verify(archive, args):
         subprocess.run(["bin/sf", "--version"], cwd=tree, env=env, check=True)
         suites = []
         if args.exercise:
-            suites.extend([["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
+            suites.extend([[], ["--context", "--browser"], ["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
                            ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
                            ["--legacy"], ["--legacy-ui"], ["--starters"], ["--role-starters"], ["--attach"], ["--attach-ui"], ["--families"], ["--families-ui"],
@@ -277,7 +277,7 @@ def verify(archive, args):
                 suite_env["SF_TEST_MIGRATIONS"] = str(ROOT / "migrations")
             if captures:
                 # Suites can use the same file names for different user journeys.
-                destination = captures / "-".join(flag.removeprefix("--") for flag in flags)
+                destination = captures / ("-".join(flag.removeprefix("--") for flag in flags) or "default")
                 destination.mkdir(mode=0o700)
                 suite_env["SF_SCREENSHOTS"] = str(destination)
             subprocess.run([sys.executable, "-B", "tests/integration.py", *flags], cwd=tree, env=suite_env, check=True)
