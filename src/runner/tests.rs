@@ -61,6 +61,8 @@ impl Fixture {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "base"]);
         fs::write(repo.join("app.txt"), "dirty\n").unwrap();
+        fs::create_dir_all(dir.path().join("home/.codex")).unwrap();
+        fs::create_dir(dir.path().join("home/.claude")).unwrap();
         let cli = dir.path().join("mock codex");
         fs::write(&cli, FAKE).unwrap();
         fs::set_permissions(cli, fs::Permissions::from_mode(0o700)).unwrap();
@@ -74,7 +76,7 @@ impl Fixture {
             mixed: None,
             inbox: None,
             background: None,
-            profile: None,
+            profile: Some(self.0.path().join("home")),
             repo: self.0.path().join("test repo"),
             worktree: self.0.path().join("worktrees/chat"),
             provider: "codex".into(),

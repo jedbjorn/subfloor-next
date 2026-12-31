@@ -38,6 +38,15 @@ fn tool(name: &str) -> Option<PathBuf> {
 
 impl Cluster {
     pub(crate) fn start() -> Option<Self> {
+        let cluster = Self::try_start();
+        assert!(
+            cluster.is_some() || std::env::var_os("SF_REQUIRE_TEST_DB").is_none(),
+            "Release tests need a disposable PostgreSQL cluster. Check initdb, postgres and TMPDIR."
+        );
+        cluster
+    }
+
+    fn try_start() -> Option<Self> {
         let (initdb, postgres) = (tool("initdb")?, tool("postgres")?);
         let dir = tempfile::Builder::new().prefix("sfv").tempdir().ok()?;
         let (data, socket) = (dir.path().join("d"), dir.path().join("s"));

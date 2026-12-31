@@ -1215,7 +1215,8 @@ mod tests {
         lock.try_lock().unwrap();
         assert!(!tidy("remove"));
         assert!(cache.exists() && paired.exists());
-        drop(lock);
+        // A concurrent fork can still have a copy of the descriptor until exec.
+        lock.unlock().unwrap();
         assert!(tidy("remove"));
         assert!(!cache.exists() && !paired.exists());
         assert!(tidy("inspect"));

@@ -207,21 +207,22 @@ def check(h, project, fresh, root):
     #    finds it there. An expired chat is left alone.
     for name, warm in (("claude", 48), ("codex", 23)):
         selection = HARNESSES[name]
+        # Only the last chat of each role is scanned. Set up both negative
+        # cases before making the third eligible in that same scan.
+        early = s.ask("CONTEXT=30000 " + noted(note), selection, role="ADM")
+        cold = s.ask("CONTEXT=30000 " + noted(note), selection, role="REV")
         quiet = s.ask("CONTEXT=30000 " + noted(note), selection)
         cid = quiet["conversation_id"]
-        s.idle(cid, warm - 3)
-        time.sleep(6)
-        assert s.closings(cid) == []
+        s.idle(early["conversation_id"], warm - 3)
+        s.idle(cold["conversation_id"], 61)
         s.idle(cid, warm)
         row, = s.closed(cid)
         assert row["cause"] == "idle", row
+        assert s.closings(early["conversation_id"]) == []
+        assert s.closings(cold["conversation_id"]) == []
         s.press()
         first = s.ask("repeat context", selection)
         assert STOPPED in first["answer"] and len(s.closings(cid)) == 1, s.closings(cid)
-        cold = s.ask("CONTEXT=30000 " + noted(note), selection)
-        s.idle(cold["conversation_id"], 61)
-        time.sleep(6)
-        assert s.closings(cold["conversation_id"]) == []
     print("✓ A quiet chat writes its note 3 minutes before its idle compaction would run, never after expiry", flush=True)
 
     # 8. A restart in the middle runs it again.

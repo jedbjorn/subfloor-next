@@ -462,10 +462,24 @@ def project_records(url,pid,fresh):
     return did
 
 
+def join(pid):
+    invite, = request("state", remote=USER)["invitations"]
+    current = "invitations/" + invite["id"]
+    assert request(current, {"action":"join"}, remote=USER)["project_id"] == pid
+    member = request("state", remote=USER)
+    project, = member["projects"]
+    assert not member["invitations"] and project["shared"]
+    assert project["id"] == pid and project["role"] == "user"
+    return current
+
+
 def membership(url, pid):
     endpoint = url + "/members"
     invite = {"login": USER, "role": "user"}
     assert request(endpoint, invite)["status"] == "invited"
+    if suite != "default":
+        join(pid)
+        return
     pending = request("state?project=" + pid, remote=USER)
     assert pending["projects"] == [] and not pending["runs"] and not pending["presets"]
     assert len(pending["invitations"]) == 1
@@ -480,11 +494,7 @@ def membership(url, pid):
     stale = "invitations/" + request("state",remote=USER)["invitations"][0]["id"]
     request(endpoint, invite)
     request(stale, {"action":"join"}, remote=USER, status=404)
-    current = "invitations/" + request("state",remote=USER)["invitations"][0]["id"]
-    assert request(current, {"action":"join"}, remote=USER)["project_id"] == pid
-    request(current, {"action":"join"}, remote=USER, status=404)
-    assert not request("state", remote=USER)["invitations"]
-    assert request("state", remote=USER)["projects"][0]["shared"]
+    request(join(pid), {"action":"join"}, remote=USER, status=404)
     request(endpoint, remote=USER, status=403)
     request(endpoint, {"login":OWNER,"role":"remove"}, status=400)
     print("✓ Opt-in membership, pending isolation, decline, stale invitation, role and replay checks", flush=True)
@@ -1746,6 +1756,10 @@ def exercise(root):
     if browser and "--context" not in sys.argv and "--retries" not in sys.argv:
         subprocess.run(["node","tests/browser.mjs",str(port),str(root),CHECK],check=True)
         project = request("state")["projects"][0]
+        if suite == "browser":
+            # The receipt and history browser checks each have their own seed.
+            assert project["path"] == str(root) and project["mode"] == "small"
+            return
     else:
         project = request("projects",{"name":"Calculator","path":str(root),"verify":CHECK})
     if "--desktop" in sys.argv:
@@ -2242,11 +2256,6 @@ def exercise(root):
         import role_handoff_ui
         role_handoff_ui.check(sys.modules[__name__], project, fresh)
         return
-    def check_context():
-        context_integrity.exercise(request, wait_for, sql, pid, fresh["id"], USER, port if browser else None)
-    def check_retries():
-        import retries
-        retries.exercise(sys.modules[__name__], project, fresh["id"], port if browser else None)
     if "--footprint" in sys.argv:
         import footprint
         footprint.exercise(sys.modules[__name__], root, pid, fresh["id"])
@@ -2260,12 +2269,13 @@ def exercise(root):
                         HOST, OWNER, USER, pid, fresh["id"]], check=True, timeout=120)
         return
     if "--retries" in sys.argv:
-        check_retries()
+        import retries
+        retries.exercise(sys.modules[__name__], project, fresh["id"], port if browser else None)
         return
     if "--context" in sys.argv or "--browser-only" in sys.argv:
         if "--context" in sys.argv:
             context_integrity.continuity(sys.modules[__name__], project)
-        check_context()
+        context_integrity.exercise(request, wait_for, sql, pid, fresh["id"], USER, port if browser else None)
         return
     if "--outputs" in sys.argv:
         import outputs
@@ -2401,6 +2411,8 @@ def exercise(root):
     if '--jobs' in sys.argv:
         background(project)
         return
+    if suite != "default":
+        sys.exit(f"No handler for {suite}.")
     request(url,project,remote=USER,status=403)
     request(url+"/admin/overview", remote=USER,status=403)
     other=request("state?project="+fresh["id"],remote=USER)
@@ -2422,11 +2434,6 @@ def exercise(root):
     assert request("state",remote=OWNER)["preferences"]["style"]=="Sepia"
     print("✓ Project permissions, personal settings and active-only decision context", flush=True)
 
-    background(project)
-    steering(url)
-    project_presets(url,pid,fresh["id"])
-    routing(url,pid)
-    environments(url,pid,fresh["id"])
     continuity(url,pid)
     did=project_records(url,pid,fresh)
     result=turn("build","Fix arithmetic and try a forbidden link")
@@ -2482,11 +2489,7 @@ def exercise(root):
     assert request("state")["preferences"]["profile"]=="Reading"
     assert request(url+"/docs/"+did)["body"]=="Updated durable version."
     print("✓ Sprint state, remote fail-closed, queue, cancellation and restart",flush=True)
-    check_retries()
-    check_context()
     revoke(url)
-    import one_server
-    one_server.exercise()
     pair_serve()
 
 
@@ -2530,6 +2533,8 @@ def private_network():
 
 
 if __name__=="__main__":
+    from suites import resolve
+    suite = resolve(sys.argv[1:])
     private_network()
     if "--one-server" in sys.argv:
         import one_server

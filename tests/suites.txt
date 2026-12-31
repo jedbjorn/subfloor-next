@@ -2,15 +2,15 @@
 # One line is one run: a suite's flag without --, and further flags after it.
 # "default" is the run without a flag, "pilot" is tests/pilot.py.
 # scripts/release/test-all runs them side by side. A new suite gets a line here.
-# Not here: browser-only is part of browser, reviewed-upgrade runs from tests/upgrade_review.py.
+# Not here: browser-only combines workspace and history, reviewed-upgrade runs from tests/upgrade_review.py.
 update
 browser
+context --browser
 permissions
 desktop
 native-opencode
 delivery
 default
-conversation
 resume
 draft-pr
 releases
@@ -116,7 +116,6 @@ github-boundary
 git-status
 converter-ui --converter-desktop
 fleet
-report
 role-handoff-ui
 specs-ui
 work-labels
@@ -149,10 +148,9 @@ native-questions
 attention-ui
 communication-ui
 environments
-planner-records
 questions-cli
 references
-retries
+retries --browser
 routing
 sprint-go
 fleet-ui
@@ -171,9 +169,7 @@ steering
 steering-ui
 vault-ui
 native-mixed
-revoke
 bridge
-context
 diagnostics-ui
 model-list
 project-metadata
@@ -193,3 +189,11 @@ footprint
 disk
 disk-ui
 scheduler
+
+# Available by name. The combined UI runs and default cover these.
+[focused]
+context
+report
+planner-records
+retries
+revoke

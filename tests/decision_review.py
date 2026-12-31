@@ -17,6 +17,7 @@ def exercise(h, project, fresh, fake, key, submit):
     url = f"projects/{pid}"
     home = Path(h.env["CODEX_HOME"])
     calls = home / "compilations.jsonl"
+    release = home / "writer-release"
     cases = {c["case"]: c for c in json.loads(Path("src/decisions/cases.json").read_text())["cases"]}
     said_or_written = []  # every line and message of this suite: none may be in the log
     numbers = iter(range(1, 10_000))
@@ -24,12 +25,13 @@ def exercise(h, project, fresh, fake, key, submit):
     # Helpers.
 
     def writer(*rules):
-        """Script the writer afresh: (a text the prompt holds, its answers[, seconds it takes])."""
+        """Script the writer afresh: (a text the prompt holds, its answers[, seconds it takes or "hold"])."""
         script = [{"has": r[0], "answers": [r[1]] if isinstance(r[1], str) else list(r[1]), "delay": (r[2:] or [0])[0]}
                   for r in rules]
         (home / "writer.json").write_text(json.dumps({"rules": script}))
         (home / "writer-counts.json").unlink(missing_ok=True)
         calls.unlink(missing_ok=True)
+        release.unlink(missing_ok=True)
 
     def written():
         return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
@@ -212,7 +214,7 @@ def exercise(h, project, fresh, fake, key, submit):
     api("server/decisions", {"limit": 30})
     assert len(in_force(shop["stream"])) == 5 and len(receipts("left")) == 3
     api("server/decisions", {"limit": 20})
-    time.sleep(4)
+    # Both chat jobs above finished while the long records were due.
     assert not fake.passes and not written() and sql("SELECT count(*) FROM entry_jobs WHERE why='record'") == "0"
     assert all(first(r)["distil"] == "waits" for r in waiting) and not any(logged(r) for r in waiting)
     told = context()
@@ -522,7 +524,7 @@ def exercise(h, project, fresh, fake, key, submit):
     assert all(first(e)["status"] == "active" for e in (*old, new)) and log_is(new, ["judged:too_many"]) and not written()
     # Criterion 13: the person wins a race. An input is edited while the writer waits.
     old_line, new_line = pair("Race")
-    writer((new_line, "Race: reports go out weekly, to admins only.", 8))
+    writer((new_line, "Race: reports go out weekly, to admins only.", "hold"))
     card = area()["card"]
     old = file("Race: weekly reports", old_line, card=card)
     skip(old)
@@ -530,6 +532,7 @@ def exercise(h, project, fresh, fake, key, submit):
     later(new["chat"])
     until(written, "the writer was not called")
     mine = api(f"entries/{old['id']}", {"revision": 1, "body": "Race: reports go out monthly."})["entry"]
+    release.touch()
     done(new)
     assert mine["status"] == "active" == first(new)["status"] and "now" not in read(new)
     assert set(in_force(first(new)["stream"]["id"])) == {"Race: reports go out monthly.", new_line}
@@ -581,12 +584,11 @@ def exercise(h, project, fresh, fake, key, submit):
     assert [s["name"] for s in placed["streams"]] == ["Screens and chat"]
     assert fake.asked("1", c["new"]["line"])[0]["state"]["place"] == "no stream yet"
     undo(placed)
-    time.sleep(4)
-    assert now(loose)["stream"] is None and len(fake.asked("4h", c["new"]["line"])) == 1
     fake.on("1", line="Loose: nowhere", scores={"project": .3})
     nowhere = file("Loose: about nothing in particular", "Loose: nowhere in particular.")
     later(nowhere["chat"])
     done(nowhere)
+    assert now(loose)["stream"] is None and len(fake.asked("4h", c["new"]["line"])) == 1
     assert now(nowhere)["stream"] is None and fake.asked("4h", "Loose: nowhere") and not receipts(entry=nowhere)
     fake.on("1", line="Loose: everywhere", scores={"project": .7})
     everywhere = file("Loose: about everything", "Loose: everywhere at once.")
@@ -644,7 +646,8 @@ def exercise(h, project, fresh, fake, key, submit):
     assert (was["status"], was["retired_why"], len(was["distilled_into"])) == ("obsolete", "distilled", 3)
     mine = in_force(billing["stream"])
     assert all(mine[line]["distilled_from"]["id"] == rec["id"] and not mine[line]["by_hand"] for line in three)
-    assert read({"id": mine[three[0]]["id"]})["evidence"] == [] or True
+    # A manually filed record has a source link, not chat evidence.
+    assert read(mine[three[0]])["evidence"] == []
     told = context(billing["card"])
     assert all(line in told for line in three) and "what we settled" not in told
     call, = written()
@@ -716,11 +719,12 @@ def exercise(h, project, fresh, fake, key, submit):
     api(f"entries/{rec['id']}/retire", {"revision": first(rec)["revision"]})
     record_pause_over()
     # An edit during the pass: the edit stands, and the lines are dropped.
-    writer(("Fail edit", "Fail edit: the rule.", 8))
+    writer(("Fail edit", "Fail edit: the rule.", "hold"))
     rec = record("Fail edit record\nwith a second line.")
     due(rec)
     until(written, "the writer was not called")
     mine = api(f"entries/{rec['id']}", {"revision": first(rec)["revision"], "body": "Fail edit record\nas I now want it."})["entry"]
+    release.touch()
     until(lambda: sql(f"SELECT count(*) FROM entry_jobs WHERE entry_id='{rec['id']}' AND finished_at IS NULL") == "0", "the pass did not end")
     assert (mine["status"], mine["distil"]) == ("active", "waits") and "Fail edit: the rule." not in in_force()
     assert first(rec)["retired_why"] == "edited"
@@ -804,8 +808,9 @@ def exercise(h, project, fresh, fake, key, submit):
         api(f"entries/{d['id']}/retire", {"revision": d["revision"]})
     sql("UPDATE entry_jobs SET finished_at=clock_timestamp(),ended='done' WHERE finished_at IS NULL")
     backlog = 25
-    # The writer takes a second for each, so that records still wait when the chat files.
-    writer(*((f"Backlog {n:02} ", f"Backlog {n:02}: the first rule.\nBacklog {n:02}: the second rule.", 1) for n in range(1, backlog + 1)))
+    # Hold the fourth writer until the chat filing is ready in the same queue.
+    writer(*((f"Backlog {n:02} ", f"Backlog {n:02}: the first rule.\nBacklog {n:02}: the second rule.",
+              "hold" if n == 4 else 0) for n in range(1, backlog + 1)))
     fake.on("6a", line="Backlog ", scores={"project": .9})
     for n in range(1, backlog + 1):
         fake.on("6a", line=f"Backlog {n:02}: the first rule.", scores={"project": .9, "impact": .3 + n / 100})
@@ -813,15 +818,19 @@ def exercise(h, project, fresh, fake, key, submit):
     seen_before = {r["id"] for r in receipts()}
     due(*records)
     # A chat filing while records wait: its job runs before the next record.
-    until(lambda: int(sql("SELECT count(*) FROM entry_jobs WHERE why='record' AND finished_at IS NOT NULL AND started_at>now()-interval '5 minutes'")) >= 3,
-          "the backlog did not start", 60)
+    until(lambda: len(written()) == 4, "the fourth backlog writer did not start", 60)
     chat = file("Backlog: and one from chat", "Backlog: said in chat while records wait.", card=shop["card"])
     later(chat["chat"])
+    until(lambda: sql(f"SELECT ready_at IS NOT NULL FROM entry_jobs WHERE entry_id='{chat['id']}'") == "t",
+          "the chat filing did not become ready")
+    release.touch()
     done(chat, timeout=60)
     assert int(sql("SELECT count(*) FROM decisions WHERE distil='waits' AND status='active'")) >= 10
     assert not [r for r in receipts() if r["id"] not in seen_before and r["action"] in ("distilled", "left")]
     assert api("entries/log?project=" + pid)["long_waiting"]["count"] >= 10
     passed(*records, timeout=600)
+    assert sql(f"""SELECT c.finished_at < r.started_at FROM entry_jobs c, entry_jobs r
+                   WHERE c.entry_id='{chat['id']}' AND r.entry_id='{records[4]['id']}'""") == "t"
     until(lambda: len([r for r in receipts("distilled") if r["id"] not in seen_before]) == backlog, "the backlog's receipt did not show", 20)
     mine = in_force()
     assert len(mine) == 20 and all(body.startswith("Backlog ") for body in mine), sorted(mine)
