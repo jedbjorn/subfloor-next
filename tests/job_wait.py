@@ -64,6 +64,13 @@ def exercise(h, project):
     assert "Still running: #" in text and "calculator.py |" in text and "The jobs run." in text, text
     assert "Fix the arithmetic." in text and ".subfloor-outputs/full/job-" in text, text
     until(lambda: [j[1] for j in jobs(run)] == ["failed", "cancelled"], jobs(run))
+    # What the person said to the first turn goes with it.
+    run = launch("JOB_WAIT:passes CONTEXT=150000 hold for steering")
+    h.await_input(run, lambda r: r["input_open"])
+    api(f"runs/{run['id']}/steer", h.update("Keep the name add and finish now"))
+    h.wait_for(run, "verified")
+    turn, = turns()
+    assert not turn["resumed"] and "Keep the name add and finish now" in turn["prompt"], turn
     print("✓ A failure comes back at once, and a large session makes way for a fresh one with a brief", flush=True)
 
     # 3. A failing suite and a job that stands still: told, never stopped.
@@ -102,6 +109,8 @@ def exercise(h, project):
     api(f"runs/{run['id']}/cancel", {})
     h.wait_for(run, "cancelled")
     until(lambda: jobs(run)[0][1] == "cancelled", jobs(run))
+    assert sql(f"SELECT count(*) FROM runs WHERE parent_run='{run['id']}' AND job_wake='pending'") == "0"
+    until(lambda: sql(f"SELECT chat_in_use('{run['conversation_id']}')") == "f", "the chat stays in use")
     print("✓ A restart keeps the wait, a cancelled job ends it, and cancelling the work ends both", flush=True)
 
     # 5. Repairs wait the same way, and leave a large session behind too.
@@ -134,3 +143,17 @@ def exercise(h, project):
             assert usage(done) == "plan,unit1,unit1,unit2,review,conclusion", usage(done)
             assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE parent_run='{run['id']}' AND step='unit'") == "1"
     print("✓ Every unit of a sprint waits for its own job", flush=True)
+
+    # 7. In an ordinary chat a job that ended before the answer brings its
+    # result too, unless the agent saw its end itself.
+    for name, follows in (("ASK_JOB_UNSEEN", True), ("ASK_JOB_LIST", False)):
+        turn = h.wait_for(api(f"projects/{pid}/runs", {"kind": "ask", "prompt": "Look around " + name, "selection": DEV}), "complete")
+        job, = turn["jobs"]
+        assert api(f"jobs/{job['id']}")["finished_at"] < turn["finished_at"], turn
+        chat = lambda: api("state?conversation=" + turn["conversation_id"])["runs"]
+        if follows:
+            until(lambda: len(chat()) == 2 and chat()[1]["status"] == "complete", "no follow-up")
+            assert chat()[1]["job_parent"] == turn["id"] and "Job said over." in chat()[1]["answer"], chat()
+        else:
+            assert turn["job_wake"] == "off" and len(chat()) == 1, chat()
+    print("✓ A chat gets the result of a job its agent never looked at, and only then", flush=True)

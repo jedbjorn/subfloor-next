@@ -535,6 +535,8 @@ struct Row {
     step: bool,
     on_hold: bool,
     on_jobs: bool,
+    /// It waited for jobs and goes on while one of them still runs.
+    beside_jobs: bool,
     seated: bool,
     temporary: bool,
     origin: Option<String>,
@@ -562,6 +564,8 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
         r.parent_run IS NOT NULL AS step,
         r.parent_run IS NOT NULL AND r.status='queued' AND work_on_hold(e) AS on_hold,
         r.parent_run IS NOT NULL AND r.status='queued' AND r.job_wake='pending' AND jobs_hold(e.id) AS on_jobs,
+        r.parent_run IS NOT NULL AND r.status='queued' AND r.job_wake='pending'
+            AND EXISTS(SELECT FROM background_jobs WHERE source_run=e.id AND state IN ('queued','running')) AS beside_jobs,
         ((r.parent_run IS NULL OR r.seat IS NOT NULL) AND team_size(p.mode,coalesce(r.seat,c.role))>0) AS seated,
         (e.mini_return IS NOT NULL OR (e.temporary_mini AND r.seat IS DISTINCT FROM 'PLN')) AS temporary,
         CASE WHEN e.mini_return IS NOT NULL THEN subagent_shell(e.mini_return)
@@ -669,11 +673,13 @@ async fn pass(
                 paused.push((row.id, Wait::Jobs));
                 continue;
             }
-            if server_update {
+            // An update waits for that job too, and only this step can end
+            // it early: no gap comes from holding the step.
+            if server_update && !row.beside_jobs {
                 paused.push((row.id, Wait::Server));
                 continue;
             }
-            if updating_requested.contains(&row.provider) {
+            if updating_requested.contains(&row.provider) && !row.beside_jobs {
                 paused.push((row.id, Wait::Update(row.provider.clone())));
                 continue;
             }

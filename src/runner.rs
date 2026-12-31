@@ -203,8 +203,6 @@ impl Job {
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub readings_saved: bool,
-    /// A background job was unfinished when the answer ended, before any check.
-    pub jobs_left: bool,
     pub base: String,
     pub tree: String,
     pub answer: String,
@@ -744,10 +742,6 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         staged.hide().await;
     }
     let mut reply = reply?;
-    let jobs_left = match &job.background {
-        Some(agent) => agent.unfinished().await?,
-        None => false,
-    };
     if let Some(rules) = &job.rules
         && !job.closing
     {
@@ -764,7 +758,6 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     Ok(Outcome {
         readings_saved: true,
-        jobs_left,
         base: String::new(),
         tree: String::new(),
         telemetry: reply.telemetry,

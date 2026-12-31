@@ -95,10 +95,14 @@ impl Agent {
         };
         match serde_json::from_slice::<Request>(raw).map_err(|_| bad("Invalid job request."))? {
             Request::Start(start) => scope.start(self.project, Some(self.source), start).await,
-            Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
+            Request::List => {
+                let jobs = scope.rows(Some(self.project), None, false).await?;
+                self.told(&jobs).await?;
+                Ok(json!({ "jobs": jobs }))
+            }
             Request::Status { id } => {
                 let job = scope.get(id, false).await?;
-                self.told(&job).await?;
+                self.told(std::slice::from_ref(&job)).await?;
                 Ok(job)
             }
             Request::Tail { id } => {
@@ -116,7 +120,7 @@ impl Agent {
                 if let Some(log) = job["log"].as_str() {
                     job["log"] = files.located(&name, log).into();
                 }
-                self.told(&job).await?;
+                self.told(std::slice::from_ref(&job)).await?;
                 Ok(job)
             }
             Request::Kill { id } => {
@@ -146,28 +150,22 @@ impl Agent {
         }
     }
 
-    /// Whether a job of this turn is still queued or running.
-    pub(crate) async fn unfinished(&self) -> sqlx::Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM background_jobs
-                WHERE source_run=$1 AND state IN ('queued','running'))",
+    /// The agent has the end of these jobs from here: the app does not bring
+    /// them again.
+    async fn told(&self, jobs: &[Value]) -> Api<()> {
+        let ended: Vec<_> = jobs
+            .iter()
+            .filter(|job| !matches!(job["state"].as_str(), Some("queued" | "running")))
+            .filter_map(|job| job["id"].as_i64())
+            .collect();
+        sqlx::query(
+            "UPDATE background_jobs SET result_read=true
+             WHERE id=ANY($1) AND source_run=$2 AND NOT result_read",
         )
+        .bind(ended)
         .bind(self.source)
-        .fetch_one(&self.app.db)
-        .await
-    }
-
-    /// The agent has this job's end from here: the app does not bring it again.
-    async fn told(&self, job: &Value) -> Api<()> {
-        if !matches!(job["state"].as_str(), Some("queued" | "running")) {
-            sqlx::query(
-                "UPDATE background_jobs SET result_read=true WHERE id=$1 AND source_run=$2",
-            )
-            .bind(job["id"].as_i64())
-            .bind(self.source)
-            .execute(&self.app.db)
-            .await?;
-        }
+        .execute(&self.app.db)
+        .await?;
         Ok(())
     }
 

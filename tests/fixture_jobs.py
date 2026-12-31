@@ -44,6 +44,11 @@ def ask(request, shell="/bin/sh"):
                     return f" Listed finished job: exit {job['exit_code']}."
                 assert time.monotonic() < until, job
                 time.sleep(.1)
+        if "ASK_JOB_UNSEEN" in request:
+            import time
+            sc("start --json --label 'Never looked at' -- echo over")
+            time.sleep(4)
+            return " The job ended by itself."
         started = sc("start --json --label 'From an Ask' -- sh -c 'sleep 2; echo changed > calculator.py && cat calculator.py'")
         return f" Job {started['id']} started."
     last = sc("list --json")["jobs"][-1]

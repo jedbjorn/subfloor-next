@@ -23,3 +23,22 @@ CREATE FUNCTION jobs_hold(work uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
             (state IN ('failed','timed_out','lost') AND NOT result_read)
             OR (state='running' AND trouble IS NOT NULL AND NOT trouble_read)))
 $$;
+
+-- As in 0096. A step cancelled while it waited for its jobs waits no more:
+-- a pending wake would keep its chat open for good.
+CREATE OR REPLACE FUNCTION cancel_steps() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE runs SET cancel_requested=true,
+        status=CASE status WHEN 'running' THEN 'running' ELSE 'cancelled' END,
+        progress=CASE status WHEN 'running' THEN 'Stopping…' ELSE 'Cancelled' END,
+        question=CASE status WHEN 'blocked' THEN NULL ELSE question END,
+        finished_at=CASE status WHEN 'running' THEN finished_at ELSE now() END
+    WHERE sprint_run=NEW.id AND status IN ('queued','running','blocked') AND NOT cancel_requested;
+    UPDATE runs SET cancel_requested=true,
+        status=CASE status WHEN 'queued' THEN 'cancelled' ELSE status END,
+        progress=CASE status WHEN 'queued' THEN 'Cancelled' ELSE 'Stopping…' END,
+        finished_at=CASE status WHEN 'queued' THEN now() ELSE finished_at END,
+        job_wake=CASE status WHEN 'queued' THEN 'off' ELSE job_wake END
+    WHERE parent_run=NEW.id AND status IN ('queued','running') AND NOT cancel_requested;
+    RETURN NULL;
+END $$;

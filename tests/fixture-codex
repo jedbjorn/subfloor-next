@@ -674,6 +674,11 @@ if not readonly and ("JOB_WAIT:" in prompt or resumed and "Background jobs you s
     answer = fixture_job_wait.back(prompt, resumed, home_dir)
     if answer is None and not ("REPAIR" in prompt or "\nAssigned unit: " in prompt):
         import fixture_units
+        while "hold for steering" in prompt:
+            msg = receive("turn/steer")
+            reply(msg, turnId=turn)
+            if "finish now" in msg["params"]["input"][0]["text"]:
+                break
         answer = fixture_units.apart(request)
         if answer is None:
             path = Path("calculator.py")

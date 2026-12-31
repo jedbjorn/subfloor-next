@@ -1031,14 +1031,18 @@ impl Sprint<'_> {
             self.save("development", "DEV is continuing the build", None)
                 .await?;
         }
-        if self.plan.part.is_some() {
+        // A new session after a wait has nothing the person said to the turn
+        // before it, and the chat's history leaves this run out.
+        if self.plan.part.is_some() || self.waited.is_some() {
             let said = self.updates().await?;
             if !said.is_empty() {
                 let said: Vec<_> = said.into_iter().map(|(body, _)| body).collect();
-                job.prompt += &format!(
-                    "\nWhat the person answered since the sprint was planned. Follow it: {}\n",
-                    json!(said)
-                );
+                let since = if self.plan.part.is_some() {
+                    "What the person answered since the sprint was planned."
+                } else {
+                    "What the person said while this work ran."
+                };
+                job.prompt += &format!("\n{since} Follow it: {}\n", json!(said));
             }
         }
         job.prompt += self.restart_note();
