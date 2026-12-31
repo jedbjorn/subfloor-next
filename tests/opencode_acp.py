@@ -1087,7 +1087,7 @@ while True:
             assert "missing addition regression test" in prompt
             Path("test_add.py").write_text("# missing addition regression test\n"
                                           "from calculator import add\nassert add(1,2)==3\n")
-            answer = "Added a regression test."
+            answer = "Added a regression test.\nChecked: test_add.py — passed"
         else:
             if "stopped at a usage limit" in prompt and "LIMIT_DEV_" in prompt:
                 # Took over a step another lead began: its edits are on disk.

@@ -284,6 +284,8 @@ def review(prompt):
         added = {name: text for name, text in added.items() if f"b/{name}\n" in patch}
         Path(os.environ["CLAUDE_CONFIG_DIR"], "reviewed-files.json").write_text(json.dumps({"files": added, "patch": patch}))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+    if Path("repair.patch").is_file() and not Path("repair.patch").read_bytes():
+        assert "do not review it again" in prompt
     if scope["spec"] is not None:
         assert scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"] and scope["spec_corrections"]["made"]
     if not evidence["passed"]:
@@ -315,6 +317,7 @@ def review(prompt):
     # A long check log comes short, with the whole of it as a file.
     for name in re.findall(r"in (\.subfloor-outputs/full/[\w.-]+)", evidence["verification"]):
         assert Path(name).stat().st_size > 100000 and "[redacted" not in Path(name).read_text()
+    whole = prompt
     changes = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
     failing = github_checks(prompt)
     if scope.get("sprint_unit"):
@@ -393,6 +396,9 @@ def review(prompt):
         assert inline["repair"] == Path("repair.patch").read_text()
         if "REV_NO_FIX" not in prompt and "CI_LEAVE" not in prompt:
             assert "missing addition regression test" in Path("repair.patch").read_text()
+    if Path("candidate/test_add.py").exists():
+        # Of DEV's report REV gets the tests it names, and nothing else.
+        assert "\nTests DEV says it ran" in whole and '["test_add.py — passed"]' in whole and "DEV added" not in whole
     if "FINAL_" in prompt and Path("candidate/calculator.py").read_text().count("missing addition regression test") == 3:
         return json.dumps(dict(tree=tree, verdict="approved", evidence="DEV repaired the draft finding."))
     gap = "Add the missing addition regression test in test_add.py." if (
@@ -525,4 +531,4 @@ def repair(prompt):
         return f"DEV addressed the round {n - 1} findings."
     if "REV_NO_FIX" not in prompt:
         Path("test_add.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n")
-    return "DEV added an addition regression test."
+    return "DEV added an addition regression test.\nChecked: test_add.py — passed"

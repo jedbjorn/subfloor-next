@@ -4,6 +4,6 @@ Trace the code where the docs are missing or stale, and name where they disagree
 
 For each important promise say how it can be checked here: the tool or dev target, the action and the observable pass. A missing one is a prerequisite to resolve. Say what only the operator can accept.
 
-Name an achievable way to see each unit working before it merges, or the whole where there is one build: a person's steps on a throwaway machine, or in the checkout. "Only testable in production" is a valid answer; then say what to look at there.
+For each unit, or the whole where there is one build, name the tests that cover it. Do not ask for whole suites or a live check: all tests and a live drive come once, before a release. Only when the person asked for a live check, name the steps to try. "Only testable in production" is a valid answer; then say what to look at there.
 
 Never put an acceptance point in a spec that the work cannot meet or an exact figure the build cannot guarantee. When you specify something that repeats, retries or waits, say how it gets out when it cannot make progress. It must say what stopped it, flag it where the person will see it, and go on with the rest.
