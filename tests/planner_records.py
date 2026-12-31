@@ -31,7 +31,7 @@ def exercise(h, project):
     sprint = {"kind":"sprint", "feature_id":feature, "selection":dev, "planner":dev, "reviewer":rev}
     before = revision()
     launch = {**sprint, "request_id":str(uuid.uuid4()), "expected_plan_revision":before,
-              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW VERIFY_MUTE"}
+              "prompt":"Private brief REV_REPAIR_STEER REV_HIGH REV_LOW VERIFY_MUTE. Do a live check."}
     turn = request(runs, launch)
     active = h.await_input(turn, lambda r:r["delivery"]["stage"] == "repair" and r["input_open"])
     assert request(runs, launch) == turn

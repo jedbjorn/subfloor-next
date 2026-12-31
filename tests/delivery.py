@@ -450,8 +450,8 @@ def exercise_roles(h, project):
     d=full["delivery"]
     assert d["stage"]=="concluded" and d["plan"]["estimate_minutes"]==[2,5]
     assert "timeout_seconds" not in d and "timeout_seconds" not in request("state")
-    assert usage(full)=="plan,lead,review,repair,recheck,verification,conclusion"
-    assert [r["role"] for r in request("models")["recent"][:7]]==["PLN","REV","REV","DEV","REV","DEV","PLN"]
+    assert usage(full)=="plan,lead,review,repair,recheck,conclusion"
+    assert [r["role"] for r in request("models")["recent"][:6]]==["PLN","REV","DEV","REV","DEV","PLN"]
     first,last=d["rounds"]
     assert [x["severity"] for x in first["findings"]]==["low","medium","high"]
     assert first["flags"]==last["flags"] and len(last["flags"])==1
@@ -466,7 +466,7 @@ def exercise_roles(h, project):
     cli=wait(h.cli("run",pid,"sprint","PLN_BAD_ESTIMATE","--plan","--plan-provider","codex",
                    "--review-provider","claude","--provider","claude","--model","sonnet","--repairs","0"),"verified")
     assert cli["delivery"]["repairs"]==0 and "estimate_minutes" not in cli["delivery"]["plan"]
-    assert usage(cli)=="plan,lead,review,verification,conclusion"
+    assert usage(cli)=="plan,lead,review,conclusion"
     resumed=wait(request(runs,{"kind":"sprint","prompt":"require resume","conversation_id":cli["conversation_id"],
                                "selection":claude}),"verified")
     assert resumed["context_stats"]["resumed"]
@@ -476,7 +476,7 @@ def exercise_roles(h, project):
         blocked=verify(marker,"blocked")
         assert usage(blocked)=="plan" and not blocked["delivery"]["rounds"] and not count(blocked,"delivery_documents")
     bad=verify("PLN_BAD_DOCS","blocked")
-    assert usage(bad)=="plan,lead,review,verification,conclusion"
+    assert usage(bad)=="plan,lead,review,conclusion"
     assert not count(bad,"delivery_documents") and not bad["delivery"]["conclusion"]
     assert bad["delivery"]["rounds"][0]["verdict"]=="approved" and bad["diff"] and bad["verification"]
     waiting=launch("PLN_WAIT_DOCS")
@@ -589,7 +589,7 @@ def exercise_roles(h, project):
     assert sql(f"SELECT restarts FROM runs WHERE parent_run='{suspended['id']}' AND step='conclude'")=="1"
     request(f"runs/{suspended['id']}/cancel",{})
     interrupted=wait(suspended,"cancelled")
-    assert usage(interrupted)==usage(cancelled)=="plan,lead,review,verification"
+    assert usage(interrupted)==usage(cancelled)=="plan,lead,review"
     assert count(interrupted,"delivery_documents")==0 and interrupted["diff"]
     print("✓ PLN reserve updates reroute DEV and conclusion, an interrupted close resumes, a cancelled one is never replayed",flush=True)
 

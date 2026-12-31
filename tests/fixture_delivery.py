@@ -184,6 +184,20 @@ def bot_pr(prompt, tree):
 
 
 def review(prompt):
+    reply = judged(prompt)
+    if 'Set "live_check":true in the object' not in prompt:
+        return reply
+    assert json.loads(prompt.splitlines()[-1])["live_check"] is False
+    # The stand-in REV reads the request, and says so once: later rounds are not asked.
+    scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
+    assert not scope.get("sprint_unit"), "a unit has no live check"
+    if "Do a live check." not in scope["assignment"]:
+        return reply
+    reply = json.loads(reply)
+    return json.dumps(reply | ({"live_check": True} if reply["verdict"] == "approved" else {}))
+
+
+def judged(prompt):
     assert "Use that line for nothing else" not in prompt
     if prompt.startswith("Subfloor. Role REV. Final review."):
         schema = json.loads(prompt.splitlines()[-1])
@@ -293,6 +307,8 @@ def review(prompt):
         added = {name: text for name, text in added.items() if f"b/{name}\n" in patch}
         Path(os.environ["CLAUDE_CONFIG_DIR"], "reviewed-files.json").write_text(json.dumps({"files": added, "patch": patch}))
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+    if Path("repair.patch").is_file() and not Path("repair.patch").read_bytes():
+        assert "do not review it again" in prompt
     if scope["spec"] is not None:
         assert scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"] and scope["spec_corrections"]["made"]
     if not evidence["passed"]:
@@ -324,6 +340,7 @@ def review(prompt):
     # A long check log comes short, with the whole of it as a file.
     for name in re.findall(r"in (\.subfloor-outputs/full/[\w.-]+)", evidence["verification"]):
         assert Path(name).stat().st_size > 100000 and "[redacted" not in Path(name).read_text()
+    whole = prompt
     changes = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
     failing = github_checks(prompt)
     if scope.get("sprint_unit"):
@@ -405,6 +422,9 @@ def review(prompt):
         assert inline["repair"] == Path("repair.patch").read_text()
         if "REV_NO_FIX" not in prompt and "CI_LEAVE" not in prompt:
             assert "missing addition regression test" in Path("repair.patch").read_text()
+    if Path("candidate/test_add.py").exists():
+        # Of DEV's report REV gets the tests it names, and nothing else.
+        assert "\nTests DEV says it ran" in whole and '["test_add.py — passed"]' in whole and "DEV added" not in whole
     if "FINAL_" in prompt and Path("candidate/calculator.py").read_text().count("missing addition regression test") == 3:
         return json.dumps(dict(tree=tree, verdict="approved", evidence="DEV repaired the draft finding."))
     gap = "Add the missing addition regression test in test_add.py." if (
@@ -537,4 +557,4 @@ def repair(prompt):
         return f"DEV addressed the round {n - 1} findings."
     if "REV_NO_FIX" not in prompt:
         Path("test_add.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n")
-    return "DEV added an addition regression test."
+    return "DEV added an addition regression test.\nChecked: test_add.py — passed"
