@@ -62,9 +62,11 @@ class Provider(oc.Provider):
             ], "Checked project file access."
         assert BUILD in history or MISSED in history
         if "One authorized repair." in history:
+            # DEV names the tests it ran in its report, after the answer to its question.
+            report = "Added a test." + ("\nChecked: test_add.py — passed" if "Preserve the footer" in history else "")
             return [question(FORMAT),
                     ("write", {"path":"test_add.py",
-                               "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"})], "Added a test."
+                               "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"})], report
         return [question(FORMAT), ("read", {"path":"calculator.py"}),
                 ("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})], "Fixed totals."
 

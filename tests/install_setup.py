@@ -18,7 +18,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
         "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat", "id", "touch", "sleep",
-        "readlink", "realpath"]
+        "readlink", "realpath", "getconf"]
 HEADLESS = "No desktop session found: setting up the browser host only."
 LATER = "To add the desktop app later, run setup again with --desktop."
 INSTALL_CLI = "Install Codex or Claude Code, then ask the DevOps or admin chat to walk you through setup."

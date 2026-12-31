@@ -1,6 +1,15 @@
 """One catalogue for the release runner and the disposable host launcher."""
 from pathlib import Path
 
+# How a suite says that it tested nothing here (the number automake uses).
+SKIPPED = 77
+
+
+def skip(reason):
+    """End this suite: what it needs is not on this computer."""
+    print("Skipped: " + reason, flush=True)
+    raise SystemExit(SKIPPED)
+
 
 def listed():
     together, alone, focused = [], [], []

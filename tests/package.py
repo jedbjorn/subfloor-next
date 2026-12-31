@@ -19,6 +19,8 @@ import tempfile
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin, urlsplit
 
+from suites import SKIPPED
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -216,7 +218,7 @@ def verify(archive, args):
         assert list(entry.parent.glob("*.desktop")) == [entry]
         assert f'Exec="{tree}/scripts/subfloor" desktop' in entry.read_text()
         subprocess.run(["bin/sf", "--version"], cwd=tree, env=env, check=True)
-        suites = []
+        suites, skipped = [], []
         if args.exercise:
             suites.extend([[], ["--context", "--browser"], ["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
@@ -280,8 +282,14 @@ def verify(archive, args):
                 destination = captures / ("-".join(flag.removeprefix("--") for flag in flags) or "default")
                 destination.mkdir(mode=0o700)
                 suite_env["SF_SCREENSHOTS"] = str(destination)
-            subprocess.run([sys.executable, "-B", "tests/integration.py", *flags], cwd=tree, env=suite_env, check=True)
-        print(f"✓ {archive.name} verified with {len(suites)} disposable integration suites")
+            ended = subprocess.run([sys.executable, "-B", "tests/integration.py", *flags], cwd=tree, env=suite_env)
+            if ended.returncode == SKIPPED:
+                skipped.append(" ".join(flags))
+            else:
+                ended.check_returncode()
+        print(f"✓ {archive.name} verified with {len(suites) - len(skipped)} disposable integration suites")
+        if skipped:
+            print("Skipped, so not tested: " + ", ".join(skipped))
 
 
 if __name__ == "__main__":

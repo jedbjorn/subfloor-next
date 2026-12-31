@@ -4,9 +4,14 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import threading
 import time
 from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+from suites import SKIPPED
 
 # A test that hangs: it gets Ctrl-C to clean up after itself, then a minute.
 LIMIT = 1200
@@ -24,6 +29,7 @@ class Result(NamedTuple):
     name: str
     passed: bool
     seconds: float
+    skipped: str = ""  # why it tested nothing; then it did not pass either
 
 
 def one(name, command, logs, env):
@@ -47,6 +53,9 @@ def one(name, command, logs, env):
                 process.wait()
             code = "none, it took too long"
     seconds = time.monotonic() - start
+    if code == SKIPPED and (reason := why_skipped(log)):
+        print(f"skipped {name} ({seconds:.0f}s): {reason}\n", end="", flush=True)
+        return Result(name, False, seconds, reason)
     # A failure says why at once: Subfloor brings a line that starts with
     # FAILED to the agent that started this run while the other suites go on.
     line = f"{'ok    ' if code == 0 else 'FAILED'} {name} ({seconds:.0f}s)"
@@ -55,6 +64,12 @@ def one(name, command, logs, env):
     # One write, so that suites ending together keep their own lines.
     print(line + "\n", end="", flush=True)
     return Result(name, code == 0, seconds)
+
+
+def why_skipped(log):
+    """The reason suites.skip() left. Without one the exit code is a failure like any other."""
+    reasons = [line for line in log.read_text(errors="replace").splitlines() if line.startswith("Skipped: ")]
+    return reasons[-1].removeprefix("Skipped: ") if reasons else ""
 
 
 def free_memory():
@@ -102,8 +117,9 @@ def ending(name, log):
 
 def finish(results, commands, logs, env=None):
     """After all first passes, retry a few failures alone and report the final result."""
-    failed = [r.name for r in results if not r.passed]
-    times = {r.name: [r.seconds] for r in results}
+    skipped = {r.name: r.skipped for r in results if r.skipped}
+    failed = [r.name for r in results if not r.passed and not r.skipped]
+    times = {r.name: [r.seconds] for r in results if not r.skipped}
     recovered, failed_twice = [], []
     if 0 < len(failed) <= RETRY_LIMIT:
         print("Running again, one at a time: " + ", ".join(failed) + ".", flush=True)
@@ -125,8 +141,12 @@ def finish(results, commands, logs, env=None):
         attempts = times[name]
         detail = f" (first {attempts[0]:.2f}s, retry {attempts[1]:.2f}s)" if len(attempts) > 1 else ""
         print(f"{sum(attempts):8.2f}s  {name}{detail}")
+    if skipped:
+        print("\nSkipped, so not tested on this computer:")
+        for name, reason in skipped.items():
+            print(f"  {name}: {reason}")
     total = len(commands)
-    summary = f"{total - len(failed)} of {total} passed."
+    summary = f"{total - len(failed) - len(skipped)} of {total} passed" + (f", {len(skipped)} skipped." if skipped else ".")
     if recovered:
         summary += " Passed on a second run: " + ", ".join(recovered) + "."
     if failed:
@@ -142,6 +162,3 @@ def width():
         return max(1, int(chosen))
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     return max(1, min((os.cpu_count() or 1) // 4, int(memory // 6)))
-
-
-ROOT = Path(__file__).resolve().parents[2]

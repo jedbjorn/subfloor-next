@@ -86,8 +86,8 @@ def check(*, questions=False, continuity_only=False):
         sys.exit("Run the installed checks with Python assertions enabled")
     cli = shutil.which(os.environ.get("SF_OPENCODE", "opencode"))
     if not cli:
-        print("Skipped: opencode is not installed. Install it or set SF_OPENCODE.", flush=True)
-        sys.exit(0)
+        from suites import skip
+        skip("opencode is not installed. Install it or set SF_OPENCODE.")
     host = ROOT / ("bin" if (ROOT / "bin/subfloord").is_file() else "target/debug")
     with tempfile.TemporaryDirectory() as tmp:
         passwd = Path(tmp) / "passwd"
