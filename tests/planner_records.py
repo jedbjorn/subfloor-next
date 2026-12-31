@@ -110,7 +110,13 @@ def exercise(h, project):
     successor = document(successor_id)
     assert not successor["frozen"] and successor["feature_id"] == feature and successor["kind"] == "spec"
     assert successor["body"] == "New acceptance" and document(spec_id) == spec
-    for i in range(5):
+    # A member cannot freeze a draft through the API, even after a frozen
+    # spec exists. Use one of the boundary documents, also on the UI path.
+    forced = request(docs, {**draft, "title":"Criterion 0", "body":"x", "frozen":True}, remote=h.USER)
+    editable = document(forced["id"])
+    assert not editable["frozen"] and editable["feature_id"] == feature and editable["kind"] == "spec"
+    assert editable["body"] == "x" and document(spec_id) == spec
+    for i in range(1, 5):
         request(docs, {**draft, "title":f"Criterion {i}", "body":"x"})
     remaining = 32768 - len("New working copyNew acceptance") - 5
     request(docs, {**draft, "body":"x" * remaining, "title":"Boundary"})

@@ -124,7 +124,7 @@ export async function settingsHelp(page) {
   await help.locator('main :target').waitFor()
   assert(!await nav.isVisible())
   await helpShot(help, 'help-delivery-phone')
-  await help.locator('main :target + p').getByRole('link', { name: 'Admin' }).click()
+  await help.locator('main :target ~ p').getByRole('link', { name: 'Admin' }).first().click()
   await help.waitForURL(helpUrl('admin.html#live-drive'))
   await help.setViewportSize({ width: 320, height: 740 })
   await help.locator('main :target').waitFor()

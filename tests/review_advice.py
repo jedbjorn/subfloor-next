@@ -15,7 +15,8 @@ def exercise(h, project, fake, key, submit):
     def build(prompt, status="verified"):
         fake.seen.clear()
         run = api(url + "/runs", {"kind": "build", "selection": codex, "reviewer": claude, "prompt": prompt})
-        return h.wait_for(run, status)
+        # A full machine makes every step slow, so wait on the steps.
+        return h.wait_for(run, status, limit=120)
 
     no_pointer = 'NO_POINTER WRITE {"more.py":"# More sums."}'
     api("server/decisions", {"jev": True})

@@ -10,9 +10,9 @@
 | Build and package | on the server | `scripts/release/build`: web UI, host and Linux desktop, then the archive and its `.sha256` in `dist/` |
 | Check the package | on the server | `scripts/release/test-package`: every file in the archive is the one just built, and its links, notices and checksum are right |
 | Upgrade | on a test box | `scripts/release/test-upgrade`: installs over the last release, and upgrades copies of five earlier ones with the records they hold |
-| All suites | on a test box | `scripts/release/test-all`: every line of `tests/suites.txt` side by side, the timing-sensitive ones alone at the end |
+| All suites | on a test box | `scripts/release/test-all`: host, desktop, web and runner unit tests one group at a time, then the integration suites in `tests/suites.txt` side by side, then timing-sensitive suites alone |
 
-After the first pass of **Upgrade** or **All suites**, up to five failures are retried once, one at a time. Suites that passed do not run again. For each retry, `NAME.first.log` holds the first attempt and `NAME.log` the second, under `target/upgrades` or `target/suites`. The summary names any tests that passed on retry. If a test fails twice, the step fails and prints the end of both logs. More than five first-pass failures fail the step without a retry.
+After the first pass of **Upgrade** or **All suites**, up to five failures are retried once, one at a time. Suites that passed do not run again. For each retry, `NAME.first.log` holds the first attempt and `NAME.log` the second, under `target/upgrades` or `target/suites`. The summary lists suite times slowest first, splitting out retries, and names tests that passed on retry. If a test fails twice, the step fails and prints the end of both logs. More than five first-pass failures fail the step without a retry.
 
 The Mac app is not one of these steps: run `scripts/release/build-mac` on an Apple silicon Mac, from a checkout of the released commit. It leaves `Subfloor-<version>-macos-arm64.dmg` and its `.sha256` in `dist/`; nothing publishes them yet.
 
@@ -26,4 +26,4 @@ The guest needs the [source install dependencies](../../INSTALL.md), [desktop bu
 
 On Ubuntu 24.04, install both `at-spi2-core` (the AT-SPI registry) and `gir1.2-atspi-2.0` (introspection data for PyGObject). The desktop checks also use `python3-gi`, `python3-dbus`, `python3-xlib`, `dbus-daemon`, `xauth`, `xdotool`, `libgtk-3-bin` and `imagemagick`. Tray screenshots additionally need `gir1.2-gtk-3.0` and `gir1.2-dbusmenu-gtk3-0.4`.
 
-Each script also runs by hand from a checkout. `scripts/release/test-all vault "report --report-ui"` runs only those suites. A new suite gets a line in `tests/suites.txt`.
+Each script also runs by hand from a checkout. `scripts/release/test-all vault "report --report-ui"` runs only those suites. `scripts/release/test-all --list` shows exact names. A new suite gets a line in `tests/suites.txt`; `[focused]` entries are available by name but already covered by other release suites.

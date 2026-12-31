@@ -41,7 +41,6 @@ def check(h, project, fresh, *, review=False, advice=False, joined=False):
         assert not fake.problems, fake.problems
         h.stop()
         assert key not in (h.state.parent / "daemon.log").read_text(errors="replace")
-        h.launch()
     finally:
         fake.close()
 

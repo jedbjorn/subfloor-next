@@ -110,7 +110,8 @@ fn tagged_setup_replaces_only_a_paired_known_copy() {
         running.try_lock().unwrap();
         assert_eq!(setup()["blocked"], "busy");
         assert_eq!(fs::read(&binary).unwrap(), old);
-        drop(running);
+        // A concurrent fork can still have a copy of the descriptor until exec.
+        running.unlock().unwrap();
         let receipt = setup();
         assert_eq!(
             receipt,

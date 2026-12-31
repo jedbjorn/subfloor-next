@@ -6,6 +6,7 @@ import signal
 import subprocess
 import threading
 import time
+from typing import NamedTuple
 
 # A test that hangs: it gets Ctrl-C to clean up after itself, then a minute.
 LIMIT = 1200
@@ -17,6 +18,12 @@ def suite_environment(env):
     # is unmapped, while /tmp is a trusted sticky root. Keep paths short
     # for PostgreSQL and the update clone's copy of the build on disk.
     return {"SF_UPDATE_SCRATCH": "/var/tmp", **env, "TMPDIR": "/tmp"}
+
+
+class Result(NamedTuple):
+    name: str
+    passed: bool
+    seconds: float
 
 
 def one(name, command, logs, env):
@@ -39,14 +46,15 @@ def one(name, command, logs, env):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
             code = "none, it took too long"
+    seconds = time.monotonic() - start
     # A failure says why at once: Subfloor brings a line that starts with
     # FAILED to the agent that started this run while the other suites go on.
-    line = f"{'ok    ' if code == 0 else 'FAILED'} {name} ({time.monotonic() - start:.0f}s)"
+    line = f"{'ok    ' if code == 0 else 'FAILED'} {name} ({seconds:.0f}s)"
     if code:
         line += f", exit code {code}{ending(name, log)}"
     # One write, so that suites ending together keep their own lines.
     print(line + "\n", end="", flush=True)
-    return name if code else None
+    return Result(name, code == 0, seconds)
 
 
 def free_memory():
@@ -67,7 +75,7 @@ def watch(ended, seen):
 
 
 def run(commands, logs, jobs, env=None):
-    """First pass: `commands` is {name: argv}, started in that order. Returns the names that failed."""
+    """First pass: `commands` is {name: argv}, started in that order."""
     logs.mkdir(parents=True, exist_ok=True)
     for name in commands:
         (logs / f"{name}.first.log").unlink(missing_ok=True)
@@ -76,7 +84,7 @@ def run(commands, logs, jobs, env=None):
     watcher.start()
     with ThreadPoolExecutor(jobs) as pool:
         ends = [pool.submit(one, name, command, logs, env) for name, command in commands.items()]
-        failed = [end.result() for end in ends if end.result()]
+        results = [end.result() for end in ends]
     ended.set()
     watcher.join()
     if commands:
@@ -84,7 +92,7 @@ def run(commands, logs, jobs, env=None):
         if seen[0][1] is not None:
             line += f", least free memory {min(free for _, free in seen):.1f} GiB"
         print(line + ".", flush=True)
-    return failed
+    return results
 
 
 def ending(name, log):
@@ -92,14 +100,18 @@ def ending(name, log):
     return f"\n--- {name}, the end of {log}\n" + "\n".join(lines[-30:])
 
 
-def finish(failed, commands, logs, env=None):
+def finish(results, commands, logs, env=None):
     """After all first passes, retry a few failures alone and report the final result."""
+    failed = [r.name for r in results if not r.passed]
+    times = {r.name: [r.seconds] for r in results}
     recovered, failed_twice = [], []
     if 0 < len(failed) <= RETRY_LIMIT:
         print("Running again, one at a time: " + ", ".join(failed) + ".", flush=True)
         for name in failed:
             (logs / f"{name}.log").rename(logs / f"{name}.first.log")
-            (failed_twice if one(name, commands[name], logs, env) else recovered).append(name)
+            retry = one(name, commands[name], logs, env)
+            times[name].append(retry.seconds)
+            (recovered if retry.passed else failed_twice).append(name)
         failed = failed_twice
     elif failed:
         print(f"No second run: {len(failed)} failed on the first run (limit: {RETRY_LIMIT}).", flush=True)
@@ -108,6 +120,11 @@ def finish(failed, commands, logs, env=None):
         if failed_twice:
             print(ending(name, logs / f"{name}.first.log"))
         print(ending(name, logs / f"{name}.log"))
+    print("\nSuite times, slowest first:")
+    for name in sorted(times, key=lambda n: sum(times[n]), reverse=True):
+        attempts = times[name]
+        detail = f" (first {attempts[0]:.2f}s, retry {attempts[1]:.2f}s)" if len(attempts) > 1 else ""
+        print(f"{sum(attempts):8.2f}s  {name}{detail}")
     total = len(commands)
     summary = f"{total - len(failed)} of {total} passed."
     if recovered:

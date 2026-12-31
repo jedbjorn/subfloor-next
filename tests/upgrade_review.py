@@ -70,6 +70,16 @@ def exercise(h, project):
     assert h.request(url + "/bundle", raw=True)[1].startswith(b"# v2 git bundle")
     print("✓ Integrated the reviewed change with Linux and PostgreSQL on the previous host", flush=True)
 
+    def ask(prompt, **extra):
+        turn = h.request(f"projects/{project['id']}/runs", {
+            "kind": "ask", "prompt": prompt, "selection": {"provider": "codex", "workload": "question",
+                                                         "model": "first", "effort": "high"}, **extra})
+        return h.wait_for(turn, "complete")
+
+    chat = ask("require fresh. repeat context. Before the upgrade")
+    assert "Subfloor. Role" in chat["answer"]
+    session = h.sql(f"SELECT session_id FROM runs WHERE id='{chat['id']}'")
+    assert session
     h.stop()
     os.chdir(next_host)
     h.env["SF_CODEX"] = str(running / "tests/fixture-codex")
@@ -96,6 +106,10 @@ def exercise(h, project):
                 print("✓ Unversioned pack evidence remains historical pending a fresh check", flush=True)
             else:
                 assert original["current"]
+            follow = ask("require resume. repeat context", conversation_id=chat["conversation_id"])
+            assert h.sql(f"SELECT session_id||' '||session_reason FROM runs WHERE id='{follow['id']}'") == session + " continued"
+            assert "Subfloor. Role" not in follow["answer"] and "Before the upgrade" not in follow["answer"]
+            print("✓ Previous chat continued in the same session without replaying the prompt", flush=True)
             start(h, run)
             second = wait(h, run)
             assert second["current"] and second["id"] != first["id"]

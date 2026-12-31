@@ -1,14 +1,15 @@
 """Exercise the release runner with short commands that fail on cue."""
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
+import runpy
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from run_side_by_side import ROOT, finish, run
+from run_side_by_side import ROOT, Result, finish, run
 
 
 FAKE = """
@@ -21,6 +22,72 @@ marker.write_text(str(attempt))
 print(f"{marker.name}: attempt {attempt}")
 sys.exit(attempt <= int(sys.argv[2]))
 """
+
+
+class SelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.runner = runpy.run_path(str(ROOT / "scripts/release/test-all"))
+
+    def test_exact_dispatch(self):
+        from suites import listed, resolve
+        together, alone, focused = listed()
+        names = together + alone + focused
+        self.assertEqual(len(names), len(set(names)))
+        for name in names:
+            command = self.runner["command"](name)
+            if name == "pilot":
+                self.assertEqual(command[2:], ["tests/pilot.py"])
+            else:
+                self.assertEqual(command[2], "tests/integration.py")
+                self.assertEqual(resolve(command[3:]), name)
+        for name in ("default", "report --report-ui", "planner-records --planner-browser",
+                     "converter-ui", "converter-ui --converter-desktop", "context --browser", "retries --browser"):
+            self.assertIn(name, together)
+        self.assertEqual(resolve([]), "default")
+        for direct in ("live", "reviewed-upgrade", "browser-only", "native-steering --native-units"):
+            self.assertEqual(resolve(("--" + direct).split()), direct)
+
+    def test_refused_before_build_or_setup(self):
+        from suites import resolve
+        for bad in ("conversation", "report-ui", "planner-browser", "reprot", "report --planner-browser"):
+            with self.assertRaises(SystemExit):
+                resolve(("--" + bad).split())
+            with patch.object(sys, "argv", ["test-all", "default", bad]), redirect_stderr(StringIO()):
+                with patch("subprocess.run") as start, self.assertRaises(SystemExit) as error:
+                    self.runner["main"]()
+                self.assertNotEqual(error.exception.code, 0)
+                start.assert_not_called()
+
+    def plan(self, *names, broken=None):
+        calls = []
+
+        def stand_in(name, command, logs, env):
+            calls.append(name)
+            (logs / f"{name}.log").touch()
+            return Result(name, name != broken, 1)
+
+        main = self.runner["main"]
+        target = ROOT / "target"
+        target.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=target) as folder, chdir(ROOT), patch.dict(main.__globals__, ROOT=Path(folder)):
+            with patch.object(sys, "argv", ["test-all", "--no-build", *names]), patch("run_side_by_side.one", stand_in):
+                with redirect_stdout(output := StringIO()):
+                    code = main()
+        return code, output.getvalue(), calls
+
+    def test_full_only_and_each_group_gates_release(self):
+        units = {"host-unit", "desktop-unit", "web-unit", "runner-unit"}
+        code, _, calls = self.plan("report --report-ui", "retries")
+        self.assertEqual(code, 0)
+        self.assertCountEqual(calls, ["report+report-ui", "retries"])
+        for broken in units:
+            code, summary, calls = self.plan(broken=broken)
+            self.assertEqual(code, 1)
+            self.assertIn("Failed twice: " + broken, summary)
+            self.assertEqual(set(calls[:4]), units, "unit tests go first")
+            self.assertEqual([c for c in calls[4:] if c in units], [broken], "and once, but for the retry")
+            self.assertEqual(calls.count("default"), 1)
+            self.assertTrue({"report", "planner-records", "retries", "revoke", "context"}.isdisjoint(calls))
 
 
 class RetryTest(unittest.TestCase):
@@ -37,8 +104,8 @@ class RetryTest(unittest.TestCase):
 
         parallel, serial = commands(together), commands(alone)
         with redirect_stdout(output := StringIO()):
-            failed = run(parallel, self.logs, 2) + run(serial, self.logs, 1)
-            code = finish(failed, parallel | serial, self.logs)
+            results = run(parallel, self.logs, 2) + run(serial, self.logs, 1)
+            code = finish(results, parallel | serial, self.logs)
         return code, output.getvalue()
 
     def test_no_session_bus_on_first_pass_or_retry(self):
@@ -47,9 +114,20 @@ class RetryTest(unittest.TestCase):
         with patch.dict(os.environ, {key: "unix:path=/run/user/fixture/bus"}):
             for env in (None, os.environ.copy()):
                 tests = {"bus": command}
-                self.assertEqual(run(tests, self.logs, 1, env), [])
-                self.assertEqual(finish(["bus"], tests, self.logs, env), 0)
+                first, = run(tests, self.logs, 1, env)
+                self.assertTrue(first.passed)
+                self.assertEqual(finish([first._replace(passed=False)], tests, self.logs, env), 0)
                 self.assertIn(key, os.environ if env is None else env)
+
+    def test_summary_orders_total_time_including_retry(self):
+        self.logs.mkdir()
+        (self.logs / "retry.log").touch()
+        results = [Result("quick", True, .25), Result("retry", False, 2), Result("slow", True, 5)]
+        with patch("run_side_by_side.one", return_value=Result("retry", True, 4)), redirect_stdout(out := StringIO()):
+            self.assertEqual(finish(results, {r.name: [] for r in results}, self.logs), 0)
+        lines = out.getvalue().split("slowest first:\n")[1].splitlines()
+        self.assertEqual([line.strip() for line in lines[:3]],
+                         ["6.00s  retry (first 2.00s, retry 4.00s)", "5.00s  slow", "0.25s  quick"])
 
     def test_passes_without_a_retry(self):
         self.logs.mkdir()

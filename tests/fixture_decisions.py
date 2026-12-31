@@ -35,7 +35,7 @@ def compile_memory(home, model, prompt):
     """The writer: the single tool-free turn made through the research lead.
     The test scripts it in CODEX_HOME/writer.json: `rules`, each with `has` (a
     text the prompt holds), `answers` (one for each call that fits, the last
-    one from there on) and `delay` in seconds; the first rule that fits
+    one from there on) and `delay` in seconds or "hold"; the first rule that fits
     answers. Every call is logged with what it answered. With no script, or
     no rule that fits, the turn fails."""
     script = json.loads((home / "writer.json").read_text())
@@ -47,5 +47,11 @@ def compile_memory(home, model, prompt):
     counts.write_text(json.dumps(seen))
     with (home / "compilations.jsonl").open("a") as log:
         log.write(json.dumps({"model": model, "prompt": prompt, "answer": answer}) + "\n")
-    time.sleep(rule.get("delay", 0))
+    if rule.get("delay") == "hold":
+        deadline = time.monotonic() + 45
+        while not (home / "writer-release").exists():
+            assert time.monotonic() < deadline, "test did not release the held writer"
+            time.sleep(.05)
+    else:
+        time.sleep(rule.get("delay", 0))
     return answer
