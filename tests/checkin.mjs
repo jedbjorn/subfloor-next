@@ -667,6 +667,12 @@ async function checkActivity({ question, pause, file, work, holds }) {
     if (kind === 'sprint') await row.locator('.signal.result').waitFor({state:'detached'})
     else await results(1).waitFor()
     await closeNavigation()
+    // Nothing here was seen working live, so DEV 1 asks once about the card. Its next work
+    // would glow behind that sign. Answered, the seat is quiet again.
+    const seat = page.locator('.rail .seat').filter({ hasText: 'DEV 1' })
+    await seat.and(page.locator('[data-activity=needs]')).getByRole('img', { name: 'Ship the card?' }).waitFor()
+    await api('runs/' + turn.id + '/card', { choice: 'ship' })
+    await seat.and(page.locator(':not([data-activity]):not([data-ripple])')).waitFor()
     await count(kind === 'sprint' ? 0 : 1)
     if (kind === 'build') await Promise.all([observed(plan.conversation_id), page.goto(chat(plan.conversation_id))])
     await page.goto(projectURL + '&draft=ADM')
