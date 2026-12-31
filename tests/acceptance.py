@@ -377,6 +377,13 @@ def check_drive(h, project, run):
     assert proof["id"] not in json.dumps(ask("projects/" + project["id"] + "/outputs"))
     assert not list((h.state / "drive-workspaces").iterdir())
 
+    # Recover the state after the drive committed, before the final seal.
+    h.stop()
+    h.sql(f"UPDATE acceptance_checks SET status='running',finished_at=NULL,seal=NULL WHERE id='{passed['id']}'")
+    h.launch()
+    resumed = wait(h, run)
+    assert resumed["current"] and resumed["drive"]["proofs"][0]["id"] == proof["id"]
+
     valid = ask(url)
     h.sql(f"UPDATE outputs SET bytes=bytes || 'x'::bytea WHERE id='{proof['id']}'")
     changed = ask(url)["checks"][0]
@@ -389,7 +396,11 @@ def check_drive(h, project, run):
     h.sql(f"UPDATE acceptance_checks SET log='changed' WHERE id='{passed['id']}'")
     assert not ask(url)["checks"][0]["current"]
     ask(url + "/decision", decision(valid, "none"), status=409)
-    settings(h, project, drive="echo failed; exit 1")
+    settings(h, project, drive="test -f calculator.py")
+    start(h, run)
+    silent = wait(h, run)
+    assert silent["current"] and "no transcript or media" in silent["drive"]["log"]
+    settings(h, project, drive="exit 1")
     start(h, run)
     failed = wait(h, run, "failed")
     assert failed["passed"] and not failed["drive"]["passed"] and not failed["current"]

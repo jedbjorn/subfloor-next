@@ -200,7 +200,7 @@ def exercise(h, root):
         "selection": {"workload": "big", **lead("local-build"), "expected": lead("local-build")},
         "mixed_helpers": [{"workload": "quick", "expected": helper, "expected_fallback": None}],
         "reviewer": {"workload": "big", **lead("local-review")}, "repairs": 0,
-    }), "blocked", timeout=50)
+    }), "verified", timeout=50)
     build, manual, advised = calls("local-build")
     # Asking another model stands beside Codex's own sub-agents.
     assert {TOOL, "consult_helper", "delegate_subagent"} <= tools(build)
@@ -215,5 +215,5 @@ def exercise(h, root):
     assert {TOOL, "exec_command"} <= tools(review) and not tools(review) & CLOSED, tools(review)
     check(verdict, "review", "admin#live-drive")
     attempt, = run["delivery"]["rounds"]
-    assert attempt["check"] == "passed" and "did not inspect" in attempt["gaps"]
-    print("✓ Code-mode lead used docs and one helper. A guide read alone could not verify an unchanged candidate", flush=True)
+    assert attempt["check"] == "passed" and attempt["verdict"] == "approved"
+    print("✓ Code-mode lead used docs and one helper. An unchanged candidate kept its approval", flush=True)

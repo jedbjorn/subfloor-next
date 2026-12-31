@@ -38,6 +38,8 @@ def write_files(repo, patch):
     lock = {"lockfileVersion": 3, "requires": True, "packages": {"": root, "node_modules/minimist": {
         "version": version, "resolved": f"https://registry.npmjs.org/minimist/-/minimist-{version}.tgz",
         "integrity": "sha512-"+base64.b64encode(bytes([patch])*64).decode()}}}
+    # Unchanged context next to the version puts the diff beyond the inline limit.
+    lock["packages"]["node_modules/minimist"]["description"] = "Long lockfile entry " * 3500
     for path, data in [("package.json", manifest), ("package-lock.json", lock)]:
         (repo / path).write_text(json.dumps(data, indent=2)+"\n")
     git(repo, "add", "package.json", "package-lock.json")
@@ -471,6 +473,7 @@ def repair(h, p):
     run = p.verify()
     p.notice(run, "blocked")
     first, second = run["delivery"]["rounds"]
+    assert run["diff_truncated"] and first["verdict"] == "changes_requested"
     assert first["tree"] == p.tree and not first["drive"]["passed"]
     assert second["tree"] != p.tree and second["drive"]["passed"]
     assert second["verdict"] == "approved" and run["git_handoff"]

@@ -203,7 +203,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
         )?;
     }
-    let mut receipt = (job.kind == "review").then(|| acp::Receipt::new(cwd));
     let mut folders = outside::Folders::new(cwd, room.chat);
     let reply = tokio::select! {
         reply = acp::prompt(
@@ -213,7 +212,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             job,
             progress,
             &mut daemon,
-            (receipt.as_mut(), &mut folders),
+            &mut folders,
         ) => reply,
         () = serve => bail!("Job service stopped"),
     };
@@ -230,7 +229,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     Ok(Reply {
         answer,
-        review_read: receipt.is_some_and(|r| r.read),
         compacted,
         session: handle,
         telemetry: Telemetry::opencode(model, &usage),

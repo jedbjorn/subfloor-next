@@ -175,7 +175,7 @@ test -e test_add.py"""
     labels = ["Lint", "Types", "Build"]
     # Types is red on the base too, so what comes after it still runs.
     receipts(first, labels, "passed passed failed passed")
-    assert first["check"] == "failed" and first["verdict"] == "inconclusive"
+    assert first["check"] == "failed" and first["verdict"] == "approved" and not bad["git_handoff"]
     assert first["before"] == [{"label": "Types", "red": True}]
     assert '"passed":true' in bad["verification"] and "ran-last" in bad["verification"]
     assert "The same check fails on the base too, without this change." in bad["verification"]
@@ -235,7 +235,7 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
     broke = run("blocked", reviewer=reviewer, repairs=0)
     only, = broke["delivery"]["rounds"]
     receipts(only, ["Kept", "Lint"], "passed failed skipped")
-    assert only["before"] == [{"label": "Kept", "red": False}] and only["verdict"] == "inconclusive"
+    assert only["before"] == [{"label": "Kept", "red": False}] and only["verdict"] == "approved" and not broke["git_handoff"]
     assert "The same check passes on the base, without this change." in broke["verification"]
     # The one verification command is judged the same way.
     configure([], verify="exit 1")

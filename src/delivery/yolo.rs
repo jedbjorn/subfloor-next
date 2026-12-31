@@ -499,7 +499,6 @@ Return one JSON object:
         let phase = Phase::Review {
             candidate: &candidate,
             repair: None,
-            receipt: None,
             proofs: None,
         };
         let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;

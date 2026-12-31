@@ -591,7 +591,6 @@ pub(super) async fn invoke(
     drop(research);
     Ok(Reply {
         answer,
-        review_read: false,
         compacted: false,
         session: Uuid::new_v4(),
         telemetry: Telemetry::opencode(model, &usage),

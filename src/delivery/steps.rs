@@ -230,8 +230,23 @@ impl Plan {
             .map(|u| u.id)
     }
 
+    // A check can prevent delivery without replacing REV's verdict or findings.
+    pub(super) fn checks_allow_approval(&self, round: &Round) -> bool {
+        round.sound()
+            && match (&self.live_drive, &round.drive) {
+                (None, None) => true,
+                (Some(_), Some(d)) => d.passed,
+                _ => false,
+            }
+    }
+
     fn after(&self, verdict: Verdict, attempt: usize, tree: &str) -> After {
         match verdict {
+            Verdict::Approved if !self.checks_allow_approval(&self.rounds[attempt]) => After::End(
+                "blocked",
+                "blocked",
+                "REV approved, but the required check or Live drive did not pass.",
+            ),
             // Approved, but a check on GitHub failed that REV has not judged.
             Verdict::Approved if self.red(attempt) => {
                 if self.escalation_due(attempt) {
@@ -650,12 +665,8 @@ impl Sprint<'_> {
                 .save("blocked", crate::checkin::WAITING, Some(&candidate))
                 .await;
         }
-        if (self.plan.multi() || self.plan.bot_pr.is_some()) && candidate.diff.is_empty() {
-            let reason = if self.plan.bot_pr.is_some() {
-                "The local repair left no patch. Inspect the checkout and confirm the maintenance lead supports editing."
-            } else {
-                "No integrated patch is available. Inspect the work unit results and checkout before requesting a fresh sprint."
-            };
+        if self.plan.bot_pr.is_some() && candidate.diff.is_empty() {
+            let reason = "The local repair left no patch. Inspect the checkout and confirm the maintenance lead supports editing.";
             let round = &mut self.plan.rounds[attempt];
             round.check = "blocked".into();
             round.assessment = Some(Assessment::missing(reason));
@@ -796,19 +807,21 @@ impl Sprint<'_> {
             }
             if attempt > 0
                 && self.plan.rounds[attempt].sync.is_none()
-                && (self.plan.rounds[attempt - 1].base != candidate.base
-                    || (self.plan.legacy && self.plan.rounds[attempt - 1].tree == candidate.tree))
+                && self.plan.rounds[attempt - 1].base != candidate.base
             {
-                return self.end(job,&candidate,"changes_requested","blocked",
-                    "The repair did not produce a new candidate on the original base. Review the outstanding findings.").await;
+                return self
+                    .end(
+                        job,
+                        &candidate,
+                        "changes_requested",
+                        "blocked",
+                        "The repair changed the original base. Review the outstanding findings.",
+                    )
+                    .await;
             }
             let binary = self.plan.rounds[attempt].binary_omitted;
-            if self.plan.legacy && (binary || candidate.diff.is_empty()) {
-                let reason = if binary {
-                    "This patch includes binary data. Inspect the download and verify the binary changes separately."
-                } else {
-                    "No source change was available for independent code review. Inspect the base and candidate."
-                };
+            if self.plan.legacy && binary {
+                let reason = "This patch includes binary data. Inspect the download and verify the binary changes separately.";
                 self.plan.rounds[attempt].assessment = Some(Assessment::missing(reason));
                 return self
                     .end(job, &candidate, "blocked", "blocked", reason)
@@ -816,15 +829,6 @@ impl Sprint<'_> {
             }
         }
         if self.plan.live_drive.is_some() && self.plan.rounds[attempt].drive.is_none() {
-            // Proofs a drive cut off by a restart saved without its receipt
-            // belong to no record: the drive runs again from the start.
-            sqlx::query(
-                "DELETE FROM outputs WHERE run_id=$1 AND drive_round=$2 AND acceptance_id IS NULL",
-            )
-            .bind(self.id)
-            .bind(attempt as i32 + 1)
-            .execute(&self.app.db)
-            .await?;
             let candidate = self.saved_candidate(attempt).await?;
             self.drive(job, &candidate, attempt).await?;
             self.save("driving", "Recording Live drive evidence", None)

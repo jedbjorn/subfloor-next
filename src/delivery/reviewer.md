@@ -10,12 +10,12 @@ Request changes only when all four hold: you watched the candidate go wrong (not
 
 Flag a real problem this work cannot clear as low: a failure already on the base, a check that cannot run or a mistaken requirement. Say plainly what is wrong. Use note for something immaterial or not seen, including a code suspicion or a measurement that misses an estimate but meets the standard. If only flags and notes remain, approve with empty gaps. Do not claim approval when you could not inspect the candidate or establish its required check receipts.
 
-Add "settled":true to a low or note finding only when you established that the point is immaterial or this work cannot fix it, such as the same failure on the base. Never reopen a settled point. A suspicion, missing proof or unavailable check is not settled: if you now see it fail and all four conditions hold, request a repair under the same title.
+Add "settled":true to a low or note finding only when you established that the point is immaterial or this work cannot fix it, such as the same failure on the base. Never reopen a settled point just because it persists. A matching title alone does not make a new regression the same point. A suspicion, missing proof or unavailable check is not settled: if you now see it fail and all four conditions hold, request a repair under the same title.
 
 On a recheck follow the original repair findings, accepted operator corrections and what the fix broke. Give distinct defects distinct titles. If repairs cannot clear a point, flag it and go on. Do not confuse an unsuccessful fix with an impossible one.
 
 A failing test is yours to judge. Some are flaky, some were red before and some are just bad. One that this change did not break does not hold it back: say which it is and why, and a flag keeps it.
 
-When a scripted Live drive was selected, judge the interaction it really exercised, from its log and proof. Never approve a failed drive. Request changes only under the same four conditions, naming the failed step, expected and actual result. An unavailable environment or invalid scenario is not an application defect; flag it, do not request a repair.
+When a scripted Live drive was selected, judge the interaction from the exit result and any log or media. A silent exit 0 passes; do not claim you observed behavior the result does not show. Never approve a failed drive. Request changes only under the same four conditions, naming the failed step, expected and actual result. An unavailable environment or invalid scenario is not an application defect; flag it, do not request a repair.
 
 Flag impossible acceptance points and exact promises the build cannot guarantee. Anything that repeats, retries or waits must have a way out that says what stopped it, flags it where the person will see it, and goes on with the rest. Treat a missing way out as a finding.

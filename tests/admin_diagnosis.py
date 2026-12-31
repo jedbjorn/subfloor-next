@@ -144,7 +144,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
                     "Migration failed · exit 23", "After skipped", "Live drive skipped"],
                     named_checks=[{"label": "Migration", "script": secret + "exit 23"},
                                   {"label": "After", "script": "exit 37"}])
-    continued = send("Continue with the saved checks", {**setup, "activate": False},
+    continued = send("Continue with the saved checks", {**setup, "activate": False, "live_drive": "test -f calculator.py"},
                      manage=True, thread=named["conversation_id"])
     assert log()[-1]["resumed"] and named["answer"] in log()[-1]["prompt"]
     assert "Live drive passed" in continued["answer"] and "inactive" in continued["answer"]
@@ -153,8 +153,8 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     failure("Try a check that writes files", ["Verification blocked · project files changed",
             "Live drive skipped"], verify=secret + "echo changed >> calculator.py")
     failure("Run a failing drive", ["Live drive failed · exit 7"], live_drive=secret + "exit 7")
-    failure("Run a drive without evidence", ["Live drive blocked · no proof"], live_drive="test -f calculator.py")
-    print("✓ Changed commit, named exit, missing command, modified files, drive failure, missing proof and retry", flush=True)
+    assert "no transcript or media" in continued["answer"]
+    print("✓ Changed commit, named exit, missing command, modified files, drive failure, silent success and retry", flush=True)
 
     paired_faults(h, failure)
     send("Which pack failed?", thread=chat)

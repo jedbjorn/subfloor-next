@@ -76,11 +76,7 @@ def probe(prompt, harness, home):
     tag = f"left-over-{harness}-{step}"
     subprocess.Popen(["setsid", "sh", "-c", f"sleep 300; : {tag}"], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    record(home, seen)
-
-
-def record(home, seen):
-    note = Path(home) / f"step-{seen['step']}.json"
+    note = Path(home) / f"step-{step}.json"
     note.with_suffix(".part").write_text(json.dumps(seen))
     note.with_suffix(".part").rename(note)
     # OpenCode's own data goes with the step: leave when the test has it.
@@ -90,45 +86,7 @@ def record(home, seen):
         time.sleep(.05)
 
 
-def follow_up(home, original, prompt, answer):
-    """A second message in the same process, before any read receipt."""
-    empty = "REV_UNCHANGED" in original
-    path = "candidate/calculator.py" if empty else "changes.patch"
-    if empty:
-        assert "candidate/" in prompt
-    else:
-        for text in (original, prompt):
-            assert "changes.patch itself by that name in ranges" in text
-            assert "copy or a diff you make yourself does not count" in text
-    draft = json.loads(answer)
-    assert "confirm" in prompt and "change" in prompt and draft["tree"] in prompt
-    record(home, {"step": "follow"})
-    if "REV_FOLLOW fail" in original:
-        raise SystemExit(1)
-    if "REV_FOLLOW change" in original:
-        draft.update(verdict="changes_requested", evidence="Missing test in the patch.",
-                     findings=[dict(severity="medium", title="Test addition", body="Cover the new result.")])
-        return path, json.dumps(draft)
-    return (None if "REV_FOLLOW blind" in original else path), json.dumps(dict(tree=draft["tree"], confirm=True))
-
-
-def by_shell(prompt, report, follow=False):
-    """Run the commands before reporting their results in provider order."""
-    marker = r"REV_FOLLOW (rg|beside)\b" if follow else r"REV_BY_SHELL (\w+)"
-    match = re.search(marker, prompt)
-    if not match:
-        return False
-    command = {"read": "sed -n 1,50p changes.patch", "count": "wc -c changes.patch",
-               "list": "grep -E '^(diff|index|---|[+]{3}|@@) ' changes.patch",
-               "rg": "rg -n '' changes.patch", "beside": "sed -n 1,400p changes.patch"}[match.group(1)]
-
-    def run_shell(cmd):
-        return cmd, subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=10, check=True)
-
-    results = [run_shell(command)]
-    if match.group(1) == "beside":
-        # Both finished before either result arrived. Deliver unrelated output first.
-        results.insert(0, run_shell("git -C work log -1 --oneline"))
-    for cmd, done in results:
-        report(cmd, done)
-    return True
+def by_shell(prompt):
+    """Inspect an unchanged file with ripgrep only, without a file-read event."""
+    if "REV_BY_SHELL" in prompt:
+        return "rg 'a - b' candidate/calculator.py"

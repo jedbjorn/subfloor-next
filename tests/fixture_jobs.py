@@ -34,7 +34,17 @@ def ask(request, shell="/bin/sh"):
         return json.loads(subprocess.check_output([shell, "-c", "sc job " + line], text=True))
 
     if "ASK_JOB" in request:
-        started = sc("start --json --label 'From an Ask' -- sh -c 'echo changed > calculator.py && cat calculator.py'")
+        if "ASK_JOB_LIST" in request:
+            import time
+            number = sc("start --json --label 'List only' -- true")["id"]
+            until = time.monotonic() + 15
+            while True:
+                job = next(j for j in sc("list --json")["jobs"] if j["id"] == number)
+                if job["state"] not in ("queued", "running"):
+                    return f" Listed finished job: exit {job['exit_code']}."
+                assert time.monotonic() < until, job
+                time.sleep(.1)
+        started = sc("start --json --label 'From an Ask' -- sh -c 'sleep 2; echo changed > calculator.py && cat calculator.py'")
         return f" Job {started['id']} started."
     last = sc("list --json")["jobs"][-1]
     return " Job said " + sc(f"tail --json {last['id']}")["log"].strip() + "."

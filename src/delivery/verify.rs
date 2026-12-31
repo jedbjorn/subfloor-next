@@ -141,16 +141,9 @@ fn read(answer: &str, tree: &str) -> Option<(String, Vec<Criterion>)> {
 
 /// Split public flags from the private receipt before deciding whether DEV
 /// has anything to repair. Only a "flagged" reply authorizes publishing text.
-fn take_flags(criteria: &mut [Criterion], earlier: &[String]) -> Vec<(String, String)> {
+fn take_flags(criteria: &[Criterion]) -> Vec<(String, String)> {
     let mut flags = Vec::new();
     for c in criteria {
-        if matches!(c.result, Found::Seen | Found::Production) {
-            continue;
-        }
-        if earlier.contains(&planner_records::title_key(&c.criterion)) {
-            c.result = Found::Noted;
-            continue;
-        }
         match c.result {
             Found::Flagged => flags.push((c.criterion.clone(), c.note.clone())),
             // Older replies marked unavailable checks private, not public.
@@ -300,7 +293,7 @@ Return one JSON object. Copy the tree. summary says in a few plain sentences wha
             job.prompt = format!("{prompt}{again}");
             job.verifying = true;
             let round = &self.plan.rounds[attempt];
-            let phase = self.independent(&candidate, repair.as_deref(), round, None);
+            let phase = self.independent(&candidate, repair.as_deref(), round);
             let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await;
             job.verifying = false;
             let result = result?;
@@ -312,7 +305,7 @@ Return one JSON object. Copy the tree. summary says in a few plain sentences wha
             }
         }
         runner::confirm_delivery(job, &candidate).await?;
-        let (summary, mut criteria) = found.unwrap_or_else(|| {
+        let (summary, criteria) = found.unwrap_or_else(|| {
             (
                 "The verification gave no usable result.".into(),
                 vec![Criterion {
@@ -323,7 +316,7 @@ Return one JSON object. Copy the tree. summary says in a few plain sentences wha
                 }],
             )
         });
-        let flags = take_flags(&mut criteria, &earlier);
+        let flags = take_flags(&criteria);
         let verified = Verified {
             lead,
             route_reason: reason,
@@ -440,23 +433,25 @@ mod tests {
     fn only_observed_repairs_return_and_only_public_notes_are_shared() {
         let mut first = found(&["failed", "flagged", "not_verified"]);
         first.criteria[2].note = "private evidence".into();
-        let flags = take_flags(&mut first.criteria, &[]);
+        let flags = take_flags(&first.criteria);
         assert_eq!(flags.len(), 2);
         assert_eq!(flags[0], ("c flagged".into(), "n".into()));
         assert!(!flags[1].1.contains("private evidence"));
         assert_eq!(first.failures().len(), 1);
         assert_eq!(first.failures()[0].criterion, "c failed");
 
-        let mut later = found(&["failed", "flagged"]);
-        later.criteria[0].criterion = " C  Flagged ".into();
-        let earlier: Vec<_> = first.settled_titles().collect();
-        assert_eq!(take_flags(&mut later.criteria, &earlier).len(), 1);
-        assert!(later.failed());
-
+        let title = "Search returns no results";
+        first.criteria[1].criterion = title.into();
         first.criteria[1].settled = true;
-        let earlier: Vec<_> = first.settled_titles().collect();
-        assert!(take_flags(&mut later.criteria, &earlier).is_empty());
-        assert!(!later.failed() && !later.complete());
+        let mut later = found(&["failed", "flagged"]);
+        later.criteria[0].criterion = title.into();
+        assert_eq!(
+            first.settled_titles().next().unwrap(),
+            planner_records::title_key(title)
+        );
+        assert_eq!(take_flags(&later.criteria).len(), 1);
+        assert_eq!(later.failures()[0].criterion, title);
+        assert!(later.failed());
     }
 
     #[test]

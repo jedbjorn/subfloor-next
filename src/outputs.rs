@@ -284,24 +284,20 @@ pub(crate) fn proof_format(name: &str, data: &[u8]) -> Option<(&'static str, &'s
 }
 
 pub(crate) async fn proofs(
-    app: &App,
+    tx: &mut PgConnection,
     run: Uuid,
     round: usize,
     files: Vec<(String, Vec<u8>)>,
     acceptance: Option<Uuid>,
-) -> anyhow::Result<(Vec<Proof>, bool)> {
-    let mut tx = app.db.begin().await?;
-    let mut skipped = false;
+) -> anyhow::Result<Vec<Proof>> {
     let mut saved = Vec::new();
-    let (mut remaining, _) = budget(&mut tx).await?;
+    let (mut remaining, _) = budget(tx).await?;
     for (name, data) in files {
         let Some((kind, mime)) = proof_format(&name, &data) else {
-            skipped = true;
             continue;
         };
         let size = data.len() as i64;
         if size > remaining {
-            skipped = true;
             continue;
         }
         let name = match acceptance {
@@ -329,8 +325,7 @@ pub(crate) async fn proofs(
             sha256,
         });
     }
-    tx.commit().await?;
-    Ok((saved, skipped))
+    Ok(saved)
 }
 
 /// Where a turn puts the files it hands to the person.

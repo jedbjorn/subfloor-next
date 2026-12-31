@@ -5,6 +5,7 @@ commands and the project's own tests with their build output, and can change
 neither the candidate nor the project. What each step saw: tests/fixture_steps.py."""
 import json
 from pathlib import Path
+import shutil
 import threading
 import time
 
@@ -137,45 +138,22 @@ def exercise(h, project, leads):
     if absent:
         print(f"  Not installed here, so not run: {', '.join(sorted(absent))}", flush=True)
 
-    # A change too long for the prompt counts as read when a command showed it.
+    # No provider read event: the first complete verdict stands.
     claude = next(lead for lead in leads if lead["provider"] == "claude")
     for lead in leads:
         body = {"kind": "build", "selection": claude, "reviewer": lead, "repairs": 0}
-        prompt = "Fix addition REV_LARGE_READ REV_BY_SHELL "
-        wait(api(url + "/runs", {**body, "prompt": prompt + "read"}), "verified", pid, timeout=120)
-        for other in ("count", "list"):
-            blind = wait(api(url + "/runs", {**body, "prompt": prompt + other}), "blocked", pid, timeout=120)
-            assert "no successful patch read" in blind["delivery"]["rounds"][0]["gaps"], blind["delivery"]
-
-        def follow(task, action, status):
-            rows.clear()
-            run = api(url + "/runs", {**body, "prompt": task + " REV_FOLLOW " + action})
-            result = wait(run, status, pid, timeout=120)
-            assert rows == [{"step": "follow"}], (lead, action, rows)
-            review, = result["delivery"]["rounds"]
-            return review
-
-        large = prompt + "count"
-        for command in ("rg", "beside"):
-            if command == "rg" and not Path("/usr/bin/rg").is_file():
-                print("  ripgrep not installed; its patch read was not tested", flush=True)
-                continue
-            wait(api(url + "/runs", {**body, "prompt": prompt + command}), "verified", pid, timeout=120)
-            assert follow(large, command, "verified")["verdict"] == "approved"
-        confirmed = follow(large, "confirm", "verified")
-        assert confirmed["verdict"] == "approved" and confirmed["evidence"] == "calculator.py adds"
-        assert confirmed["findings"][0]["body"] == "Checked the sum."
-        changed = follow(large, "change", "blocked")
-        assert changed["verdict"] == "changes_requested" and changed["evidence"] == "Missing test in the patch."
-        assert changed["findings"][0]["title"] == "Test addition"
-        for action in ("blind", "fail"):
-            missed = follow(large, action, "blocked")
-            assert missed["verdict"] == "inconclusive" and "no successful patch read" in missed["gaps"]
-        empty = "Preserve subtraction REV_UNCHANGED"
-        assert follow(empty, "confirm", "verified")["verdict"] == "approved"
-        assert "did not inspect the existing implementation" in follow(empty, "blind", "blocked")["gaps"]
-    print("✓ Each harness accepts a read and confirmation or revised verdict in the same session, "
-          "and stops after one missing or failed read, including for no change", flush=True)
+        for change in ("REV_BLIND", "REV_UNCHANGED"):
+            for extra, verdict, status in (("", "approved", "verified"), (" REV_REJECT", "changes_requested", "blocked")):
+                run = wait(api(url + "/runs", {**body, "prompt": change + extra}), status, pid, timeout=120)
+                review, = run["delivery"]["rounds"]
+                assert review["verdict"] == verdict and review["check"] == "passed", review
+                assert run["diff_truncated"] if change == "REV_BLIND" else not run["diff"]
+                assert h.sql(f"SELECT count(*) FROM model_usage WHERE run_id='{run['id']}'") == "2"
+        if shutil.which("rg"):
+            run = wait(api(url + "/runs", {**body, "prompt": "REV_UNCHANGED REV_BY_SHELL"}), "verified", pid, timeout=120)
+            assert not run["diff"] and run["delivery"]["rounds"][0]["verdict"] == "approved"
+    print("✓ Each harness kept approvals and repair requests on large and empty changes without another turn", flush=True)
+    print("  Ripgrep-only inspections passed" if shutil.which("rg") else "  Ripgrep unavailable", flush=True)
 
     # The server dies in the middle of a step: its processes go at once and
     # its folders, whatever is in them, when the server starts again.
