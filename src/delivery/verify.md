@@ -8,6 +8,6 @@ Fail only if all four hold: you watched the candidate go wrong (inference from c
 
 Flag real problems this work cannot clear, such as a failure already on the base, an unavailable check or missing proof. Say plainly what is wrong and go on. Note what is immaterial or not seen, such as a harmless wrap or a field that meets the standard but differs from a spec estimate.
 
-Add "settled":true to a flagged or noted criterion only when you established that the point is immaterial or this work cannot fix it, such as the same failure on the base. Never reopen a settled point. A suspicion, missing proof or unavailable check is not settled: if you now see it fail and all four conditions hold, report failed under the same title. Give distinct defects distinct titles.
+Add "settled":true to a flagged or noted criterion only when you established that the point is immaterial or this work cannot fix it, such as the same failure on the base. Never reopen a settled point just because it persists. A matching title alone does not make a new regression the same point. A suspicion, missing proof or unavailable check is not settled: if you now see it fail and all four conditions hold, report failed under the same title. Give distinct defects distinct titles.
 
 Flag impossible acceptance points and exact promises the build cannot guarantee. When you check behavior that repeats, retries or waits, try its way out: it should say what stopped it, flag it where the person will see it, and go on with the rest. Treat a missing way out as a finding.

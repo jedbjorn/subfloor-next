@@ -687,7 +687,7 @@ async fn context(
         instructions += &crate::helpers::consult_guidance(choices);
     }
     if a.job_follow_up {
-        dynamic += "If you leave any background job results unread, Subfloor can continue this chat once after this turn and all its jobs finish. Read each finished result with sc job status, wait or tail if you handle it in this turn.\n";
+        dynamic += "If you leave background jobs running, Subfloor can continue this chat once after they all finish.\n";
     }
     instructions += &communication();
     instructions += crate::commands::guidance(a.commands);
@@ -1748,20 +1748,6 @@ async fn execute(
             "blocked",
             "Check the setup result before continuing.".into(),
         )
-    } else if !result.readings_saved
-        && a.job_follow_up
-        && a.lead_policy.is_some()
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM background_jobs WHERE source_run=$1 AND NOT result_read)",
-        )
-        .bind(id)
-        .fetch_one(&app.db)
-        .await?
-    {
-        (
-            "blocked",
-            "Usage readings could not be saved. Check usage and continue manually.".to_owned(),
-        )
     } else if ask {
         ("complete", "Answered".to_owned())
     } else if result.blocked && (local || job.named_checks.is_some()) {
@@ -1818,6 +1804,9 @@ async fn execute(
         Some(snapshot) if status == "complete" => snapshot.answer(result.answer),
         _ => (result.answer, None),
     };
+    // Decide at publication, not when the worker later finds the jobs finished.
+    // Missing usage readings may prevent a new turn, never undo this answer.
+    let can_continue = result.readings_saved || a.lead_policy.is_none();
     let save = sqlx::query("WITH draft AS (
         UPDATE stream_splits SET children=$10 WHERE run_id=$1 AND $10::jsonb IS NOT NULL
     ) UPDATE runs SET finished_at=now(),
@@ -1828,11 +1817,14 @@ async fn execute(
         context_stats=context_stats || jsonb_build_object('native_compacted',$8::boolean)
             || CASE WHEN $12::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('receipt',$12::int) END,
         question=CASE WHEN NOT cancel_requested THEN $9 END,
-        job_wake=CASE WHEN $9::text IS NOT NULL AND job_wake='pending' THEN 'skipped' ELSE job_wake END
+        job_wake=CASE WHEN job_wake<>'pending' THEN job_wake
+            WHEN $9::text IS NOT NULL OR cancel_requested THEN 'skipped'
+            WHEN NOT EXISTS (SELECT FROM background_jobs WHERE source_run=$1 AND state IN ('queued','running')) THEN 'off'
+            WHEN NOT $14 THEN 'skipped' ELSE 'pending' END
         FROM conversations c JOIN projects p ON p.id=c.project_id WHERE runs.id=$1 AND c.id=runs.conversation_id")
         .bind(id).bind(status).bind(progress).bind(answer.replace('\0',"")).bind(result.diff).bind(result.verification.replace('\0',""))
         .bind(result.session).bind(result.compacted).bind(result.question).bind(draft).bind(sqlx::types::Json(result.checks))
-        .bind(receipts).bind(pending);
+        .bind(receipts).bind(pending).bind(can_continue);
     if let Some(mut tx) = publication {
         save.execute(&mut *tx).await?;
         tx.commit().await?;

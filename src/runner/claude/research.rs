@@ -631,7 +631,6 @@ pub(super) async fn invoke(
                 let mut telemetry = Telemetry::default();
                 telemetry.observe_claude(&event, None, None);
                 return Ok(Reply {
-                    review_read: false,
                     answer: answer.to_owned(),
                     telemetry,
                     session: session.expect("confirmed session"),

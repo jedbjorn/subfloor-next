@@ -243,87 +243,122 @@ pub(super) async fn observe(
     Ok(observed)
 }
 
-fn media(observed: &mut Observation) -> Result<Vec<(String, Vec<u8>)>> {
-    ensure!(
-        !matches!(observed.code, 126 | 127),
-        "Live drive command unavailable. {}",
-        observed.log
-    );
-    ensure!(
-        observed.log.len() <= 100_000,
-        "Live drive response exceeded capture limits"
-    );
-    // One at a time, so both forms of all of them are never held together.
-    std::mem::take(&mut observed.files)
-        .into_iter()
-        .map(|(name, data)| Ok((name, STANDARD.decode(data)?)))
-        .collect()
+impl Observation {
+    fn exit(&self) -> Result<i32> {
+        if matches!(self.code, 126 | 127) {
+            return Err(
+                Stop::Unavailable(self.code.into()).error("Live drive command unavailable.")
+            );
+        }
+        ensure!(
+            self.log.len() <= 100_000,
+            "Live drive response exceeded capture limits"
+        );
+        Ok(self.code)
+    }
 }
 
-// Setup exercises a scenario without creating delivery or integration
-// records. The private chat retains only the outcome, never the transcript.
-pub(super) fn baseline(mut observed: Observation) -> Result<i32> {
-    if matches!(observed.code, 126 | 127) {
-        return Err(
-            Stop::Unavailable(observed.code.into()).error("Live drive command unavailable.")
-        );
+// Setup keeps only the outcome, not the transcript or files.
+pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
+    let code = observed.exit()?;
+    let silent = observed.log.trim().is_empty()
+        && !observed.files.iter().any(|(name, data)| {
+            STANDARD
+                .decode(data)
+                .is_ok_and(|bytes| outputs::proof_format(name, &bytes).is_some())
+        });
+    Ok((code, silent))
+}
+
+impl Receipt {
+    async fn save<'e>(
+        &self,
+        db: impl sqlx::PgExecutor<'e>,
+        run: Uuid,
+        round: usize,
+        tree: &str,
+        acceptance: Option<Uuid>,
+    ) -> Result<()> {
+        if let Some(id) = acceptance {
+            sqlx::query("UPDATE acceptance_checks SET drive=$2 WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
+                .bind(id).bind(sqlx::types::Json(self)).fetch_one(db).await?;
+        } else {
+            sqlx::query(
+                "UPDATE runs SET delivery=jsonb_set(delivery,ARRAY['rounds',$2,'drive'],$3)
+                WHERE id=$1 AND status='running' AND NOT cancel_requested
+                AND delivery#>>ARRAY['rounds',$2,'tree']=$4 RETURNING id",
+            )
+            .bind(run)
+            .bind((round - 1).to_string())
+            .bind(sqlx::types::Json(self))
+            .bind(tree)
+            .fetch_one(db)
+            .await?;
+        }
+        Ok(())
     }
-    let files = media(&mut observed)?;
-    if observed.log.trim().is_empty()
-        && !files
-            .iter()
-            .any(|(name, data)| outputs::proof_format(name, data).is_some())
-    {
-        return Err(Stop::MissingProof
-            .error("Log the observed response or capture a screenshot in SF_PROOF_DIR."));
-    }
-    Ok(observed.code)
 }
 
 pub(super) async fn record(
     app: &App,
-    run_id: Uuid,
+    run: Uuid,
     tree: &str,
-    mut observed: Observation,
+    observed: Observation,
     round: usize,
     acceptance: Option<Uuid>,
 ) -> Result<Receipt> {
-    let measured = crate::benchmarks::Bench::default();
-    measured.sent(&observed.benchmarks);
-    crate::benchmarks::store(&app.db, &measured, run_id, "DEV").await;
-    let files = media(&mut observed)?;
-    let (proofs, skipped) = outputs::proofs(app, run_id, round, files, acceptance).await?;
-    let omitted = observed.omitted || skipped;
-    let transcript = observed.log.replace('\0', "�");
-    ensure!(
-        !transcript.trim().is_empty() || !proofs.is_empty(),
-        "Live drive returned no transcript or media (exit {}). Log the observed response or capture a screenshot in SF_PROOF_DIR.",
-        observed.code
-    );
+    let code = observed.exit()?;
     let mut log = match acceptance {
-        Some(_) => format!(
-            "Live drive · integrated tree {tree} · exit {}",
-            observed.code
-        ),
-        None => format!(
-            "Live drive · round {round} · candidate {tree} · exit {}",
-            observed.code
-        ),
+        Some(_) => format!("Live drive · integrated tree {tree} · exit {code}"),
+        None => format!("Live drive · round {round} · candidate {tree} · exit {code}"),
     };
     if let Some(n) = observed.tcp {
         log.push_str(&format!(
             "\nPrivate loopback · {n} accepted TCP connections"
         ));
     }
-    if omitted {
-        log.push_str("\nSome proof files are missing: not an image or video, or no memory or storage left for them.");
+    let transcript = observed.log.replace('\0', "�");
+    let result = |proofs: Vec<Proof>, omitted| {
+        let mut log = log.clone();
+        if omitted {
+            log.push_str("\nSome proof files could not be saved.");
+        }
+        if !transcript.trim().is_empty() {
+            log.push_str("\nScenario output\n");
+            log.push_str(&transcript);
+        } else if proofs.is_empty() {
+            log.push_str("\nLive drive: no transcript or media.");
+        }
+        Receipt {
+            passed: code == 0,
+            log,
+            proofs,
+            omitted,
+        }
+    };
+    // A restart from here must not repeat the scenario. Publish any files
+    // and their links in one later transaction, never one without the other.
+    let exit = result(Vec::new(), observed.omitted || !observed.files.is_empty());
+    exit.save(&app.db, run, round, tree, acceptance).await?;
+    let measured = crate::benchmarks::Bench::default();
+    measured.sent(&observed.benchmarks);
+    crate::benchmarks::store(&app.db, &measured, run, "DEV").await;
+    if observed.files.is_empty() {
+        return Ok(exit);
     }
-    log.push_str("\nScenario output\n");
-    log.push_str(&transcript);
-    Ok(Receipt {
-        passed: observed.code == 0,
-        log,
-        proofs,
-        omitted,
-    })
+    let mut tx = app.db.begin().await?;
+    let count = observed.files.len();
+    let files = observed
+        .files
+        .into_iter()
+        .filter_map(|(name, data)| STANDARD.decode(data).ok().map(|bytes| (name, bytes)));
+    let proofs = match outputs::proofs(&mut tx, run, round, files.collect(), acceptance).await {
+        Ok(saved) => saved,
+        Err(_) => return Ok(exit),
+    };
+    let omitted = observed.omitted || count != proofs.len();
+    let receipt = result(proofs, omitted);
+    receipt.save(&mut *tx, run, round, tree, acceptance).await?;
+    tx.commit().await?;
+    Ok(receipt)
 }

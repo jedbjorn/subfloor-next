@@ -478,11 +478,6 @@ if f"LIMIT_{limit_seat}_CODEX_START" in prompt and not carried:
                       "data":{"codexErrorInfo":"usageLimitExceeded"}}}),flush=True)
     sys.exit(1)
 machine_call = lead_caller(session, turn)
-# A fast command can finish before the client processes turn/start. Deliver
-# its receipt after the reply, with no second read to cover a late watch.
-quick_read = None
-if reviewing and "REV_UNCHANGED_READ" in prompt:
-    quick_read = subprocess.run(["cat", "candidate/calculator.py"], capture_output=True, text=True)
 reply(frame, turn={"id":turn})
 if "LEAVE:" in prompt:
     import fixture_leftovers
@@ -655,10 +650,9 @@ if unit:
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
-def ran(command, done=None):
+def ran(command):
     """One command of the native shell, as codex-cli 0.178.0 reports it."""
-    if done is None:
-        done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
+    done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
     emit("item/completed",item={"type":"commandExecution","command":command,"status":"completed",
          "exitCode":done.returncode,"aggregatedOutput":done.stdout+done.stderr})
     return done.stdout
@@ -666,7 +660,8 @@ if judging:
     sys.dont_write_bytecode = True
     import fixture_steps
     fixture_steps.probe(prompt, "codex", home_dir)
-    fixture_steps.by_shell(prompt, ran)
+    if command := fixture_steps.by_shell(prompt):
+        assert "a - b" in ran(command)
 if resumed and prompt.startswith(("The person went through your questions", "Host receipt, not the person's words")):
     # The same editing step goes on with what the person said, or without it.
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":"Fixed the arithmetic. It fits the answer."})
@@ -696,7 +691,7 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     import fixture_delivery
     # DEV repairs in its own conversation; REV and PLN always start fresh.
     assert readonly == reviewing and resumed == ("\nContinue this conversation: " in prompt)
-    if pr_repair or "Dependabot PR #" in prompt:
+    if pr_repair or ("Dependabot PR #" in prompt and Path("changes.patch").stat().st_size <= 65536):
         assert "Dependabot PR #" in prompt and (reviewing or pr_repair)
         command = "test ! -w . && " + ("test ! -s .git && cat package.json" if pr_repair else "cat changes.patch")
         print(json.dumps({"id":93,"method":"item/tool/call","params":{
@@ -705,9 +700,7 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         read = json.loads(sys.stdin.readline())
         assert read["id"] == 93 and read["result"]["success"]
         assert ("requests" if "requests-5.0 (pip)" in prompt else "minimist") in read["result"]["contentItems"][0]["text"]
-    if quick_read is not None:
-        assert "a - b" in ran("cat candidate/calculator.py", quick_read)
-    if reviewing and "REV_LARGE_READ" in prompt and "REV_BY_SHELL" not in prompt:
+    if reviewing and "REV_LARGE_READ" in prompt:
         assert "+    return a + b" in ran("sed -n 1,50p changes.patch")
     if reviewing and "REV_RESERVE" in prompt:
         emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
@@ -728,18 +721,6 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     answer = fixture_delivery.review(prompt) if reviewing else fixture_delivery.repair(prompt)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
-    if reviewing and "REV_FOLLOW" in prompt:
-        frame = receive("turn/start")
-        assert frame["params"]["threadId"] == session
-        turn = str(uuid.uuid4())
-        reply(frame, turn={"id": turn})
-        path, answer = fixture_steps.follow_up(home_dir, prompt, frame["params"]["input"][0]["text"], answer)
-        if path and not fixture_steps.by_shell(prompt, ran, follow=True):
-            ran("sed -n 1,50p " + path)
-        emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
-        emit("turn/completed", turn={"id":turn,"status":"completed"})
-        if sys.stdin.readline():
-            fixture_steps.record(home_dir, {"step":"unexpected third turn"})
     sys.exit(0)
 
 if not isolated and not readonly and "\nSprint unit: {" in prompt and ("DO {" in request or " in Sprint #" in request):

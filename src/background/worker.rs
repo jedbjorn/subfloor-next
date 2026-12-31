@@ -299,8 +299,8 @@ async fn run(
 // human turn always wins. The unique parent and transaction prevent replay.
 pub async fn continue_chat(app: &App) -> Result<bool> {
     let mut tx = app.db.begin().await?;
-    let Some((parent,chat,unread))=sqlx::query_as::<_,(Uuid,Uuid,bool)>(
-        "SELECT r.id,c.id,EXISTS(SELECT FROM background_jobs j WHERE j.source_run=r.id AND NOT j.result_read)
+    let Some((parent,chat))=sqlx::query_as::<_,(Uuid,Uuid)>(
+        "SELECT r.id,c.id
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN projects p ON p.id=c.project_id WHERE r.job_wake='pending' AND r.job_follow_up
          AND r.status NOT IN ('running','queued') AND NOT EXISTS (
@@ -318,9 +318,9 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
             r.dev,r.verify,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.named_checks,r.feature_id,r.feature_context,
             r.workload,r.provider,r.model,r.effort,r.model_override,r.id,r.lead_policy
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
-         JOIN eligible_job_follow_ups f ON f.id=r.id WHERE r.id=$1 AND $2
+         JOIN eligible_job_follow_ups f ON f.id=r.id WHERE r.id=$1
          ON CONFLICT DO NOTHING RETURNING id")
-        .bind(parent).bind(unread).fetch_optional(&mut *tx).await?;
+        .bind(parent).fetch_optional(&mut *tx).await?;
     if follow_up.is_some() {
         sqlx::query("UPDATE conversations SET updated_at=now() WHERE id=$1")
             .bind(chat)
@@ -331,8 +331,6 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
         .bind(parent)
         .bind(if follow_up.is_some() {
             "queued"
-        } else if !unread {
-            "off"
         } else {
             "skipped"
         })

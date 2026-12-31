@@ -193,6 +193,14 @@ def exercise(h, project, fresh):
     request(path + "/github", {"repository": REPO, "ci": "required", "required": [merge.TESTS], "revision": 0})
     request(path + "/merge-settings", {"merge_deploys": False})
 
+    # The required files and working addition are already on main.
+    run = sprint(unit("Keep addition", needs=["calculator.py"]), unit("Keep shared notes", needs=["shared.txt"]))
+    done = finished(run)
+    only, = done["delivery"]["rounds"]
+    assert only["check"] == "passed" and only["verdict"] == "approved"
+    assert not only["has_patch"] and not done["diff"] and not pulls()
+    assert "Merged: nowhere." in said(done)
+
     # ---- One pull request, one CI run, merged by itself before the conclusion
     run = sprint(
         unit("Second line", "HOLD:b1", replace={"shared.txt": ["line 2\n", "line 2 of unit 1\n"]}),
@@ -240,13 +248,14 @@ def exercise(h, project, fresh):
     before = len(merged())
     run = sprint(unit("Used note", write={"used-note.txt": "u\n"}), unit("Other note", write={"other.txt": "o\n"}), says="VERIFY_FAIL")
     done = finished(run, 90)
-    first, last = done["delivery"]["rounds"]
-    # REV only suspected the missing note. The live check saw it fail under the same title.
-    suspicion = first["findings"][1]
-    assert suspicion["severity"] == "note" and suspicion["title"] == first["verified"]["criteria"][1]["criterion"]
+    first, second, last = done["delivery"]["rounds"]
+    title = "Search returns no results"
+    assert first["findings"][1]["title"] == first["verified"]["criteria"][1]["criterion"] == title
     assert [c["result"] for c in first["verified"]["criteria"]] == ["seen", "failed", "flagged", "flagged", "noted"], first["verified"]
-    assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "noted", "noted"], last["verified"]
-    assert last["verdict"] == "approved" and [f["severity"] for f in last["findings"]] == ["note", "note"]
+    assert second["verdict"] == "changes_requested" and second["gaps"] == title
+    assert second["findings"][0]["severity"] == "medium"
+    assert [c["result"] for c in last["verified"]["criteria"]] == ["seen", "flagged"], last["verified"]
+    assert last["verdict"] == "approved" and "search.txt" in notes()
     assert sql(f"SELECT count(*) FROM delivery_flags WHERE run_id='{run['id']}'") == "2"
     assert {f["title"] for f in done["delivery_flags"]} == {"Old time zone names are rejected", "The settings check requires a panel that cannot open here"}
     assert set(first["flags"]) == {f["id"] for f in done["delivery_flags"]}
@@ -254,8 +263,8 @@ def exercise(h, project, fresh):
     assert all(t in report for t in ("Note · The preview fits on one line", "The field meets the standard.", "Flagged"))
     assert len(merged()) == before + 1 and "used.txt" in notes()
     order = [s for s in steps(run) if s in ("review", "verify", "repair", "conclude")]
-    assert order == ["review", "verify", "repair", "review", "verify", "conclude"], order
-    print("✓ One observed defect goes back to DEV and two flags show in the result. Only the repair is rechecked; a repeated flag does not fail.", flush=True)
+    assert order == ["review", "verify", "repair", "review", "repair", "review", "verify", "conclude"], order
+    print("✓ Live and review failures under a settled title both reached DEV. A repeated public flag was filed once.", flush=True)
 
     run = sprint(unit("Flags only", write={"flagged-note.txt": "ok\n"}),
                  unit("Other flag note", write={"flagged-other.txt": "ok\n"}), says="VERIFY_FLAGS_ONLY")

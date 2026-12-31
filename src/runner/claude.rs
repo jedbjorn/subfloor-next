@@ -9,7 +9,7 @@
 //! access. The review of a Dependabot PR keeps read-only
 //! file tools and snapshots have none.
 
-use super::{Job, Progress, Reply, approval, process, reading::Reading, session_id};
+use super::{Job, Progress, Reply, approval, process, session_id};
 use crate::{commands::Mode, held, models::Telemetry, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -218,7 +218,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         event,
         echoed,
         compacted,
-        review_read,
         fault,
         before,
         model,
@@ -266,7 +265,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let mut telemetry = Telemetry::default();
     telemetry.observe_claude(&event, before.as_ref(), model.as_deref());
     Ok(Reply {
-        review_read,
         answer: answer.to_owned(),
         telemetry,
         session: session_id(&event["session_id"], job.session)?,
@@ -366,7 +364,6 @@ struct Ended {
     event: Value,
     echoed: bool,
     compacted: bool,
-    review_read: bool,
     fault: Value,
     /// What a resumed session had used before this turn, by model.
     before: Option<Value>,
@@ -405,8 +402,6 @@ async fn stream(
     // this prompt, without keeping an extra copy of the unredacted message.
     let mut last_text = None;
     let mut compacted = false;
-    let mut review_read = false;
-    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let mut open = false;
     let mut interrupt: Option<steering::Input> = None;
     let mut awaiting = None;
@@ -571,10 +566,6 @@ async fn stream(
                     stopped.open(job, session, &event).await?;
                 }
             }
-            Some("user") if job.kind == "review" && open => {
-                review_read |=
-                    read_patch(&event, cwd) || reading.as_ref().is_some_and(|r| ran(&event, r));
-            }
             Some("assistant") if event["error"].is_null() => {
                 if let Some(input) = inbox {
                     input.began(seen).await?;
@@ -668,25 +659,10 @@ async fn stream(
                     current = id.to_string();
                     continue;
                 }
-                if event["subtype"] == "success"
-                    && (event["is_error"] == false || unchecked(&event))
-                    && let (Some(session), Some(answer)) = (seen, event["result"].as_str())
-                    && let Some(prompt) = progress.request_read(session, answer, review_read)
-                {
-                    if !echoed {
-                        progress.answer(answer);
-                    }
-                    let id = Uuid::new_v4();
-                    user(server, id, prompt).await?;
-                    fault = Value::Null;
-                    current = id.to_string();
-                    continue;
-                }
                 return Ok(Ended {
                     event,
                     echoed,
                     compacted,
-                    review_read,
                     fault,
                     before,
                     model,
@@ -850,38 +826,6 @@ impl<'a> Held<'a> {
     }
 }
 
-// Use the CLI's actual text read and matching, successful tool result. A
-// requested path, a denial, or an assistant message is not a read receipt.
-fn read_patch(event: &Value, cwd: &Path) -> bool {
-    let result = &event["tool_use_result"];
-    let file = &result["file"];
-    event["isReplay"] != true
-        && result["type"] == "text"
-        && file["filePath"].as_str().is_some_and(|path| {
-            let patch = cwd.join("changes.patch");
-            let path = cwd.join(path);
-            if !std::fs::metadata(&patch).is_ok_and(|m| m.len() == 0) {
-                return path == patch;
-            }
-            // With no changes, only a real text file under the isolated
-            // source directory can demonstrate implementation access.
-            path.canonicalize().is_ok_and(|file| {
-                (file.starts_with(cwd.join("candidate")) || file.starts_with(cwd.join(super::WORK)))
-                    && file.is_file()
-            })
-        })
-        && file["content"]
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty())
-        && event["message"]["content"].as_array().is_some_and(|parts| {
-            parts.iter().any(|part| {
-                part["type"] == "tool_result"
-                    && part["is_error"] != true
-                    && part["content"].as_str().is_some_and(|s| !s.is_empty())
-            })
-        })
-}
-
 /// A finished answer that Claude Code marks as an error only because its
 /// reviewer could not be reached for some command, which then did not run. A
 /// review does without that command.
@@ -914,19 +858,6 @@ fn a_command_nobody_could_check_does_not_discard_a_review() {
         other[key] = value;
         assert!(!unchecked(&other), "{key}");
     }
-}
-
-/// The same through the shell: a command that succeeded and what it printed.
-fn ran(event: &Value, reading: &Reading) -> bool {
-    event["isReplay"] != true
-        && event["message"]["content"].as_array().is_some_and(|parts| {
-            parts
-                .iter()
-                .any(|p| p["type"] == "tool_result" && p["is_error"] != true)
-        })
-        && event["tool_use_result"]["stdout"]
-            .as_str()
-            .is_some_and(|text| reading.shown(text))
 }
 
 #[test]
@@ -966,32 +897,4 @@ fn subsequent_init_accepts_the_noncanonical_start_directory() {
     std::os::unix::fs::symlink(&work, &cwd).unwrap();
 
     assert!(init_directory(&json!({"cwd":cwd}), &cwd, true));
-}
-
-#[test]
-fn patch_receipt_requires_cli_content_and_a_successful_tool_result() {
-    let cwd = Path::new("/workspace");
-    let event = json!({
-        "message":{"content":[{"type":"tool_result","content":"1\t+line"}]},
-        "tool_use_result":{"type":"text","file":{"filePath":"/workspace/changes.patch","content":"+line"}}
-    });
-    assert!(read_patch(&event, cwd));
-    let scratch = process::scratch().unwrap();
-    let root = scratch.path();
-    std::fs::create_dir(root.join("candidate")).unwrap();
-    std::fs::write(root.join("candidate/calculator.py"), "a+b").unwrap();
-    std::fs::write(root.join("changes.patch"), "").unwrap();
-    let mut unchanged = event.clone();
-    unchanged["tool_use_result"]["file"]["filePath"] = json!(root.join("candidate/calculator.py"));
-    assert!(read_patch(&unchanged, root));
-    unchanged["tool_use_result"]["file"]["filePath"] = json!("changes.patch");
-    assert!(!read_patch(&unchanged, root));
-    let mut denied = event.clone();
-    denied["message"]["content"][0]["is_error"] = json!(true);
-    assert!(!read_patch(&denied, cwd));
-    for (field, value) in [("filePath", "candidate/changes.patch"), ("content", "")] {
-        let mut unrelated = event.clone();
-        unrelated["tool_use_result"]["file"][field] = json!(value);
-        assert!(!read_patch(&unrelated, cwd));
-    }
 }

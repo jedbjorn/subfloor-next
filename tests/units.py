@@ -208,13 +208,16 @@ def exercise(h, project):
                                    "prompt":"repeat context","selection":claude}),"complete")
         assert question in answer["answer"] and not answer["context_stats"]["resumed"]
         assert all(q["id"]!=stopped["id"] for q in request("check-in")["questions"])
-    empty=verify("UNITS_CHAIN UNITS_EMPTY","blocked")
-    assert usage(empty)=="plan,unit2,unit3,unit1" and not empty["diff"] and "No integrated patch" in empty["progress"]
-    assert "subtracts" in empty["answer"] and states(empty)==["done"]*3 and not count(empty,"delivery_documents")
+    request(url,{**team,"verify":"grep 'a - b' calculator.py"})
+    empty=verify("Keep subtraction UNITS_CHAIN UNITS_EMPTY REV_UNCHANGED")
+    assert usage(empty)=="plan,unit2,unit3,unit1,review,conclusion" and not empty["diff"]
+    assert states(empty)==["done"]*3 and empty["delivery"]["rounds"][0]["verdict"]=="approved"
+    assert not count(empty,"pull_requests") and count(empty,"delivery_documents")==1
+    request(url,team)
     trailing=verify("UNITS_TRAILING")
     assert ordered(trailing)[-1]["kind"]=="report" and ordered(trailing)[-1]["before"]==ordered(trailing)[-1]["after"]
     assert sql(f"SELECT session_id IS NULL FROM runs WHERE id='{trailing['id']}'")=="t"
-    print("✓ Long questions survive follow-up history, investigation stop, empty candidate blocked and trailing report isolated",flush=True)
+    print("✓ Long questions survive follow-up history, investigation stop, empty candidate approved and trailing report isolated",flush=True)
 
     # The inspection copy is disposable and read-only to the step. Should
     # anything change it, the host drops the report.

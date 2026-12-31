@@ -331,7 +331,6 @@ async fn listen(
     );
     server.finish().await?;
     Ok(Reply {
-        review_read: false,
         answer,
         telemetry,
         session,

@@ -255,7 +255,6 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let role = Phase::Review {
             candidate: &initial,
             repair: None,
-            receipt: None,
             proofs: None,
         };
         self.begin(job, "PLN", None, "plan", 0, route_reason.as_deref())
@@ -354,7 +353,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         self.begin(job, "PLN", None, "conclude", last, route_reason.as_deref())
             .await?;
         let round = &self.plan.rounds[last];
-        let phase = self.independent(candidate, None, round, None);
+        let phase = self.independent(candidate, None, round);
         let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.keep_liberties(&mut result.answer).await?;
         self.record(job, "conclusion", &result, route_reason.as_deref())

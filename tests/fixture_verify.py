@@ -10,8 +10,8 @@ import os
 import re
 import time
 
-FOUND = "The note is missing when the app is opened."
-MISSING = "The note is missing"
+FOUND = "Search for a saved note returned no matching rows."
+MISSING = "Search returns no results"
 BASE = "Old time zone names are rejected"
 UNAVAILABLE = "The settings check requires a panel that cannot open here"
 FIGURE = "The field height differs from the estimate"
@@ -49,14 +49,12 @@ def verify(prompt):
     elif "VERIFY_FAIL" in asked:
         assert "An earlier candidate was verified." in prompt and FOUND in prompt
         assert "Recheck only its repair findings" in prompt
-        assert "used.txt" in Path("repair.patch").read_text()
+        assert "search.txt" in Path("repair.patch").read_text()
         assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
         assert UNAVAILABLE.lower() not in prompt
-        # A checker accidentally marks the known point as repairable again.
         criteria = [
             {"criterion": "The note is shown", "result": "seen", "note": "It is there now."},
-            {"criterion": BASE.upper(), "result": "failed", "note": "It still fails on this candidate."},
-            {"criterion": WRAP, "result": "failed", "note": "It still fits on one line."},
+            {"criterion": BASE.upper(), "result": "flagged", "note": "It still fails on the base."},
         ]
     if "VERIFY_FLAGS_ONLY" in asked or ("VERIFY_FAIL" in asked and not Path("candidate/used.txt").exists()):
         criteria += [

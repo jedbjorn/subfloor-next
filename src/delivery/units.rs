@@ -700,7 +700,6 @@ impl Sprint<'_> {
             let phase = Phase::Review {
                 candidate: &snapshot,
                 repair: None,
-                receipt: None,
                 proofs: None,
             };
             let inbox = job.inbox.take();

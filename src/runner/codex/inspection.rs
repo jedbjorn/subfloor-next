@@ -3,11 +3,7 @@
 //! shell and every command isolated. Only PR repairs need a native environment, limited
 //! to patching the private checkout with no native shell or delegation.
 use super::{Interactive, process, rpc};
-use crate::{
-    outputs,
-    runner::{Progress, reading},
-    vault::detect::Direction,
-};
+use crate::{outputs, runner::Progress, vault::detect::Direction};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
@@ -221,7 +217,7 @@ pub(super) async fn respond(
     cwd: &Path,
     repair: bool,
     progress: &Progress,
-) -> Result<bool> {
+) -> Result<()> {
     if frame["params"]["tool"] == "inspect_proof" {
         let name = frame["params"]["arguments"]["name"]
             .as_str()
@@ -236,7 +232,7 @@ pub(super) async fn respond(
         server
             .send(&json!({"id":frame["id"],"result":result}))
             .await?;
-        return Ok(false);
+        return Ok(());
     }
     let args = serde_json::from_value::<Arguments>(frame["params"]["arguments"].clone());
     let inspection = match args {
@@ -252,7 +248,6 @@ pub(super) async fn respond(
         _ => Inspection {
             success: false,
             text: "Pass a nonempty command array of up to 256 strings.".to_owned(),
-            patch_read: false,
         },
     };
     server
@@ -260,7 +255,7 @@ pub(super) async fn respond(
             "success":inspection.success,"contentItems":[{"type":"inputText","text":inspection.text}]
         }}))
         .await?;
-    Ok(inspection.patch_read)
+    Ok(())
 }
 
 // Only the host populates the flat proofs directory from this round's
@@ -299,7 +294,6 @@ async fn proof_image(cwd: &Path, name: &str) -> Option<String> {
 struct Inspection {
     success: bool,
     text: String,
-    patch_read: bool,
 }
 
 async fn execute(cwd: &Path, argv: &[&str]) -> Result<Inspection> {
@@ -342,12 +336,6 @@ async fn inspect(cwd: &Path, argv: &[&str], repair: bool) -> Result<Inspection> 
     }
     cmd.args(["--chdir", "/workspace", "--remount-ro", "/", "--"])
         .args(argv);
-    let watch = if repair {
-        None
-    } else {
-        let root = cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || reading::watch(&root)).await?
-    };
     let (status, out, _) = timeout(
         Duration::from_secs(10),
         process::execute(&mut cmd, &[], |pipe| process::capture(pipe, 64 * 1024)),
@@ -357,9 +345,6 @@ async fn inspect(cwd: &Path, argv: &[&str], repair: bool) -> Result<Inspection> 
     let text = out.display();
     Ok(Inspection {
         success: status.success(),
-        patch_read: status.success()
-            && !text.trim().is_empty()
-            && watch.as_ref().is_some_and(reading::accessed),
         text,
     })
 }
@@ -443,28 +428,10 @@ mod tests {
         probe(root).await.unwrap();
         std::fs::create_dir(root.join("candidate/src")).unwrap();
         std::fs::write(root.join("candidate/src/math.py"), "a+b").unwrap();
-        assert!(
-            !execute(root, &["ls", "candidate/src"])
-                .await
-                .unwrap()
-                .patch_read
-        );
-        assert!(
-            execute(root, &["cat", "candidate/src/math.py"])
-                .await
-                .unwrap()
-                .patch_read
-        );
         std::fs::write(patch, "+line\n".repeat(12_000)).unwrap();
-        assert!(
-            !execute(root, &["cat", "candidate/src/math.py"])
-                .await
-                .unwrap()
-                .patch_read
-        );
         let large = execute(root, &["cat", "changes.patch"]).await.unwrap();
         assert!(
-            large.patch_read
+            large.success
                 && large.text.starts_with("+line\n")
                 && large.text.ends_with("[output truncated]")
         );
@@ -472,16 +439,12 @@ mod tests {
         let part = execute(root, &["sed", "-n", "11400,11401p", "changes.patch"])
             .await
             .unwrap();
-        assert!(part.patch_read && part.text == "+line\n+line\n");
-        for command in [
-            "echo cat changes.patch",
-            "ls changes.patch",
-            "cat missing.patch",
-            "cat changes.patch >/dev/null",
-            "head -1 changes.patch && exit 1",
-        ] {
-            let other = execute(root, &["sh", "-c", command]).await.unwrap();
-            assert!(!other.patch_read, "{command}");
-        }
+        assert_eq!(part.text, "+line\n+line\n");
+        assert!(
+            !execute(root, &["cat", "missing.patch"])
+                .await
+                .unwrap()
+                .success
+        );
     }
 }

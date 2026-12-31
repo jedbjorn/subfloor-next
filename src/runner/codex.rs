@@ -16,7 +16,6 @@ use super::{
     Job, Progress, Reply,
     lead_tools::{Answer, LeadTools, Open},
     process::{self, Interactive},
-    reading::Reading,
     session_id,
 };
 use crate::{commands::Mode, held, models::Telemetry, steering};
@@ -430,57 +429,27 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
     let session = session_id(&thread["thread"]["id"], known)?;
     sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
+    let mut params = json!({"threadId":session,"input":message(&job.opening(), &job.pictures)});
+    if let Some(effort) = &job.effort {
+        params["effort"] = json!(effort);
+    }
     // A shell command can finish before we receive the turn ID. For an
     // empty patch the read itself is the evidence, so watch before dispatch.
-    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
-    let turn = start_turn(
-        &mut server,
-        4,
-        session,
-        job,
-        progress,
-        message(&job.opening(), &job.pictures),
-    )
-    .await?;
+    let started = rpc(&mut server, 4, "turn/start", params)
+        .await
+        .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
+            Some(_) => progress.limited("codex"),
+            None => e,
+        })?;
+    let turn = started["turn"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("Codex did not identify the active turn")?;
     if let Some(input) = &job.inbox {
         input.open().await?;
     }
     progress.stage("Codex is working on your request");
-    listen(
-        server,
-        job,
-        cwd,
-        progress,
-        (session, turn),
-        telemetry,
-        reading,
-    )
-    .await
-}
-
-async fn start_turn(
-    server: &mut Interactive,
-    id: i64,
-    session: Uuid,
-    job: &Job,
-    progress: &Progress,
-    input: Value,
-) -> Result<String> {
-    let mut params = json!({"threadId":session,"input":input});
-    if let Some(effort) = &job.effort {
-        params["effort"] = json!(effort);
-    }
-    let started = rpc(server, id, "turn/start", params).await.map_err(|e| {
-        match e.downcast_ref::<super::limits::Limited>() {
-            Some(_) => progress.limited("codex"),
-            None => e,
-        }
-    })?;
-    started["turn"]["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .context("Codex did not identify the active turn")
+    listen(server, job, cwd, progress, (session, turn), telemetry).await
 }
 
 /// The daemon's lead tools as Codex dynamic tools.
@@ -521,14 +490,12 @@ async fn listen(
     job: &Job,
     cwd: &Path,
     progress: &Progress,
-    (session, mut turn): (Uuid, String),
+    (session, turn): (Uuid, &str),
     mut telemetry: Telemetry,
-    reading: Option<Reading>,
 ) -> Result<Reply> {
     let mut in_flight: Option<Uuid> = None;
     let mut serial = 4i64;
     let mut answer = String::new();
-    let mut review_read = false;
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;
@@ -670,7 +637,7 @@ async fn listen(
             } else {
                 "Inspecting files in the read-only review copy"
             });
-            review_read |= inspection::respond(&mut server, &frame, cwd, repair, progress).await?;
+            inspection::respond(&mut server, &frame, cwd, repair, progress).await?;
             continue;
         }
         if decline(&mut server, &frame).await? {
@@ -679,7 +646,7 @@ async fn listen(
         if let Some(id) = in_flight
             && frame["id"] == serial
         {
-            let accepted = receipt(&frame, &turn)?;
+            let accepted = receipt(&frame, turn)?;
             open.alongside(inbox.unwrap().settle(id, accepted)).await?;
             in_flight = None;
             if accepted {
@@ -751,12 +718,6 @@ async fn listen(
                     )
                     .or(issue);
                 }
-                Some("commandExecution") if item["exitCode"] == 0 => {
-                    review_read |= reading
-                        .as_ref()
-                        .zip(item["aggregatedOutput"].as_str())
-                        .is_some_and(|(reading, output)| reading.shown(output));
-                }
                 Some("contextCompaction") => compacted = true,
                 _ => {}
             },
@@ -776,7 +737,7 @@ async fn listen(
                         let reply = timeout(Duration::from_secs(2), response(&mut server, serial))
                             .await
                             .context("Codex completed without confirming the live update")??;
-                        let accepted = receipt(&reply, &turn)?;
+                        let accepted = receipt(&reply, turn)?;
                         input.settle(id, accepted).await?;
                         ensure!(
                             !accepted,
@@ -804,20 +765,6 @@ async fn listen(
                         "Check the installed model, local Codex login and sandbox support."
                     )
                 );
-                if let Some(prompt) = progress.request_read(session, &answer, review_read) {
-                    serial += 1;
-                    turn = start_turn(
-                        &mut server,
-                        serial,
-                        session,
-                        job,
-                        progress,
-                        message(&prompt, &[]),
-                    )
-                    .await?;
-                    answer.clear();
-                    continue;
-                }
                 break;
             }
             _ => {}
@@ -829,7 +776,6 @@ async fn listen(
     );
     server.finish().await?;
     Ok(Reply {
-        review_read,
         answer,
         telemetry,
         session,

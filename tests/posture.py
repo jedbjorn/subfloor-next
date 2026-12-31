@@ -83,6 +83,8 @@ def exercise(h, project, fresh):
             assert not turn["worktree"] and not turn["diff"]
     turn = ask(f"Look around PERM_NETWORK {h.port}", OPENCODE)
     assert "Network open." in turn["answer"], turn["answer"]
+    listed = ask("Look around ASK_JOB_LIST", CODEX)
+    assert "Listed finished job: exit 0." in listed["answer"] and listed["job_wake"] == "off", listed
     # A background job runs on a copy, and the automatic follow-up reads it.
     for selection in (CODEX, CLAUDE, OPENCODE):
         turn = ask("Look around ASK_JOB", selection)
