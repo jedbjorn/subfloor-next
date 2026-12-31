@@ -164,27 +164,68 @@ fn take_flags(criteria: &mut [Criterion], earlier: &[String]) -> Vec<(String, St
     flags
 }
 
-/// Whether a request asks for a live check, in words. "No live check" does not.
+const CHECKING: [&str; 13] = [
+    "check",
+    "checks",
+    "checked",
+    "checking",
+    "try",
+    "tried",
+    "test",
+    "tests",
+    "tested",
+    "testing",
+    "verify",
+    "verification",
+    "drive",
+];
+
+/// Whether a request asks for a live check, in words: "do a live check" or
+/// "check the form live". In doubt it does: a check too many costs one step,
+/// one too few drops what the person asked for.
 pub(super) fn asked(request: &str) -> bool {
-    let text = request.to_lowercase();
-    let words: Vec<_> = text
+    request
+        .to_lowercase()
+        .split(['.', ',', ';', ':', '!', '?', '(', ')'])
+        .any(asked_in)
+}
+
+fn asked_in(clause: &str) -> bool {
+    let words: Vec<_> = clause
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
+    let checking = |word: &&str| CHECKING.contains(word);
     words.iter().enumerate().any(|(n, word)| {
-        let named = matches!(
-            words.get(n + 1),
-            Some(&("check" | "checks" | "drive" | "test" | "verification"))
+        if *word != "live" {
+            return false;
+        }
+        if words.get(n + 1).is_some_and(checking) {
+            return !refused(&words[..n]);
+        }
+        // "the live prices" and "is live" speak of the product.
+        let product = matches!(
+            words[..n].last(),
+            Some(&("a" | "the" | "for" | "of" | "with" | "is" | "are" | "be" | "go" | "goes"))
         );
-        // "try it live"
-        let told = n > 1
-            && matches!(words[n - 1], "it" | "this" | "that")
-            && matches!(words[n - 2], "check" | "try" | "test" | "verify" | "drive");
-        let before = words[..n]
-            .iter()
-            .rfind(|w| !matches!(**w, "a" | "any" | "the" | "do" | "run" | "need"));
-        let refused = matches!(before, Some(&("no" | "not" | "t" | "without" | "skip")));
-        *word == "live" && (told || (named && !refused))
+        let told = words[..n].iter().rposition(|w| checking(&w));
+        !product && told.is_some_and(|verb| !refused(&words[..verb]))
+    })
+}
+
+/// Whether the words before it turn the live check down. "Do not skip" and
+/// "nothing merges without" insist on it.
+fn refused(before: &[&str]) -> bool {
+    let no = |w: &&str| matches!(*w, "no" | "not" | "t" | "dont" | "never" | "nothing");
+    let last = before.iter().rposition(|w| {
+        !matches!(
+            *w,
+            "a" | "any" | "the" | "do" | "run" | "need" | "for" | "to"
+        )
+    });
+    last.is_some_and(|n| match before[n] {
+        "skip" | "without" => !before[..n].iter().any(|w| no(&w)),
+        word => no(&word),
     })
 }
 
@@ -448,6 +489,15 @@ mod tests {
             "It must not fail. Live-check the form",
             "Add the filter and try it live.",
             "Finish with a live drive",
+            "Make the button blue and check it live at the end",
+            "please check the change live",
+            "Test the form live before the merge",
+            "verify the result live",
+            "I want the export button on the settings page tested live",
+            "live tests please",
+            "Do not skip the live check",
+            "Don't skip the live check",
+            "Don’t merge without a live check",
         ] {
             assert!(asked(request), "{request}");
         }
@@ -456,6 +506,11 @@ mod tests {
             "Fix the total. No live check.",
             "Don't run a live check",
             "Ship it without a live check",
+            "Skip the live check",
+            "There is no need for a live check",
+            "Do not test the form live",
+            "Test the live prices",
+            "Check that the page is live",
             "",
         ] {
             assert!(!asked(request), "{request}");

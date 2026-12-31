@@ -171,7 +171,7 @@ DEV runs the tests its change touches, the host runs the saved check once per fi
 
 #### Ask for a live check
 
-Builds and sprints have no live check of their own. Say “do a live check” in the request of a mini-sprint or sprint, or turn on **Live drive**, to get one. Once REV approves the finished work, for a sprint the whole and never a unit, a fresh session on the reviewer’s seat and model tries the changed flow the way you would, on a [throwaway test machine](admin.md#use-test-boxes) when the project has one and otherwise in its own workspace. It runs no test suites. Review shows what was **Seen working**, **Failed**, **Flagged**, **Note**, **Only in production** or **Not verified**.
+Builds and sprints have no live check of their own. Ask for one in the request of a mini-sprint or sprint, such as “do a live check” or “check the form live”, or turn on **Live drive**, to get one. Once REV approves the finished work, for a sprint the whole and never a unit, a fresh session on the reviewer’s seat and model tries the changed flow the way you would, on a [throwaway test machine](admin.md#use-test-boxes) when the project has one and otherwise in its own workspace. It runs no test suites. Review shows what was **Seen working**, **Failed**, **Flagged**, **Note**, **Only in production** or **Not verified**.
 
 Review and the live check use the same rule:
 
