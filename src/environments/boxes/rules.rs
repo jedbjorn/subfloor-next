@@ -116,11 +116,133 @@ pub enum Settle {
 pub fn settle(changes: bool, credentials: bool, voluntary: bool, round_done: bool) -> Settle {
     if !changes && !credentials {
         Settle::Clean
-    } else if voluntary && !round_done {
+    } else if !credentials && voluntary && !round_done {
         Settle::ReturnToAgent
     } else {
         Settle::NeedsLook
     }
+}
+
+pub const ROOM_AFTER_MOVE: u64 = 2 << 30;
+pub const STOP_GRACE: u64 = 10;
+
+const STORES: &[&str] = &[".cargo", ".rustup", ".npm", ".cache", ".local", ".config"];
+const SETTINGS: &[&str] = &[
+    "/etc/sudoers",
+    "/etc/sudoers.d",
+    "/etc/pam.d",
+    "/etc/ssh",
+    ".ssh",
+    ".gitconfig",
+    ".npmrc",
+    ".profile",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".bash_logout",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+];
+const SYSTEM_TEMP: &[&str] = &[
+    "systemd-private-*",
+    "snap-private-tmp",
+    ".X11-unix",
+    ".ICE-unix",
+    ".XIM-unix",
+    ".font-unix",
+    ".Test-unix",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Clearing {
+    Stay,
+    Move,
+    End,
+    DevOps,
+    Person,
+}
+
+/// Classify the original inventory line, never a redacted display path.
+/// A running unit and its boot setting are two independent observations.
+pub fn clearing(line: &str, after: &super::transport::Fingerprint) -> Clearing {
+    use Clearing::*;
+    if line == super::lease::UNKNOWN {
+        return End;
+    }
+    if line == super::snapshot::SUDO || line.starts_with("saved credential: ") {
+        return Person;
+    }
+    let Some((change, item)) = line.split_once(": ") else {
+        return DevOps;
+    };
+    let Some((kind, verb @ ("added" | "changed" | "removed"))) = change.rsplit_once(' ') else {
+        return DevOps;
+    };
+    match (kind, verb) {
+        ("package" | "container image" | "container volume", _) => Stay,
+        ("container" | "listening port", "removed") => Stay,
+        ("container" | "listening port", "added") => End,
+        ("unit", "removed") if item.ends_with(" running") => Stay,
+        ("unit", "added") if item.starts_with("user ") && item.ends_with(" running") => End,
+        ("unit", "added")
+            if item.strip_suffix(" running").is_some_and(|unit| {
+                after
+                    .get("unit")
+                    .is_some_and(|units| units.contains(&format!("{unit} enabled")))
+            }) =>
+        {
+            Stay
+        }
+        ("path", _) => path_rule(item, verb, super::transport::home(after)),
+        _ => DevOps,
+    }
+}
+
+fn path_rule(path: &str, verb: &str, home: Option<&str>) -> Clearing {
+    use Clearing::*;
+    let Some((parent, name)) = path.rsplit_once('/') else {
+        return DevOps;
+    };
+    let in_home = Some(parent) == home || matches!(parent, "/root" | "/var/root");
+    if SETTINGS
+        .iter()
+        .any(|entry| std::path::Path::new(path).starts_with(entry))
+        || (in_home && SETTINGS.contains(&name))
+    {
+        return DevOps;
+    }
+    if in_home && STORES.contains(&name) {
+        return Stay;
+    }
+    if matches!(parent, "/tmp" | "/var/tmp") && !in_home {
+        let system = SYSTEM_TEMP.iter().any(|entry| {
+            entry
+                .strip_suffix('*')
+                .map_or(name == *entry, |prefix| name.starts_with(prefix))
+        });
+        return if system || verb == "removed" {
+            Stay
+        } else {
+            Move
+        };
+    }
+    if in_home || matches!(parent, "/srv" | "/var/local") {
+        return match verb {
+            "added" => Move,
+            "removed" => Stay,
+            _ => DevOps,
+        };
+    }
+    // Some package records are reported below the top directory.
+    if ["/etc/", "/opt/", "/usr/local/", "/var/cache/", "/var/lib/"]
+        .iter()
+        .any(|root| path.starts_with(root))
+    {
+        return Stay;
+    }
+    DevOps
 }
 
 /// Who is looking at a box's holder.
@@ -158,6 +280,72 @@ pub fn holder(viewer: Viewer, h: &Holder) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_inventory_has_one_disposition_per_line() {
+        use Clearing::*;
+        let fp = super::super::transport::parse(
+            "os\thome=/home/test\nunit\tssh.service enabled\ndone\tok\n",
+        )
+        .unwrap();
+        for (line, expected) in [
+            ("saved credential: /home/test/.config/gh/hosts.yml", Person),
+            (super::super::snapshot::SUDO, Person),
+            (super::super::lease::UNKNOWN, End),
+            ("The pre-run inventory is missing.", DevOps),
+            (
+                "Check that Tailscale starts automatically at boot for unattended access.",
+                DevOps,
+            ),
+            ("Private copies remain", DevOps),
+            ("package added: gcc 1", Stay),
+            ("package changed: gcc 1 → gcc 2", Stay),
+            ("package removed: gcc 2", Stay),
+            ("container image added: example", Stay),
+            ("container volume removed: data", Stay),
+            ("container added: example", End),
+            ("container removed: example", Stay),
+            ("listening port added: tcp :22", End),
+            ("listening port removed: tcp :22", Stay),
+            ("unit added: ssh.service running", Stay),
+            ("unit added: ssh.service enabled", DevOps),
+            ("unit removed: ssh.service enabled", DevOps),
+            ("unit added: other.service running", DevOps),
+            ("unit removed: other.service running", Stay),
+            ("unit added: user a.service running", End),
+            ("unit removed: user a.service running", Stay),
+            ("user changed: tester", DevOps),
+            ("group added: demo", DevOps),
+            ("cron removed: job", DevOps),
+            ("tailscale serve added: setting", DevOps),
+            ("path changed: /home/test/.cargo", Stay),
+            ("path added: /root/.config", Stay),
+            ("path removed: /var/root/.ssh", DevOps),
+            ("path added: /etc/ssh", DevOps),
+            ("path changed: /home/test/.npmrc", DevOps),
+            ("path added: /root/.profile", DevOps),
+            ("path changed: /etc/sudoers.d", DevOps),
+            ("path added: /etc/sudoers.d-old", Stay),
+            ("path added: /home/test/.other", Move),
+            ("path changed: /home/test/Library", DevOps),
+            ("path removed: /root/old", Stay),
+            ("path changed: /tmp/dir", Move),
+            ("path added: /var/tmp/.X11-unix", Stay),
+            ("path changed: /tmp/systemd-private-test", Stay),
+            ("path removed: /tmp/old", Stay),
+            ("path changed: /srv/data", DevOps),
+            ("path added: /var/local/data", Move),
+            ("path removed: /srv/data", Stay),
+            ("path changed: /var/lib/dpkg/status", Stay),
+            ("path added: /opt/app", Stay),
+            ("path removed: /var/cache/example", Stay),
+            ("path changed: /usr/local/bin", Stay),
+            ("path added: /unknown/file", DevOps),
+            ("future added: example", DevOps),
+        ] {
+            assert_eq!(clearing(line, &fp), expected, "{line}");
+        }
+    }
 
     #[test]
     fn leases_end_with_the_run_heartbeat_or_time() {
@@ -204,7 +392,7 @@ mod tests {
         assert_eq!(settle(false, false, true, false), Settle::Clean);
         assert_eq!(settle(false, false, false, true), Settle::Clean);
         assert_eq!(settle(true, false, true, false), Settle::ReturnToAgent);
-        assert_eq!(settle(false, true, true, false), Settle::ReturnToAgent);
+        assert_eq!(settle(false, true, true, false), Settle::NeedsLook);
         assert_eq!(settle(true, false, true, true), Settle::NeedsLook);
         assert_eq!(settle(true, false, false, false), Settle::NeedsLook);
         assert_eq!(settle(false, true, false, false), Settle::NeedsLook);

@@ -110,12 +110,17 @@ for d in "$R/var/spool/cron" "$R/var/spool/cron/crontabs"; do
 done
 
 engine() {
-    "$@" ps -a --format '{{.Names}} {{.Image}}' 2>/dev/null | tag container
+    kind=$1; shift
+    "$@" ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.Image}}' 2>/dev/null |
+        awk -v kind="$kind" 'NF >= 3 {
+            print "container\t" $2 " " $3
+            print "container-id\t" kind " " $1 " " $2 " " $3
+        }'
     "$@" images --format '{{.Repository}}:{{.Tag}} {{.ID}}' 2>/dev/null | tag image
     "$@" volume ls -q 2>/dev/null | tag volume
 }
-if has docker; then engine $S docker; fi
-if has podman; then engine podman; [ -z "$S" ] || engine $S podman; fi
+if has docker; then engine docker $S docker; fi
+if has podman; then engine user-podman podman; [ -z "$S" ] || engine podman $S podman; fi
 
 # Ordinary settings can be restored byte for byte, but not ctime. Hash
 # them as the account, not root. For sign-in locations, links and unrelated

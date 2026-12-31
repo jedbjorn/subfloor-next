@@ -101,7 +101,14 @@ pub fn rolling_diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
                     && (old.safe.contains(key) || new.safe.contains(key))
                     && old.entries.get(key) == new.entries.get(key)
             }),
-            "unit" => old.fwupd && new.fwupd && key == "fwupd.service running",
+            // Ubuntu can start the packaged service for a catalog refresh.
+            // Keep a stopped service visible as drift.
+            "unit" => {
+                old.fwupd
+                    && new.fwupd
+                    && key == "fwupd.service running"
+                    && after.get("unit").is_some_and(|units| units.contains(key))
+            }
             _ => false,
         });
         // The extra evidence can also detect changes that happen to leave
@@ -166,7 +173,11 @@ mod tests {
         );
         let before = fingerprint(&format!("{baseline}{proof}"));
         let after = fingerprint(&format!("path\t/var/cache/apt 2 20 2\n{proof}"));
-        assert!(rolling_diff(&before, &after).is_empty());
+        assert_eq!(
+            rolling_diff(&before, &after),
+            ["unit removed: fwupd.service running"]
+        );
+        assert!(rolling_diff(&after, &before).is_empty());
         assert_eq!(
             rolling_diff(&fingerprint(baseline), &after),
             [
@@ -182,7 +193,10 @@ mod tests {
             .insert("entry\t/var/cache/apt\tapt/private\t-rw-r--r--:0:0:1 10 17.0 257".into());
         assert_eq!(
             rolling_diff(&before, &dirty),
-            ["path changed: /var/cache/apt"]
+            [
+                "path changed: /var/cache/apt",
+                "unit removed: fwupd.service running"
+            ]
         );
         let mut unrelated = after.clone();
         unrelated
@@ -191,11 +205,18 @@ mod tests {
             .insert("other.service running".to_string());
         assert_eq!(
             rolling_diff(&before, &unrelated),
-            ["unit added: other.service running"]
+            [
+                "unit added: other.service running",
+                "unit removed: fwupd.service running"
+            ]
         );
 
         let mut missing = after;
         missing.get_mut(PROOF).unwrap().remove("fwupd");
+        assert_eq!(
+            rolling_diff(&missing, &before),
+            ["unit added: fwupd.service running"]
+        );
         assert_eq!(
             rolling_diff(&before, &missing),
             ["unit removed: fwupd.service running"]

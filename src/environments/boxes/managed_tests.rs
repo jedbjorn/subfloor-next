@@ -156,8 +156,67 @@ async fn historical_cleanup(app: &App, machine: Uuid) {
     tx.rollback().await.unwrap();
 }
 
+// The rolling fixture has already had a loan, unlike initial setup.
+async fn missing_picture(app: &App, project: Uuid) {
+    let (machine, revision) = sqlx::query_as::<_, (Uuid, i64)>(
+        "UPDATE test_boxes SET state='needs_look',look='{\"reason\":\"changes\"}',reference=NULL,
+            revision=revision+1 WHERE reset='rolling' AND live RETURNING machine_id,revision",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let refusal = manage::recheck_for_admin(app, machine, revision, project)
+        .await
+        .unwrap_err();
+    assert!(refusal.1.contains("DevOps") && refusal.1.contains("owner"));
+    let place = app
+        .cfg
+        .state
+        .join("boxes/box.example.ts.net/home/sf-test/.env");
+    fs::write(&place, "fixture only").unwrap();
+    let left = manage::recheck_for_ops(app, machine, revision)
+        .await
+        .unwrap();
+    assert!(
+        left.iter()
+            .any(|line| line.contains(".env") && line.contains("owner"))
+    );
+    let blocked: bool = sqlx::query_scalar(
+        "SELECT state='needs_look' AND reference IS NULL FROM test_boxes WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(blocked);
+    fs::remove_file(place).unwrap();
+    let revision = sqlx::query_scalar("SELECT revision FROM test_boxes WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert!(
+        manage::recheck_for_ops(app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let ready: bool = sqlx::query_scalar(
+        "SELECT state='idle' AND reference IS NOT NULL FROM test_boxes WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(ready);
+    println!(
+        "✓ Only the owner or DevOps can replace a missing picture, never with a saved sign-in"
+    );
+}
+
 pub(super) async fn exercise(app: &App, a: Uuid, b: Uuid) {
     let dir = &app.cfg.state;
+    missing_picture(app, a).await;
     let machine = adopt(app, dir).await;
     inventory::refresh(app).await.unwrap();
     let (stop, listen) = watch::channel(false);
