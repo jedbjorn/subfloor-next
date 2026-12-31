@@ -4,6 +4,7 @@
 mod agent;
 mod worker;
 pub use agent::Agent;
+pub(crate) use worker::name as log_name;
 pub use worker::{continue_chat, expire, recover, worker};
 
 use crate::{

@@ -78,6 +78,14 @@ class RetryTest(unittest.TestCase):
         self.assertTrue(output.endswith("\n1 of 2 passed. Passed on a second run: flaky. Failed twice: broken.\n"), output)
         self.assertEqual((self.folder / "broken").read_text(), "2")
 
+    def test_a_failure_says_why_while_others_run(self):
+        with redirect_stdout(output := StringIO()):
+            run({"broken": [sys.executable, "-c", "print('first cause'); raise SystemExit(3)"],
+                 "slow": [sys.executable, "-c", "import time; time.sleep(1)"]}, self.logs, 2)
+        said = output.getvalue()
+        self.assertTrue(said.startswith("FAILED broken (0s), exit code 3\n"), said)
+        self.assertLess(said.index("first cause"), said.index("ok     slow"))
+
     def test_many_failures_do_not_retry(self):
         together = {f"suite-{i}": 1 for i in range(5)}
         code, output = self.run_step(together, {"alone": 1})

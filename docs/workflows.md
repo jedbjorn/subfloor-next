@@ -630,8 +630,8 @@ Checks M02 M06 M07 M14 W07
 
 ## Run a background job
 
-1. In any Ask, Build or sprint, ask the agent to start a long test using `sc job` and report its ID. It runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
-2. If an eligible turn leaves a job queued or running, one **Job follow-up** starts in the same chat after the turn and all its jobs finish. Reviewed work keeps its own workflow. Newer work, cancellation, lost jobs or changed environment settings can prevent a follow-up.
+1. In any Ask, Build or sprint, ask the agent to run a long test. It starts the test using `sc job` and ends its turn. The job runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
+2. If an eligible turn leaves a job queued or running, or was not given the result of one that ended, one **Job follow-up** starts in the same chat after the turn and all its jobs finish. A step of reviewed work shows **Waiting for background jobs** and goes on with the results. Newer work, cancellation, lost jobs or changed environment settings can prevent a follow-up.
 3. Open **Chats → Jobs** and choose a job to inspect the log. On a phone, use **Background jobs** in the inbox. **Stop job → Confirm stop** cancels the command. The output stays for 24 hours.
 4. A passing job shows that its snapshot command succeeded. Check **Review changes** for the separate verification result on the assigned dev environment.
 

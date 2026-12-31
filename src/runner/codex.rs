@@ -433,8 +433,6 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
     if let Some(effort) = &job.effort {
         params["effort"] = json!(effort);
     }
-    // A shell command can finish before we receive the turn ID. For an
-    // empty patch the read itself is the evidence, so watch before dispatch.
     let started = rpc(&mut server, 4, "turn/start", params)
         .await
         .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {

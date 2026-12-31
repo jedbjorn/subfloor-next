@@ -35,13 +35,6 @@ def seen(h):
     return [prompt for _, prompt in sorted(items)]
 
 
-def without_follow_up(prompt):
-    """An ordinary Ask also gets one reminder of this turn's job behavior."""
-    note = "If you leave background jobs running, Subfloor can continue this chat once after they all finish.\n"
-    assert prompt.count(note) == 1, prompt
-    return prompt.replace(note, "")
-
-
 def exercise(h, project, fresh):
     api, wait = h.request, h.wait_for
     path = "projects/" + project["id"]
@@ -116,7 +109,7 @@ def exercise(h, project, fresh):
         assert not first["worktree"] and not first.get("question") and not first["delivery"]
         follow = turn("What should pass?", conversation_id=first["conversation_id"])
         assert follow["context_stats"]["resumed"]
-        delta = without_follow_up(prompts()[-1]).strip()
+        delta = prompts()[-1].strip()
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta

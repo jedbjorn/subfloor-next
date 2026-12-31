@@ -352,7 +352,7 @@ impl Sprint<'_> {
         .await?;
         self.readings_saved = !self.plan.readings_lost;
         self.step = Some(step.id);
-        self.restarted = step.restarts > 0;
+        self.load_wait(step).await?;
         self.opening = step.opening;
         Ok(())
     }
@@ -1004,6 +1004,16 @@ impl Sprint<'_> {
             .execute(&self.app.db)
             .await?;
         }
+        if self.waited.is_some() {
+            // The whole prompt, for when this step's own session is not
+            // worth going on in (`open`).
+            self.chat = None;
+            if job.session.take().is_some() {
+                job.prompt = handoff
+                    .context("Missing DEV handoff after a wait")?
+                    .to_owned();
+            }
+        }
         if lead != current && self.carry.is_none() {
             job.prompt += &format!(
                 "\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.\n",
@@ -1021,19 +1031,26 @@ impl Sprint<'_> {
             self.save("development", "DEV is continuing the build", None)
                 .await?;
         }
-        if self.plan.part.is_some() {
+        // A new session after a wait has nothing the person said to the turn
+        // before it, and the chat's history leaves this run out.
+        if self.plan.part.is_some() || self.waited.is_some() {
             let said = self.updates().await?;
             if !said.is_empty() {
                 let said: Vec<_> = said.into_iter().map(|(body, _)| body).collect();
-                job.prompt += &format!(
-                    "\nWhat the person answered since the sprint was planned. Follow it: {}\n",
-                    json!(said)
-                );
+                let since = if self.plan.part.is_some() {
+                    "What the person answered since the sprint was planned."
+                } else {
+                    "What the person said while this work ran."
+                };
+                job.prompt += &format!("\n{since} Follow it: {}\n", json!(said));
             }
         }
         job.prompt += self.restart_note();
         self.begin(job, "DEV", None, "develop", 0, reason.as_deref())
             .await?;
+        if self.waited.is_some() {
+            job.session = self.own_session(&lead);
+        }
         let candidate = self.develop(job, stop).await?;
         self.record(job, "lead", &candidate, reason.as_deref())
             .await?;
@@ -1043,7 +1060,7 @@ impl Sprint<'_> {
     /// The note an editing step starts with after the server restarted
     /// during its previous turn.
     pub(super) fn restart_note(&self) -> &'static str {
-        if self.restarted {
+        if self.broke_off {
             "\nThe server restarted during the previous turn on this step. Its edits are in this checkout: inspect the worktree and continue the same task.\n"
         } else {
             ""

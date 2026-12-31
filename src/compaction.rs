@@ -62,6 +62,17 @@ pub(crate) fn idle_minutes(provider: &str) -> Option<i64> {
     }
 }
 
+/// Whether work that comes back after a wait goes on in its own session: the
+/// provider still has it in its cache and it is small. Else a fresh session
+/// with a brief costs less and reads better. A provider without a known
+/// cache life gets the shortest one, an unknown size counts as small.
+pub(crate) fn same_session(provider: &str, idle_seconds: i64, tokens: Option<i64>) -> bool {
+    let minutes = idle_minutes(provider)
+        .or(idle_minutes("codex"))
+        .unwrap_or_default();
+    idle_seconds < minutes * 60 && tokens.is_none_or(|tokens| tokens < LARGE)
+}
+
 /// The size at which `provider` compacts a chat whose model reported
 /// `window`, or None when the harness keeps its own automatic behaviour.
 pub(crate) fn limit(provider: &str, window: Option<i64>) -> Option<i64> {
@@ -128,6 +139,16 @@ pub(crate) fn learn(provider: &str, model: Option<&str>, window: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_small_warm_session_goes_on() {
+        assert!(same_session("claude", 49 * 60, Some(124_999)));
+        assert!(!same_session("claude", 50 * 60, Some(1000)));
+        assert!(same_session("codex", 24 * 60, None));
+        assert!(!same_session("codex", 25 * 60, None));
+        assert!(!same_session("codex", 0, Some(125_000)));
+        assert!(!same_session("opencode", 25 * 60, None));
+    }
 
     #[test]
     fn limits_follow_the_harness_and_window() {

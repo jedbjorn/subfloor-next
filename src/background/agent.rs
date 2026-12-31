@@ -95,8 +95,16 @@ impl Agent {
         };
         match serde_json::from_slice::<Request>(raw).map_err(|_| bad("Invalid job request."))? {
             Request::Start(start) => scope.start(self.project, Some(self.source), start).await,
-            Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
-            Request::Status { id } => scope.get(id, false).await,
+            Request::List => {
+                let jobs = scope.rows(Some(self.project), None, false).await?;
+                self.told(&jobs).await?;
+                Ok(json!({ "jobs": jobs }))
+            }
+            Request::Status { id } => {
+                let job = scope.get(id, false).await?;
+                self.told(std::slice::from_ref(&job)).await?;
+                Ok(job)
+            }
             Request::Tail { id } => {
                 let mut job = scope.get(id, true).await?;
                 // The log so far, for an agent that wants more than its end.
@@ -112,9 +120,21 @@ impl Agent {
                 if let Some(log) = job["log"].as_str() {
                     job["log"] = files.located(&name, log).into();
                 }
+                self.told(std::slice::from_ref(&job)).await?;
                 Ok(job)
             }
-            Request::Kill { id } => scope.cancel(id).await,
+            Request::Kill { id } => {
+                let job = scope.cancel(id).await?;
+                // It stopped the job itself: that is no news later.
+                sqlx::query(
+                    "UPDATE background_jobs SET result_read=true WHERE id=$1 AND source_run=$2",
+                )
+                .bind(id)
+                .bind(self.source)
+                .execute(&self.app.db)
+                .await?;
+                Ok(job)
+            }
             Request::Programs { port } => Ok(crate::programs::list(port).await),
             Request::Question { args } => {
                 let Some(grant) = &self.questions else {
@@ -130,15 +150,23 @@ impl Agent {
         }
     }
 
-    /// Whether a job of this turn is still queued or running.
-    pub(crate) async fn unfinished(&self) -> sqlx::Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM background_jobs
-                WHERE source_run=$1 AND state IN ('queued','running'))",
+    /// The agent has the end of these jobs from here: the app does not bring
+    /// them again.
+    async fn told(&self, jobs: &[Value]) -> Api<()> {
+        let ended: Vec<_> = jobs
+            .iter()
+            .filter(|job| !matches!(job["state"].as_str(), Some("queued" | "running")))
+            .filter_map(|job| job["id"].as_i64())
+            .collect();
+        sqlx::query(
+            "UPDATE background_jobs SET result_read=true
+             WHERE id=ANY($1) AND source_run=$2 AND NOT result_read",
         )
+        .bind(ended)
         .bind(self.source)
-        .fetch_one(&self.app.db)
-        .await
+        .execute(&self.app.db)
+        .await?;
+        Ok(())
     }
 
     fn caller(&self) -> crate::environments::boxes::Caller {
