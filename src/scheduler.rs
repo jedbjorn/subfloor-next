@@ -8,8 +8,9 @@
 //!   reports memory pressure; a person's own turn may start down to 1 GiB;
 //! - processors: background work waits while they are overloaded and
 //!   something is already running;
-//! - seats: one turn per named agent. Only a new assignment with no
-//!   selected agent can take any free seat of its role;
+//! - seats: one turn per named agent. A chat's own turn waits for its
+//!   agent. A step of reviewed work goes back to the agent it had when that
+//!   one is free, else to any free one of its role;
 //! - one turn per chat, as the `one_active_turn` index already holds; a
 //!   chat's compaction counts as its turn (`crate::compaction`);
 //! - none of a CLI's turns while that CLI is being updated.
@@ -25,8 +26,10 @@
 //! Background jobs and subagents start by the same live readings ([`room`]).
 //! Jobs have their own number at once, sized from the host too.
 //!
-//! Host checks and Live drives have their own cap and run one at a time per
-//! dev machine (`runner::dev::lease`). Integration checks and CLI updates
+//! A host step (a check, a Live drive, recording the outcome) runs no model:
+//! it takes no seat and no turn and waits for no CLI, only for memory and the
+//! processors. Checks and drives then run one at a time per dev machine
+//! (`runner::dev::lease`). Integration checks and CLI updates
 //! have their own loops here. A CLI update still waits until no turn of that
 //! CLI is queued or running: every model call holds [`cli`] for reading.
 //! Only a scratch server takes the test overrides `SF_MAX_TURNS`,
@@ -269,8 +272,13 @@ pub(crate) struct Queued {
     /// The open lanes of the role in the project; None when the role takes
     /// no seat (ADM, DevOps).
     pub seats: Option<Vec<i32>>,
-    /// The selected or already assigned seat. Wait for this exact one.
+    /// The selected or already assigned seat.
     pub previous: Option<i32>,
+    /// A step of reviewed work: any free seat will do when `previous` is
+    /// busy. A chat's own turn waits for that exact one.
+    pub step: bool,
+    /// A step no model runs in.
+    pub host: bool,
     pub provider: String,
     pub class: Class,
 }
@@ -282,6 +290,7 @@ pub(crate) struct Running {
     pub conversation: Uuid,
     pub role: String,
     pub lane: Option<i32>,
+    pub host: bool,
     pub class: Class,
 }
 
@@ -361,6 +370,10 @@ fn check(
     if active.iter().any(|r| r.conversation == q.conversation) {
         return Err(Wait::Chat);
     }
+    if q.host {
+        let busy = !active.is_empty();
+        return ready(available, limits.pressure, limits.load, busy).map(|()| None);
+    }
     if limits.updating.contains(&q.provider) {
         return Err(Wait::Update(q.provider.clone()));
     }
@@ -377,20 +390,14 @@ fn check(
                 .filter(|r| r.role == q.role)
                 .filter_map(|r| r.lane)
                 .collect();
-            lane = Some(if let Some(pinned) = q.previous {
-                if !open.contains(&pinned) {
-                    return Err(Wait::Unavailable(q.role.clone(), pinned));
+            let free = || open.iter().copied().filter(|l| !busy.contains(l));
+            lane = Some(match q.previous {
+                Some(own) if free().any(|l| l == own) => own,
+                Some(own) if !q.step && !open.contains(&own) => {
+                    return Err(Wait::Unavailable(q.role.clone(), own));
                 }
-                if busy.contains(&pinned) {
-                    return Err(Wait::Assigned(q.role.clone(), pinned));
-                }
-                pinned
-            } else {
-                open.iter()
-                    .copied()
-                    .filter(|l| !busy.contains(l))
-                    .min()
-                    .ok_or_else(|| Wait::Seat(q.role.clone()))?
+                Some(own) if !q.step => return Err(Wait::Assigned(q.role.clone(), own)),
+                _ => free().min().ok_or_else(|| Wait::Seat(q.role.clone()))?,
             });
         }
     }
@@ -400,7 +407,8 @@ fn check(
     } else if available.is_some_and(|mb| mb < INTERACTIVE_FLOOR_MB) {
         return Err(Wait::Memory);
     }
-    if active.len() >= limits.turns {
+    let turns = || active.iter().filter(|r| !r.host);
+    if turns().count() >= limits.turns {
         return Err(Wait::Turn);
     }
     // One slot stays free for a person's turn whenever there are two.
@@ -409,13 +417,7 @@ fn check(
     } else {
         1
     };
-    if !interactive
-        && active
-            .iter()
-            .filter(|r| r.class != Class::Interactive)
-            .count()
-            >= background
-    {
+    if !interactive && turns().filter(|r| r.class != Class::Interactive).count() >= background {
         return Err(Wait::Turn);
     }
     Ok(lane)
@@ -463,6 +465,7 @@ fn admit_with(
             conversation: q.conversation,
             role: q.role.clone(),
             lane,
+            host: q.host,
             class: q.class,
         });
         available = available.map(|mb| mb.saturating_sub(RESERVE_MB));
@@ -537,7 +540,7 @@ struct Row {
 }
 
 // A conducted envelope is never a turn: its steps are (src/conductor). A
-// step keeps the seat previously assigned to that role in its own work,
+// step prefers the seat previously assigned to that role in its own work,
 // and keeps its work's place in the queue, so work already running goes on
 // before work launched after it, as when it held one turn throughout. The
 // units of a sprint go in the sprint's order, at the sprint's place. The
@@ -639,9 +642,10 @@ async fn pass(
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     let mut temporary = HashMap::new();
     for mut row in rows {
+        // No model runs in a step without a seat of its own.
+        let host = row.step && row.role.is_empty();
         if row.temporary {
-            // Host checks run on the same candidate but are not model turns
-            // of a numbered agent or an executing subagent.
+            // Not a model turn of a numbered agent.
             row.role = "temporary".into();
             row.seated = false;
             row.previous = None;
@@ -664,7 +668,7 @@ async fn pass(
                 paused.push((row.id, Wait::Server));
                 continue;
             }
-            if updating_requested.contains(&row.provider) {
+            if !host && updating_requested.contains(&row.provider) {
                 paused.push((row.id, Wait::Update(row.provider.clone())));
                 continue;
             }
@@ -676,6 +680,7 @@ async fn pass(
                 conversation: row.conversation_id,
                 role: row.role,
                 lane: row.lane,
+                host,
                 class,
             });
         } else {
@@ -693,6 +698,8 @@ async fn pass(
                 role: row.role,
                 seats,
                 previous: row.previous,
+                step: row.step,
+                host,
                 provider: row.provider,
                 class,
             });
@@ -713,6 +720,7 @@ async fn pass(
                 conversation: c.conversation_id,
                 role: c.role,
                 lane: None,
+                host: false,
                 class,
             });
         } else {
@@ -726,6 +734,8 @@ async fn pass(
                 role: c.role,
                 seats: None,
                 previous: None,
+                step: false,
+                host: false,
                 provider: c.provider,
                 class,
             });
@@ -1062,6 +1072,8 @@ mod tests {
             role: role.into(),
             seats: (role != "ADM").then(|| vec![1, 2]),
             previous: None,
+            step: false,
+            host: false,
             provider: if n.is_multiple_of(2) {
                 "codex"
             } else {
@@ -1078,6 +1090,7 @@ mod tests {
             conversation: q.conversation,
             role: q.role.clone(),
             lane,
+            host: q.host,
             class: q.class,
         }
     }
@@ -1200,6 +1213,64 @@ mod tests {
         // No open seat at all.
         second.seats = Some(Vec::new());
         assert_eq!(admit(&limits(4), &[], &[second.clone()]).held.len(), 1);
+    }
+
+    #[test]
+    fn a_step_takes_its_agent_when_free_and_any_other_when_not() {
+        let mut repair = queued(1, 1, "DEV", Class::Steps);
+        (repair.step, repair.previous) = (true, Some(2));
+        let one = std::slice::from_ref(&repair);
+        assert_eq!(
+            admit(&limits(8), &[], one).admit,
+            vec![(repair.id, Some(2))]
+        );
+        let two = running(&queued(2, 1, "DEV", Class::Steps), Some(2));
+        let taken = admit(&limits(8), std::slice::from_ref(&two), one);
+        assert_eq!(taken.admit, vec![(repair.id, Some(1))]);
+        // It waits only when none is free, then for any of them.
+        let first = running(&queued(3, 1, "DEV", Class::Steps), Some(1));
+        let full = admit(&limits(8), &[first, two], one);
+        assert_eq!(full.held, vec![(repair.id, Wait::Seat("DEV".into()))]);
+        // Its agent left the team.
+        repair.seats = Some(vec![1]);
+        let left = admit(&limits(8), &[], std::slice::from_ref(&repair));
+        assert_eq!(left.admit, vec![(repair.id, Some(1))]);
+    }
+
+    #[test]
+    fn a_host_check_waits_for_memory_and_processors_only() {
+        let check = |n| Queued {
+            seats: None,
+            solo: true,
+            step: true,
+            host: true,
+            ..queued(n, 1, "", Class::Steps)
+        };
+        // The one turn is taken and its CLI is being updated. Two checks of
+        // a Solo project start beside it.
+        let mut tight = limits(1);
+        tight.updating = vec!["codex".into(), "claude".into()];
+        let turn = running(&queued(9, 1, "DEV", Class::Interactive), Some(1));
+        let checks = [check(1), check(2)];
+        let out = admit(&tight, std::slice::from_ref(&turn), &checks);
+        assert_eq!(out.admit, vec![(checks[0].id, None), (checks[1].id, None)]);
+        // They leave the turns and the seats to the agents.
+        let busy = checks.each_ref().map(|q| running(q, None));
+        let build = queued(3, 1, "DEV", Class::Steps);
+        let out = admit(&limits(2), &busy, std::slice::from_ref(&build));
+        assert_eq!(out.admit, vec![(build.id, Some(1))]);
+        let mut low = limits(8);
+        low.available_mb = Some(1500);
+        assert_eq!(
+            admit(&low, &[], &checks[..1]).held,
+            vec![(checks[0].id, Wait::Memory)]
+        );
+        let mut loaded = limits(8);
+        loaded.load = Some(3.0);
+        assert_eq!(
+            admit(&loaded, &[turn], &checks[..1]).held,
+            vec![(checks[0].id, Wait::Processor)]
+        );
     }
 
     #[test]

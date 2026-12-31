@@ -461,8 +461,8 @@ export interface DeliveryRound {
   flags?: string[]
   /** Checks GitHub reported red for this tree. */
   ci?: { failing: string[]; judged?: boolean }
-  /** The default branch moved and made this round. `carried`: REV's approval of that round stands. */
-  sync?: { conflicts?: string[]; both?: string[]; resolved?: boolean; carried?: number; sprint?: boolean }
+  /** The default branch moved and made this round. `carried`: REV's approval of that round stands. `checked`: so does that round's check. */
+  sync?: { conflicts?: string[]; both?: string[]; resolved?: boolean; carried?: number; checked?: number; sprint?: boolean }
   /** Its verification, once REV approved it. */
   verified?: Verified
   evidence?: string

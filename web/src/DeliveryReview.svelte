@@ -283,6 +283,7 @@
         {#if round.route_reason}<p>{round.route_reason}</p>{/if}
       </div>
     </div>
+    {#if round.sync?.checked}<p class="dim">Not run again. The check of round {round.sync.checked} stands.</p>{/if}
     {#if round.sync?.carried}<p class="dim">REV’s approval of round {round.sync.carried} stands.</p>{/if}
     {#if round.ci?.failing.length}
       <p><Status state="failed" label={'Failed on GitHub · ' + round.ci.failing.join(', ')} size="dense" written/></p>

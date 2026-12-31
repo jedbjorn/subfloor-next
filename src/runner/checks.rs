@@ -136,7 +136,7 @@ pub(crate) struct Binding {
     pub labels: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Receipt {
     pub(super) label: String,
     tree: String,

@@ -151,7 +151,7 @@ In a full sprint, leave **DEV work units** at **Single unit** for the usual path
 
 Each unit has a task and lists the units it needs first. You can close the app. A **report** investigates a copy of the code, can run its tests, and hands findings to later work. A **build** changes the code. At least one unit must implement a change. For an investigation alone use **Ask**.
 
-Open **Agent handoffs** in the sprint chat or Review to see the numbered agent and stage for each step that started. The developer can take other work while the reviewer checks the candidate. A repair waits for the same developer, even if another developer is free. Pauses and retries preserve the assignment. A sprint leaves the agent’s **Current** interactive chat in place.
+Open **Agent handoffs** in the sprint chat or Review to see the numbered agent and stage for each step that started. The developer can take other work while the reviewer checks the candidate. A repair goes back to the same developer when that one is free, and otherwise to any free developer, in the same worktree and chat. It waits only when none is free. The check has no agent: no model runs. A sprint leaves the agent’s **Current** interactive chat in place.
 
 Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input, including after a model switch. Send the update in the same chat once DEV resumes. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
 
@@ -177,7 +177,7 @@ Review and verification use the same rule:
 
 Only repairs start another round. The first verification covers the agreed scope. Later ones check the repair and what it could have affected, without claiming full coverage. A point established as immaterial or outside this work stays settled. A suspicion or unavailable check does not: if a checker later sees a defect that meets all four conditions, DEV gets the repair even under the same title.
 
-If the default branch moved in the same files before the merge, the work is reviewed and the affected behavior is verified again. Where it cannot be, for example because the dev settings changed, only your click on the pull request merges it.
+If the default branch moved in the same files before the merge, the work is checked, reviewed and the affected behavior is verified again. Two migrations with the same number count as the same file. Where nothing overlaps, the passing check and REV's approval stand and neither is repeated; the round in Review says which check it relies on. A configured Live drive does run again. Where it cannot be, for example because the dev settings changed, only your click on the pull request merges it.
 
 Then the PR [merges](#merge-a-pull-request-subfloor-opened), and PLN concludes on what is merged. A mini-sprint goes the same way with one unit.
 
@@ -215,7 +215,7 @@ Before the work settles, one cheap read-only step on your Quick fix REV preset (
 
 ### Usage limits and switching models
 
-Reviewed work runs as steps: planning, each unit, each check, each review, each repair, the verification and the conclusion. Each step takes a seat of its own role while it runs: DEV for development, repair and the saved check, REV for review and verification, PLN for planning and the conclusion. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. **Update when idle** can go ahead between two steps; the next step waits for it.
+Reviewed work runs as steps: planning, each unit, each check, each review, each repair, the verification and the conclusion. Each step takes a seat of its own role while it runs: DEV for development and repair, REV for review and verification, PLN for planning and the conclusion. The saved check takes no seat and no turn; it waits only for memory, the processor and the machine it runs on. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. **Update when idle** can go ahead between two steps; the next step waits for it.
 
 **Pause work** on a sprint or mini-sprint lets a running step finish and holds the next step until **Resume work**. A merge you already allowed can still go through. Use **Pause merges** separately to withdraw the sprint's merge permission. To withdraw permission for an individual pull request, use **Cancel merge** before merging starts.
 
