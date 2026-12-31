@@ -75,4 +75,6 @@ Local jobs and Local verification of a project share up to four folders on the s
 
 Before each run the host compares the folder's files with the tree under test by content, writes only those that differ and removes everything else, ignored files too. One thing stays: ignored folders whose tool marked them with a [`CACHEDIR.TAG`](https://bford.info/cachedir/), as Cargo marks `target`. So a compiler builds again only what changed. A folder that cannot be brought up to date starts over from a fresh copy. Tools that put no tag on their output, and those that keep their cache in the home folder, start cold each time.
 
+If your build reads a whole folder, declare the folder as an input so new files trigger a rebuild: for example, this project's `build.rs` prints `cargo:rerun-if-changed=migrations` for `sqlx::migrate!()`.
+
 All kept folders together take up to 20 GB. Over that, the longest unused goes first and never one in use. [After a release](delivery.md#make-a-release) the project's folders go.
