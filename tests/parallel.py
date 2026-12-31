@@ -266,6 +266,10 @@ def exercise(h, project, fresh):
     # ---- The default branch moves under approved units
     write_ci({"rounds": {str(n): [job("Tests")] for n in range(20)}})
     before = len(merged())
+    target = next(e for e in request(path + "/environments")["environments"] if e["id"] == project["machine_id"])
+    request(path + "/environments", {"action": "configure", "id": target["id"], "revision": target["settings_revision"],
+                                     "activate": True, "packs": [], "verify": target["verify"],
+                                     "named_checks": [{"label": "Lint", "script": "true"}]})
     run = sprint(
         unit("First in", write={"sync-first.txt": "1\n"}),
         unit("Second line", replace={"shared.txt": ["line 2\n", "line 2 of unit 2\n"]}),
@@ -290,8 +294,8 @@ def exercise(h, project, fresh):
             return row["status"] == "verified" and len(rounds) == count and tree == rounds[-1]["tree"] and row
         return until(there, 60, f"{count} rounds")
 
-    def reviews(part):
-        return int(sql(f"SELECT count(*) FROM runs WHERE parent_run='{part['id']}' AND step='review'"))
+    def ran(part, step):
+        return int(sql(f"SELECT count(*) FROM runs WHERE parent_run='{part['id']}' AND step='{step}'"))
 
     heads = {n: [head(part)] for n, part in ((2, second), (3, eighth))}
     # A sibling is merged and nothing overlaps: nothing to do, so no CI run.
@@ -304,16 +308,27 @@ def exercise(h, project, fresh):
     until(lambda: sql(seen) == "t", 60, "a look at the default branch")
     assert all(len(current(p)["delivery"]["rounds"]) == 1 for p in (second, eighth))
     assert all(heads[n] == [head(part)] for n, part in ((2, second), (3, eighth)))
-    # The same file, another place: REV looks at it again.
+    # GitHub wants the branch current: it is, and what passed still stands.
+    def current_again():
+        sql(f"UPDATE pull_requests SET mergeable_state='behind' WHERE run_id='{second['id']}'")
+        return len(current(second)["delivery"]["rounds"]) == 2
+    until(current_again, 60, "the sync GitHub asks for")
+    first_round, kept = settled(second, 2)["delivery"]["rounds"]
+    assert kept["sync"] == {"carried": 1, "checked": 1} and kept["check"] == "passed", kept
+    assert kept["tree"] != first_round["tree"] and kept["checks"] == first_round["checks"] and len(kept["checks"]) == 2, kept
+    assert "Not run again" in kept["verification"] and kept["verification"].endswith(first_round["verification"]), kept
+    assert ran(second, "check") == ran(second, "review") == 1
+    heads[2].append(head(second))
+    # The same file, another place: the check runs and REV looks at it again.
     commit("shared.txt", git("show", "main:shared.txt").replace("line 5", "line five") + "\n")
-    for n, part in ((2, second), (3, eighth)):
-        last = settled(part, 2)["delivery"]["rounds"][-1]
+    for n, part, count in ((2, second, 3), (3, eighth, 2)):
+        last = settled(part, count)["delivery"]["rounds"][-1]
         assert last["sync"] == {"both": ["shared.txt"]} and "Looked at the sync." in last["evidence"], last
-        assert reviews(part) == 2
+        assert ran(part, "check") == ran(part, "review") == 2
         heads[n].append(head(part))
     # The same line: DEV resolves it, and REV looks. Not a review round.
     commit("shared.txt", git("show", "main:shared.txt").replace("line 2", "line two") + "\n")
-    row = settled(second, 4)
+    row = settled(second, 5)
     conflict, last = row["delivery"]["rounds"][-2:]
     assert conflict["sync"]["conflicts"] == ["shared.txt"] and conflict["check"] == "blocked", conflict
     assert last["sync"]["resolved"] and "Resolved the conflict in shared.txt." in row["answer"], last
@@ -336,7 +351,7 @@ def exercise(h, project, fresh):
     for n, part in ((2, second), (3, eighth)):
         for earlier in heads[n]:
             git("merge-base", "--is-ancestor", earlier, head(part))
-    print("✓ The default branch moves: other files change nothing, a file both sides changed goes to REV,"
+    print("✓ The default branch moves: other files repeat no check and no review, a file both sides changed goes to REV,"
           " a conflict to DEV, and none counts as a round. The branch only grows.", flush=True)
 
     # ---- Reports beside builds; REV's findings; an empty sprint grant stays its own

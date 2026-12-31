@@ -534,8 +534,18 @@ pub(crate) struct Merged {
     pub tree: String,
     /// Files with conflict markers, or only one side's version.
     pub conflicts: Vec<String>,
-    /// Files changed on both sides.
+    /// Files changed on both sides, and migrations of `tree` whose number a
+    /// changed one on the other side has too.
     pub both: Vec<String>,
+}
+
+/// The folder and number of a migration: `db/migrations/` and `12` of
+/// `db/migrations/0012_name.sql`.
+fn migration(path: &str) -> Option<(&str, &str)> {
+    let at = path.rfind("migrations/")? + "migrations/".len();
+    let (folder, name) = path.split_at(at);
+    let digits = name.len() - name.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    (digits > 0).then(|| (folder, name[..digits].trim_start_matches('0')))
 }
 
 const NAMES: usize = 1024 * 1024;
@@ -588,10 +598,15 @@ pub(super) async fn merged_onto(
         Ok(names.split('\0').map(str::to_owned).collect())
     };
     let theirs: std::collections::HashSet<_> = changed(tip).await?.into_iter().collect();
+    let numbers: std::collections::HashSet<_> =
+        theirs.iter().filter_map(|name| migration(name)).collect();
     let both = changed(tree)
         .await?
         .into_iter()
-        .filter(|name| !name.is_empty() && theirs.contains(name))
+        .filter(|name| !name.is_empty())
+        .filter(|name| {
+            theirs.contains(name) || migration(name).is_some_and(|m| numbers.contains(&m))
+        })
         .collect();
     Ok(Some(Merged {
         tree: merged,
@@ -1327,5 +1342,33 @@ mod sync_tests {
         fs::write(repo.join("new"), "n\n").await.unwrap();
         let all = commit(&repo, "a", "1\n2\n3\n4\nfive\n").await;
         assert!(merge(&all).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn two_migrations_with_one_number_are_an_overlap() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = fs::canonicalize(dir.path()).await.unwrap();
+        initialize(&repo).await.unwrap();
+        fs::create_dir_all(repo.join("db/migrations"))
+            .await
+            .unwrap();
+        let base = commit(&repo, "db/migrations/0011_start.sql", "x\n").await;
+        let ours = commit(&repo, "db/migrations/0012_ours.sql", "x\n").await;
+        let tree = query(&repo, &["rev-parse", &format!("{ours}^{{tree}}")])
+            .await
+            .unwrap();
+        query(&repo, &["checkout", "-q", "--detach", &base])
+            .await
+            .unwrap();
+        let merge = async |tip: &str| merged_onto(&repo, &base, &tree, tip).await.unwrap();
+        let other = commit(&repo, "db/migrations/0013_other.sql", "x\n").await;
+        assert!(merge(&other).await.unwrap().both.is_empty());
+        let same = commit(&repo, "db/migrations/0012_theirs.sql", "x\n").await;
+        let clash = merge(&same).await.unwrap();
+        assert!(clash.conflicts.is_empty());
+        assert_eq!(clash.both, ["db/migrations/0012_ours.sql"]);
+        // A number elsewhere is no migration's.
+        assert_eq!(migration("docs/0012_note.md"), None);
+        assert_eq!(migration("migrations/README.md"), None);
     }
 }

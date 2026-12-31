@@ -24,14 +24,15 @@ use uuid::Uuid;
 
 /// A host check or Live drive in progress. One runs at a time per dev
 /// machine (two drives on one machine would collide on ports), and at most
-/// the server's check cap at once across machines. Turns, integration checks
-/// and setup tests all take one; none takes a second while holding one.
+/// the server's check cap at once across the test machines. Local has its
+/// own place beside them, so neither waits for the other. Turns, integration
+/// checks and setup tests all take one; none takes a second while holding one.
 pub(crate) struct Lease {
     _machine: tokio::sync::OwnedMutexGuard<()>,
-    _slot: tokio::sync::OwnedSemaphorePermit,
+    _slot: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
-/// Wait for this machine and a free check slot.
+/// Wait for this machine and, away from this computer, a free check slot.
 pub(crate) async fn lease(machine: Uuid) -> Lease {
     use std::{
         collections::HashMap,
@@ -50,14 +51,15 @@ pub(crate) async fn lease(machine: Uuid) -> Lease {
         .entry(machine)
         .or_default()
         .clone();
-    let machine = lock.lock_owned().await;
-    let slot = SLOTS
-        .clone()
-        .acquire_owned()
-        .await
-        .expect("the check slots stay open");
+    let held = lock.lock_owned().await;
+    let slot = if machine == crate::environments::HERE {
+        None
+    } else {
+        let slot = SLOTS.clone().acquire_owned().await;
+        Some(slot.expect("the check slots stay open"))
+    };
     Lease {
-        _machine: machine,
+        _machine: held,
         _slot: slot,
     }
 }

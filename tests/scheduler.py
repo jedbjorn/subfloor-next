@@ -153,10 +153,12 @@ def exercise(h, calculator, fresh):
     release("q1")
     done(question)
     release("r1")
-    done(reviewed[0], "verified")
+    # Its check takes no turn, so the fourth has the turn DEV gave back. The
+    # first's review waits for the next one.
     running(fourth, "r4")
+    until(lambda: row(reviewed[0])["progress"] == "Waiting for a free turn", "the first's review did not wait")
     release("r2", "r3", "r4")
-    for build in reviewed[1:] + [fourth]:
+    for build in reviewed + [fourth]:
         assert done(build, "verified")["delivery"]["rounds"][-1]["verdict"] == "approved"
     print("✓ Reviewed Builds took three of four turns; an Ask started beside them; the fourth waited", flush=True)
 

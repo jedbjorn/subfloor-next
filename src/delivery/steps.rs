@@ -75,13 +75,13 @@ impl Next {
         }
     }
 
-    /// The seat the step takes. A host check takes the DEV seat its
-    /// candidate came from, as it did inside the DEV turn; settling takes none.
+    /// The seat the step takes. No model runs in a check or while settling:
+    /// they take none.
     pub(crate) fn seat(&self) -> Option<&'static str> {
         match self {
             Self::Plan | Self::Respec(_) | Self::Conclude => Some("PLN"),
             Self::Review(_) | Self::Verify(_) | Self::Liberties => Some("REV"),
-            Self::Settle => None,
+            Self::Check(_) | Self::Settle => None,
             _ => Some("DEV"),
         }
     }
@@ -318,6 +318,7 @@ impl Plan {
             r.base == round.base
                 && r.tree == round.tree
                 && matches!(r.check.as_str(), "passed" | "failed")
+                && !r.check_stands()
         })
     }
 
@@ -1147,7 +1148,7 @@ mod tests {
         assert_eq!(Next::Verify(0).seat(), Some("REV"));
         assert_eq!(limits::stage_seat("verifying"), Some("REV"));
         assert_eq!(Next::Conclude.seat(), Some("PLN"));
-        assert_eq!(Next::Check(0).seat(), Some("DEV"));
+        assert_eq!(Next::Check(0).seat(), None);
         assert_eq!(Next::Settle.seat(), None);
         assert_eq!(Next::from_row("review", None, None), None);
     }
@@ -1319,6 +1320,10 @@ mod tests {
         );
         assert_eq!(same.checked_before(1), Some(0));
         assert_eq!(same.next(), Some(Next::Settle));
+        // After a sync that kept an earlier check, nothing ran on this tree.
+        same.rounds[0].sync = serde_json::from_value(json!({"carried":1,"checked":1})).unwrap();
+        assert_eq!(same.checked_before(1), None);
+        same.rounds[0].sync = None;
         same.rounds[1].tree = "repaired".into();
         assert_eq!(same.checked_before(1), None);
         assert_eq!(same.next(), Some(Next::Verify(1)));

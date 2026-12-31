@@ -1,10 +1,10 @@
 //! The default branch moved under a unit whose pull request is approved and
 //! still open. The host merges the two (`runner::merged_onto`) and queues the
-//! same work again: its first step moves the worktree, and the check runs on
-//! the result. REV's approval stands when no file was changed on both sides;
-//! otherwise REV looks at it. What does not merge is a DEV repair. None of
-//! this counts as a review round, and the branch only grows: the push is a
-//! merge commit on what is there (`github::open`).
+//! same work again: its first step moves the worktree. The check that passed
+//! and REV's approval stand when no file was changed on both sides; otherwise
+//! the check runs on the result and REV looks at it. What does not merge is a
+//! DEV repair. None of this counts as a review round, and the branch only
+//! grows: the push is a merge commit on what is there (`github::open`).
 use super::*;
 use std::path::Path;
 
@@ -34,6 +34,10 @@ pub(crate) struct Synced {
     /// checks it (`git_handoff`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carried: Option<usize>,
+    /// The round whose passing check stands for this one, from 1. The
+    /// database checks it as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checked: Option<usize>,
     /// It came from the sprint's own branch, not from the default branch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sprint: bool,
@@ -124,7 +128,7 @@ impl Synced {
             format!("Synced with {place} since your approval. repair.patch holds what came in.")
         } else {
             format!(
-                "Synced with {place} since your approval. Both sides changed {}. repair.patch holds what came in. Judge whether the change still does what was agreed.",
+                "Synced with {place} since your approval. Both sides changed {}, or gave a migration there the same number. repair.patch holds what came in. Judge whether the change still does what was agreed.",
                 names(&self.both)
             )
         }
@@ -166,6 +170,13 @@ impl Plan {
             .sync
             .as_ref()
             .is_some_and(Synced::apart)
+    }
+
+    /// The round whose passing check still says how the last one does, from 1.
+    fn standing_check(&self) -> Option<usize> {
+        let last = self.rounds.last().filter(|r| r.check == "passed")?;
+        let before = last.sync.as_ref().and_then(|s| s.checked);
+        Some(before.unwrap_or(self.rounds.len()))
     }
 
     /// Keep the approval of the round before on a synced one, once its check
@@ -210,6 +221,11 @@ impl Round {
     pub(super) fn kept(&self) -> bool {
         self.sync.as_ref().is_some_and(|s| s.carried.is_some())
     }
+
+    /// Whether its check is that of an earlier round, on that round's tree.
+    pub(super) fn check_stands(&self) -> bool {
+        self.sync.as_ref().is_some_and(|s| s.checked.is_some())
+    }
 }
 
 impl Sprint<'_> {
@@ -250,6 +266,17 @@ impl Sprint<'_> {
             // Ignore rules that came in leave files out: REV looks.
             synced.both.push(".gitignore".into());
         }
+        synced.checked = self.plan.standing_check().filter(|_| synced.apart());
+        let checked = synced.checked.map(|n| &self.plan.rounds[n - 1]);
+        if let (Some(n), Some(round)) = (synced.checked, checked) {
+            candidate.verification += &format!(
+                "\nNot run again: {place} changed none of this work's files. This is the check of round {n}.\n\n{}",
+                round.verification
+            );
+        }
+        let (checks, verification) = checked.map_or_else(Default::default, |round| {
+            (round.checks.clone(), candidate.verification.clone())
+        });
         self.plan.rounds.push(Round {
             developer: last.developer.clone(),
             dev_route_reason: None,
@@ -263,10 +290,17 @@ impl Sprint<'_> {
                 .lines()
                 .any(|line| line == "GIT binary patch"),
             // Conflicts are never checked, reviewed or pushed.
-            check: if conflicted { "blocked" } else { "pending" }.into(),
-            checks: Vec::new(),
+            check: if conflicted {
+                "blocked"
+            } else if synced.checked.is_some() {
+                "passed"
+            } else {
+                "pending"
+            }
+            .into(),
+            checks,
             before: Vec::new(),
-            verification: String::new(),
+            verification,
             // The same files: what was seen working still is.
             verified: synced.answered.then(|| last.verified.clone()).flatten(),
             reviewer: None,
@@ -276,6 +310,10 @@ impl Sprint<'_> {
             assessment,
         });
         self.plan.sync = None;
+        // With a Live drive the next step runs that first.
+        if self.plan.carry_approval(attempt) {
+            return self.save("review", KEPT, Some(&candidate)).await;
+        }
         self.save(
             "checking",
             &if conflicted {

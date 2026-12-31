@@ -190,8 +190,9 @@ pub(crate) struct Claimed {
 }
 
 /// Start the run the scheduler admitted, on the seat it chose. A seat that
-/// began draining since, or a run cancelled since, stays put. A step takes a
-/// seat of its own role. Only the first assignment can label the chat.
+/// began draining since, or a run cancelled since, stays put. A step takes any
+/// seat of its own role, a chat's own turn the chat's. Only the first
+/// assignment can label the chat.
 pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Result<Option<Claimed>> {
     let mut tx = app.db.begin().await?;
     // A step's envelope first, then the step and the chat: the order a cancel
@@ -210,8 +211,8 @@ pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Resul
              JOIN conversations c ON c.id=e.conversation_id
              JOIN project_seats s ON s.project_id=c.project_id AND s.role=coalesce(r.seat,c.role)
              WHERE r.id=$1 AND s.lane=$2 AND s.state='open'
-               AND (r.lane IS NULL OR r.lane=s.lane)
-               AND (s.role<>c.role OR c.lane IS NULL OR s.lane=c.lane)
+               AND (r.parent_run IS NOT NULL OR ((r.lane IS NULL OR r.lane=s.lane)
+                   AND (c.lane IS NULL OR c.lane=s.lane)))
              FOR NO KEY UPDATE OF s",
         )
         .bind(id)
