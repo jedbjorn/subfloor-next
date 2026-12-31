@@ -88,14 +88,10 @@ def exercise(h, project):
     for reviewer in (codex, claude):
         observed = verify("REV_LARGE_READ",selection=claude,reviewer=reviewer)
         assert len(patch(observed,1))>65536 and observed["delivery"]["rounds"][0]["verdict"]=="approved"
-    for marker in ("REV_BINARY","REV_BLIND"):
-        unobserved = verify(marker,"blocked",selection=claude,reviewer=codex)
-        receipt, = unobserved["delivery"]["rounds"]
-        assert receipt["check"]=="passed" and receipt["verdict"]=="inconclusive"
-        if marker=="REV_BLIND":
-            assert len(patch(unobserved,1))>65536 and usage(unobserved)=="lead,review"
-        else:
-            assert usage(unobserved)=="lead" and "GIT binary patch" in unobserved["diff"]
+    binary = verify("REV_BINARY","blocked",selection=claude,reviewer=codex)
+    receipt, = binary["delivery"]["rounds"]
+    assert receipt["check"]=="passed" and receipt["verdict"]=="inconclusive"
+    assert usage(binary)=="lead" and "GIT binary patch" in binary["diff"]
     for kind in ("ask","build"):
         wait(request(runs,{"kind":kind,"prompt":"REV_LATER","conversation_id":inline["conversation_id"],
                            "selection":claude}),"complete" if kind=="ask" else "verified")
@@ -136,7 +132,10 @@ def exercise(h, project):
     assert patch(reverted,1)==original_patch
     patch(reverted,1,remote=h.USER,status=404)
     print("✓ Private first patch survives empty failed repair and host restart",flush=True)
-    assert verify("REV_REPAIR REV_NO_FIX","blocked")["delivery"]["stage"]=="changes_requested"
+    unchanged = verify("REV_REPAIR REV_NO_FIX")
+    assert usage(unchanged) == "lead,review,repair,recheck"
+    first, second = unchanged["delivery"]["rounds"]
+    assert first["tree"] == second["tree"] and second["verdict"] == "approved"
     for marker in ("REV_ARRAY","REV_INVALID", "REV_WRONG_TREE", "REV_EMPTY"):
         result = verify(marker,"blocked",selection=claude,reviewer=codex)
         assert result["diff"] and result["verification"]
@@ -523,24 +522,23 @@ def exercise_roles(h, project):
     repaired=verify("REV_REPAIR")
     assert [r["check"] for r in repaired["delivery"]["rounds"]]==["failed","passed"]
     rejected=verify("REV_LOW","blocked",**quick)
-    assert usage(rejected)=="lead,review" and rejected["delivery"]["rounds"][0]["verdict"]=="inconclusive"
-    assert count(rejected,"delivery_flags")==0
+    assert usage(rejected)=="lead,review" and rejected["delivery"]["rounds"][0]["verdict"]=="approved"
+    assert count(rejected,"delivery_flags")==1 and not rejected["git_handoff"]
     for script in ("no-such-interpreter-subfloor","+","echo changed > calculator.py"):
         request(url,{**team,"verify":script})
         unavailable=verify("Unusable command","blocked",**quick)
         assert usage(unavailable)=="lead" and unavailable["delivery"]["rounds"][0]["check"]=="blocked"
-    print("✓ REV can diagnose a red test, cannot approve it, and receives no turn when the check cannot run",flush=True)
+    print("✓ REV can diagnose a red test, cannot override it, and receives no turn when the check cannot run",flush=True)
 
     request(url,{**team,"verify":"grep 'a - b' calculator.py"})
     for lead in (codex,claude):
-        read=verify("Preserve subtraction REV_UNCHANGED_READ",reviewer=lead,**quick)
-        assert not read["diff"] and not read["delivery"]["rounds"][0]["has_patch"]
-        missed=verify("Preserve subtraction REV_UNCHANGED","blocked",reviewer=lead,**quick)
-        assert usage(missed)=="lead,review" and "did not inspect" in missed["delivery"]["rounds"][0]["gaps"]
+        same=verify("Preserve subtraction REV_UNCHANGED",reviewer=lead,**quick)
+        assert not same["diff"] and not same["delivery"]["rounds"][0]["has_patch"]
+        assert usage(same)=="lead,review" and same["delivery"]["rounds"][0]["verdict"]=="approved"
     request(url,team)
     binary=verify("REV_BINARY",**quick)
     assert "GIT binary patch" in binary["diff"] and binary["delivery"]["rounds"][0]["binary_omitted"]
-    print("✓ Both providers require implementation reads for no-op approval, binary data excluded from prompt and retained in download",flush=True)
+    print("✓ Both providers can approve no-op work, binary data excluded from prompt and retained in download",flush=True)
 
     # The planner's latest limit may change both the initial lead and the
     # conclusion, even when they share a provider preset.

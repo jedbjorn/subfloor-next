@@ -96,9 +96,9 @@ impl Agent {
         match serde_json::from_slice::<Request>(raw).map_err(|_| bad("Invalid job request."))? {
             Request::Start(start) => scope.start(self.project, Some(self.source), start).await,
             Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
-            Request::Status { id } => self.read_result(&scope, id, false).await,
+            Request::Status { id } => scope.get(id, false).await,
             Request::Tail { id } => {
-                let mut job = self.read_result(&scope, id, true).await?;
+                let mut job = scope.get(id, true).await?;
                 // The log so far, for an agent that wants more than its end.
                 let trees = self.app.cfg.state.join("worktrees");
                 let tree = trees.join(self.conversation.to_string());
@@ -130,24 +130,15 @@ impl Agent {
         }
     }
 
-    async fn read_result(&self, scope: &Scope<'_>, id: i64, tail: bool) -> Api<Value> {
-        let job = scope.get(id, tail).await?;
-        // A live read doesn't see the result, even if the job finishes
-        // before this request replies. A read in a later turn doesn't count.
-        if matches!(
-            job["state"].as_str(),
-            Some("succeeded" | "failed" | "timed_out")
-        ) {
-            sqlx::query(
-                "UPDATE background_jobs SET result_read=true
-                WHERE id=$1 AND source_run=$2 AND NOT result_read",
-            )
-            .bind(id)
-            .bind(self.source)
-            .execute(&self.app.db)
-            .await?;
-        }
-        Ok(job)
+    /// Whether a job of this turn is still queued or running.
+    pub(crate) async fn unfinished(&self) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM background_jobs
+                WHERE source_run=$1 AND state IN ('queued','running'))",
+        )
+        .bind(self.source)
+        .fetch_one(&self.app.db)
+        .await
     }
 
     fn caller(&self) -> crate::environments::boxes::Caller {

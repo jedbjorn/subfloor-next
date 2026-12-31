@@ -46,11 +46,13 @@ def joined(prompt, scope, tree):
         if not Path("candidate/used.txt").exists():
             return json.dumps({"tree": tree, "verdict": "approved", "evidence": evidence,
                                "findings": [{"severity": "note", "title": WRAP, "body": "Nothing is lost.", "settled": True},
-                                            {"severity": "note", "title": MISSING, "body": "Suspected from code, not seen."}]})
+                                            {"severity": "note", "title": MISSING, "body": "The base fails with a blank query.", "settled": True}]})
         assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
-        return json.dumps({"tree": tree, "verdict": "changes_requested", "evidence": evidence,
-                           "gaps": BASE, "findings": [{"severity": "medium", "title": title, "body": "Still the same."}
-                                                       for title in (BASE, FIGURE)]})
+        if not Path("candidate/search.txt").exists():
+            assert MISSING.lower() in prompt
+            return json.dumps({"tree": tree, "verdict": "changes_requested", "evidence": evidence,
+                               "gaps": MISSING, "findings": [{"severity": "medium", "title": MISSING,
+                                                            "body": "Search now loses exact matches."}]})
     return json.dumps({"tree": tree, "verdict": "changes_requested" if gap else "approved", "evidence": evidence,
                        "gaps": gap, "findings": [{"severity": "medium", "title": "Note missing", "body": gap}] if gap else []})
 
@@ -136,6 +138,9 @@ def repair(prompt, failing):
     if failing:
         Path("ci_ok.txt").write_text("repaired\n")
         told.append("Repaired the check.")
+    if "Search now loses exact matches." in prompt:
+        Path("search.txt").write_text("exact match\n")
+        told.append("Repaired exact matches.")
     if "Add the joining note." in prompt:
         Path("joined.txt").write_text("joined\n")
         told.append("Added the joining note.")

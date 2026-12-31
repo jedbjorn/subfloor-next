@@ -314,21 +314,44 @@ def exercise(h, project):
         assert "proof" in stale["progress"].lower(), stale["progress"]
         print("✓ A changed proof during judgment blocks approval, later expiry preserves a completed outcome", flush=True)
 
-    for script, reason in [("true", "transcript"), ("missing-drive-command", "unavailable"),
+    for script, status in [("test -f calculator.py", "verified"), ("exit 1", "blocked")]:
+        configure(script)
+        drive = wait(launch(), status)["delivery"]["rounds"][0]["drive"]
+        assert drive["passed"] == (status == "verified") and "no transcript or media" in drive["log"]
+
+    # Stop after the result is durable but before the optional media commits.
+    configure(f'echo {png} | base64 -d > "$SF_PROOF_DIR/answer.png"')
+    sql("""CREATE FUNCTION pause_media() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN PERFORM pg_sleep(4); RETURN NEW; END $$;
+           CREATE TRIGGER pause_media BEFORE INSERT ON outputs
+           FOR EACH ROW WHEN (NEW.drive_round = 1) EXECUTE FUNCTION pause_media()""")
+    try:
+        turn = launch()
+        saved = h.await_input(turn, lambda r: r["delivery"]["rounds"] and r["delivery"]["rounds"][0].get("drive"))
+        drive = saved["delivery"]["rounds"][0]["drive"]
+        assert drive["passed"] and drive["omitted"] and not drive["proofs"]
+        h.crash()
+    finally:
+        sql("DROP TRIGGER pause_media ON outputs; DROP FUNCTION pause_media()")
+    h.launch()
+    assert wait(turn, "verified")["delivery"]["rounds"][0]["drive"] == drive
+    print("✓ Silent drive exits stand. Restart during media storage did not rerun a passing drive", flush=True)
+
+    for script, reason in [("missing-drive-command", "unavailable"),
                            (HTTP + "echo mutation >> calculator.py\n", "changed project files")]:
         configure(script)
         failed = wait(launch(), "blocked")
         assert reason.lower() in failed["progress"].lower(), failed["progress"]
         assert failed["diff"] and not list(scratch.iterdir())
         assert "mutation" not in (Path(failed["worktree"]) / "calculator.py").read_text()
-    print("✓ Missing evidence, unavailable command and mutating scenario blocked with original work preserved", flush=True)
+    print("✓ Unavailable command and mutating scenario blocked with original work preserved", flush=True)
 
     configure(HTTP + "exit 5\n")
     red = wait(launch(), "blocked")
     attempt, = red["delivery"]["rounds"]
     assert not attempt["drive"]["passed"] and "Live result: 5" in attempt["drive"]["log"]
-    assert attempt["check"] == "passed" and attempt["verdict"] != "approved"
-    print("✓ A failed interaction reaches REV and prevents approval despite a passing command", flush=True)
+    assert attempt["check"] == "passed" and attempt["verdict"] == "approved" and not red["git_handoff"]
+    print("✓ A failed interaction reaches REV and prevents delivery despite approval", flush=True)
 
     # Cancel or change the environment during a real exercise, then restart
     # with a leftover partial candidate. None of these should replay work.

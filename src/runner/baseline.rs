@@ -425,11 +425,15 @@ impl Lease<'_> {
             )
             .await;
             self.authorized().await?;
-            return Ok(steps.outcome(
-                observed
-                    .and_then(drive::baseline)
-                    .map(|code| Some(code.into())),
-            ));
+            let result = observed.and_then(drive::baseline);
+            let silent = matches!(result, Ok((_, true)));
+            let passed = steps.outcome(result.map(|(code, _)| Some(code.into())));
+            if silent {
+                steps
+                    .details
+                    .push("Live drive: no transcript or media.".into());
+            }
+            return Ok(passed);
         }
         Ok(true)
     }
@@ -524,9 +528,6 @@ impl Steps {
                 )),
                 Some(checks::Stop::NotStarted) => self.record(
                     "blocked · check did not start. Check the sandbox and required tools."
-                ),
-                Some(checks::Stop::MissingProof) => self.record(
-                    "blocked · no proof. Log the observed response or capture a screenshot."
                 ),
                 None => self.record("blocked · no valid result. Check the dev runner before retrying."),
             }
@@ -632,11 +633,21 @@ mod tests {
                 .unwrap(),
             )
         };
-        assert_eq!(observed(0, "observed response", json!([])).unwrap(), 0);
-        assert_eq!(observed(1, "assertion failed", json!([])).unwrap(), 1);
+        assert_eq!(
+            observed(0, "observed response", json!([])).unwrap(),
+            (0, false)
+        );
+        assert_eq!(
+            observed(1, "assertion failed", json!([])).unwrap(),
+            (1, false)
+        );
         assert!(observed(127, "missing tool", json!([])).is_err());
-        assert!(observed(0, "", json!([])).is_err());
-        assert!(observed(0, "", json!([["unrelated.html", "YQ=="]])).is_err());
+        assert_eq!(observed(0, "", json!([])).unwrap(), (0, true));
+        assert_eq!(observed(1, "", json!([])).unwrap(), (1, true));
+        assert_eq!(
+            observed(0, "", json!([["unrelated.html", "YQ=="]])).unwrap(),
+            (0, true)
+        );
         assert!(observed(0, &"x".repeat(100_001), json!([])).is_err());
     }
 }

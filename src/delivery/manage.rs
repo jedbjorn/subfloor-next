@@ -264,7 +264,7 @@ pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyh
             });
             plan.continued_after = plan.counted(round - 1);
             plan.stage = "resuming".into();
-        } else if review.verdict != Verdict::Approved {
+        } else if review.verdict != Verdict::Approved || !plan.checks_allow_approval(last) {
             // Have REV look again at the saved tree, with its check intact.
             plan.paused = Some(limits::Pause {
                 at: limits::Step {

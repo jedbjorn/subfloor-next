@@ -18,14 +18,14 @@ use uuid::Uuid;
 const INTERRUPTED: &str = "The server went down three times in a row during this dev check.";
 const STALE: &str = "Access, approval, GitHub or dev settings changed. Refresh and check again.";
 
-/// A check the server went down with runs again, in a new copy of the same
-/// tree. It changes nothing outside that copy.
+/// Reauthorize interrupted checks on the same commit. A saved drive
+/// needs only the final decision, not a second run.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE acceptance_checks a SET crashes=n.crashes,passed=NULL,drive=NULL,
+        "UPDATE acceptance_checks a SET crashes=n.crashes,
         finished_at=CASE WHEN cancel_requested OR n.crashes>=$2 THEN clock_timestamp() END,
         status=CASE WHEN cancel_requested THEN 'cancelled' WHEN n.crashes>=$2 THEN 'blocked' ELSE 'queued' END,
-        detail=CASE WHEN cancel_requested THEN 'Cancelled.' WHEN n.crashes>=$2 THEN $1 ELSE 'Runs again after a restart.' END
+        detail=CASE WHEN cancel_requested THEN 'Cancelled.' WHEN n.crashes>=$2 THEN $1 ELSE 'Continues after a restart.' END
         FROM (SELECT id,crashes+(SELECT NOT clean FROM server_alive)::int AS crashes FROM acceptance_checks) n
         WHERE n.id=a.id AND a.status='running'",
     )
@@ -46,6 +46,7 @@ struct Check {
     source: Value,
     commit_id: String,
     number: Option<i32>,
+    drive: Option<sqlx::types::Json<crate::runner::drive::Receipt>>,
 }
 
 const CURRENT: &str = "SELECT a.* FROM acceptance_checks a
@@ -238,6 +239,13 @@ impl Check {
         ensure!(!bot_pr || self.machine_id == environments::HERE, STALE);
         let head = authorized(&app.db, self.id).await?;
         let pr_head = self.merged(app, &head, None).await?;
+        // A saved drive follows a passing check on this exact commit.
+        if let Some(drive) = &self.drive {
+            if !drive.passed {
+                return self.failed(app, "Live drive failed.").await;
+            }
+            return self.finish(app, pr_head).await;
+        }
         self.stage(app, "Preparing a private copy of the integrated tree…")
             .await?;
         let target = &self.source["target"];
@@ -330,13 +338,15 @@ impl Check {
             self.stage(app, "Running the saved Live drive scenario…")
                 .await?;
             let drive=snapshot.drive(app,self.run_id,self.id,live).await.context("Live drive could not verify the unchanged tree. Check the scenario, runner and evidence.")?;
-            sqlx::query("UPDATE acceptance_checks SET drive=$2 WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
-                .bind(self.id).bind(json!(drive)).fetch_one(&app.db).await?;
             if !drive.passed {
                 return self.failed(app, "Live drive failed.").await;
             }
         }
         drop(snapshot);
+        self.finish(app, pr_head).await
+    }
+
+    async fn finish(&self, app: &App, pr_head: Option<String>) -> Result<()> {
         self.stage(app, "Confirming the commit and dev evidence…")
             .await?;
         if pr_head.is_some() {

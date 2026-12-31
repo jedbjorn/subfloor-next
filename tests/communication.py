@@ -37,9 +37,7 @@ def seen(h):
 
 def without_follow_up(prompt):
     """An ordinary Ask also gets one reminder of this turn's job behavior."""
-    note = ("If you leave any background job results unread, Subfloor can continue this chat once after "
-            "this turn and all its jobs finish. Read each finished result with sc job status, wait or tail "
-            "if you handle it in this turn.\n")
+    note = "If you leave background jobs running, Subfloor can continue this chat once after they all finish.\n"
     assert prompt.count(note) == 1, prompt
     return prompt.replace(note, "")
 

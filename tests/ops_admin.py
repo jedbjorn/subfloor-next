@@ -56,7 +56,7 @@ if scripted in choices:
     else:
         answer = fixture_questions.put(response.replace("<turn>", handle), prompt, can_ask, machine_call)
     if request == "What is Local?":
-        subprocess.check_output(["sc", "job", "start", "--label", "Inspect Local", "--", "echo", "Local job ran"])
+        subprocess.check_output(["sc", "job", "start", "--label", "Inspect Local", "--", "sh", "-c", "sleep 2; echo Local job ran"])
     # A perfectly shaped proposal outside the final message is inert.
     if handles:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})

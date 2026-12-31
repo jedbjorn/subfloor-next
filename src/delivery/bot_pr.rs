@@ -74,16 +74,11 @@ Return one JSON object for the supplied tree.
         let phase = Phase::Review {
             candidate: &candidate,
             repair: None,
-            receipt: None,
             proofs: None,
         };
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.record(job, "lead", &role, reason.as_deref()).await?;
         runner::confirm_delivery(job, &candidate).await?;
-        ensure!(
-            inline.is_some() || role.review_read,
-            "The patch exceeds 64 KiB and DEV did not confirm a patch read."
-        );
         let assessment = decode::<Reading>(&role.answer)
             .filter(|reply| reply.tree == candidate.tree && valid(&reply.summary))
             .context("DEV did not return an assessment for the exact PR tree.")?;

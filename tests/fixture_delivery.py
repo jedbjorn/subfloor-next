@@ -97,6 +97,9 @@ def planner(prompt, tree, scope):
         assert scope["spec"] is None or "SPEC_FIXED" in scope["spec"]
         scope = {**scope, "spec": SPEC}
     assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and (scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"])
+    if "UNITS_EMPTY" in request:
+        assert "a - b" in Path("candidate/calculator.py").read_text()
+        return json.dumps(dict(tree=tree, summary="Subtraction already works.", docs=DOCS))
     assert "a + b" in Path("candidate/calculator.py").read_text()
     if "\nUnits as reviewed: " in prompt:
         import fixture_parallel
@@ -146,8 +149,14 @@ def bot_pr(prompt, tree):
     packages = json.loads(Path("candidate/package-lock.json").read_text())["packages"]
     assert manifest["dependencies"] == packages[""]["dependencies"]
     assert packages["node_modules/minimist"]["version"] == ("1.2.7" if other else "1.2.8")
-    changes = json.loads(prompt.split("\nCandidate patches: ")[1].splitlines()[0])
-    assert changes["changes"] == Path("changes.patch").read_text()
+    inline = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
+    patch = Path("changes.patch").read_text()
+    if len(patch) > 65536:
+        assert "changes.patch" in inline
+        changes = dict(changes=patch, repair=Path("repair.patch").read_text() if Path("repair.patch").exists() else None)
+    else:
+        changes = json.loads(inline)
+        assert changes["changes"] == patch
     old, new = ("requests==4.0", "requests==5.0") if other else ("1.2.7", "1.2.8")
     assert old in changes["changes"] and new in changes["changes"]
     if prompt.startswith("Subfloor. Role DEV. Read-only Dependabot assessment."):
@@ -323,7 +332,7 @@ def review(prompt):
     if "PARALLEL " in scope["assignment"]:
         import fixture_parallel
         return fixture_parallel.joined(prompt, scope, tree)
-    if scope.get("units"):
+    if scope.get("units") and "UNITS_EMPTY" not in scope["assignment"]:
         import fixture_units
         prompt=fixture_units.review(prompt,scope)
     else:
@@ -336,19 +345,20 @@ def review(prompt):
             assert scope["repair_updates_in_order"] == updates[1:]
         else:
             assert len(updates) == 1 and not scope["repair_updates_in_order"]
-    if "REV_BLIND" in prompt:
-        assert "long fixture file" not in changes
-        return json.dumps({"tree":tree,"verdict":"approved","evidence":"Looks correct","gaps":""})
+    if "REV_BLIND" in prompt or "REV_UNCHANGED" in prompt:
+        if "REV_BLIND" in prompt:
+            assert "long fixture file" not in changes and Path("changes.patch").stat().st_size > 65536
+        else:
+            assert not json.loads(changes)["changes"] and not Path("changes.patch").stat().st_size
+        if "REV_REJECT" in prompt:
+            gap = "Negative inputs give the wrong total."
+            return json.dumps(dict(tree=tree, verdict="changes_requested", evidence=gap, gaps=gap,
+                                   findings=[dict(severity="medium", title="Wrong total", body=gap)]))
+        return json.dumps(dict(tree=tree, verdict="approved", evidence="The saved check covers the request.", gaps=""))
     if "REV_LARGE_READ" in prompt:
         assert Path("changes.patch").stat().st_size > 65536
-        if "REV_FOLLOW" in prompt:
-            return json.dumps(dict(tree=tree, verdict="approved", evidence="calculator.py adds", gaps="",
-                                   findings=[dict(severity="note", title="Addition", body="Checked the sum.")]))
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
     inline = json.loads(changes)
-    if "REV_UNCHANGED" in prompt:
-        assert not inline["changes"] and not Path("changes.patch").read_bytes()
-        return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py already subtracts the second input.","gaps":""})
     if "REV_BINARY" in prompt:
         assert "GIT binary patch" not in inline["changes"] and "Binary files" in inline["changes"]
         assert Path("candidate/artifact.bin").read_bytes()==b"test\0data"

@@ -45,7 +45,6 @@ pub(super) enum Stop {
     ChangedFiles,
     Unavailable(i64),
     NotStarted,
-    MissingProof,
 }
 
 impl Stop {
