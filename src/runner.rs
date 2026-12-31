@@ -764,15 +764,17 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         *inbox.place.lock().expect("a turn's folder") = Some((staged.0.clone(), aside.is_some()));
     }
     crate::scheduler::subagents::executing(true).await?;
-    let reply = crate::helpers::within(job, cwd, async {
+    let provider = async {
         match job.provider.as_str() {
             "claude" => claude::invoke(job, cwd, progress).await,
             "opencode" => opencode::invoke(job, cwd, progress).await,
             "codex" => codex::invoke(job, cwd, progress).await,
             _ => bail!("Unknown provider"),
         }
-    })
-    .await;
+    };
+    // Keep the largest provider future out of both the helper scope and
+    // its wrapper. Carrying it inline can exhaust the debug runner's stack.
+    let reply = crate::helpers::within(job, cwd, Box::pin(provider)).await;
     crate::scheduler::subagents::executing(false).await?;
     if let Some(staged) = shown {
         staged.hide().await;
