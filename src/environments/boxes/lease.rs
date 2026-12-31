@@ -445,6 +445,7 @@ pub(super) async fn tidy(
     machine: Uuid,
     target: &Target,
     project: Option<Uuid>,
+    keep: Option<Uuid>,
 ) -> sqlx::Result<Option<&'static str>> {
     let aliases = sqlx::query_scalar::<_, Uuid>(
         "SELECT machine_id FROM box_aliases WHERE box_id=$1 UNION SELECT $1",
@@ -452,7 +453,7 @@ pub(super) async fn tidy(
     .bind(machine)
     .fetch_all(&app.db)
     .await?;
-    match transport::tidy(target, &aliases, project).await {
+    match transport::tidy(target, &aliases, project, keep, rules::ROOM_AFTER_MOVE).await {
         Ok(Outcome::Exited(0)) => {}
         Ok(Outcome::NotStarted(fault)) => return Ok(Some(unreached(fault, NO_ANSWER))),
         _ => return Ok(Some(NEEDS_LOOK)),
@@ -467,6 +468,57 @@ pub(super) async fn tidy(
     .execute(&app.db)
     .await?;
     Ok(None)
+}
+
+/// Whose compiled code can be on a rolling box: the last holder's.
+pub(super) async fn keeps(app: &App, machine: Uuid) -> sqlx::Result<Option<Uuid>> {
+    let last = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT project_id FROM box_events WHERE machine_id=$1 AND kind='taken'
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(machine)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(last.flatten())
+}
+
+/// After a release of `project`: take its compiled code off the idle rolling
+/// boxes. A managed one is reset after each loan. Returns the bytes that went
+/// and the boxes that did not answer.
+pub(crate) async fn clear(app: &App, project: Uuid) -> sqlx::Result<(u64, Vec<String>)> {
+    type Idle = (Uuid, String, Option<String>, String, String);
+    let boxes: Vec<Idle> = sqlx::query_as(
+        "SELECT p.machine_id,p.name,b.peer_id,m.address,b.account FROM box_pool p
+         JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=p.machine_id
+         WHERE p.live AND p.online AND p.state='idle' AND p.reset='rolling'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let (mut freed, mut silent) = (0, Vec::new());
+    for (machine, name, peer_id, address, account) in boxes {
+        // Held or being handed over: its project may be at work there.
+        let Some(_claim) = Claim::take(machine) else {
+            continue;
+        };
+        let held: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)")
+                .bind(machine)
+                .fetch_one(&app.db)
+                .await?;
+        if held {
+            continue;
+        }
+        let target = Target {
+            peer_id,
+            address,
+            account,
+        };
+        match transport::clear(&target, project).await {
+            Ok(bytes) => freed += bytes,
+            Err(_) => silent.push(name),
+        }
+    }
+    Ok((freed, silent))
 }
 
 /// Check the device and fingerprint the box before handing it over. Every
@@ -529,7 +581,7 @@ pub(super) async fn prepare(
     } else {
         (None, None)
     };
-    if let Some(message) = tidy(app, machine, &w.target, None).await? {
+    if let Some(message) = tidy(app, machine, &w.target, None, w.project).await? {
         if message == NEEDS_LOOK || w.snapshots {
             let gap = transport::fingerprint(&w.target)
                 .await
@@ -1250,16 +1302,20 @@ pub(super) struct Return<'a> {
     pub uncertain: bool,
     pub stopped: bool,
     pub work: Option<&'a Work>,
+    /// Whose compiled code waits here for its next loan. It is no leftover.
+    pub keep: Option<Uuid>,
 }
 
 impl Return<'_> {
     async fn inspect(&self, app: &App, log: &mut ReturnLog) -> sqlx::Result<Inspection> {
         let project = self.work.and_then(|w| w.project);
+        // What did not report back may still write there.
+        let keep = self.keep.filter(|_| !self.uncertain);
         let mut lines = Vec::new();
-        if tidy(app, self.machine, self.target, project)
+        if tidy(app, self.machine, self.target, project, keep)
             .await?
             .is_some()
-            && tidy(app, self.machine, self.target, project)
+            && tidy(app, self.machine, self.target, project, keep)
                 .await?
                 .is_some()
         {
@@ -1446,6 +1502,7 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
         uncertain: w.uncertain,
         stopped: ending == Some(Ending::RunEnded.as_str()),
         work: Some(&w),
+        keep: w.project,
     }
     .clear(app, voluntary && !w.round_done)
     .await?;

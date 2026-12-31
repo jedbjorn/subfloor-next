@@ -369,7 +369,7 @@ impl Finding {
         if let Some(id) = boot {
             upkeep::restarted(target, id).await?;
         }
-        if lease::tidy(app, self.machine, target, None)
+        if lease::tidy(app, self.machine, target, None, None)
             .await
             .map_err(|_| PRIVATE)?
             .is_some()

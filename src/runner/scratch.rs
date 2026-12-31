@@ -28,6 +28,8 @@ struct Roots {
     runner: Directory,
     drive: Directory,
     releases: Directory,
+    /// Never swept here: what is in it is meant to stay (kept.rs).
+    _kept: Directory,
 }
 static ROOTS: OnceLock<Roots> = OnceLock::new();
 
@@ -45,6 +47,7 @@ pub(crate) fn recover(state: &Path) -> Result<()> {
         runner: Directory::open(state, "runner-scratch", "work-")?,
         drive: Directory::open(state, "drive-workspaces", "candidate-")?,
         releases: Directory::open(state, RELEASES, "build-")?,
+        _kept: Directory::open(state, super::kept::FOLDER, "")?,
     };
     roots.runner.sweep()?;
     roots.drive.sweep()?;

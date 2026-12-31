@@ -265,8 +265,8 @@ def exercise(h, project):
             SELECT '{pid}','local','Receipt policy '||n||'.','active',true,n/25.0
             FROM generate_series(1,20) n""")
     active = launch("REV_CURRENT_DECISIONS",kind="build",selection=claude)
-    scratch = h.state / "runner-scratch"
-    h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(scratch.glob("work-*/checkout/checking")))
+    kept = h.state / "kept-builds"
+    h.await_input(active, lambda r:r["delivery"]["stage"]=="checking" and any(kept.glob("*/*/checkout/checking")))
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{active['id']}'")=="t"
     request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
     request(url+"/decisions",{"body":"Use cents on receipts"})

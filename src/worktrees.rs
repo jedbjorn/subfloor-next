@@ -13,7 +13,7 @@ use crate::{
     App,
     conductor::parallel,
     github::watch::secs,
-    runner::{self, follow, keep},
+    runner::{self, follow, keep, kept},
     vault::scrub,
 };
 use anyhow::{Context, Result, ensure};
@@ -38,6 +38,11 @@ const QUIET: f64 = 7.0 * DAY;
 const AGAIN: f64 = 3_600.0;
 /// A folder without a chat may be one whose chat is just being recorded.
 const YOUNG: u64 = 3_600;
+/// How often the server measures compiled code, and how much of it stays: in
+/// all worktrees together, and in the kept folders of checks and jobs.
+const MEASURE: f64 = 900.0;
+const BUILT: u64 = 40 << 30;
+const KEPT: u64 = 20 << 30;
 /// Leftover files listed by name.
 const NAMED: usize = 200;
 
@@ -286,6 +291,8 @@ struct Memory {
     seen: HashMap<Uuid, (Vec<String>, Option<String>)>,
     /// In this look: where each project's default branch is.
     heads: HashMap<PathBuf, Vec<String>>,
+    /// When it last measured compiled code, or first looked.
+    measured: Option<Instant>,
 }
 
 impl Memory {
@@ -414,7 +421,67 @@ async fn look(app: &App, memory: &mut Memory) -> Result<()> {
     )
     .execute(&app.db)
     .await?;
+    // Not right after a start: that reads no worktrees.
+    let measured = memory.measured.get_or_insert_with(Instant::now);
+    if measured.elapsed().as_secs_f64() >= secs(MEASURE) {
+        *measured = Instant::now();
+        trim(app, None, BUILT).await?;
+        kept::trim(None, KEPT).await?;
+    }
     shared::expire(app).await
+}
+
+/// Take Cargo's build folders out of the chats' worktrees, the longest unused
+/// first, until the rest fits `limit`: of one project, or of all together.
+/// The next turn compiles again. Returns the bytes that went.
+pub(crate) async fn trim(app: &App, project: Option<Uuid>, limit: u64) -> Result<u64> {
+    let root = folder(app);
+    let chats: Vec<Uuid> = std::fs::read_dir(&root)?
+        .flatten()
+        .filter_map(|entry| own(entry.file_name().to_str()?))
+        .collect();
+    let mut found = Vec::new();
+    for chat in facts(&app.db, &chats).await? {
+        if chat.gone || project.is_some_and(|id| id != chat.project) {
+            continue;
+        }
+        // One that Git cannot read has other problems, told elsewhere.
+        let Ok(dirs) = kept::built(&root.join(chat.id.to_string())).await else {
+            continue;
+        };
+        let (dirs, bytes) = tokio::task::spawn_blocking(move || {
+            let bytes = dirs.iter().map(|dir| kept::size(dir)).sum::<u64>();
+            (dirs, bytes)
+        })
+        .await?;
+        if !dirs.is_empty() {
+            found.push((chat, dirs, bytes));
+        }
+    }
+    found.sort_by(|a, b| b.0.idle.total_cmp(&a.0.idle));
+    let mut left: u64 = found.iter().map(|f| f.2).sum();
+    let mut freed = 0;
+    for (chat, dirs, bytes) in found {
+        if left <= limit {
+            break;
+        }
+        // A turn that starts now waits in `open` until this is done.
+        let slot = slot(chat.id);
+        let _turn = slot.lock().await;
+        let now = facts(&app.db, &[chat.id]).await?;
+        let idle = now
+            .first()
+            .is_some_and(|c| !c.gone && !c.busy && !c.waiting);
+        if !idle || in_use(root.join(chat.id.to_string())).await?.is_some() {
+            continue;
+        }
+        for dir in dirs {
+            keep::clear(&dir).await?;
+        }
+        left -= bytes;
+        freed += bytes;
+    }
+    Ok(freed)
 }
 
 /// A chat's folder has its ID as Postgres writes it.
@@ -652,9 +719,9 @@ async fn remove(
     keep::bury(Some(repo), path).await
 }
 
-/// A process of this account with its working folder or an open file in there:
-/// a terminal, a server someone left running.
-async fn in_use(path: PathBuf) -> Result<Option<u32>> {
+/// A process of this account with its program, its working folder or an open
+/// file in there: a terminal, a server someone left running.
+pub(crate) async fn in_use(path: PathBuf) -> Result<Option<u32>> {
     let find = move || {
         let within = |link: PathBuf| std::fs::read_link(link).is_ok_and(|to| to.starts_with(&path));
         std::fs::read_dir("/proc")
@@ -666,6 +733,7 @@ async fn in_use(path: PathBuf) -> Result<Option<u32>> {
             .find(|id| {
                 let own = PathBuf::from(format!("/proc/{id}"));
                 within(own.join("cwd"))
+                    || within(own.join("exe"))
                     || std::fs::read_dir(own.join("fd"))
                         .into_iter()
                         .flatten()
@@ -917,6 +985,92 @@ mod tests {
             ..chat()
         };
         assert_eq!(following.due(true), Due::No);
+    }
+
+    /// Over the limit the chat that was quiet longest loses its build folder.
+    /// One with a turn, or with a program running in it, keeps it.
+    #[tokio::test]
+    async fn compiled_code_over_the_limit_goes_from_quiet_chats_first() -> Result<()> {
+        use crate::{Config, connections::Access, test_db::Cluster};
+        use clap::Parser;
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let state = tempfile::tempdir()?;
+        let state = state.path().canonicalize()?;
+        let app = App {
+            cfg: Arc::new(Config::parse_from([
+                "subfloord",
+                "--state",
+                state.to_str().unwrap(),
+            ])),
+            db: cluster.pool("postgres").await,
+            events: tokio::sync::broadcast::channel(4).0,
+            input: Arc::default(),
+            permissions: watch::channel(()).0,
+            markdown: Arc::default(),
+            access: Arc::new(std::sync::RwLock::new(Access {
+                owner: crate::auth::LOCAL.into(),
+                host: None,
+                port: None,
+                operators: false,
+            })),
+            harness: Arc::default(),
+        };
+        sqlx::migrate!().run(&app.db).await?;
+        let project: Uuid = sqlx::query_scalar(
+            "WITH o AS (INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING),
+                p AS (INSERT INTO projects(path,name,mode,dev,verify) VALUES('/p','p','small','Local','') RETURNING id,machine_id)
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM p RETURNING project_id",
+        )
+        .fetch_one(&app.db)
+        .await?;
+        let mut built = Vec::new();
+        for (days, status) in [
+            (1, "complete"),
+            (3, "complete"),
+            (5, "complete"),
+            (6, "running"),
+        ] {
+            let chat: Uuid = sqlx::query_scalar(
+                "WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role,updated_at)
+                    VALUES($1,'local','x','DEV',now()-$2*interval '1 day') RETURNING id)
+                 INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,created_at)
+                 SELECT id,'build','x','','',$3,now()-$2*interval '1 day' FROM c RETURNING conversation_id",
+            )
+            .bind(project)
+            .bind(days)
+            .bind(status)
+            .fetch_one(&app.db)
+            .await?;
+            let tree = folder(&app).join(chat.to_string());
+            std::fs::create_dir_all(&tree)?;
+            runner::init_repo(&tree).await?;
+            std::fs::write(tree.join(".gitignore"), "target\n")?;
+            std::fs::write(tree.join("work"), "uncommitted")?;
+            let target = tree.join("target");
+            std::fs::create_dir(&target)?;
+            std::fs::write(target.join("CACHEDIR.TAG"), "created by cargo")?;
+            std::fs::write(target.join("object"), vec![1; 1 << 20])?;
+            built.push(target);
+        }
+        let there = || built.iter().map(|t| t.exists()).collect::<Vec<_>>();
+        assert_eq!(trim(&app, None, 1 << 30).await?, 0);
+        // A terminal in the quietest one.
+        let mut user = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&built[2])
+            .spawn()?;
+        let freed = trim(&app, None, 7 << 19).await;
+        let (after, all) = (there(), trim(&app, Some(project), 0).await);
+        user.kill()?;
+        user.wait()?;
+        assert!(freed? >= 1 << 20 && all? >= 1 << 20);
+        assert_eq!(after, [true, false, true, true]);
+        assert_eq!(there(), [false, false, true, true]);
+        assert!(built.iter().all(|t| t.with_file_name("work").exists()));
+        Ok(())
     }
 
     #[test]

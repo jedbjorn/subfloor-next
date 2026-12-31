@@ -514,11 +514,21 @@ pub fn valid_account(account: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(c))
 }
 
-/// The host-owned directory a `put` writes to. Named from the project ID,
-/// never from user text.
-pub fn work_dir(project: uuid::Uuid) -> String {
-    format!("\"$HOME/work/{}\"", &project.simple().to_string()[..12])
+/// A project's name on a box: from its ID, never from user text.
+fn short(project: uuid::Uuid) -> String {
+    project.simple().to_string()[..12].to_owned()
 }
+
+/// The host-owned directory a `put` writes to.
+pub fn work_dir(project: uuid::Uuid) -> String {
+    format!("\"$HOME/work/{}\"", short(project))
+}
+
+/// Where the checkout waits for the project's next loan.
+const KEPT: &str = ".cache/subfloor/kept";
+/// A checkout that takes more kilobytes than this starts over at a send, and
+/// does not wait for a next loan.
+const MOST: u64 = 15 << 20;
 
 /// The run's checkout as a git bundle: the commit at HEAD with its history,
 /// plus one commit on top holding uncommitted changes when there are any.
@@ -617,15 +627,13 @@ pub struct Put {
     pub uncommitted: bool,
 }
 
-/// The box-side unpack: a fresh git checkout of the bundle's one ref in the
-/// work dir. It prints the checked-out commit. No remote is configured.
-fn unpack(dir: &str, reference: &str) -> String {
+/// The box-side unpack: a git checkout of the bundle's one ref in the work
+/// dir, exactly its files beside the compiled code of an earlier one. It
+/// prints the checked-out commit. No remote is configured.
+fn unpack(dir: &str, kept: &str, reference: &str) -> String {
     format!(
-        "( set -e; {SCRATCH}sf_dir {dir}; b=$(mktemp); trap 'rm -f \"$b\"' EXIT; cat > \"$b\"; \
-         [ -d \"$HOME/work\" ] || mkdir -p \"$sf_work/new-work\"; rm -rf -- {dir}; mkdir -p -- {dir}; \
-         cd {dir}; git -c init.defaultBranch=main init -q; \
-         git fetch -q --no-tags \"$b\" '+{reference}:refs/heads/work'; \
-         git -c advice.detachedHead=false checkout -q work; git rev-parse HEAD )"
+        "( set -e; {SCRATCH}dir={dir} kept={kept} reference='{reference}' most={MOST}\n{})",
+        include_str!("boxes/unpack.sh")
     )
 }
 
@@ -644,11 +652,12 @@ pub async fn put(
 pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Result<Put> {
     let size = std::fs::metadata(bundle.file.path())?.len();
     let dir = work_dir(project);
+    let kept = format!("\"$HOME/{KEPT}/{}\"", short(project));
     // Ten minutes, and a second for every further megabyte: a slow line may
     // take its time, a dead one is noticed.
     let ran = exec_file(
         target,
-        &unpack(&dir, &bundle.reference),
+        &unpack(&dir, &kept, &bundle.reference),
         bundle.file.path(),
         size,
         16 * 1024,
@@ -668,24 +677,50 @@ pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Resu
 
 /// Before grant, after use and before any capture. No project needed to
 /// clear private guest inputs; never depend on a list of known copies.
+/// `project`: whose checkout to take away. `keep`: whose compiled code may
+/// wait for its next loan; every other project's goes, and so does this one
+/// when it is too large or leaves less than `room` bytes free.
 pub async fn tidy(
     target: &Target,
     aliases: &[uuid::Uuid],
     project: Option<uuid::Uuid>,
+    keep: Option<uuid::Uuid>,
+    room: u64,
 ) -> Result<Outcome> {
     let machine = aliases
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let command = match project {
-        Some(id) => format!(
-            "sh -s -- remove {} {machine}",
-            &id.simple().to_string()[..12]
-        ),
-        None => format!("sh -s -- remove '' {machine}"),
-    };
+    let name = |id: Option<uuid::Uuid>| id.map(short).unwrap_or_default();
+    let command = format!(
+        "sh -s -- remove '{}' {machine} '{}' {MOST} {}",
+        name(project),
+        name(keep),
+        room / 1024
+    );
     staging(target, &command).await
+}
+
+/// After a release: remove the project's compiled code and what a loan left
+/// in its scratch. Nobody holds the box. Returns the bytes that went.
+pub async fn clear(target: &Target, project: uuid::Uuid) -> Result<u64> {
+    let command = format!(
+        "( set -e; {STAGING}cd \"$HOME\"; sum=0\n\
+         for old in {KEPT}/{} .cache/subfloor/scratch; do\n\
+         sf_dir \"$old\"; [ -d \"$old\" ] || continue\n\
+         sum=$((sum + $(du -sk \"$old\" | cut -f1)))\n\
+         find \"$old\" -type d -exec chmod u+rwx {{}} +; rm -rf -- \"$old\"\n\
+         done; echo \"$sum\" )",
+        short(project)
+    );
+    let wait = Duration::from_secs(300);
+    let ran = exec(target, &command, Vec::new(), 4096, wait).await?;
+    ensure!(
+        ran.outcome == Outcome::Exited(0),
+        "the box did not confirm it"
+    );
+    Ok(ran.stdout.trim().parse::<u64>()? * 1024)
 }
 
 /// Check the image as it booted, without cleaning away evidence.
@@ -1195,6 +1230,83 @@ mod tests {
         assert!(tool.exists());
     }
 
+    /// A loan's folder, a kept one and the settings of a checkout may all
+    /// point at another checkout on the box. No cleanup goes there.
+    #[test]
+    fn cleaning_never_follows_a_link_out_of_the_loan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let home = root.join("home/sf-test");
+        let shell = |script: &str, args: &[&str]| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", script, "sh"])
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .env_clear()
+                .env("HOME", &home)
+                .env("SF_BOX_ROOT", &root)
+                .env("PATH", "/usr/bin:/bin")
+                .status()
+                .unwrap()
+                .success()
+        };
+        let id = "0123456789ab";
+        let tidy_with = |most: &str| {
+            let script = format!("sudo() {{ shift; \"$@\"; }}\n{TIDY}");
+            shell(&script, &["remove", id, "", id, most, "2048"])
+        };
+        let checkout = |dir: &str| {
+            let make = r#"set -e; mkdir -p "$1/target"; cd "$1"; git init -q; echo /target/ > .gitignore
+                touch target/CACHEDIR.TAG target/object notes"#;
+            assert!(shell(make, &[dir]));
+        };
+        for folder in ["fake-state", "home/sf-test/work"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let free = |bytes: &str| std::fs::write(root.join("fake-state/free"), bytes).unwrap();
+        free("2097152");
+        let other = home.join("other");
+        checkout(other.to_str().unwrap());
+        let whole = || {
+            let there = |name: &str| other.join(name).exists();
+            there(".git/HEAD") && there("notes") && there("target/object")
+        };
+        let work = home.join("work").join(id);
+        let kept = home.join(KEPT).join(id);
+
+        std::os::unix::fs::symlink(&other, &work).unwrap();
+        assert!(!tidy_with("99999") && whole());
+        std::fs::remove_file(&work).unwrap();
+
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&other, &kept).unwrap();
+        let send = unpack(
+            &format!("\"$HOME/work/{id}\""),
+            &format!("\"$HOME/{KEPT}/{id}\""),
+            "refs/x",
+        );
+        assert!(!shell(&send, &[]) && whole());
+        assert!(!work.is_symlink(), "a send took the link for a checkout");
+        assert!(!tidy_with("99999") && whole());
+        std::fs::remove_file(&kept).unwrap();
+
+        checkout(work.to_str().unwrap());
+        let set = r#"cd "$1" && git config core.worktree "$2""#;
+        assert!(shell(
+            set,
+            &[work.to_str().unwrap(), other.to_str().unwrap()]
+        ));
+        assert!(tidy_with("99999") && whole());
+        assert!(kept.join("target/object").exists() && !kept.join("notes").exists());
+
+        // Too large, or too little space for what else has to be cleared up.
+        assert!(tidy_with("1") && !kept.exists());
+        checkout(work.to_str().unwrap());
+        free("2097151");
+        assert!(tidy_with("99999") && !kept.exists() && !work.exists());
+        assert!(whole());
+    }
+
     #[test]
     fn scratch_reuses_archives_without_sharing_writes_or_copying_sign_ins() {
         let home = tempfile::tempdir().unwrap();
@@ -1469,7 +1581,7 @@ mod tests {
 
         // What the box does with it, minus the transport.
         let file = dirty.file.path();
-        let unpack = unpack("\"$WORK\"", &dirty.reference);
+        let unpack = unpack("\"$WORK\"", "\"$KEPT\"", &dirty.reference);
         let out = std::process::Command::new("/bin/sh")
             .args(["-c", &unpack])
             .env_clear()

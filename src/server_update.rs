@@ -12,6 +12,7 @@ use crate::{
     Api, App,
     auth::{LOCAL, Operator},
     bad, conflict, denied,
+    runner::kept,
 };
 use axum::{
     Json, Router,
@@ -231,6 +232,47 @@ async fn ingest(app: &App) -> Option<&'static str> {
 pub(crate) fn waiting(app: &App) -> bool {
     read_progress(&folder(app).join("status.json"))
         .is_some_and(|p| matches!(p.state.as_str(), "waiting" | "preparing") && alive(p.pid))
+}
+
+/// Remove copies that a failed or cut-off update left beside the newest, which
+/// is `previous` with its `database`. Only names the updater itself uses: a
+/// backup someone put here stays. Returns the bytes that went.
+pub(crate) fn tidy(app: &App) -> std::io::Result<u64> {
+    tidy_in(&folder(app))
+}
+
+fn tidy_in(folder: &Path) -> std::io::Result<u64> {
+    // The updater holds this lock from its start to its end.
+    let Ok(lock) = std::fs::File::open(folder.join("lock")) else {
+        return Ok(0);
+    };
+    if lock.try_lock().is_err() {
+        return Ok(0);
+    }
+    let mut freed = 0;
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        let left = match &*entry.file_name().to_string_lossy() {
+            "previous.new" | "previous.tar.new" | "database.part" | "download" => true,
+            // Whole, but never swapped in. It goes when there is a later one.
+            "database.new" => {
+                let made = |path: &Path| path.metadata().and_then(|m| m.modified()).ok();
+                made(&folder.join("database")) > made(&path)
+            }
+            _ => false,
+        };
+        if !left {
+            continue;
+        }
+        freed += kept::size(&path);
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(freed)
 }
 
 // ---------- Checks ----------
@@ -663,6 +705,53 @@ pub async fn attention(app: &App) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_an_update_left_unfinished_goes() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        for name in [
+            "previous",
+            "previous.new",
+            "database",
+            "database.part",
+            "before-1a2b",
+        ] {
+            std::fs::create_dir(at(name)).unwrap();
+            std::fs::write(at(name).join("file"), "bytes").unwrap();
+        }
+        std::fs::write(at("previous.tar.new"), "cut off").unwrap();
+        // A backup newer than the one in place may be the only good one.
+        std::fs::create_dir(at("database.new")).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        let set = |name: &str, to| std::fs::File::open(at(name)).unwrap().set_modified(to);
+        set("database.new", later).unwrap();
+        assert_eq!(tidy_in(folder.path()).unwrap(), 0, "no update ever ran");
+        let lock = std::fs::File::create(at("lock")).unwrap();
+        lock.try_lock().unwrap();
+        assert_eq!(tidy_in(folder.path()).unwrap(), 0, "an update runs");
+        drop(lock);
+        assert!(tidy_in(folder.path()).unwrap() > 0);
+        let there = || {
+            let names = std::fs::read_dir(folder.path()).unwrap();
+            let mut names: Vec<_> = names.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            there(),
+            [
+                "before-1a2b",
+                "database",
+                "database.new",
+                "lock",
+                "previous"
+            ]
+        );
+        set("database", later + Duration::from_secs(60)).unwrap();
+        tidy_in(folder.path()).unwrap();
+        assert!(!at("database.new").exists());
+    }
 
     #[test]
     fn an_updater_changing_programs_is_alive_and_an_ended_one_is_not() {

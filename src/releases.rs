@@ -3,6 +3,7 @@
 //! project's own steps, checks, has REV use it, signs, publishes and compares. The agent
 //! never sees the signing key or a GitHub sign-in. A release is never a
 //! server deploy: where publishing deploys, a person publishes.
+mod cleanup;
 pub(crate) mod drive;
 mod github;
 mod plan;

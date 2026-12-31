@@ -43,7 +43,7 @@ def command(suite):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--jobs", type=int, default=width(), help="suites side by side (default: what this machine carries)")
+    parser.add_argument("--jobs", type=int, default=width(), help="suites side by side (default: SF_SUITES_AT_ONCE, or what this machine carries)")
     parser.add_argument("--no-build", action="store_true", help="use the builds that are there")
     parser.add_argument("suites", nargs="*", metavar="SUITE")
     args = parser.parse_args()

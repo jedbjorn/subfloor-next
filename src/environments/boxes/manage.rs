@@ -261,8 +261,13 @@ async fn target(app: &App, id: Uuid) -> Api<Target> {
     ).bind(id).fetch_optional(&app.db).await?.ok_or_else(|| conflict(STALE))
 }
 
-async fn cleaned(app: &App, id: Uuid, target: &Target) -> Api<transport::Fingerprint> {
-    if lease::tidy(app, id, target, None).await?.is_some() {
+async fn cleaned(
+    app: &App,
+    id: Uuid,
+    target: &Target,
+    keep: Option<Uuid>,
+) -> Api<transport::Fingerprint> {
+    if lease::tidy(app, id, target, None, keep).await?.is_some() {
         return Err(conflict(
             "The host could not remove private files from the box.",
         ));
@@ -385,7 +390,9 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
         return Err(sign_in(place));
     }
     let guest = target(app, id).await?;
-    let mut after = cleaned(app, id, &guest).await?;
+    // What did not report back may still write to the kept checkout.
+    let keep = lease::keeps(app, id).await?.filter(|_| !uncertain);
+    let mut after = cleaned(app, id, &guest, keep).await?;
     prove_tools(&guest, &tools).await?;
     let mut receipt = json!({
         "who": if ops.is_some() {"DevOps"} else {"owner"},
@@ -422,7 +429,7 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
     {
         let (moved, reported) =
             transport::move_paths(&guest, loan, &paths, rules::ROOM_AFTER_MOVE).await;
-        after = cleaned(app, id, &guest).await?;
+        after = cleaned(app, id, &guest, keep).await?;
         let left = movable(&before, &after);
         receipt["moved"] = json!(
             moved
@@ -833,6 +840,7 @@ async fn check_guest(
         uncertain: uncertain && !(initial && setup),
         stopped: look["ending"] == "run_ended" && look["command_lost"] != true,
         work: None,
+        keep: lease::keeps(app, id).await?,
     }
     .clear(app, false)
     .await?;
