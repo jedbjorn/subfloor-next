@@ -1,5 +1,5 @@
 import type { ItemRef } from './references'
-import type { Status, Kind, WorkRefs, Decision } from './api'
+import type { CardWait, Status, Kind, WorkRefs, Decision } from './api'
 
 export type FeatureStatus = 'brainstorm' | 'long_term' | 'near_term' | 'next' | 'in_progress' | 'shipped' | 'retired'
 export interface Stream {
@@ -22,11 +22,23 @@ export interface Feature extends Entry {
   status: FeatureStatus
   stream_id: string | null
   changed_at: string | null
-  /** Delivered and still open: not verified yet, or `left` says what is missing. */
-  delivered?: { left?: string } | null
+  /** Delivered and still open: `left` says what is missing, `built` that the next release ships it, unless it `waits`. Neither: not verified yet. */
+  delivered?: { left?: string; built?: true; waits?: CardWait } | null
+  /** The release that shipped it, or that has the `parts` (spec titles) built so far. */
+  release?: { version: string; parts: string[] } | null
   blockers: string[]
   decisions: string[]
   decision_refs: (ItemRef & { later?: true })[]
+}
+/** What delivered work of an open card waits for, where nothing is left of it. */
+export const awaits = (feature: Feature) => feature.delivered?.built
+  ? feature.delivered.waits?.text ?? 'Ships with the next release'
+  : 'Awaiting verification'
+/** The release with this card's work. While the card is open: what of it is in there. */
+export function inRelease({ status, release }: Feature) {
+  if (!release) return ''
+  const parts = status === 'shipped' ? '' : release.parts.join(', ')
+  return 'In release ' + release.version + (parts && ': ' + parts)
 }
 export function featureScope(feature: Feature) {
   return [feature.title, feature.summary].filter(Boolean).join('\n')

@@ -380,6 +380,18 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
     validate("This card's acceptance criteria", &f.criteria, 16384)?;
     validate("This card's summary", &f.summary, 16384)?;
     let closed = matches!(f.status.as_str(), "shipped" | "retired");
+    // Moved by hand, a card is where the person wants it: no release ships it
+    // from there, and one that a release shipped no longer names it.
+    sqlx::query(
+        "UPDATE delivery_cards k SET state='settled' FROM features f
+         WHERE f.id=$1 AND f.project_id=$2 AND f.status<>$3 AND k.feature_id=f.id
+           AND (k.state IN ('asked','built') AND $3<>'in_progress' OR k.state='shipped' AND k.release_id IS NOT NULL)",
+    )
+    .bind(f.id)
+    .bind(pid)
+    .bind(&f.status)
+    .execute(&mut **tx)
+    .await?;
     let id=current(sqlx::query_scalar(if f.id.is_some(){
         "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
          WHERE project_id=$6 AND id=$7 AND revision=$8 RETURNING id"
@@ -445,7 +457,7 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
 /// A closed card answers what its deliveries asked about it.
 async fn settle_card(tx: &mut Tx<'_>, id: Uuid) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE delivery_cards SET state='settled' WHERE feature_id=$1 AND state IN ('asked','kept','left')",
+        "UPDATE delivery_cards SET state='settled' WHERE feature_id=$1 AND state IN ('asked','built','kept','left')",
     )
     .bind(id)
     .execute(&mut **tx)

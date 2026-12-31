@@ -1,8 +1,10 @@
 """What approved work means for its Roadmap card, from integration.py --delivery-card.
 
-A passed Live drive ships the card. Without one the person is asked once, in
-the chat and in Check in. PLN can say that part of the card is left. Work that
-did not end approved never ships and never asks. The model fixtures are in
+A card ships with its whole spec: PLN, or REV where no PLN concludes, says what
+is left of it. Where the app publishes the project's releases the next one ships
+it (releases.py). In other projects a passed Live drive does, and without one
+the person is asked once, in the chat and in Check in. Work that did not end
+approved never ships and never asks. The model fixtures are in
 fixture_delivery.py; the Live drive is one real HTTP request (drive.py)."""
 import json
 import os
@@ -92,7 +94,7 @@ def exercise(h, project):
     assert item["run_id"] == run["id"] and item["card"]["feature"]["title"] == "Asked once", item
     assert request("state")["questions"] == quiet + 1
     record = report(run)
-    assert "Card left open · Not verified" in record
+    assert "Card built, not shipped yet" in record
     assert "cards" not in request("check-in", remote=h.USER)
     answer(run, "ship", remote=h.USER, status=409)
     answer(run, "maybe", status=400)
@@ -116,8 +118,10 @@ def exercise(h, project):
     restart()
     time.sleep(1)
     assert not asked() and card(key)["delivered"] == {} and current(run)["card"]["state"] == "kept"
-    kept = run
-    print("✓ Keep left the card open and awaiting verification, also after a restart", flush=True)
+    # More work on it does not ask again.
+    kept = wait(mini(key), "verified", timeout=120)
+    assert kept["card"]["state"] == "kept" and not asked() and card(key)["status"] == "in_progress"
+    print("✓ Keep left the card open and awaiting verification, also after a restart and more work on it", flush=True)
 
     # ---- PLN says part is left: open, and it says what, driven or not
     for driven in (True, False):
@@ -164,6 +168,42 @@ def exercise(h, project):
     assert mini_run["card"]["state"] == "asked" and list(asked()) == [mini_run["id"]]
     print("✓ A reviewed Build ships with a passed Live drive and asks without one", flush=True)
 
+    # ---- One spec over several builds: each says what is left, and only the whole counts
+    waiting = set(asked())
+    key = feature("In parts")
+    part = wait(mini(key, "Add totals REV_LEFT"), "verified", timeout=120)
+    assert part["card"]["state"] == "left" and card(key)["delivered"] == {"left": "Subtraction."}, part["card"]
+    # A quick fix that says nothing of the card changes nothing on it.
+    quiet_run = wait(mini(key, "Add totals REV_MUTE", live_drive=True), "verified", timeout=120)
+    assert "card" not in quiet_run and card(key)["delivered"] == {"left": "Subtraction."}
+    assert card(key)["status"] == "in_progress" and set(asked()) == waiting
+    whole = wait(mini(key, "Add totals REV_EARLIER", planner=claude), "verified", timeout=120)
+    assert whole["card"]["state"] == "asked" and set(asked()) == waiting | {whole["id"]}
+    move(key, "next")
+    assert set(asked()) == waiting and not card(key)["delivered"], "moved by hand: that is the answer"
+    print("✓ A card built in parts stays open and says what is left; only the whole spec asks, once", flush=True)
+
+    # ---- Where the app publishes releases, no build asks: the next release ships it
+    sql(f"INSERT INTO releases(project_id,login,version,notes,prerelease,repository,status,step) "
+        f"VALUES('{pid}','local','1.0.0','',false,'example/calculator','published','done')")
+    key = feature("Waits for a release")
+    built = wait(mini(key, live_drive=True), "verified", timeout=120)
+    assert built["card"]["state"] == "built" and card(key)["delivered"] == {"built": True}, built["card"]
+    assert card(key)["status"] == "in_progress" and set(asked()) == waiting
+    # What keeps it out of that release is said instead, and clears by itself.
+    sql(f"""INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,pushed_tree,draft,opened_by)
+            VALUES('{pid}','{built['id']}','example/calculator',8,'sf/waits',repeat('a',40),repeat('b',40),repeat('c',40),false,'local')""")
+    waits = {"text": "Waits for PR #8, not merged yet", "url": "https://github.com/example/calculator/pull/8",
+             "run_id": built["id"], "conversation_id": built["conversation_id"]}
+    assert card(key)["delivered"] == {"built": True, "waits": waits} and current(built)["card"]["waits"] == waits
+    if not os.environ.get("SF_SCREENSHOTS"):
+        sql("UPDATE pull_requests SET state='merged' WHERE number=8")
+        assert card(key)["delivered"] == {"built": True} and "waits" not in current(built)["card"]
+        move(key, "near_term")
+        assert not card(key)["delivered"] and "card" not in current(built)
+    sql("DELETE FROM releases")
+    print("✓ In a project with releases a whole card waits for the next one and nobody is asked", flush=True)
+
     # ---- An open pull request is said beside it, and gates nothing
     sql(f"""INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,pushed_tree,draft,opened_by)
             VALUES('{pid}','{mini_run['id']}','example/calculator',7,'sf/plain-mini',repeat('a',40),repeat('b',40),repeat('c',40),false,'local')""")
@@ -171,6 +211,7 @@ def exercise(h, project):
     assert asked()[mini_run["id"]]["card"]["pull_request"] == pull
     # Closed on the Roadmap first: that is the answer, and it is not asked again.
     if not os.environ.get("SF_SCREENSHOTS"):
+        key = mini_run["feature_id"]
         move(key, "shipped")
         assert not asked()
         answer(mini_run, "keep", status=409)
@@ -238,7 +279,7 @@ def exercise(h, project):
     print("✓ Work that stalled, failed, broke its Live drive or was cancelled never shipped or asked, nor did work without an open card", flush=True)
 
     if os.environ.get("SF_SCREENSHOTS"):
-        names = {"shipped": shipped, "asked": mini_run, "kept": kept, "left": partial}
+        names = {"shipped": shipped, "asked": mini_run, "kept": kept, "left": partial, "built": built}
         key = feature("Part is left")
         names["left"] = wait(sprint(key, "Add totals PLN_LEFT"), "verified", timeout=120)
         subprocess.run(["node", "tests/delivery_card.mjs", str(h.port), pid, json.dumps(

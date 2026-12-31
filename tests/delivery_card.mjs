@@ -24,6 +24,7 @@ try {
     const home = url + '/?project=' + project
 
     for (const [state, words] of Object.entries({ shipped: 'Shipped', kept: 'Awaiting verification',
+      built: 'Waits for PR #8, not merged yet',
       left: 'Stays open. Left: Subtraction, and a guide for both.' })) {
       await page.goto(home + '&review=' + work[state].run)
       const outcome = page.locator('.delivery-review').getByRole('group', { name: 'Roadmap card' })

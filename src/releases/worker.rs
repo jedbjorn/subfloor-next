@@ -331,7 +331,7 @@ async fn merged(app: &App, id: Uuid, sprint: Uuid) -> sqlx::Result<bool> {
     Ok(false)
 }
 
-async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Work>> {
+pub(super) async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Work>> {
     let row = sqlx::query_as::<_, Row>(
         "SELECT v.id,v.project_id,v.login,v.run_id,v.version,v.notes,v.prerelease,v.asked_commit,
             v.repository,v.commit_id,v.tree,v.tag,v.steps,v.step,coalesce(v.files,'[]') AS files,v.release_id,
@@ -385,6 +385,7 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
         work.row.step = next.into();
         app.changed();
         if next == "done" {
+            work.ship_cards().await;
             work.end("published", None, &[]).await?;
             // On its own: the release is over, whatever comes of this.
             tokio::spawn(super::cleanup::run(work));

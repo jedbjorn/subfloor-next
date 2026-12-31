@@ -381,14 +381,9 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         unit_guidance: &str,
         evidence: &str,
     ) -> Result<String> {
-        let (card, left) = if self.plan.feature_label.is_some() {
-            (
-                "If this leaves part of the Roadmap card undelivered, say what in left, one line for the shared card; otherwise leave it empty.\n",
-                r#","left":"""#,
-            )
-        } else {
-            ("", "")
-        };
+        let card = self.card_note().await?;
+        let left = card.as_ref().map_or("", |_| r#","left":"""#);
+        let card = card.unwrap_or_default();
         let (flags, settled) = flags::to_settle(self.app, self.id).await?;
         let of = if self.plan.agreed {
             " of a mini-sprint. Its size is small: keep the guide as short as the change"

@@ -54,7 +54,7 @@ macro_rules! flag_guidance {
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: finished work moves its card. ",
+    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a card is shipped once its whole spec is built, never for a part of it. Where the project publishes releases here, the release ships it. ",
     flag_guidance!(),
     crate::decisions::decision_guidance!(),
     " In an Ask, change existing records only as the person asked; raise flags as needed. In reviewed work the host records review findings and moves the card at the end.\n",

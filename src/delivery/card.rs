@@ -1,16 +1,17 @@
-//! What an approved delivery means for its Roadmap card. With a passed Live
-//! drive, or every criterion seen working in the verification, the server
-//! ships the card by itself. Without one it asks the person
-//! once, in the chat and in Check in. PLN can say that part of the card is
-//! left; then it stays open and says what. All of it is written with the
-//! ending of the work, so a restart never asks again. Merging is separate.
+//! What an approved delivery means for its Roadmap card. A card ships with its
+//! whole spec, however many deliveries that takes: PLN, or REV where no PLN
+//! concludes, says what is left of it, and then it stays open and says so.
+//! Once nothing is left, the release with its merged work ships it
+//! (`releases::cards`). In a project without releases the server ships it
+//! after a passed live check, and asks the person once without one. All of it
+//! is written with the ending of the work, so a restart never asks again.
 use super::*;
 use crate::{auth::Operator, planning};
 use axum::extract::{Extension, Path, State};
 
 const LEFT: usize = 400;
 
-/// PLN's account of what the card still lacks, in one line. None for nothing.
+/// The account of what the card still lacks, in one line. None for nothing.
 pub(super) fn left(text: &str) -> Option<String> {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let bare = line.trim_end_matches('.').to_lowercase();
@@ -54,9 +55,37 @@ impl Plan {
     }
 }
 
-/// In the transaction that ends approved work: ship its card, or note what
-/// it waits for. A card someone already closed, and a delivery that already
-/// has its answer, stay as they are.
+impl Sprint<'_> {
+    /// What the role that judges this work whole is told about its card. None
+    /// where there is no card, or this work does not speak for it.
+    pub(super) async fn card_note(&self) -> Result<Option<String>> {
+        if self.plan.part.is_some() || self.plan.maintenance_base.is_some() {
+            return Ok(None);
+        }
+        let earlier = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT (SELECT CASE WHEN k.state='left' THEN k.remaining END
+                FROM delivery_cards k JOIN runs o ON o.id=k.run_id AND o.status='verified'
+                WHERE k.feature_id=r.feature_id AND o.id<>r.id ORDER BY k.created_at DESC,k.run_id DESC LIMIT 1)
+             FROM runs r WHERE r.id=$1 AND r.feature_id IS NOT NULL",
+        )
+        .bind(self.id)
+        .fetch_optional(&self.app.db)
+        .await?;
+        Ok(earlier.map(|earlier| {
+            let earlier = earlier.map_or(String::new(), |left| {
+                format!(" Earlier work on it left this (data): {}", json!(left))
+            });
+            format!(
+                "The Roadmap card ships once its whole spec is built, by this work and earlier work together. If part of it is still not built, say what in left, one line for the shared card; otherwise leave it empty.{earlier}\n"
+            )
+        }))
+    }
+}
+
+/// In the transaction that ends approved work: note what its card waits for,
+/// or ship it. A card someone already closed, and a delivery that already
+/// has its answer, stay as they are. Work that was approved before and went
+/// on says it anew.
 pub(super) async fn settle(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -69,7 +98,7 @@ pub(super) async fn settle(
     let Some((project, feature)) = sqlx::query_as::<_, (Uuid, Uuid)>(
         "SELECT f.project_id,f.id FROM runs r JOIN features f ON f.id=r.feature_id
          WHERE r.id=$1 AND f.status NOT IN ('shipped','retired')
-           AND NOT EXISTS(SELECT FROM delivery_cards WHERE run_id=r.id)",
+           AND NOT EXISTS(SELECT FROM delivery_cards WHERE run_id=r.id AND state NOT IN ('asked','built','left'))",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -77,17 +106,38 @@ pub(super) async fn settle(
     else {
         return Ok(());
     };
-    let remaining = plan.conclusion.as_ref().and_then(|c| c.left.as_deref());
+    let said = match &plan.conclusion {
+        Some(conclusion) => conclusion.left.clone(),
+        // Nobody said whether this was the whole spec: it changes nothing.
+        None => match plan.rounds.last().and_then(|r| r.assessment.as_ref()) {
+            Some(review) if review.left.is_some() => review.left.as_deref().and_then(left),
+            _ => return Ok(()),
+        },
+    };
+    let remaining = said.or_else(|| plan.left_out());
+    let (releases, kept) = sqlx::query_as::<_, (bool, bool)>(
+        "SELECT project_releases($1),EXISTS(SELECT FROM delivery_cards WHERE feature_id=$2 AND state='kept')",
+    )
+    .bind(project)
+    .bind(feature)
+    .fetch_one(&mut **tx)
+    .await?;
     let (state, moved_from) = if remaining.is_some() {
         ("left", None)
+    } else if releases {
+        ("built", None)
     } else if plan.driven(tx, id).await? {
         let from = planner_records::move_card(tx, id, plan.judge(), feature, "shipped").await?;
         ("shipped", from)
+    } else if kept {
+        // The person answered this for the card already.
+        ("kept", None)
     } else {
         ("asked", None)
     };
     sqlx::query(
-        "INSERT INTO delivery_cards(run_id,feature_id,state,remaining,moved_from) VALUES($1,$2,$3,$4,$5)",
+        "INSERT INTO delivery_cards(run_id,feature_id,state,remaining,moved_from) VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT (run_id) DO UPDATE SET state=$3,remaining=$4,moved_from=$5",
     )
     .bind(id)
     .bind(feature)
