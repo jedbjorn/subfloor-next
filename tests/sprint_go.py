@@ -232,7 +232,7 @@ def exercise(h, project, fresh):
     assert not delivery["live_drive"] and result["request_id"] == req["request_id"]
     rid = result["id"]
     assert sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == (
-        "plan,lead,review,repair,recheck,verification,conclusion")
+        "plan,lead,review,repair,recheck,conclusion")
     assert len(api("state?conversation=" + receipt["conversation_id"])["runs"]) == 1
     assert api("state?conversation=" + busy["conversation_id"])["runs"] == original
     assert not api(plan, remote=h.USER)["runs"]
@@ -242,8 +242,8 @@ def exercise(h, project, fresh):
     assert api(runs, req) == receipt
     print("✓ Ask and steering preserved, one checked sprint, pinned team, review, repair, conclusion and report", flush=True)
 
-    # The verification saw it working, so its card shipped.
-    assert feature(1)["status"] == "shipped"
+    # Nobody asked to see it working, so its card waits for the person.
+    assert feature(1)["status"] != "shipped"
     edit(1, summary="Keep the operands in order.", status="next")
     request_id = key()
     args = ["sprint", pid, wording, "--live-drive", "--request-id", request_id]

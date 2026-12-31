@@ -242,9 +242,8 @@ def exercise(h, project, fresh):
     feature = api(path + "/features", dict(title="UNITS_CHAIN", criteria="Verify the total.", status="next"))["id"]
 
     def reopen():
-        # What was seen working shipped the card. More work on it needs it open again.
+        # A passed Live drive shipped the card. More work on it needs it open again.
         item = next(f for f in api(path + "/plan")["features"] if f["id"] == feature)
-        assert item["status"] == "shipped"
         api(path + "/features", {k: item[k] for k in ("id", "revision", "title", "summary", "criteria", "stream_id",
                                                      "blockers", "decisions")} | {"status": "next"})
 

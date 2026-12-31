@@ -27,7 +27,7 @@ def start(prompt, answer):
         return answer
     for label, script in JOBS[names[0]]:
         sc("start", "--label", label, "--", "sh", "-c", script)
-    return answer + " The jobs run."
+    return answer + "\nThe jobs run."
 
 
 def back(prompt, resumed, home):

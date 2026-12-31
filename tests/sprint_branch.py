@@ -56,6 +56,7 @@ def exercise(h, project, fresh):
         for one in units:
             for marker in ("HOLD:", "REV_"):
                 one["task"] = one["task"].replace(marker, marker[:-1] + "~" + marker[-1:])
+        says += " Do a live check." if "VERIFY_" in says else ""
         return f"Keep notes beside the calculator. {says}\nPARALLEL " + json.dumps(units)
 
     def sprint(*units, says="", status=200, **extra):
@@ -153,7 +154,8 @@ def exercise(h, project, fresh):
     run = sprint(
         unit(unit_title, "HOLD:a1", write={"one.txt": "1\n"}),
         unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}, verify="Only testable in production."),
-        unit(unit_title.replace("/first", "/third"), "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}))
+        unit(unit_title.replace("/first", "/third"), "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}),
+        says="Do a live check.")
     until(lambda: started("a1") and started("a2"), what="two DEV steps at once")
     assert not started("a3") and current(run)["delivery"]["flow"] == 2
     trees = {current(unit_run(run, n))["worktree"] for n in (1, 2)}
@@ -316,7 +318,7 @@ def exercise(h, project, fresh):
     request(path + "/merge-settings", {"merge_deploys": True})
     before = len(merged())
     run = sprint(unit("Fifth line", replace={"shared.txt": ["line 5\n", "line 5 of the sprint\n"]}),
-                 unit("Click note", write={"click.txt": "c\n"}), merge_approved=True)
+                 unit("Click note", write={"click.txt": "c\n"}), says="Do a live check.", merge_approved=True)
     stage(run, "merging")
     n = until(lambda: watch(run), what="its pull request")["number"]
     until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="what it waits for")
@@ -344,6 +346,8 @@ def exercise(h, project, fresh):
     # Closed on GitHub instead: the person decides what now.
     run = sprint(unit("Closed note", write={"closed.txt": "c\n"}), unit("Closed other", write={"closed2.txt": "c\n"}))
     stage(run, "merging")
+    # Nobody asked for a live check: reviewed work goes straight to its merge.
+    assert "verify" not in steps(run) and "verified" not in current(run)["delivery"]["rounds"][-1]
     n = until(lambda: watch(run), what="its pull request")["number"]
     listed = pulls()
     next(p for p in listed if p["number"] == n)["state"] = "closed"

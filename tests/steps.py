@@ -104,7 +104,7 @@ def exercise(h, project, leads):
             rows.clear()
             api("server/commands", {"mode": "approve"})
             row = wait(api(url + "/runs", {
-                "kind": "sprint", "prompt": f"Correct addition. {marker}" + (" YOLO_ASK" if yolo else ""),
+                "kind": "sprint", "prompt": f"Correct addition. Do a live check. {marker}" + (" YOLO_ASK" if yolo else ""),
                 "selection": lead, "reviewer": lead, "planner": lead, "max_units": 4, "yolo": yolo}), "verified", pid, timeout=240)
             wanted = STEPS + ["liberties"] if yolo else STEPS
             assert sorted(r["step"] for r in rows) == sorted(wanted), (name, mode, [r["step"] for r in rows], row["answer"])

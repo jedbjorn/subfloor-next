@@ -25,7 +25,8 @@ pub(crate) enum Next {
     Repair(usize),
     /// PLN corrects the spec after round n (YOLO, `respec`).
     Respec(usize),
-    /// REV uses round n's approved candidate on a running copy.
+    /// REV uses round n's approved candidate on a running copy, where the
+    /// request asked for it.
     Verify(usize),
     /// The host brings approved work to a default branch that moved.
     Sync,
@@ -308,6 +309,16 @@ impl Plan {
             Verdict::ChangesRequested if self.escalation_due(attempt) => After::Escalate,
             Verdict::ChangesRequested => After::Repair,
         }
+    }
+
+    /// An earlier round whose check already answered for exactly this tree.
+    fn checked_before(&self, attempt: usize) -> Option<usize> {
+        let (round, before) = self.rounds[..=attempt].split_last()?;
+        before.iter().rposition(|r| {
+            r.base == round.base
+                && r.tree == round.tree
+                && matches!(r.check.as_str(), "passed" | "failed")
+        })
     }
 
     /// The preset lead of a seat, for a step not yet started.
@@ -735,6 +746,7 @@ impl Sprint<'_> {
     ) -> Result<()> {
         if self.plan.rounds[attempt].check == "pending" {
             let mut candidate = self.unchecked(attempt).await?;
+            let known = self.plan.checked_before(attempt);
             // What an earlier round found on the same base still holds.
             candidate.before = self.plan.rounds[..attempt]
                 .iter()
@@ -743,7 +755,7 @@ impl Sprint<'_> {
                 .collect();
             // Confirm availability before running checks on behalf of REV.
             // Legacy review-only sprints check first, as before.
-            if !self.plan.legacy && self.plan.needs_review(attempt) {
+            if known.is_none() && !self.plan.legacy && self.plan.needs_review(attempt) {
                 self.select_reviewer(job, attempt).await?;
                 self.save(
                     "checking",
@@ -752,15 +764,23 @@ impl Sprint<'_> {
                 )
                 .await?;
             }
-            let mut candidate = jobs::dispatch(
-                self.app,
-                self.id,
-                self.login,
-                job,
-                Phase::Check(Box::new(candidate)),
-                stop,
-            )
-            .await?;
+            let mut candidate = if let Some(known) = known {
+                let round = &self.plan.rounds[known];
+                candidate.verified = round.check == "passed";
+                candidate.verification = round.verification.clone();
+                candidate.checks = round.checks.clone();
+                candidate
+            } else {
+                jobs::dispatch(
+                    self.app,
+                    self.id,
+                    self.login,
+                    job,
+                    Phase::Check(Box::new(candidate)),
+                    stop,
+                )
+                .await?
+            };
             let round = &mut self.plan.rounds[attempt];
             // A preflight choice is not a review receipt. A later reserve
             // or login failure must leave the evidence without a reviewer.
@@ -1233,10 +1253,16 @@ mod tests {
             round
         };
         let work = |stage: &str, rounds: Value| {
-            plan(json!({"planner":planner,"agreed":true,"flow":2,"stage":stage,"rounds":rounds}))
+            plan(
+                json!({"planner":planner,"agreed":true,"flow":2,"stage":stage,"rounds":rounds,
+                "live_check":true}),
+            )
         };
-        let fresh = work("review", json!([round("passed", Some("approved"))]));
+        let mut fresh = work("review", json!([round("passed", Some("approved"))]));
         assert_eq!(fresh.next(), Some(Next::Verify(0)));
+        // Without a request for it there is no live check.
+        fresh.live_check = false;
+        assert_eq!(fresh.next(), Some(Next::Settle));
         let mut mixed = used(&["failed", "flagged", "noted"]);
         mixed["findings"] = json!([
             {"severity":"note","title":"Wrap","body":"No loss.","settled":true},
@@ -1286,6 +1312,16 @@ mod tests {
             repeated.after(Verdict::Approved, 7, "t"),
             After::Escalate
         ));
+        // A repair that changed nothing is neither checked nor used again.
+        let mut same = work(
+            "review",
+            json!([used(&["failed"]), round("passed", Some("approved"))]),
+        );
+        assert_eq!(same.checked_before(1), Some(0));
+        assert_eq!(same.next(), Some(Next::Settle));
+        same.rounds[1].tree = "repaired".into();
+        assert_eq!(same.checked_before(1), None);
+        assert_eq!(same.next(), Some(Next::Verify(1)));
         // Earlier work, and a unit of a sprint, end as they did.
         let mut before = work("review", json!([round("passed", Some("approved"))]));
         before.flow = 0;
