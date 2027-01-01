@@ -5,7 +5,11 @@
 //! provider, on that person's own sign-in. A failed one leaves the stored
 //! reading, and is tried again only by opening something later.
 use super::reserve;
-use crate::{App, connections};
+use crate::{
+    App,
+    changes::{About, What},
+    connections,
+};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -59,7 +63,7 @@ pub(super) async fn want(app: &App, login: &str, provider: &'static str) -> sqlx
         let worked = read(&app, &login, provider).await;
         end.send_replace(Some(worked));
         if worked {
-            app.private_changed(&login);
+            app.private_changed_in(&login, What::about(About::Settings));
         }
     });
     Ok(())

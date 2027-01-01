@@ -9,7 +9,9 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, denied,
+    bad,
+    changes::{About, What},
+    denied,
 };
 use axum::{
     Json, Router,
@@ -320,8 +322,7 @@ async fn decide(
         json!({"ok": true})
     };
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&login);
+    app.changed_in(What::project(project).on(About::Queue));
     Ok(Json(receipt))
 }
 
@@ -358,7 +359,7 @@ async fn set(
         .bind(chosen.map(Mode::as_str))
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::about(About::Settings));
     Ok(Json(json!({"mode": chosen.unwrap_or_default()})))
 }
 

@@ -1,7 +1,12 @@
 //! A server action can prepare a guest before the first loan. Explicit
 //! maintenance waits for the current borrower without holding a model turn.
 use super::{lease, manage};
-use crate::{Api, App, conflict, runner::boxes as transport};
+use crate::{
+    Api, App,
+    changes::{About, What},
+    conflict,
+    runner::boxes as transport,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -54,7 +59,7 @@ pub(crate) async fn schedule(app: &App, id: Uuid, revision: i64, task: Task) -> 
         json!({"task": name.unwrap_or("cancel")}),
     )
     .await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     Ok(())
 }
@@ -76,7 +81,7 @@ pub(super) async fn begin(app: &App, claim: &lease::Claim, revision: i64) -> sql
     if changed.rows_affected() != 1 {
         return Ok(false);
     }
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(true)
 }
 

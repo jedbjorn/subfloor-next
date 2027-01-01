@@ -12,7 +12,7 @@
   let error = $state('')
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (busy) return
     const controller = new AbortController()
     api<State>('/runs/' + run + '/merges', undefined, controller.signal)

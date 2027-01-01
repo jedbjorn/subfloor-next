@@ -11,7 +11,7 @@
   let error = $state('')
   // While it is asked, look whether someone answered it elsewhere.
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     mergeSettings.load(ws.project!.id, untrack(() => mergeSettings.asks))
   })
 

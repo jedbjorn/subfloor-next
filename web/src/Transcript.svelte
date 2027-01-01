@@ -237,7 +237,7 @@
             <span>{featureLabel(run.feature_ref)}</span>
           {/if}
           <time title={timestamp(run.created_at, true)}>{timestamp(run.created_at)}</time>
-          <strong>{run.live_drive ? 'Release' : run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
+          <strong>{run.live_drive || run.release_ended ? 'Release' : run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
         </div>
         {const source = $derived(sourceReference(run.prompt))}
         {#if woke}

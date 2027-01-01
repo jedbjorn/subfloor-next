@@ -9,7 +9,12 @@ use super::{
     fetch::{self, Problem, Upstream},
     outcome_message,
 };
-use crate::{App, environments::boxes::exclusion, runner::dev::Machine};
+use crate::{
+    App,
+    changes::{About, What},
+    environments::boxes::exclusion,
+    runner::dev::Machine,
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -417,7 +422,7 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
             }
         }
         drop(_running);
-        app.changed();
+        app.changed_in(What::about(About::Machines));
     });
 }
 

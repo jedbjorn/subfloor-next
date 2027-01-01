@@ -2,7 +2,9 @@
 //! Callers check the role. The host checks the physical guest under a claim.
 use super::{exclusion, inventory, lease, power, rules, snapshot};
 use crate::{
-    Api, App, bad, conflict,
+    Api, App, bad,
+    changes::{About, What},
+    conflict,
     runner::boxes::{
         self as transport, Target,
         hypervisor::{Hypervisor, Outcome, Power as State, Provider},
@@ -296,7 +298,7 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
         json!({"reset":reg.reset}),
     )
     .await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     Ok(())
 }
@@ -514,7 +516,7 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
     if saved.rows_affected() != 1 {
         return changed(app, id).await;
     }
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     Ok(())
 }
@@ -628,7 +630,7 @@ async fn withhold(app: &App, id: Uuid, finding: Value) -> sqlx::Result<()> {
     .bind(finding)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -672,7 +674,7 @@ async fn refresh_reference(app: &App, id: Uuid, guest: &Target, record: i64) -> 
     if saved.rows_affected() != 1 {
         return Err(conflict(STALE));
     }
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -1013,7 +1015,7 @@ async fn check_guest(
     if updated.rows_affected() != 1 {
         return Err(conflict(STALE));
     }
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     Ok(credentials
         .into_iter()
@@ -1105,7 +1107,7 @@ async fn to_fresh(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()
             .execute(&app.db)
             .await?;
             lease::forgiven(&mut *app.db.acquire().await?, id).await?;
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             lease::poke();
             Ok(())
         }

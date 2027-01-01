@@ -31,7 +31,14 @@ pub mod net;
 #[allow(dead_code)]
 pub mod web;
 
-use crate::{Api, App, api, auth::Operator, bad, conflict, missing, vault::scrub};
+use crate::{
+    Api, App, api,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict, missing,
+    vault::scrub,
+};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -359,7 +366,7 @@ pub(crate) async fn start(
         sqlx::query(
             "SELECT 1 FROM runs r JOIN conversations c ON r.conversation_id=c.id
                      WHERE r.id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='running'
-                       AND r.job_parent IS NULL AND NOT r.cancel_requested FOR SHARE OF r",
+                       AND r.job_parent IS NULL AND r.release_news IS NULL AND NOT r.cancel_requested FOR SHARE OF r",
         )
         .bind(run)
         .bind(origin.conversation)
@@ -402,9 +409,15 @@ pub(crate) async fn start(
         return view(app, login, id, true).await;
     };
     tx.commit().await?;
-    app.private_changed(login);
+    app.private_changed_in(login, touched(origin.conversation));
     wake();
     view(app, login, id, true).await
+}
+
+/// What a research run shows on: the chat that started it, and its own page.
+fn touched(chat: Option<Uuid>) -> What {
+    chat.map_or_else(What::default, What::of)
+        .on(About::Research)
 }
 
 async fn existing(app: &App, login: &str, key: &str) -> sqlx::Result<Option<Uuid>> {
@@ -419,17 +432,18 @@ async fn existing(app: &App, login: &str, key: &str) -> sqlx::Result<Option<Uuid
 
 /// Stop a queued or running run of `login`. False when it was not active.
 pub(crate) async fn stop(app: &App, login: &str, id: Uuid) -> sqlx::Result<bool> {
-    let status: Option<String> = sqlx::query_scalar(
+    let found: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "UPDATE research_runs SET cancel_requested=true,
             status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,
             finished_at=CASE WHEN status='queued' THEN now() ELSE finished_at END
-         WHERE id=$1 AND login=$2 AND status IN ('queued','running') RETURNING status",
+         WHERE id=$1 AND login=$2 AND status IN ('queued','running')
+         RETURNING status,conversation_id",
     )
     .bind(id)
     .bind(login)
     .fetch_optional(&app.db)
     .await?;
-    let Some(status) = status else {
+    let Some((status, chat)) = found else {
         return Ok(false);
     };
     if status == "running"
@@ -440,7 +454,7 @@ pub(crate) async fn stop(app: &App, login: &str, id: Uuid) -> sqlx::Result<bool>
     if status == "cancelled" {
         FINISHED.send_modify(|n| *n += 1);
     }
-    app.private_changed(login);
+    app.private_changed_in(login, touched(chat));
     wake();
     Ok(true)
 }
@@ -522,20 +536,23 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
         } else {
             None
         };
-        let login: Option<String> = sqlx::query_scalar(
+        let started: Option<(String, Option<Uuid>)> = sqlx::query_as(
             "UPDATE research_runs SET status='running', started_at=now(), wait_until=NULL
-             WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING login",
+             WHERE id=$1 AND status='queued' AND NOT cancel_requested
+             RETURNING login,conversation_id",
         )
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-        let Some(login) = login else { continue };
+        let Some((login, chat)) = started else {
+            continue;
+        };
         if permit.is_none() {
             crate::scheduler::research_starting();
         }
         let (cancel, stop) = watch::channel(false);
         CANCELS.lock().unwrap().insert(id, cancel);
-        app.private_changed(&login);
+        app.private_changed_in(&login, touched(chat));
         let app = app.clone();
         tokio::spawn(async move {
             if let Err(e) = run::execute(&app, id, stop).await {
@@ -545,7 +562,7 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
             CANCELS.lock().unwrap().remove(&id);
             drop(permit);
             FINISHED.send_modify(|n| *n += 1);
-            app.private_changed(&login);
+            app.private_changed_in(&login, touched(chat));
             wake();
         });
     }

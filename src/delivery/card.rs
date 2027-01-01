@@ -6,7 +6,7 @@
 //! after a passed live check, and asks the person once without one. All of it
 //! is written with the ending of the work, so a restart never asks again.
 use super::*;
-use crate::{auth::Operator, planning};
+use crate::{auth::Operator, changes::What, planning};
 use axum::extract::{Extension, Path, State};
 
 const LEFT: usize = 400;
@@ -232,7 +232,7 @@ pub(crate) async fn answer(
         planning::move_feature(&mut tx, project, feature, state).await?;
     }
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(project));
     Ok(axum::Json(json!({"ok":true})))
 }
 

@@ -13,7 +13,12 @@
 //! and has a state of its own: it waits for its pass, or it rests after one
 //! that left it as it is. Distilled, its lines take its place.
 use super::relink;
-use crate::{Api, App, bad, conflict, denied, missing, vault::scrub};
+use crate::{
+    Api, App, bad,
+    changes::{About, What},
+    conflict, denied, missing,
+    vault::scrub,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as Db};
@@ -589,9 +594,13 @@ async fn receipt(
 /// only its owner for a preference and for a receipt.
 fn told(app: &App, e: &Entry) {
     if e.preference() {
-        app.private_changed(&e.owner);
+        app.private_changed_in(&e.owner, What::about(About::Decisions));
     } else {
-        app.changed();
+        app.changed_in(
+            e.project_id
+                .map_or_else(What::default, What::project)
+                .on(About::Decisions),
+        );
     }
 }
 
@@ -1284,8 +1293,11 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
     };
     log(&mut tx, &e, row).await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(login);
+    told(app, &e);
+    // What came back can be a decision where a preference was.
+    if let Some(project) = e.project_id.filter(|_| e.preference()) {
+        app.changed_in(What::project(project).on(About::Decisions));
+    }
     Ok(())
 }
 
@@ -1557,8 +1569,8 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
         enqueue(&mut tx, &now, "edited", wait, None).await?;
     }
     tx.commit().await?;
-    app.changed();
-    app.private_changed(login);
+    told(app, &e);
+    told(app, &now);
     Ok(now.id)
 }
 

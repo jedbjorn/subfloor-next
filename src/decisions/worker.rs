@@ -15,7 +15,10 @@ use super::{
     packets::{self, Around, Ask, Older, Streams, Subject, Turn},
     store::{self, Entry, Judged, Pass, Seen, Source},
 };
-use crate::App;
+use crate::{
+    App,
+    changes::{About, What},
+};
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -369,7 +372,7 @@ async fn show_backlog(app: &App, idle: bool) -> sqlx::Result<()> {
     .fetch_all(&app.db)
     .await?;
     for owner in owners.iter().collect::<HashSet<_>>() {
-        app.private_changed(owner);
+        app.private_changed_in(owner, What::about(About::Decisions));
     }
     Ok(())
 }

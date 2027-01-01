@@ -4,6 +4,7 @@
 use super::parallel;
 use crate::{
     App,
+    changes::{About, What},
     delivery::{Plan, sync::Follow},
     runner,
 };
@@ -114,7 +115,7 @@ async fn tend(app: &App, work: &Waiting) -> Result<()> {
         .bind(&line)
         .execute(&app.db)
         .await?;
-        app.private_changed(&work.owner);
+        app.private_changed_in(&work.owner, What::of(work.id).on(About::Github));
     }
     Ok(())
 }
@@ -150,7 +151,8 @@ async fn ended(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.private_changed(&work.owner);
+    // The project's admins could merge it too.
+    app.changed_in(What::of(work.id).on(About::Github));
     Ok(true)
 }
 

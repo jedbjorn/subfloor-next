@@ -278,7 +278,6 @@ def exercise(h, root):
     assert api("status")["running"] == 1 and api("status", remote=h.USER)["running"] == 0
     assert check_in(1, 1)["active"][0]["id"] == rid
     api("runs/" + rid + "/cancel", {}, status=409, remote=h.USER)
-    api("runs/" + rid + "/activity", status=404)
     api("runs/" + rid + "/steer", h.update("Hold"), status=404)
     api(path, request("Another check", conversation_id=active["conversation_id"],
                       choice=claude, save_choice=True), status=409)

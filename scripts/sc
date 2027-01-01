@@ -238,9 +238,11 @@ publishing, and each point is a flag.
 
 The server does the rest: it looks for secrets, adds SHA256SUMS with a signature, tags the commit,
 publishes on GitHub and compares what GitHub serves. Raise the version in the project first and merge
-that. Use sc release continue after a confirmed failure. If a test ended without a result, check
-what ran before starting a new release. For code changes, merge the fix and start the same version
-again. Nothing is public before every step before it passed."""
+that. End your turn once it is started: if it stops or needs a person, this chat goes on by itself
+with the reason. That it is published comes with the chat's next turn. Use sc release continue after a
+confirmed failure. If a test ended without a result, check what ran before starting a new release. For
+code changes, merge the fix and start the same version again. Nothing is public before every step
+before it passed."""
 
 
 def test_files(args):
@@ -560,7 +562,7 @@ def main():
                               ("start", "build, test, sign and publish a version from the default branch"),
                               ("list", "the latest releases"),
                               ("status", "where a release stands"),
-                              ("wait", "wait until it is published, failed, waits for a person or for its live drive"),
+                              ("wait", "for a script: wait until it is published, failed, waits for a person or for its live drive"),
                               ("log", "the end of its log"),
                               ("continue", "let a failed release go on where it stopped"),
                               ("stop", "stop it and take back its draft; never one that is published")):

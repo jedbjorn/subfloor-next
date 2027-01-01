@@ -97,7 +97,7 @@
   // The drawer's dot and badges follow workspace state; the open drawer reads at once.
   // Merely crossing the rail reuses the already authorized snapshot.
   $effect(() => {
-    if (ws.receivedAt && ws.data && !ws.stale) attention.refresh(untrack(() => navigation && !preview))
+    if (ws.anywhere() && !ws.stale) untrack(() => attention.refresh(navigation && !preview))
   })
   $effect(() => {
     if (navigation && !preview) untrack(() => attention.refresh(true))

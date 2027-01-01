@@ -6,7 +6,9 @@
 use super::plan::Plan;
 use super::worker::{Halt, Outcome, Work, folder, stop};
 use crate::{
-    App, api, conflict,
+    App, api,
+    changes::What,
+    conflict,
     marks::{Args, Grant, Mark},
     models::{Lead, Policy},
     planner_records,
@@ -301,7 +303,7 @@ impl Work {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        self.app.changed();
+        self.app.changed_in(What::project(self.row.project_id));
         Ok("REV uses what was built")
     }
 
@@ -379,7 +381,7 @@ impl Work {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        self.app.changed();
+        self.app.changed_in(What::project(self.row.project_id));
         verdict.outcome(version)
     }
 

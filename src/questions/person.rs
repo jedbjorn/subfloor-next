@@ -1,10 +1,12 @@
 //! What the person does with a question: answer it, hand it back or put it
 //! off as a flag. A submission is saved whole before any agent hears of it.
-use super::{Choice, clip, number, wake_soon};
+use super::{Choice, clip, number};
 use crate::{
     Api, App,
     auth::Operator,
-    bad, conflict,
+    bad,
+    changes::What,
+    conflict,
     held::plain,
     planning::{self, Flag},
     vault::detect::{At, Direction, Scope, seen},
@@ -282,8 +284,11 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
     }
     save(&mut tx, &s, login, project, &settled, passed_on).await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(login);
+    // A question put off is a flag too, and its answer closes that.
+    match project {
+        Some(project) => app.changed_in(What::project(project)),
+        None => app.private_changed(login),
+    }
     for (id, _, text, _) in ways.iter().filter(|w| !w.2.is_empty()) {
         seen(
             At::new("chat message", Direction::Person).scope(Scope {
@@ -297,7 +302,7 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
             text,
         );
     }
-    wake_soon();
+    crate::inbox::wake_soon();
     let states: Value = sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(asked_item(q.*)),'[]') FROM questions q WHERE q.id=ANY($1) AND q.owner_login=$2",
     )

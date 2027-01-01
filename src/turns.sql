@@ -73,7 +73,7 @@ WITH selected AS MATERIALIZED (
         CASE WHEN $4 IS NULL THEN answer_items(r.id) END AS answers,
         CASE WHEN $4 IS NULL THEN asked_items(r.id) END AS asked,
         r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.job_wake,r.job_parent,
-        r.live_drive IS NOT NULL AS live_drive,
+        r.live_drive IS NOT NULL AS live_drive,nullif(r.release_news IS NOT NULL,false) AS release_ended,
         (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
             'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested,
             'resume_ms',run_ms(f.resume_at),'job_wake',f.job_wake)
@@ -86,7 +86,9 @@ WITH selected AS MATERIALIZED (
         CASE WHEN $4 IS NOT NULL THEN '' ELSE left(r.verification,65536) END AS verification,
         CASE WHEN $4 IS NOT NULL THEN '' ELSE left(r.diff,65536) END AS diff,
         (length(r.diff)>65536) AS diff_truncated
- FROM selected JOIN runs r USING(id)
+ -- $7: only these chats' rows of the slice. Null for all.
+ FROM (SELECT s.id FROM selected s JOIN runs x USING(id) WHERE $7::uuid[] IS NULL OR x.conversation_id=ANY($7)) chosen
+ JOIN runs r USING(id)
  LEFT JOIN LATERAL (
      SELECT * FROM work_references WHERE run_id=coalesce(work_of(r.job_parent),r.id) LIMIT 1
  ) w ON w.conversation_id=r.conversation_id AND w.project_id=$2 AND w.owner_login=$3

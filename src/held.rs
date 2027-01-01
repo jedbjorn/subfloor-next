@@ -3,7 +3,9 @@
 //! (`questions`) it holds the harness, because only the person can allow it.
 //! The adapter polls Pending alongside its own input stream. Nothing owns
 //! the provider pipe after that invocation exits.
-use crate::{Api, App, Change, auth::Operator, bad, conflict, runner::Job, steering::Inbox};
+use crate::{
+    Api, App, Change, auth::Operator, bad, changes::What, conflict, runner::Job, steering::Inbox,
+};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -393,7 +395,9 @@ pub async fn open<'a>(
     let events = inbox.app.events.subscribe();
     tx.commit().await?;
     *grant.invocation.lock().unwrap() = Some(invocation);
-    inbox.app.private_changed(&inbox.login);
+    inbox
+        .app
+        .private_changed_in(&inbox.login, What::of(inbox.run));
     Ok(Some(Box::pin(async move {
         let _waited = waited;
         wait(inbox, id, deadline, events).await
@@ -426,7 +430,7 @@ async fn wait(
             _ = tokio::time::sleep_until(deadline) => {},
             event = events.recv() => match event {
                 Ok(Change::Activity(_)) => continue,
-                Ok(Change::Private(login) | Change::Attention(Some(login))) if login.as_ref() != inbox.login => continue,
+                Ok(Change::Private(login, _)) if login.as_ref() != inbox.login => continue,
                 _ => {}
             }
         }
@@ -450,7 +454,9 @@ async fn wait(
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            inbox.app.private_changed(&inbox.login);
+            inbox
+                .app
+                .private_changed_in(&inbox.login, What::of(inbox.run));
             return Ok(Reply { id, answers: None });
         }
     }
@@ -469,7 +475,9 @@ impl Reply {
                 WHEN answers IS NULL THEN 'skipped' ELSE 'sent' END
             WHERE id=$1 AND run_id=$2 AND status IN ('submitted','expired') AND sent_at IS NULL RETURNING id")
             .bind(self.id).bind(inbox.run).fetch_one(&inbox.app.db).await?;
-        inbox.app.private_changed(&inbox.login);
+        inbox
+            .app
+            .private_changed_in(&inbox.login, What::of(inbox.run));
         Ok(())
     }
 }
@@ -479,7 +487,9 @@ pub async fn withdraw(job: &Job) -> Result<()> {
     sqlx::query("UPDATE run_questions SET status='interrupted',closed_at=clock_timestamp()
          WHERE run_id=$1 AND closed_at IS NULL AND invocation=(SELECT input_invocation FROM runs WHERE id=$1)")
         .bind(inbox.run).execute(&inbox.app.db).await?;
-    inbox.app.private_changed(&inbox.login);
+    inbox
+        .app
+        .private_changed_in(&inbox.login, What::of(inbox.run));
     Ok(())
 }
 

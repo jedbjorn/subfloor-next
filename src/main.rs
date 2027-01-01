@@ -7,6 +7,7 @@ mod attribution;
 mod auth;
 mod background;
 mod benchmarks;
+mod changes;
 mod checkin;
 mod commands;
 mod compaction;
@@ -31,6 +32,7 @@ mod harness_updates;
 mod held;
 mod helpers;
 mod history;
+mod inbox;
 mod instance;
 mod jobs;
 mod labels;
@@ -78,10 +80,11 @@ mod test_files;
 mod vault;
 mod worktrees;
 
+use changes::{Live, What};
+
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{Extension, State, WebSocketUpgrade, ws::Message},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Redirect, Response},
@@ -140,15 +143,14 @@ struct Config {
     vault_key_file: Option<PathBuf>,
 }
 
-// Workers receive every change. Only the authenticated operator's sockets
-// need notifications about their private work. Never put identifiers on the wire.
+// Workers receive every change. Each open screen gets its own view of it
+// (`changes`): never a project its person may not see.
 #[derive(Clone)]
 enum Change {
-    Shared,
+    Shared(What),
     Access,
-    Private(Arc<str>),
-    Attention(Option<Arc<str>>),
-    Activity(Arc<str>),
+    Private(Arc<str>, What),
+    Activity(Arc<Live>),
 }
 
 impl Config {
@@ -172,17 +174,22 @@ impl App {
     fn access(&self) -> connections::Access {
         self.access.read().expect("access settings").clone()
     }
+    /// Everything may be different, for everyone.
     fn changed(&self) {
-        let _ = self.events.send(Change::Shared);
+        self.changed_in(What::default());
     }
+    fn changed_in(&self, what: What) {
+        let _ = self.events.send(Change::Shared(what));
+    }
+    /// Everything may be different, for one person.
     fn private_changed(&self, login: &str) {
-        let _ = self.events.send(Change::Private(login.into()));
+        self.private_changed_in(login, What::default());
     }
-    fn attention_changed(&self, login: Option<&str>) {
-        let _ = self.events.send(Change::Attention(login.map(Arc::from)));
+    fn private_changed_in(&self, login: &str, what: What) {
+        let _ = self.events.send(Change::Private(login.into(), what));
     }
-    fn activity(&self, login: &str) {
-        let _ = self.events.send(Change::Activity(login.into()));
+    fn activity(&self, live: Live) {
+        let _ = self.events.send(Change::Activity(Arc::new(live)));
     }
     fn access_changed(&self) {
         self.permissions.send_replace(());
@@ -226,73 +233,6 @@ fn denied() -> ApiError {
 }
 fn missing() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Not found".into())
-}
-
-async fn events(
-    State(app): State<App>,
-    Extension(auth::Operator(login)): Extension<auth::Operator>,
-    Extension(auth::LocalConnection(local)): Extension<auth::LocalConnection>,
-    device: Option<Extension<auth::OperatorDevice>>,
-    ws: WebSocketUpgrade,
-) -> Response {
-    let mut updates = app.events.subscribe();
-    let mut permissions = app.permissions.subscribe();
-    let origin = app.access();
-    ws.on_upgrade(move |mut socket| async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(30));
-        let mut activity = false;
-        let mut refresh_attention = false;
-        permissions.mark_changed();
-        loop {
-            if !local && permissions.has_changed().unwrap_or(true) {
-                permissions.borrow_and_update();
-                if origin != app.access()
-                    || (login != auth::LOCAL && !auth::permitted(&app, &login).await.unwrap_or(false))
-                {
-                    let _ = socket.send(Message::Text("access-changed".into())).await;
-                    break;
-                }
-            }
-            let frame = tokio::select! {
-                update = updates.recv() => match update {
-                    Ok(Change::Private(owner) | Change::Attention(Some(owner)) | Change::Activity(owner))
-                        if *owner != login => continue,
-                    Ok(Change::Attention(_)) if refresh_attention => Message::Text("refresh-attention".into()),
-                    Ok(Change::Activity(_)) if activity => Message::Text("activity".into()),
-                    // Even a still-permitted login can lose the current project.
-                    Ok(Change::Access) | Err(broadcast::error::RecvError::Lagged(_)) if activity =>
-                        Message::Text("revalidate".into()),
-                    Err(broadcast::error::RecvError::Closed) => break,
-                    _ => Message::Text("refresh".into()),
-                },
-                _ = tick.tick() => {
-                    // An operator device whose tag was removed is disconnected.
-                    if let Some(Extension(auth::OperatorDevice(ip))) = device
-                        && !auth::operator_device(&app.access(), ip).await
-                    {
-                        let _ = socket.send(Message::Text("access-changed".into())).await;
-                        break;
-                    }
-                    Message::Ping(Default::default())
-                }
-                msg = socket.recv() => match msg {
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(Message::Text(text))) if text == "activity" => {
-                        activity = true;
-                        continue;
-                    }
-                    Some(Ok(Message::Text(text))) if text == "refresh-attention" => {
-                        refresh_attention = true;
-                        continue;
-                    }
-                    _ => continue,
-                },
-            };
-            if socket.send(frame).await.is_err() {
-                break;
-            }
-        }
-    })
 }
 
 fn documentation_routes() -> Router<App> {
@@ -373,7 +313,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/held", get(held::list))
         .route("/api/runs/{id}/held/{batch}", post(held::submit))
         .route("/api/state", get(api::state))
-        .route("/api/events", get(events))
+        .route("/api/events", get(changes::events))
         .route("/api/projects", post(api::add_project))
         .route("/api/projects/{id}", post(api::edit_project))
         .route("/api/project-badges", get(api::project_badges))
@@ -398,7 +338,6 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/history", post(api::board::file))
         .route("/api/runs/{id}/hold", post(delivery::manage::set_hold))
         .route("/api/runs/{id}/skip", post(delivery::manage::set_skip))
-        .route("/api/runs/{id}/activity", get(api::activity))
         .route("/api/runs/{id}/steer", post(steering::send))
         .route("/api/runs/{id}/patch", get(api::patch))
         .route("/api/runs/{id}/leftovers/{leftover}", get(api::leftover))
@@ -611,7 +550,7 @@ async fn daemon() -> Result<()> {
         db,
         access: Arc::new(std::sync::RwLock::new(connections::Access::load(&cfg)?)),
         cfg: Arc::new(cfg),
-        events: broadcast::channel(16).0,
+        events: broadcast::channel(256).0,
         input: Arc::default(),
         permissions: watch::channel(()).0,
         markdown: Arc::default(),
@@ -663,8 +602,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(github::draft::worker(app.clone(), stop.clone()));
     tokio::spawn(worktrees::worker(app.clone(), stop.clone()));
     tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
-    tokio::spawn(messages::worker(app.clone(), stop.clone()));
-    tokio::spawn(questions::worker(app.clone(), stop.clone()));
+    tokio::spawn(inbox::worker(app.clone(), stop.clone()));
     tokio::spawn(decisions::worker::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.

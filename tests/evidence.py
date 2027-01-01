@@ -369,6 +369,8 @@ def upgrade(w, h):
     """ + earlier + "DELETE FROM _sqlx_migrations WHERE version IN (138,187); COMMIT;")  # 0187 renames what 0138 makes.
     h.launch()
     assert w.sql("SELECT count(*) FROM _sqlx_migrations WHERE version IN (138,187)") == "2"
+    # 0193 ran before, on the table that 0187 made.
+    w.sql("ALTER TABLE agent_notes ADD COLUMN run_id uuid REFERENCES runs ON DELETE CASCADE")
 
 
 def capture(w, h):

@@ -3,6 +3,7 @@
 use super::plan::{FILE, On, Plan, SIGNATURE, SIGNERS, SUMS, Step, name};
 use crate::{
     App,
+    changes::{About, What},
     environments::boxes::release as boxes,
     github::{
         boundary::{self, Checker, Finding, refused},
@@ -377,7 +378,7 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
             break Halt::Cancelled;
         }
         work.row.step = next.into();
-        app.changed();
+        app.changed_in(What::project(work.row.project_id).on(About::Releases));
         if next == "done" {
             work.ship_cards().await;
             work.end("published", None, &[]).await?;
@@ -478,7 +479,8 @@ impl Work {
             .bind(detail)
             .execute(&self.app.db)
             .await?;
-        self.app.changed();
+        self.app
+            .changed_in(What::project(self.row.project_id).on(About::Releases));
         Ok(())
     }
 
@@ -502,7 +504,7 @@ impl Work {
         if matches!(status, "published" | "cancelled") {
             let _ = fs::remove_dir_all(self.files());
         }
-        self.app.changed();
+        self.app.changed_in(What::project(self.row.project_id));
         poke();
         Ok(())
     }
@@ -529,7 +531,7 @@ impl Work {
             .await?;
         }
         tx.commit().await?;
-        self.app.changed();
+        self.app.changed_in(What::project(self.row.project_id));
         Ok(left)
     }
 

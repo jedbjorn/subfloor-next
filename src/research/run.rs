@@ -40,6 +40,7 @@ struct Assignment {
     parent_id: Option<Uuid>,
     size: Option<DbJson<super::Size>>,
     project_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     delegated: bool,
     subagent_choice: Option<DbJson<lead::Choice>>,
 }
@@ -270,7 +271,7 @@ async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<we
 
 pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT login, question, context, parent_id, size, project_id,
+        "SELECT login, question, context, parent_id, size, project_id, conversation_id,
              subagent_origin IS NOT NULL AS delegated, subagent_choice FROM research_runs
          WHERE id=$1 AND status='running'",
     )
@@ -312,7 +313,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .bind(DbJson(&lead))
         .execute(&app.db)
         .await?;
-    app.private_changed(&a.login);
+    app.private_changed_in(&a.login, super::touched(a.conversation_id));
     let mut child = if native {
         Child::native(a.limits())
     } else {
@@ -424,7 +425,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .bind(id)
         .fetch_one(&app.db)
         .await?;
-        app.private_changed(&a.login);
+        app.private_changed_in(&a.login, super::touched(a.conversation_id));
     }
     let execution = crate::vault::detect::within(
         crate::vault::detect::Scope { project, chat, run },
@@ -454,7 +455,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
                         .bind(i32::try_from(shown.1).unwrap_or(i32::MAX))
                         .execute(&app.db)
                         .await?;
-                    app.private_changed(&a.login);
+                    app.private_changed_in(&a.login, super::touched(a.conversation_id));
                 }
             }
         }
@@ -465,7 +466,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             .bind(id)
             .execute(&app.db)
             .await?;
-        app.private_changed(&a.login);
+        app.private_changed_in(&a.login, super::touched(a.conversation_id));
     }
     let _ = readings.flush(app, &a.login, &lead.provider).await;
     if let Err(error) = &result {

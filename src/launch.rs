@@ -17,6 +17,7 @@
 //! here. Everything runs as DEV work.
 use crate::{
     App, api,
+    changes::{About, What},
     delivery::linked,
     marks::{self, Acting, Args},
     models::{self, Selection, named},
@@ -596,7 +597,7 @@ async fn propose(app: &App, run: Uuid, draft: Draft, person: bool) -> Result<Str
     if !save(&app.db, run, &proposal).await.map_err(unavailable)? {
         return Err(not(STARTED.into()));
     }
-    app.private_changed(&facts.login);
+    app.private_changed_in(&facts.login, What::of(run));
     Ok("The launch form is ready, filled in. It starts from there.".into())
 }
 
@@ -680,7 +681,7 @@ async fn start(
     )
     .await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(facts.project).on(About::Queue));
     crate::scheduler::wake();
     Ok(())
 }
@@ -700,7 +701,7 @@ pub(crate) async fn seen(
     .execute(&app.db)
     .await?;
     if done.rows_affected() > 0 {
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::of(run));
     }
     Ok(axum::Json(json!({"ok":true})))
 }

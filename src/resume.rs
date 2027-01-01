@@ -6,7 +6,9 @@
 //! note, and is never replayed. Reviewed work does the same per step
 //! (src/conductor, src/delivery/limits.rs).
 use crate::{
-    App, connections,
+    App,
+    changes::{About, What},
+    connections,
     models::{Lead, Policy},
     runner::limits::{Limited, clock, now, provider_name},
 };
@@ -365,12 +367,12 @@ struct Turn {
     progressed: bool,
 }
 
-/// Only ordinary submissions and the turns their jobs wake get job
+/// Only ordinary submissions and the turns that results wake get job
 /// follow-ups (api::enqueue). ADM setup
 /// and DevOps have their own grants. An ADM turn a role's message woke has
 /// the grant without a person. Answer wakes are host-started too.
 const TURN: &str = "SELECT c.owner_login AS login,r.provider,r.model,r.effort,r.lead_policy AS policy,
-            (r.job_follow_up AND r.job_parent IS NULL OR (c.role='ADM' AND r.setup_grant IS NOT NULL AND r.role_message IS NULL)
+            (r.job_follow_up AND r.job_parent IS NULL AND r.release_news IS NULL OR (c.role='ADM' AND r.setup_grant IS NOT NULL AND r.role_message IS NULL)
                 OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
                 AND NOT EXISTS(SELECT FROM question_answers WHERE run_id=r.id AND place='woke') AS personal,
             coalesce(r.limited->'declined','[]') || coalesce(nullif(r.limited->'offer','null'),'[]') AS declined,
@@ -608,7 +610,7 @@ pub(crate) async fn answer(
     if done.rows_affected() == 0 {
         return Err(over());
     }
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
     Ok(Some(json!({"ok":true})))
 }
 

@@ -4,7 +4,12 @@
 //! Each part of the delivery defaults is the project's own, else the
 //! person's global one, else the suggested one.
 use super::{Actor, Api, App, LOCAL, Operator, Postgres, Transaction, Turn, Uuid, bad, conflict};
-use crate::{helpers::Choice, models::Selection, server_defaults::Source};
+use crate::{
+    changes::{About, What},
+    helpers::Choice,
+    models::Selection,
+    server_defaults::Source,
+};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -349,7 +354,7 @@ pub(crate) async fn save(
         .await?;
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::project(project).on(About::Settings));
     super::ok()
 }
 
@@ -399,7 +404,7 @@ pub(crate) async fn save_global(
         .await?;
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     super::ok()
 }
 

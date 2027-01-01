@@ -32,6 +32,7 @@ pub(crate) use steps::turn;
 
 use crate::{
     App,
+    changes::What,
     delivery::Next,
     standstill::{self, HOST_FAILURE, STOPPED_UNIT},
 };
@@ -224,7 +225,7 @@ async fn failed(app: &App, id: Uuid, attempt: Attempt, message: &str) -> Result<
         attempt.succeeded();
         parallel::wake();
     }
-    app.private_changed(&owner);
+    app.private_changed_in(&owner, What::of(id));
     Ok(())
 }
 
@@ -325,7 +326,7 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
     let finish = |tx: sqlx::Transaction<'static, sqlx::Postgres>, changed: bool| async move {
         tx.commit().await?;
         if changed {
-            app.private_changed(&login);
+            app.private_changed_in(&login, What::of(id));
         }
         // A failed enqueue alone must not wake its own retry. A step
         // ending still moves the sprint, and failed() wakes it on stop.

@@ -4,6 +4,7 @@ use super::status::LATEST;
 use super::*;
 use crate::{
     App,
+    changes::{About, What},
     runner::{context, opencode},
     vault::detect,
 };
@@ -167,8 +168,13 @@ pub(crate) async fn claim(app: &App, id: Uuid) -> sqlx::Result<bool> {
     )
     .bind(id)
     .execute(&app.db)
-    .await?;
-    Ok(claimed.rows_affected() == 1)
+    .await?
+    .rows_affected()
+        == 1;
+    if claimed {
+        notify(app, id).await;
+    }
+    Ok(claimed)
 }
 
 /// Run one claimed compaction to its end and record it.
@@ -208,16 +214,14 @@ async fn compact(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
 }
 
 async fn notify(app: &App, id: Uuid) {
-    if let Ok(Some(owner)) = sqlx::query_scalar::<_, String>(
-        "SELECT c.owner_login FROM chat_compactions k JOIN conversations c ON c.id=k.conversation_id WHERE k.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&app.db)
-    .await
-    {
-        app.private_changed(&owner);
+    let chat = sqlx::query_scalar("SELECT conversation_id FROM chat_compactions WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await;
+    match chat {
+        Ok(Some(chat)) => app.changed_in(What::of(chat).on(About::Queue)),
+        _ => app.changed(),
     }
-    app.changed();
 }
 
 /// A compaction that ended without the harness's own verdict may still have

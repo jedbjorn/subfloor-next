@@ -5,7 +5,14 @@ pub(crate) mod scope;
 pub(crate) mod specs;
 pub(crate) mod splits;
 
-use crate::{Api, App, api::text, auth::Operator, bad, conflict, teammates};
+use crate::{
+    Api, App,
+    api::text,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict, teammates,
+};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Extension, Path, State},
@@ -187,13 +194,31 @@ pub(crate) const DOC_RECEIPT: &str =
       'feature_ref',feature_reference(d.project_id,d.feature_id))
     FROM documents d JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1";
 
-pub(crate) async fn finish(app: &App, mut tx: Tx<'_>, id: Uuid, query: &'static str) -> Api {
+pub(crate) async fn finish(
+    app: &App,
+    mut tx: Tx<'_>,
+    project: Uuid,
+    id: Uuid,
+    query: &'static str,
+) -> Api {
     let receipt = sqlx::query_scalar(query)
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
+    // Streams, features and specs show in chats and on cards too. Flags and
+    // what was never a spec do not.
+    let apart = query == FLAG_RECEIPT
+        || query == DOC_RECEIPT
+            && !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM document_revisions WHERE document_id=$1 AND kind='spec')
+                     OR EXISTS(SELECT FROM documents WHERE id=$1 AND kind='spec')",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
-    app.changed();
+    let what = What::project(project);
+    app.changed_in(if apart { what.on(About::Records) } else { what });
     Ok(Json(receipt))
 }
 
@@ -269,7 +294,7 @@ async fn create_stream(
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
     let id = insert_stream(&mut tx, pid, None, &s).await?;
-    finish(&app, tx, id, STREAM_RECEIPT).await
+    finish(&app, tx, pid, id, STREAM_RECEIPT).await
 }
 #[derive(Deserialize)]
 struct Split {
@@ -320,7 +345,7 @@ async fn split(
     {
         return Err(conflict("Assign every card before splitting this stream."));
     }
-    finish(&app, tx, s.id, STREAM_RECEIPT).await
+    finish(&app, tx, pid, s.id, STREAM_RECEIPT).await
 }
 async fn check_destination(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<()> {
     if !sqlx::query_scalar::<_, bool>(
@@ -363,7 +388,7 @@ async fn save_feature(
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
     let id = save_feature_in(&mut tx, pid, f).await?;
-    finish(&app, tx, id, FEATURE_RECEIPT).await
+    finish(&app, tx, pid, id, FEATURE_RECEIPT).await
 }
 /// Every check of a roadmap save, inside the caller's `editing` lock. Agents
 /// (`records`) save through here as well.
@@ -512,7 +537,7 @@ async fn save_document(
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
     match save_document_in(&mut tx, pid, d).await? {
-        Saved::Changed(id) => finish(&app, tx, id, DOC_RECEIPT).await,
+        Saved::Changed(id) => finish(&app, tx, pid, id, DOC_RECEIPT).await,
         Saved::Unchanged(id) => {
             // Undo the optimistic plan revision bump in editing() too.
             let receipt = sqlx::query_scalar(DOC_RECEIPT)
@@ -618,7 +643,7 @@ async fn save_flag(
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
     let id = save_flag_in(&mut tx, pid, f).await?;
-    finish(&app, tx, id, FLAG_RECEIPT).await
+    finish(&app, tx, pid, id, FLAG_RECEIPT).await
 }
 /// Every check of a flag save, inside the caller's `editing` lock.
 pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uuid> {

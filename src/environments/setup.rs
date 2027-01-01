@@ -4,7 +4,9 @@ use super::{Actor, HERE, PROBES, Tx, lock_admin};
 use crate::{
     Api, App,
     auth::Operator,
-    bad, conflict,
+    bad,
+    changes::{About, What},
+    conflict,
     runner::dev::{self, Machine, Pack},
 };
 use axum::{
@@ -510,6 +512,6 @@ pub(super) async fn test(
     .bind(test.token)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     result
 }

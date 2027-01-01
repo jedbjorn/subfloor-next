@@ -39,14 +39,15 @@ async function open(name, href, phone = false) {
   })
   page.on('response', res => {
     const path = new URL(res.url()).pathname
-    if (path === '/api/state' || path.endsWith('/activity')) {
-      client.reads.push({ at: Date.now(), state: path === '/api/state', bytes: Number(res.headers()['content-length']) })
-    }
+    if (path === '/api/state') client.reads.push({ at: Date.now(), about: new URL(res.url()).searchParams.get('about') })
   })
   await page.goto(href)
   await page.getByRole('navigation').waitFor()
   return page
 }
+
+const live = frame => 'live' in JSON.parse(frame)
+const changes = client => client.frames.filter(frame => !live(frame)).map(frame => JSON.parse(frame))
 
 // Hold an already decoded response. Even an AbortController cannot take the
 // bytes back at this point, so the client must ignore superseded reads.
@@ -81,6 +82,7 @@ try {
   }
   const run = await api(local, base + '/runs', { kind: 'build', prompt: 'Long running private calculation' })
   const endpoint = 'runs/' + run.id
+  await api(local, endpoint + '/activity', undefined, 404)
   const steer = body => api(local, endpoint + '/steer', { id: crypto.randomUUID(), body })
   const [desktop, phone, shared, separate] = await Promise.all([
     open('desktop', local + '/?project=' + project + '&tab=sprints'),
@@ -104,36 +106,36 @@ try {
   for (const c of clients) { c.reads = []; c.frames = [] }
   await seen(/Private sample 8\b/)
   for (const c of clients) {
-    const states = c.reads.filter(r => r.state).length
-    const bytes = c.reads.reduce((sum, r) => sum + r.bytes, 0)
-    console.log('  %s · %d state · %d activity · %d bytes', c.name, states, c.reads.length - states, bytes)
+    console.log('  %s · %d reads · %d events · %d bytes', c.name, c.reads.length, c.frames.length, c.frames.join('').length)
   }
   for (const c of clients) {
     assert.equal(c.sockets, 1)
-    assert.equal(c.reads.filter(r => r.state).length, 0)
-    if (['desktop','phone'].includes(c.name)) {
-      assert(c.frames.length >= 2 && c.frames.every(frame => frame === 'activity'))
-      assert(c.reads.length >= 2 && c.reads.every(r => r.bytes > 0 && r.bytes < 4096))
-    } else {
-      assert.deepEqual(c.frames, [])
-      assert.deepEqual(c.reads, [])
-    }
+    // The text is in the event: nobody reads for it, and nobody else hears it.
+    assert.deepEqual(c.reads, [])
+    if (['desktop','phone'].includes(c.name)) assert(c.frames.length >= 2 && c.frames.every(live))
+    else assert.deepEqual(c.frames, [])
   }
-  await api(teammate, endpoint + '/activity', undefined, 404)
-  await api(unrelated, endpoint + '/activity', undefined, 404)
   assert.equal(await draft.inputValue(), 'Keep this draft')
   await api(local, 'preferences', {theme:'Light'})
   await phone.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
-  // Only activity reaches the phone until its read is held: a refresh cancels a read that has no answer yet.
-  await clients[1].pushes.hold()
-  const releaseActivity = await hold(phone, '/activity', () => steer('Include tax in private samples'))
-  clients[1].pushes.release()
+  // An answer on its way while the turn speaks is older than what it said.
+  await clients[1].pushes.settled()
+  const releaseRead = await hold(phone, '/api/state?', () => steer('Include tax in private samples'))
+  await activity.filter({hasText:/Private sample 9\b/}).waitFor()
+  await releaseRead()
+  await clients[1].pushes.settled()
+  await activity.filter({hasText:/Private sample 9\b/}).waitFor()
   await phone.getByLabel('Accepted by Codex', { exact: true }).nth(1).waitFor()
   for (const c of clients.slice(2)) assert.deepEqual(c.frames, [])
+  for (const c of clients) { await c.pushes.settled(); c.reads = []; c.frames = [] }
   await api(local, base + '/docs', {title:'Published calculation',kind:'doc',body:'Shared notes'})
   await shared.getByText(/^Doc #\d+ · Published calculation$/).first().waitFor()
   assert.doesNotMatch(await shared.locator('body').innerText(), /Private sample|Include tax/)
   assert.doesNotMatch(await separate.locator('body').innerText(), /Published calculation/)
+  // A Doc is read as the project's row and its records, without a chat or a card.
+  assert.deepEqual(changes(clients[2]), [{project, about:'records'}])
+  assert.deepEqual(clients[2].reads.map(r => r.about), ['records'])
+  assert.deepEqual(clients[3].frames, [])
   console.log('✓ Private activity on both devices, drafts, steering and shared Docs')
 
   const first = await api(local, base + '/runs', {kind:'build',prompt:'In front of teammate'})
@@ -143,19 +145,24 @@ try {
   // Solo: both wait for the running Ask. Ahead counts the earlier waiting Build only.
   await card.getByText(/1 ahead/).waitFor()
   await card.getByText("Waiting for DEV's current turn").waitFor()
+  // Another person hears that the queue moved. Not where, and a teammate not whose chat it was.
+  for (const frame of changes(clients[3])) assert.deepEqual(frame, {about:'queue', chats:[]})
+  assert(clients[3].frames.length > 0)
+  for (const c of clients) for (const frame of c.frames) {
+    const theirs = c === clients[2] ? run.conversation_id : second.conversation_id
+    assert(!frame.includes(theirs) && !(c === clients[2] && frame.includes(first.conversation_id)), c.name + ' · ' + frame)
+  }
   await api(local, 'runs/' + first.id + '/cancel', {})
   await card.getByText(/^Queued · /).waitFor()
   await steer('finish now')
   await phone.getByRole('button',{name:'Use as next message'}).waitFor()
-  await releaseActivity()
   await card.getByText('Steer DEV').click()
   await shared.locator('.reply .activity').waitFor()
   // Ended: nothing live any more, and no error.
-  assert.equal(await api(local, endpoint + '/activity'), null)
   assert.equal(await activity.count(), 0)
   assert.equal(await draft.inputValue(), 'Keep this draft')
-  const former = 'runs/' + second.id + '/activity'
-  assert.equal((await api(teammate, former)).id, second.id)
+  const former = 'state?conversation=' + second.conversation_id
+  assert.equal((await api(teammate, former)).runs.at(-1).id, second.id)
   const releaseState = await hold(shared, '/api/state?', () => api(teammate, 'preferences', {theme:'Light'}))
   await api(local, base + '/members', {login:member,role:'remove'})
   await shared.locator('.reply .activity').waitFor({state:'hidden',timeout:4000})
@@ -179,8 +186,7 @@ try {
   await send('Stream private samples')
   await preview.filter({hasText:'Private sample 8'}).waitFor()
   assert.equal(new URL(phone.url()).searchParams.get('conversation'), run.conversation_id)
-  const reads = clients[1].reads.map(r => (r.state ? 'state' : 'activity') + ' at ' + (r.at - from) + ' ms')
-  assert(reads.length > 0 && clients[1].reads.every(r => !r.state), reads.join(', ') || 'no read')
+  assert.deepEqual(clients[1].reads.map(r => r.about + ' at ' + (r.at - from) + ' ms'), [])
   clients[1].pushes.release()
   await send('finish now')
   await preview.filter({hasText:'Private sample 8'}).waitFor({state:'hidden'})

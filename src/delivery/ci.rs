@@ -8,6 +8,7 @@
 //! approved, and only the merge waits. A check that goes red after that
 //! reopens the same work for a repair round, on the same branch.
 use super::*;
+use crate::changes::What;
 
 /// The failing checks of a round.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -209,12 +210,12 @@ pub(super) const OPEN: &str = "FROM runs r
 /// merged, the chat has not moved on, and the worktree and dev settings are
 /// the ones REV approved. Otherwise the run stays approved and shows them.
 pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
-    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {OPEN}");
-    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
+    let open = format!("SELECT r.delivery,r.worktree {OPEN}");
+    let found = sqlx::query_as::<_, (Json<Plan>, String)>(&open)
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-    let Some((Json(plan), worktree, _)) = found else {
+    let Some((Json(plan), worktree)) = found else {
         return Ok(());
     };
     let Some(round) = plan.rounds.last() else {
@@ -231,13 +232,13 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
         return Ok(());
     }
     let mut tx = app.db.begin().await?;
-    let still = sqlx::query_as::<_, (Json<Plan>, String, String)>(&format!(
+    let still = sqlx::query_as::<_, (Json<Plan>, String)>(&format!(
         "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
     ))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((Json(mut plan), _, owner)) = still else {
+    let Some((Json(mut plan), _)) = still else {
         return Ok(());
     };
     plan.turn_back(failing);
@@ -252,8 +253,7 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
     .await?;
     card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&owner);
+    app.changed_in(What::around(id));
     crate::scheduler::wake();
     Ok(())
 }

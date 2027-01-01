@@ -661,9 +661,20 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     def start(version):
         return agent(["start", version, "--notes", "What is new in " + version], ["wait", "--for", "60"])[1]
 
-    def turns(version):
+    def chat_of(version):
         return h.request(f"state?project={project['id']}&conversation=" + sql(
             f"SELECT conversation_id FROM releases WHERE version='{version}' ORDER BY created_at DESC LIMIT 1"))["runs"]
+
+    def turns(version):
+        """Without the turn that the end of a release brings."""
+        return [r for r in chat_of(version) if not r.get("release_ended")]
+
+    def heard(version):
+        """The chat goes on by itself when its release stopped."""
+        run = until(lambda: next((r for r in chat_of(version) if r.get("release_ended")
+            and r["status"] not in ("queued", "running")), None), "the chat to hear of its release")
+        assert run["status"] == "complete" and run["unspoken"], run
+        return run
 
     def hidden(version):
         return not [r for r in github()["releases"] if r["tag_name"] == "v" + version]
@@ -686,9 +697,11 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     assert drove["prompt"] == "Live drive of release 1.4.1" and drove["live_drive"] and not asked["live_drive"]
     assert "```" not in drove["answer"] and "Flag #" in drove["answer"] and point["title"] in drove["answer"], drove["answer"]
     look("fixes", "1.4.1", "1 point to fix", ["Clean up"], ["REV installs and uses it"])
+    ended = heard("1.4.1")
+    assert sql(f"SELECT news||' '||(told_run='{ended['id']}') FROM releases WHERE id='{last()['id']}'") == "waits true"
     # The chat goes on in its own session, and knows what REV said.
     h.wait_for(h.request(f"projects/{project['id']}/runs", {"prompt": "require resume", "kind": "ask",
-        "conversation_id": drove["conversation_id"], "selection": {"workload": "question", "continue_from": asked["id"]}}), "complete")
+        "conversation_id": drove["conversation_id"], "selection": {"workload": "question", "continue_from": ended["id"]}}), "complete")
     before = last()["id"]
 
     # The fix is merged: every test again, and a drive of only what came since.
@@ -696,6 +709,10 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     drives()
     waited, why = start("1.4.1")
     assert waited == 0 and last()["id"] != before, why
+    # Published asks nothing of the agent: no turn, its chat's next one is told.
+    time.sleep(4)  # The inbox looks every three seconds.
+    assert sql(f"SELECT news||' '||(told_run IS NULL) FROM releases WHERE id='{last()['id']}'") == "waits true"
+    assert not [r for r in chat_of("1.4.1") if r.get("release_ended")]
     [turn] = told()
     assert "Cover only the fixes merged since" in turn["prompt"] and point["seen"] in turn["prompt"], turn["prompt"]
     assert "Print the sum" in turn["prompt"] and api("releases/" + last()["id"])["log"].count("tested 1.4.1") == 1
@@ -771,6 +788,8 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
         return stopped
 
     def starts(version):
+        until(lambda: sql("SELECT (SELECT count(*) FROM runs WHERE status IN ('queued','running'))+(SELECT count(*) FROM waking_news)")
+            == "0", "the chat to be free")
         return h.request(runs, {**chat, "kind": "ask", "prompt": "RELEASE_SC " + json.dumps(
             [["start", version, "--notes", "What is new in " + version]]), "selection": {"provider": "codex", "workload": "question"}})
 

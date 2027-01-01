@@ -488,3 +488,91 @@ async fn project_ops_waits_for_the_machine_without_holding_the_project() {
             .is_err()
     );
 }
+
+/// A request that waits while the person's own turn runs is not read there:
+/// that turn may change the setup and do what cannot be undone. It gets a turn
+/// of its own, and there both gates are shut. The same holds when the person's
+/// word is their answer to a question of a turn that a message started.
+#[tokio::test]
+async fn a_waiting_request_never_borrows_the_persons_word() {
+    let Some(cluster) = crate::test_db::Cluster::start() else {
+        eprintln!("operation test skipped: PostgreSQL server tools are not installed");
+        return;
+    };
+    let app = crate::test_db::app(cluster.pool("postgres").await);
+    sqlx::migrate!().run(&app.db).await.unwrap();
+    sqlx::raw_sql("INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING;
+        INSERT INTO projects(path,name,mode,dev,verify) VALUES('/nonexistent','one','small','Local','');
+        INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+        INSERT INTO members(project_id,login,role) SELECT id,'local','admin' FROM projects ON CONFLICT DO NOTHING;
+        INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'local',r,r FROM projects,unnest(ARRAY['DEV','ADM']) r;
+        INSERT INTO conversations(owner_login,title,role) VALUES('local','OPS','OPS')")
+        .execute(&app.db).await.unwrap();
+    for (role, line, refusal) in [
+        ("ADM", "merging yes", denied().1),
+        (
+            "OPS",
+            "server-update cancel",
+            "Not done: this cannot be undone".into(),
+        ),
+    ] {
+        let mut own: Uuid = sqlx::query_scalar("INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,setup_grant,machine_id,environment_revision)
+            SELECT c.id,'ask','Hello','running','Local','',m.grant_id,p.machine_id,coalesce(p.environment_revision,0)
+            FROM conversations c LEFT JOIN members m USING(project_id) LEFT JOIN projects p ON p.id=c.project_id
+            WHERE c.role=$1 RETURNING id")
+            .bind(role).fetch_one(&app.db).await.unwrap();
+        for answered in [false, true] {
+            sqlx::query("INSERT INTO role_messages(thread_id,hops,kind,subject,body,from_role,from_project,from_conversation,owner_login,to_role,to_project,wake)
+            SELECT gen_random_uuid(),1,'request','Setup','Change the setup.',f.role,f.project_id,f.id,'local',c.role,c.project_id,true
+            FROM conversations f,conversations c WHERE c.role=$1 AND f.role=CASE WHEN $1='ADM' THEN 'DEV' ELSE 'ADM' END")
+            .bind(role).execute(&app.db).await.unwrap();
+
+            // The person's turn has their word, and nobody else's request.
+            if answered {
+                sqlx::query("INSERT INTO question_answers(owner_login,project_id,role,conversation_id,title,body,asked_run,submission,items,questions)
+                SELECT 'local',c.project_id,c.role,c.id,'Setup','Yes, the blue one.',r.id,gen_random_uuid(),'[]','{}'
+                FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE c.role=$1 ORDER BY r.created_at DESC LIMIT 1")
+                .bind(role).execute(&app.db).await.unwrap();
+            }
+            assert_eq!(
+                crate::inbox::deliver(&app).await.unwrap(),
+                answered,
+                "{role}"
+            );
+            if answered {
+                own = sqlx::query_scalar("UPDATE runs r SET status='running' FROM conversations c WHERE c.id=r.conversation_id
+                AND c.role=$1 AND r.status='queued' AND r.prompt LIKE '%the blue one%'
+                AND (r.role_message IS NOT NULL)=(c.role='OPS') RETURNING r.id")
+                .bind(role).fetch_one(&app.db).await.unwrap();
+            }
+            let text = crate::inbox::read(&app, own, true).await.unwrap();
+            assert!(!text.contains("Change the setup."), "{role}: {text}");
+            assert!(snapshot(&app, own, false).await.unwrap().asked, "{role}");
+            sqlx::query(
+                "UPDATE runs SET status='complete',answer='Hello.',finished_at=now() WHERE id=$1",
+            )
+            .bind(own)
+            .execute(&app.db)
+            .await
+            .unwrap();
+
+            // Then the request has its own, without that word.
+            assert!(crate::inbox::deliver(&app).await.unwrap(), "{role}");
+            let woken: Uuid = sqlx::query_scalar("UPDATE runs SET status='running' WHERE id=(SELECT woke_run FROM role_messages WHERE to_role=$1 ORDER BY created_at DESC LIMIT 1) RETURNING id")
+            .bind(role).fetch_one(&app.db).await.unwrap();
+            let view = snapshot(&app, woken, false).await.unwrap();
+            assert!(!view.asked, "{role}");
+            let (_stop, rx) = watch::channel(false);
+            let said = step(&app, view, action(line), line, &rx, &mut Ledger::default()).await;
+            let said = said.unwrap_or_else(|e| e);
+            assert!(said.contains(&refusal), "{role}: {said}");
+            sqlx::query(
+                "UPDATE runs SET status='complete',answer='No.',finished_at=now() WHERE id=$1",
+            )
+            .bind(woken)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        }
+    }
+}

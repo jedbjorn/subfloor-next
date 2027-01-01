@@ -27,7 +27,7 @@
 
   // Research changes refresh the workspace; reread while the run is open.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     const target = current
     if (run && run.id !== target && String(run.number) !== target) run = undefined
     if (run && !activeResearch(run.status) && (run.id === target || String(run.number) === target)) return

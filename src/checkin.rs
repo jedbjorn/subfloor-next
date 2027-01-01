@@ -1,9 +1,10 @@
-//! What waits for the person, in one place: their agents' open questions
-//! (`questions`), stopped commands, and work that stopped at a checkpoint of
-//! the host.
+//! Check in: what waits for the person and what their agents do. Which things
+//! wait is said in one place, the view `waiting`, for every list, count and
+//! badge; here each gets its details.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
+    changes::What,
 };
 use axum::{
     Json,
@@ -39,8 +40,9 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     let groups = sqlx::query_as::<_, (String, i64, Value)>(
         "WITH items AS (
             SELECT i.*,q.id AS live_question_id,q.question AS live_prompt,run_ms(q.expires_at) AS expires_ms,
-                CASE WHEN i.question IS NOT NULL OR q.id IS NOT NULL THEN 'questions'
-                WHEN i.status IN ('queued','running') THEN 'active' ELSE 'recent' END AS bucket
+                coalesce((SELECT CASE w.level WHEN 'you' THEN 'questions' ELSE 'recent' END FROM waiting w
+                    WHERE w.login=$1 AND w.run_id=i.id AND w.kind IN ('command','stopped','reserve','stop') LIMIT 1),
+                    CASE WHEN i.status IN ('queued','running') THEN 'active' END) AS bucket
             FROM check_in i LEFT JOIN pending_questions q ON q.run_id=i.id WHERE i.owner_login=$1
         ), ranked AS (
             SELECT *,row_number() OVER (PARTITION BY bucket ORDER BY live_question_id IS NOT NULL DESC,updated_at DESC,id DESC) AS position
@@ -60,7 +62,8 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
                 WHERE t.id=r.id AND t.setup_grant IS NOT NULL
                     AND (t.setup_taken OR coalesce((t.context_stats->>'receipt')::int,0)>0)) END,
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
-            'question',coalesce(r.live_prompt,r.question),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
+            'reserve',CASE WHEN r.bucket='questions' AND r.question IS NULL AND r.live_question_id IS NULL THEN true END,
+            'question',coalesce(r.live_prompt,r.question,CASE WHEN r.bucket='questions' THEN r.progress END),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
             'escalation',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='escalated'
                 THEN t.delivery->'escalations'->-1 END,
             'limit',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='limited'
@@ -79,7 +82,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
                 SELECT jsonb_build_object('from_role',m.from_role,'kind',m.kind,'subject',m.subject)
                 FROM role_messages m WHERE m.id=t.role_message) END
         )) ORDER BY position) FILTER (WHERE position<=100)
-        FROM ranked r LEFT JOIN projects p ON p.id=r.project_id
+        FROM (SELECT * FROM ranked WHERE bucket IS NOT NULL) r LEFT JOIN projects p ON p.id=r.project_id
         LEFT JOIN runs t ON position<=100 AND t.id=r.id
         -- Reviewed work shows the seat of the step it is running (src/conductor).
         LEFT JOIN LATERAL (SELECT s.seat,s.lane FROM runs s WHERE s.parent_run=t.id
@@ -96,6 +99,13 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     for (name, count, items) in groups {
         result["totals"][&name] = json!(count);
         result[&name] = items;
+    }
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM waiting_you WHERE login=$1")
+        .bind(&login)
+        .fetch_one(&app.db)
+        .await?;
+    if waiting > 0 {
+        result["waiting"] = json!(waiting);
     }
     let stops = crate::standstill::list(&app.db, &login).await?;
     if !stops.is_empty() {
@@ -192,7 +202,7 @@ pub async fn set_aside(
     .fetch_one(&app.db)
     .await?;
     if changed {
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::of(id));
     }
     Ok(Json(json!({"ok":true})))
 }

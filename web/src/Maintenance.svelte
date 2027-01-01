@@ -43,7 +43,7 @@
   // Workspace events and the refresh button only read local records. Never
   // repeat a POST on reconnect, even when its response was lost.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     reload
     if (posting) return
     const controller = new AbortController()

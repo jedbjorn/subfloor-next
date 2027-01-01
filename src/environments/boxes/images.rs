@@ -10,7 +10,9 @@ use super::{
     snapshot::{self, Stop, Vm, guarded},
 };
 use crate::{
-    Api, App, bad, conflict,
+    Api, App, bad,
+    changes::{About, What},
+    conflict,
     runner::boxes::{
         self as transport,
         hypervisor::{Hypervisor, Outcome, Owned, Power, Snapshot},
@@ -170,7 +172,7 @@ pub(super) async fn save(caller: &Caller, image: &str) -> Api<Value> {
     if marked.rows_affected() == 0 {
         return Err(conflict(NOT_HELD));
     }
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     let app = app.clone();
     tokio::spawn(async move {
         if let Err(e) = write(&app, &claim, update.as_ref(), &fingerprint).await {
@@ -258,7 +260,7 @@ async fn write(
     .execute(&app.db)
     .await?;
     lease::event(app, machine, "image_saved", Some(w.lease), w.run, detail).await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -498,7 +500,7 @@ pub(super) async fn previous(app: &App, machine: Uuid) -> Api<()> {
     swap("candidate", "previous").execute(&mut *tx).await?;
     tx.commit().await?;
     lease::event(app, machine, "owner_previous", None, None, json!({})).await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 

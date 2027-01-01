@@ -10,7 +10,13 @@ use super::{
     compare, sync, watch,
 };
 use crate::{
-    Api, App, auth::Operator, bad, conflict, delivery::sync::Follow as Stands, denied, missing,
+    Api, App,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict,
+    delivery::sync::Follow as Stands,
+    denied, missing,
     vault::scrub,
 };
 use axum::{
@@ -323,21 +329,14 @@ async fn give(
     }
     tx.commit().await?;
     WAKE.notify_one();
-    changed(app, project).await;
+    changed(app, project);
     Ok(json!({"number": number, "merge": view(&app.db, target.id).await?}))
 }
 
 /// Tell every member's screens that merge state changed in this project.
-async fn changed(app: &App, project: Uuid) {
+fn changed(app: &App, project: Uuid) {
     crate::conductor::parallel::wake();
-    let logins: Vec<String> = sqlx::query_scalar("SELECT login FROM members WHERE project_id=$1")
-        .bind(project)
-        .fetch_all(&app.db)
-        .await
-        .unwrap_or_default();
-    for login in logins {
-        app.private_changed(&login);
-    }
+    app.changed_in(What::project(project).on(About::Github));
 }
 
 /// "Merge when ready" and `sf merge PROJECT PR`.
@@ -433,7 +432,7 @@ pub(crate) async fn revoke(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    changed(&app, project).await;
+    changed(&app, project);
     Ok(Json(
         json!({"number": number, "merge": view(&app.db, id).await?}),
     ))
@@ -554,7 +553,7 @@ pub(crate) async fn sprint_set(
     }
     tx.commit().await?;
     WAKE.notify_one();
-    changed(&app, s.project).await;
+    changed(&app, s.project);
     Ok(Json(sprint_view(&app.db, run, true).await?))
 }
 
@@ -627,7 +626,7 @@ pub(crate) async fn save_deploys(
 
 pub(crate) async fn answered(app: &App, project: Uuid) {
     WAKE.notify_one();
-    changed(app, project).await;
+    changed(app, project);
 }
 
 #[derive(Deserialize)]
@@ -696,7 +695,7 @@ pub(crate) async fn configure(
     if input.merge_deploys.is_some() {
         answered(&app, project).await;
     }
-    app.changed();
+    app.changed_in(What::project(project));
     settings(State(app), Extension(Operator(login)), Path(project)).await
 }
 
@@ -830,7 +829,7 @@ async fn wait(
         .execute(&app.db)
         .await?;
     } else {
-        changed(app, row.project_id).await;
+        changed(app, row.project_id);
     }
     Ok(())
 }
@@ -943,7 +942,7 @@ async fn merged(
         row.number,
         &sha[..12]
     );
-    changed(app, row.project_id).await;
+    changed(app, row.project_id);
     Ok(())
 }
 
@@ -1367,7 +1366,7 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
         .bind(watch::secs(FOLLOW_RETRY))
         .execute(&app.db)
         .await?;
-        changed(app, f.project_id).await;
+        changed(app, f.project_id);
         return Ok(());
     }
     let head = crate::runner::acceptance::head(&f.path, &f.merge_sha).await;
@@ -1415,7 +1414,7 @@ async fn done(app: &App, f: &Follow, note: Option<&str>) -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     crate::worktrees::wake();
-    changed(app, f.project_id).await;
+    changed(app, f.project_id);
     Ok(())
 }
 
@@ -1435,7 +1434,7 @@ async fn later(app: &App, f: &Follow, note: &str) -> anyhow::Result<()> {
     .bind(watch::secs(FOLLOW_RETRY) * f64::from(FOLLOW_TRIES))
     .execute(&app.db)
     .await?;
-    changed(app, f.project_id).await;
+    changed(app, f.project_id);
     Ok(())
 }
 
@@ -1566,18 +1565,8 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
                 ORDER BY coalesce(p.merge_checked_at,r.finished_at,p.updated_at) DESC),'[]')
          FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
-         JOIN members m ON m.project_id=p.project_id AND m.login=$1
          LEFT JOIN work_items u ON u.unit_run=r.id
-         -- Finished work, or an earlier sprint's approved unit, that nobody allowed to merge yet.
-         WHERE (p.merge_wait IN ('approval','blocked')
-                OR (p.merge_wait IN ('overlaps','answered') AND NOT EXISTS(SELECT FROM merge_word(p) g WHERE g.pr_id=p.id))
-                OR ((r.status='running' AND NOT r.cancel_requested
-                  AND r.delivery->>'stage'='merging' OR r.status='verified'
-                AND EXISTS(SELECT FROM runs s WHERE s.id=u.run_id AND s.status IN ('running','blocked') AND NOT s.cancel_requested))
-                AND NOT EXISTS(SELECT FROM merge_word(p))))
-           AND p.state='open'
-           AND (m.role='admin' OR c.owner_login=$1)
-           AND NOT EXISTS(SELECT FROM merges x WHERE x.pull_request=p.id)",
+         WHERE p.run_id IN (SELECT run_id FROM waiting_you WHERE login=$1 AND kind='merge') AND p.state='open'",
     )
     .bind(login)
     .fetch_one(db)

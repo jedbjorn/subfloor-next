@@ -7,10 +7,12 @@ mod cards;
 mod cleanup;
 pub(crate) mod drive;
 mod github;
+mod news;
 mod plan;
 pub(crate) mod results;
 mod scan;
 mod worker;
+pub(crate) use news::{news, waits, wake};
 #[cfg(test)]
 pub(crate) use worker::test_recovery;
 pub use worker::{expire, recover, worker};
@@ -19,7 +21,9 @@ use crate::{
     Api, App,
     api::access,
     auth::{LOCAL, Operator},
-    bad, conflict, denied,
+    bad,
+    changes::{About, What},
+    conflict, denied,
     github::{
         boundary::{self, Checker, Finding},
         broker::{Repository, valid_tag},
@@ -283,7 +287,7 @@ async fn settings(
         .bind(input.deploys)
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::project(project));
     list(State(app), Extension(Operator(login)), Path(project)).await
 }
 
@@ -530,7 +534,11 @@ impl Caller {
                 )
             }
             Request::Start(start) => self.start(start).await,
-            Request::Status { version } => Ok(self.find(version).await?.view(&self.login)),
+            Request::Status { version } => {
+                let row = self.find(version).await?;
+                news::read(&self.app.db, row.id, self.conversation).await?;
+                Ok(row.view(&self.login))
+            }
             Request::Log { version } => {
                 let row = self.find(version).await?;
                 let mut view = row.view(&self.login);
@@ -699,7 +707,8 @@ impl Caller {
             })?;
         }
         tx.commit().await?;
-        self.app.changed();
+        self.app
+            .changed_in(What::project(self.project).on(About::Releases));
         worker::poke();
         let mut view = one(&self.app, id, &self.login).await?.view(&self.login);
         if !changed.is_empty() {

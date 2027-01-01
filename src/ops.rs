@@ -8,7 +8,9 @@
 use crate::{
     Api, App, api,
     auth::{LOCAL, LocalConnection, Operator},
-    bad, conflict, connections, denied,
+    bad,
+    changes::What,
+    conflict, connections, denied,
     environments::operations,
     history, jobs,
     marks::Grant,
@@ -499,7 +501,7 @@ async fn submit(
             }),
         prompt,
     );
-    app.private_changed(&place.login);
+    app.private_changed_in(&place.login, What::of(cid));
     Ok(Json(json!({"id":id,"conversation_id":cid})))
 }
 
@@ -698,11 +700,14 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     } else {
         crate::doc_context::prepare(app, id, "OPS", &a.prompt).await?
     };
-    // Messages from admins that woke no one, and threads waiting on DevOps.
-    let mut inbox = crate::messages::inbox(app, id).await?;
+    // What this chat has not heard, and threads waiting on DevOps.
+    // DevOps has no session to go on in: a turn that starts over hears it again.
+    let mut inbox = crate::inbox::read(app, id, true).await?;
+    for note in crate::receipt::due(&app.db, id, "OPS", true).await {
+        inbox += &format!("{note}\n");
+    }
     let questions =
         crate::questions::Grant::new(app, login, a.project, a.conversation_id, id, "OPS");
-    inbox += &crate::questions::read(app, id).await?;
     inbox += &crate::questions::reminder(&questions).await?;
     let label = if a.woken && !a.answered {
         crate::messages::LABEL
@@ -729,7 +734,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .bind(server)
     .fetch_one(&app.db)
     .await?;
-    app.private_changed(login);
+    app.private_changed_in(login, What::of(id));
     // DevOps carries the request to its end with `sc ops`, until it answers
     // or the owner cancels. No clock ends it.
     let ledger = operations::Ledger::from_saved(cut.as_ref().and_then(|c| c.receipt.clone()));
@@ -840,8 +845,8 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             if let Err(e) = models::record_more(app, id, &result.telemetry).await {
                 eprintln!("Failed to record usage for {id}: {e}");
             }
-            // A woken turn that wrote nothing on its thread answers there.
-            if a.woken && !crate::questions::asking(app, id).await {
+            // A thread it had to answer and wrote nothing on gets its answer.
+            if !crate::questions::asking(app, id).await {
                 crate::messages::answered(app, id, &result.answer).await;
             }
             ledger.receipt(&result.answer)

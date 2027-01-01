@@ -13,7 +13,7 @@
   let receipts = $derived([data?.receipt, data?.previous].filter(r => !!r))
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     const controller = new AbortController()
     api<Handoff>('/runs/' + runId + '/github', undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
       .then(result => { if (!controller.signal.aborted) { data = result; error = '' } })

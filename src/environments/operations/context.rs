@@ -282,9 +282,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         .execute(&mut *tx)
         .await?;
     let (login,pid,grant,role,asked)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>,String,bool)>(
-        "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,
-            (c.role<>'ADM' OR r.role_message IS NULL)
-            AND NOT EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by<>'owner')
+        "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,persons_word(r.id)
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
            AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.job_follow_up

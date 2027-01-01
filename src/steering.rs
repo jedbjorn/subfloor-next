@@ -2,7 +2,7 @@
 //! An acknowledged correction joins the conversational history. One that the
 //! turn's answer cannot have seen, or whose receipt never came, opens the next
 //! turn of the same session (`Inbox::rest`). The answer stays.
-use crate::{Api, App, api::text, auth::Operator, bad, conflict};
+use crate::{Api, App, api::text, auth::Operator, bad, changes::What, conflict};
 use anyhow::Result;
 use axum::{
     Json,
@@ -185,7 +185,7 @@ pub async fn send(
     tokio::spawn(async move {
         tx.commit().await?;
         app.input.wake(run);
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::of(run));
         Ok::<(), sqlx::Error>(())
     })
     .await
@@ -244,7 +244,7 @@ impl Inbox {
     pub async fn open(&self) -> Result<()> {
         sqlx::query("UPDATE runs SET input_open=true,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
             .bind(self.run).fetch_one(&self.app.db).await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         // Check for updates that were queued before a pause or restart.
         // Every settlement wakes the same inbox to drain the next item.
         self.signal.notify_one();
@@ -284,7 +284,7 @@ impl Inbox {
             .bind(self.run)
             .execute(&self.app.db)
             .await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(())
     }
     /// One adapter reads this run. An interrupt only stops the current
@@ -307,7 +307,7 @@ impl Inbox {
             sqlx::query(CLOSE).bind(self.run).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(left)
     }
 
@@ -322,7 +322,7 @@ impl Inbox {
         .bind(id)
         .execute(&self.app.db)
         .await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(())
     }
 
@@ -383,7 +383,7 @@ impl Inbox {
         .bind(update.invocation)
         .fetch_one(&self.app.db)
         .await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(update)
     }
     /// The files that came with an update. They reach the turn before it does.
@@ -441,7 +441,7 @@ impl Inbox {
             .await?;
         }
         self.signal.notify_one();
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(())
     }
 }

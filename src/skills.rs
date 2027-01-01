@@ -4,7 +4,9 @@ use crate::{
     Api, App,
     api::{access, text},
     auth::Operator,
-    bad, conflict,
+    bad,
+    changes::What,
+    conflict,
 };
 use axum::{
     Json, Router,
@@ -259,7 +261,7 @@ async fn save(
         return Err(bad("Choose current members of this project."));
     }
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(id));
     Ok(Json(json!({"id":id})))
 }
 

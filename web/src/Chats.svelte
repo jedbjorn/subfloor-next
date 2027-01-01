@@ -59,7 +59,7 @@
   let selectedHistory = $derived(directory.find(h => sameAgent(h, selected)))
   let selectedCode = $derived(seatLabel(ws.project!, selected.role, selected.lane))
   const history = agentHistory(() => ws.project!.id, () => selected,
-    () => ws.data!.conversations, () => selectedHistory, () => ws.receivedAt)
+    () => ws.data!.conversations, () => selectedHistory, () => ws.here('work'))
   let query = $state('')
   let threads = $derived(history.threads.filter(t =>
     matchesWork(query, t, t.title, t.status, t.kind, selectedCode, t.preview, t.question)))
@@ -73,7 +73,7 @@
   // Keep the full transcript's pull request details up to date too.
   let merging = $derived([...ws.data!.sprints, ...ws.data!.mini_sprints].filter(r => r.delivery?.stage === 'merging'))
   $effect(() => {
-    ws.receivedAt
+    ws.here('github', 'queue')
     if (merging.length) pullRequests.refresh()
   })
   // Recent failures are the ones the project list counts.

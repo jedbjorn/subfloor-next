@@ -21,6 +21,7 @@
   import Standstill from './Standstill.svelte'
   import Escalation from './Escalation.svelte'
   import LimitPause from './LimitPause.svelte'
+  import OverReserve from './OverReserve.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
   import { featureLabel } from './references'
@@ -59,9 +60,7 @@
   let checkRequest: AbortController | undefined
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
-  let extraQuestions = $derived(items ? (items.standstills?.length ?? 0) + (items.merges?.length ?? 0)
-    + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.cards?.length ?? 0)
-    + (items.launches?.length ?? 0) + (items.asked?.reduce((n, a) => n + a.count, 0) ?? 0) : 0)
+  let waiting = $derived(items?.waiting ?? 0)
   let saving = $state('')
   let failure = $state('')
   // Feature files three days or less from deletion: the reminders.
@@ -73,10 +72,9 @@
     return { ...list, recent, totals: { ...list.totals, recent: list.totals.recent - list.recent.length + recent.length } }
   }
 
-  // Only a full workspace update changes receivedAt. Assistant text can
-  // stream independently, without causing another check-in request.
+  // Assistant text streams without causing another check-in request.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     if (ws.stale) {
       items = undefined
       failure = ''
@@ -263,7 +261,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? extraQuestions : 0)}</span>
+        {group.title} <span class="mono dim">{group.key === 'questions' ? waiting : total}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -413,6 +411,7 @@
               <p>{pauseLine(item.question, item)}</p>
             {/if}
             {#if item.limit}<LimitPause run={item.id} pause={item.limit} compact/>{/if}
+            {#if item.reserve}<OverReserve run={item.id}/>{/if}
           {:else if item.progress && item.progress.toLowerCase() !== item.status}
             <p class="small dim">{pauseLine(item.progress, item)}</p>
           {/if}
@@ -429,7 +428,7 @@
               {/if}
               <button class="link" onclick={() => visit(item)}>Open chat</button>
             {:else if item.question}
-              {#if !item.escalation && !item.limit}<button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>{/if}
+              {#if !item.escalation && !item.limit && !item.reserve}<button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>{/if}
               {#if item.kind !== 'ask'}
                 <button class="link" onclick={() => visit(item, true)}>Review</button>
               {/if}
@@ -444,7 +443,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !extraQuestions}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !waiting}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

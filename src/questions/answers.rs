@@ -1,40 +1,18 @@
 //! Bringing what the person sent back to an agent. It is saved already
 //! (`person`), so nothing here can lose it: a turn that asked and still runs
 //! gets it live, reviewed work at the end of the step that waits for it, and
-//! otherwise the chat is woken with it. A failed try is repeated, each time
-//! after a longer wait.
+//! otherwise the chat is woken with it (`crate::inbox`).
 use crate::{
     App,
-    api::{Turn, enqueue},
+    api::Turn,
+    changes::{About, What},
     models::Selection,
     ops::{Cause, Place},
 };
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
-
-static DUE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
-/// Bring saved answers to their agents now.
-pub(crate) fn wake_soon() {
-    DUE.notify_one();
-}
-
-pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
-    let mut events = app.events.subscribe();
-    while !*shutdown.borrow() {
-        if let Err(e) = deliver(&app).await {
-            eprintln!("Answers wait for the next try: {e:#}");
-        }
-        tokio::select! {
-            _ = shutdown.changed() => break,
-            _ = DUE.notified() => {}
-            _ = events.recv() => {}
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
-        }
-    }
-}
 
 /// Live updates that did not arrive wait for a turn again. The update's
 /// entry goes: the answers stay as they were sent.
@@ -61,33 +39,18 @@ async fn reclaim(app: &App) -> sqlx::Result<()> {
 
 #[derive(sqlx::FromRow)]
 struct Due {
-    id: Uuid,
     owner_login: String,
     project_id: Option<Uuid>,
     role: String,
     conversation_id: Option<Uuid>,
     title: String,
-    /// The turn at work that should get it, and whether it takes input now.
-    turn: Option<Uuid>,
-    open: bool,
 }
 
-/// The turn that asked while its work is not over, also paused at a limit or
-/// after its review rounds; else the one its chat has running meanwhile. An
-/// answer waits while its person cannot use that chat.
-const DUE_NOW: &str = "SELECT a.id,a.owner_login,a.project_id,a.role,a.conversation_id,a.title,t.id AS turn,
-        coalesce(t.status='running' AND t.input_open,false) AS open
-     FROM question_answers a LEFT JOIN LATERAL (
-        SELECT r.id,r.status,r.input_open FROM runs r WHERE NOT r.cancel_requested
-          AND r.conversation_id=a.conversation_id
-          AND ((r.id=a.asked_run AND (r.status IN ('queued','running') OR (r.status='blocked'
-                  AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
-              OR (r.status='running' AND r.delivery IS NULL))
-        ORDER BY r.id=a.asked_run DESC LIMIT 1) t ON true
-     WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now()
-       AND role_open(a.project_id,a.role,a.owner_login) ORDER BY a.created_at LIMIT 100";
-
-async fn deliver(app: &App) -> Result<()> {
+/// Bring answers into the turns at work that take input: the one that asked
+/// while its work is not over, else the one its chat has running meanwhile.
+/// An answer waits while its person cannot use that chat. So does one whose
+/// turn starts or ends, or whose reviewer has the work now: soon.
+pub(crate) async fn live(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT FROM question_answers WHERE delivered_at IS NULL)",
     )
@@ -97,30 +60,31 @@ async fn deliver(app: &App) -> Result<()> {
         return Ok(());
     }
     reclaim(app).await?;
-    let mut woken: Vec<Uuid> = Vec::new();
-    for due in sqlx::query_as::<_, Due>(DUE_NOW).fetch_all(&app.db).await? {
-        let result = match due.turn {
-            Some(turn) if due.open => live(app, &due, turn).await,
-            // It starts or ends, or a reviewer has the work now: soon.
-            Some(_) => continue,
-            // Two answers for one chat go in one turn.
-            None if due.conversation_id.is_some_and(|c| woken.contains(&c)) => continue,
-            None => {
-                woken.extend(due.conversation_id);
-                wake(app, &due).await
-            }
-        };
-        if let Err(e) = result {
+    let due = sqlx::query_as::<_, (Uuid, String, Uuid)>(
+        "SELECT a.id,a.owner_login,t.id FROM question_answers a CROSS JOIN LATERAL (
+            SELECT r.id,r.status,r.input_open FROM runs r WHERE NOT r.cancel_requested
+              AND r.conversation_id=a.conversation_id
+              AND ((r.id=a.asked_run AND (r.status IN ('queued','running') OR (r.status='blocked'
+                      AND (r.resume_at IS NOT NULL OR r.delivery->>'stage' IN ('limited','escalated')))))
+                  OR (r.status='running' AND r.delivery IS NULL))
+            ORDER BY r.id=a.asked_run DESC LIMIT 1) t
+         WHERE a.delivered_at IS NULL AND a.run_id IS NULL AND a.retry_at<=now()
+           AND t.status='running' AND t.input_open
+           AND role_open(a.project_id,a.role,a.owner_login) ORDER BY a.created_at LIMIT 100",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (answer, login, turn) in due {
+        if let Err(e) = update(app, answer, &login, turn).await {
             eprintln!("Could not bring an answer to its agent: {e:#}");
-            // The person's own words are never given up.
-            crate::resume::later(&app.db, "question_answers", due.id, None, None).await?;
+            crate::resume::later(&app.db, "question_answers", answer, None, None).await?;
         }
     }
     Ok(())
 }
 
 /// Into the turn that works, like the person's own update to it.
-async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
+async fn update(app: &App, answer: Uuid, login: &str, turn: Uuid) -> Result<()> {
     let sent = sqlx::query(
         "WITH target AS (
             SELECT r.id,r.delivery,r.conversation_id FROM runs r WHERE r.id=$2 AND r.status='running' AND r.input_open AND NOT r.cancel_requested
@@ -133,13 +97,13 @@ async fn live(app: &App, due: &Due, turn: Uuid) -> Result<()> {
         SELECT g.id,t.id,g.body,t.delivery->>'stage',jsonb_array_length(t.delivery->'rounds')+1,(t.delivery->>'active_unit')::int
         FROM given g,target t",
     )
-    .bind(due.id)
+    .bind(answer)
     .bind(turn)
     .execute(&app.db)
     .await?;
     if sent.rows_affected() > 0 {
         app.input.wake(turn);
-        app.private_changed(&due.owner_login);
+        app.private_changed_in(login, What::of(turn));
     }
     Ok(())
 }
@@ -155,8 +119,14 @@ struct Last {
 }
 
 /// A new turn in the chat, with every answer that waits for it.
-async fn wake(app: &App, due: &Due) -> Result<()> {
+pub(crate) async fn wake(app: &App, answer: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
+    let due = sqlx::query_as::<_, Due>(
+        "SELECT owner_login,project_id,role,conversation_id,title FROM question_answers WHERE id=$1",
+    )
+    .bind(answer)
+    .fetch_one(&mut *tx)
+    .await?;
     // A message of the person's own can take the answers at the same time.
     let last = sqlx::query_as::<_, Last>(
         "SELECT r.id,r.kind,r.workload,r.delivery IS NOT NULL AS delivered,
@@ -169,7 +139,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if last.as_ref().is_some_and(|l| l.busy) {
-        return Ok(());
+        return Ok(false);
     }
     let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool, bool, Option<Uuid>, Option<String>, bool)>(
         "SELECT a.id,a.body,a.asked_run,coalesce(r.delivery IS NOT NULL,false),coalesce(r.setup_grant IS NOT NULL,false),r.role_message,
@@ -182,7 +152,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
            AND (r.id IS NULL OR NOT (r.status IN ('queued','running') OR (r.status='blocked'
                AND (r.resume_at IS NOT NULL OR coalesce(r.delivery->>'stage','') IN ('limited','escalated'))))) ORDER BY a.created_at FOR UPDATE OF a",
     )
-    .bind(due.id)
+    .bind(answer)
     .bind(due.conversation_id)
     .bind(&due.owner_login)
     .bind(due.project_id)
@@ -216,7 +186,7 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
         }
     }
     if ids.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     for request in &stopped {
         prompt +=
@@ -274,28 +244,8 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
                 // ADM that asked during its setup goes on with it.
                 if setup { turn.by_person() } else { turn }
             };
-            let rid = Uuid::new_v4();
-            let login = &due.owner_login;
-            let mut point = sqlx::Acquire::begin(&mut *tx).await?;
-            let mut receipt = enqueue(
-                app,
-                &mut point,
-                project,
-                login,
-                turn(if build { "build" } else { "ask" }),
-                rid,
-            )
-            .await;
-            if receipt.is_ok() {
-                point.commit().await?;
-            } else {
-                point.rollback().await?;
-                if build {
-                    // New Builds can be paused on the dev machine.
-                    receipt = enqueue(app, &mut tx, project, login, turn("ask"), rid).await;
-                }
-            }
-            let _ = receipt.map_err(|e| anyhow!(e.1))?;
+            let to = (project, due.owner_login.as_str());
+            let rid = crate::inbox::queue(app, &mut tx, to, build, turn).await?;
             if last.is_none() {
                 sqlx::query(
                     "UPDATE conversations SET title=$2 WHERE id=(SELECT conversation_id FROM runs WHERE id=$1)",
@@ -317,25 +267,23 @@ async fn wake(app: &App, due: &Due) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&due.owner_login);
-    crate::scheduler::wake();
-    Ok(())
+    app.changed_in(What::of(run).on(About::Queue));
+    Ok(true)
 }
 
-/// The answers a starting turn reads with the person's own message: those
-/// waiting for its chat, and again what it read before it was cut off.
-pub(crate) async fn read(app: &App, run: Uuid) -> sqlx::Result<String> {
+/// The answers a starting turn reads with its own request.
+pub(crate) async fn read(app: &App, run: Uuid, again: bool) -> sqlx::Result<String> {
     let bodies = sqlx::query_scalar::<_, String>(
         "WITH chat AS (SELECT conversation_id AS id FROM runs WHERE id=$1), taken AS (
             UPDATE question_answers a SET run_id=$1,place='read',delivered_at=now() FROM chat
-            WHERE a.conversation_id=chat.id AND a.delivered_at IS NULL AND a.run_id IS NULL
+            WHERE a.conversation_id=chat.id AND CASE WHEN a.place='read' THEN unheard(a.run_id,$1,$2)
+                ELSE a.delivered_at IS NULL AND a.run_id IS NULL END
               AND NOT EXISTS(SELECT FROM runs r WHERE r.id=a.asked_run AND r.conversation_id=chat.id AND r.id<>$1 AND r.status IN ('queued','running'))
             RETURNING a.body,a.created_at)
-         SELECT body FROM (SELECT * FROM taken UNION ALL
-            SELECT body,created_at FROM question_answers WHERE run_id=$1 AND place='read') t ORDER BY created_at",
+         SELECT body FROM taken ORDER BY created_at",
     )
     .bind(run)
+    .bind(again)
     .fetch_all(&app.db)
     .await?;
     Ok(bodies
@@ -372,7 +320,6 @@ fn receipt(questions: &str) -> String {
 pub(crate) async fn after_step(
     app: &App,
     run: Uuid,
-    login: &str,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<Option<String>> {
     const OPEN: &str = "SELECT coalesce((SELECT status<>'running' OR cancel_requested FROM runs WHERE id=$1),true),
@@ -399,7 +346,7 @@ pub(crate) async fn after_step(
             .bind(run)
             .execute(&app.db)
             .await?;
-            app.private_changed(login);
+            app.changed_in(What::of(run));
         }
         let left = Duration::from_millis(left.max(0.0) as u64 + 20);
         tokio::select! {
@@ -428,7 +375,7 @@ pub(crate) async fn after_step(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.private_changed(login);
+    app.changed_in(What::of(run));
     let mut text = answers.join("\n\n");
     if let Some(missed) = missed {
         if !text.is_empty() {

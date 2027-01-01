@@ -12,7 +12,7 @@
   let loaded = ''
   let closing = $state(false)
   $effect(() => {
-    if (!ws.receivedAt || !ws.data) return
+    if (!ws.data) return
     const { build } = ws.data
     loaded ||= build
     if (build !== loaded && !untrack(unsent)) location.reload()

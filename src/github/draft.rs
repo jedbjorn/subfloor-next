@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     App,
+    changes::{About, What},
     vault::{detect, scrub},
 };
 use serde_json::{Value, json};
@@ -222,7 +223,7 @@ async fn ended(
     .fetch_optional(&app.db)
     .await?;
     if let Some(owner) = owner {
-        app.private_changed(&owner);
+        app.private_changed_in(&owner, What::of(run).on(About::Github));
     }
     crate::conductor::parallel::wake();
     Ok(())

@@ -136,6 +136,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   /** The seat a running turn holds, such as 2 for DEV 2. */
   lane?: number
   limit?: LimitPause
+  /** Held at the usage reserve, for the person to let go over. */
+  reserve?: boolean
   /** The role message that woke this turn, when it now needs the person. */
   role_message?: { from_role: string; kind: MessageKind; subject: string }
   /** A command stopped while the person was away: Allow or Deny it here. */
@@ -185,6 +187,8 @@ export interface StandstillItem {
 
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   standstills?: StandstillItem[]
+  /** Everything that waits for the person, as the header counts it. */
+  waiting?: number
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
   exposures?: Exposure[]; refusals?: Refusal[]; cards?: WaitingCard[]
   /** Open questions, by the chat that asked. */
@@ -665,6 +669,8 @@ export interface Run extends WorkRefs {
   job_parent: string | null
   /** REV uses a release here before it is published. */
   live_drive?: boolean
+  /** A release this chat started stopped or needs a person: that brought this turn. */
+  release_ended?: boolean
   job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested' | 'resume_ms' | 'job_wake'> | null
   timing?: Timing | null
   cancel_requested: boolean

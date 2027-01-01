@@ -75,17 +75,23 @@ pub(crate) async fn later<'e>(db: impl PgExecutor<'e>, run: Uuid, role: Option<&
     }
 }
 
-/// What waits for this seat, told now and once.
-pub(crate) async fn due(db: &PgPool, run: Uuid, role: &str) -> Vec<String> {
+/// What waits for this seat, told now and once. `again`: this turn starts
+/// over and its agent has no session that heard it.
+pub(crate) async fn due(db: &PgPool, run: Uuid, role: &str, again: bool) -> Vec<String> {
     let notes = sqlx::query_as::<_, (String,)>(
         "WITH told AS (
-            DELETE FROM agent_notes n USING runs r
+            UPDATE agent_notes n SET run_id=$1 FROM runs r
             WHERE r.id=$1 AND n.conversation_id=r.conversation_id AND (n.role IS NULL OR n.role=$2)
-            RETURNING n.note,n.created_at)
+              AND unheard(n.run_id,$1,$3 AND r.delivery IS NULL)
+            RETURNING n.note,n.created_at
+        ), old AS (
+            DELETE FROM agent_notes n USING runs r
+            WHERE r.id=$1 AND n.conversation_id=r.conversation_id AND n.run_id<>$1 AND NOT unheard(n.run_id,$1,false))
          SELECT note FROM told ORDER BY created_at",
     )
     .bind(run)
     .bind(role)
+    .bind(again)
     .fetch_all(db)
     .await;
     match notes {

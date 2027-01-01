@@ -9,7 +9,7 @@
   // none, or one line when the server could not send it yet.
   let { runId }: { runId: string } = $props()
   $effect(() => {
-    ws.receivedAt
+    ws.here('github', 'queue')
     pullRequests.refresh()
   })
   let watch = $derived(pullRequests.byRun[runId])

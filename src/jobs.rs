@@ -6,6 +6,7 @@
 use crate::{
     App,
     background::{News, Of},
+    changes::{About, Live, What},
     environments::{advice, operations},
     history,
     marks::Grant,
@@ -99,6 +100,8 @@ struct Assignment {
     news: News,
     /// A role's message woke this turn (src/messages.rs).
     woken: bool,
+    /// A release the chat started stopped or needs a person: that brought this turn.
+    released: bool,
     lead_policy: Option<sqlx::types::Json<crate::models::Policy>>,
     delivery: Option<sqlx::types::Json<crate::delivery::Plan>>,
     post_plan: Option<serde_json::Value>,
@@ -160,6 +163,7 @@ impl Assignment {
     fn interactive(&self) -> bool {
         !self.maintenance
             && !self.woken
+            && !self.released
             && self.job_parent.is_none()
             && !self.stream_split
             && !self.live_drive
@@ -202,7 +206,7 @@ pub(crate) async fn turn(
     notify: bool,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
     let awake = resume::Awake::now();
     let task = started(app, id, None, shutdown.clone());
     // No clock bounds reviewed work as a whole. Each step has its
@@ -222,7 +226,7 @@ pub(crate) async fn turn(
     let outcome = match outcome {
         Err(error) if !reviewed => match goes_on(app, id, &error, awake).await {
             Ok(true) => {
-                app.changed();
+                app.changed_in(What::of(id).on(About::Queue));
                 return;
             }
             Ok(false) => Err(error),
@@ -256,7 +260,7 @@ pub(crate) async fn turn(
     if notify && !*shutdown.borrow() {
         crate::maintenance::notify::finished(app, id);
     }
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
 }
 
 /// OpenCode on this person's own keys. The first run token is minted here, and
@@ -489,7 +493,13 @@ async fn context(
         &a.owner_login,
         &a.role,
         &a.kind,
-        if a.sprint_go || a.maintenance || a.job_parent.is_some() || a.woken || a.answered {
+        if a.sprint_go
+            || a.maintenance
+            || a.job_parent.is_some()
+            || a.released
+            || a.woken
+            || a.answered
+        {
             ""
         } else {
             &a.prompt
@@ -653,7 +663,6 @@ async fn context(
     instructions += &skill_list;
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
-        dynamic += &crate::messages::inbox(app, a.id).await?;
         // How to open the launch form is read once, like the rest. What this turn can open follows below, once the session
         // it resumes is known.
         instructions += &crate::handoff::guidance(&a.role);
@@ -805,10 +814,14 @@ async fn context(
         procedures += &starter.context(app, reader, !new_chat).await?;
     }
     let native = cut.as_ref().is_some_and(|c| c.session.is_some());
-    // What the person sent back since the last turn, and what is still open:
-    // with every message, so a shortened or new chat knows it too.
+    // What the chat has not heard yet, and what is still open with the
+    // person: with every message, so a shortened or new chat knows it too.
+    if a.messaging(plan.is_some()) {
+        dynamic += &crate::inbox::read(app, a.id, !native).await?;
+    } else if plan.is_none() && a.questions.is_some() {
+        dynamic += &crate::questions::read(app, a.id, !native).await?;
+    }
     if let Some(grant) = a.questions.as_ref().filter(|_| plan.is_none()) {
-        dynamic += &crate::questions::read(app, a.id).await?;
         dynamic += &crate::questions::reminder(grant).await?;
     }
     let docs = docs.filter(|_| !native);
@@ -982,7 +995,7 @@ async fn execute(
     }
     let id = step.map_or(id, |s| s.parent);
     let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.job_follow_up,r.job_parent,r.lead_policy,r.delivery,
-        r.role_message IS NOT NULL AS woken,r.live_drive IS NOT NULL AS live_drive,
+        r.role_message IS NOT NULL AS woken,r.release_news IS NOT NULL AS released,r.live_drive IS NOT NULL AS live_drive,
         EXISTS(SELECT FROM question_answers qa WHERE qa.run_id=r.id AND qa.place='woke') AS answered,
         CASE WHEN r.kind='ask' AND NOT EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id AND w.kind<>'ask') THEN c.starter END AS starter,
         work_line(w) AS work_label,
@@ -1193,6 +1206,7 @@ async fn execute(
         || a.woken
         || a.answered
         || a.job_parent.is_some()
+        || a.released
         || split.is_some()
         || a.live_drive
         || a.spec_review.is_some()
@@ -1645,10 +1659,9 @@ async fn execute(
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", "", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }
-    // A woken turn that wrote nothing on its thread answers there. Work that
-    // waits for the person is not done yet for who asked.
-    if a.woken
-        && a.messaging(false)
+    // A turn that wrote nothing on a thread it had to answer answers there.
+    // Work that waits for the person is not done yet for who asked.
+    if a.messaging(false)
         && !result.unheard
         && result.question.is_none()
         && !crate::questions::asking(app, id).await
@@ -1781,7 +1794,7 @@ async fn execute(
             .is_empty()
     {
         crate::project_guidance::sorted(&app.db, a.project_id).await?;
-        app.changed();
+        app.changed_in(What::project(a.project_id));
     }
     Ok(())
 }
@@ -1987,12 +2000,15 @@ async fn dispatch_inner(
                 _ = interval.tick() => {
                     saved &= flush().await;
                     if pending.is_some() || commentary.is_some() {
-                        let updated=sqlx::query("UPDATE runs SET progress=coalesce($2,progress),
+                        let shown=sqlx::query_as::<_,(Option<Uuid>,Value)>("UPDATE runs SET progress=coalesce($2,progress),
                             live_message=CASE WHEN input_open THEN coalesce($3,live_message) ELSE '' END
-                            WHERE id=$1 AND status='running' AND NOT cancel_requested")
-                            .bind(id).bind(pending.take()).bind(commentary.take()).execute(&app.db).await?;
-                        if updated.rows_affected() != 0 {
-                            app.activity(login);
+                            WHERE id=$1 AND status='running' AND NOT cancel_requested
+                            RETURNING (SELECT project_id FROM conversations c WHERE c.id=conversation_id),
+                                jsonb_build_object('id',id,'conversation_id',conversation_id,'input_open',input_open,
+                                'active_unit',delivery->'active_unit','progress',progress,'live_message',live_message)")
+                            .bind(id).bind(pending.take()).bind(commentary.take()).fetch_optional(&app.db).await?;
+                        if let Some((project, turn)) = shown {
+                            app.activity(Live { login: login.into(), project, turn });
                         }
                     }
                     if reviewed || job.named_checks.is_some() {
@@ -2031,7 +2047,7 @@ async fn dispatch_inner(
                         WHERE id=$1 AND status='running' AND NOT cancel_requested AND delivery IS NULL
                         RETURNING id").bind(id).fetch_one(&app.db).await?;
                     pending = None;
-                    app.private_changed(login);
+                    app.private_changed_in(login, What::of(id));
                     let _ = ack.send(());
                 }
                 Activity::Stage(text) => pending = Some(text),

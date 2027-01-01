@@ -92,7 +92,7 @@
 
   // Follow workspace events; while an update runs, ask every two seconds.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     const controller = new AbortController()
     void read(controller.signal)
     return () => controller.abort()

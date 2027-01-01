@@ -22,7 +22,7 @@
 
   // Research changes refresh the workspace; the list follows.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     const controller = new AbortController()
     api<{ runs: ResearchRun[] }>('/research', undefined, controller.signal).then(result => {
       runs = result.runs

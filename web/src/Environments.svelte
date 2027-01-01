@@ -220,7 +220,7 @@
     void refresh('reload')
   }
   // A proposed connection, or the owner's answer from another screen.
-  $effect(() => { if (ws.receivedAt && view === 'Server') untrack(() => void trust.read()) })
+  $effect(() => { if (ws.anywhere() && view === 'Server') untrack(() => void trust.read()) })
   onMount(() => {
     void refresh(view === 'Server' ? 'reload' : 'stale')
     const reload = () => { if (!edit && !change && !busy) void refresh('background') }

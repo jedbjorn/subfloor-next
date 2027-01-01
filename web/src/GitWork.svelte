@@ -52,6 +52,8 @@
     await tick()
     if (!shown || !panel) return
     panel.showPopover()
+    // Before its first frame: it had no width until now.
+    place()
   }
   $effect(() => {
     if (shown && panel) return followLayout(place)

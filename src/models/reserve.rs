@@ -1,7 +1,11 @@
 //! Model routing happens before each new assignment or authorized handoff. Only a selected
 //! preset can authorize a fallback. An in-flight turn is never restarted.
 use super::{Lead, Policy, fresh, next::Known, presets::families, probe};
-use crate::{Api, App, bad, conflict, connections};
+use crate::{
+    Api, App, bad,
+    changes::{About, What},
+    conflict, connections,
+};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use std::{
@@ -551,7 +555,7 @@ async fn reopening(app: &App, run: Uuid) -> sqlx::Result<bool> {
               AND (created_at,id)<(r.created_at,r.id) ORDER BY created_at DESC,id DESC LIMIT 1
          ) prior ON prior.provider=r.provider AND prior.model IS NOT DISTINCT FROM r.model
          WHERE r.id=$1 AND r.delivery IS NULL AND prior.limited->>'choice'='close'
-           AND (r.job_follow_up AND r.job_parent IS NULL OR r.setup_grant IS NOT NULL
+           AND (r.job_follow_up AND r.job_parent IS NULL AND r.release_news IS NULL OR r.setup_grant IS NOT NULL
                 OR EXISTS(SELECT FROM ops_requests WHERE run_id=r.id AND started_by='owner'))
            AND r.role_message IS NULL AND NOT EXISTS(
                 SELECT FROM question_answers WHERE run_id=r.id AND place='woke'))",
@@ -713,7 +717,7 @@ pub async fn route(
              status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,finished_at=now()
              WHERE id=$1 AND status='running'").bind(run).bind(&reason).execute(&app.db).await?;
     }
-    app.private_changed(login);
+    app.private_changed_in(login, What::of(run).on(About::Queue));
     Ok(choice)
 }
 

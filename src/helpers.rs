@@ -3,7 +3,9 @@
 //! after admission, in the lead's actual working directory. Consultations
 //! and assignments share the same accounting and end with the lead turn.
 use crate::{
-    Api, App, bad, conflict, connections,
+    Api, App, bad,
+    changes::What,
+    conflict, connections,
     models::{self, Fallback, Lead, reserve},
     research::tool::{Pending, Reply},
     runner::{self, Job, opencode},
@@ -704,7 +706,7 @@ impl Grant {
              JOIN conversations c ON r.conversation_id=c.id
              JOIN members m ON c.project_id=m.project_id AND c.owner_login=m.login
              WHERE r.id=$1 AND c.project_id=$2 AND c.id=$3 AND c.owner_login=$4
-               AND r.status='running' AND NOT r.cancel_requested AND r.job_parent IS NULL
+               AND r.status='running' AND NOT r.cancel_requested AND r.job_parent IS NULL AND r.release_news IS NULL
                AND (r.input_open OR EXISTS (SELECT FROM runs s WHERE s.parent_run=r.id
                     AND s.status='running' AND NOT s.cancel_requested))
                AND coalesce(r.mixed_helpers->'choices','[]')=$5
@@ -737,7 +739,7 @@ impl Grant {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
         Ok(at)
     }
 

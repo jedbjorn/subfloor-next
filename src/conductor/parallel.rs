@@ -19,6 +19,7 @@
 use super::{Attempt, landing};
 use crate::{
     App,
+    changes::{About, What},
     delivery::sync::Follow,
     delivery::{Plan, manage},
     github::{broker::Repository, sync, watch as pulls},
@@ -473,7 +474,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         for run in stopping {
             crate::scheduler::interrupt(run);
         }
-        app.private_changed(&owner);
+        app.private_changed_in(&owner, What::of(id));
         crate::scheduler::wake();
         wake();
         return Ok(None);
@@ -496,7 +497,7 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     }
     tx.commit().await?;
     if changed {
-        app.private_changed(&owner);
+        app.private_changed_in(&owner, What::of(id));
     }
     if on_hold {
         return Ok(None);
@@ -977,7 +978,7 @@ pub(super) async fn start(
         let _ = runner::unplace(repo, &tree).await;
     }
     if launched? {
-        app.changed();
+        app.changed_in(What::of(run).on(About::Queue));
         crate::scheduler::wake();
         wake();
     }

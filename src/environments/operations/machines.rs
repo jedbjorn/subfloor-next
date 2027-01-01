@@ -1,4 +1,5 @@
 use super::*;
+use crate::changes::{About, What};
 use std::time::Duration;
 
 impl Session<'_> {
@@ -290,7 +291,7 @@ impl Session<'_> {
             .await;
         sqlx::query("UPDATE machine_maintenance SET setup_id=NULL,setup_project=NULL,setup_until='-infinity'
             WHERE machine_id=$1 AND setup_id=$2").bind(m.id).bind(token).execute(&self.app.db).await?;
-        self.app.changed();
+        self.app.changed_in(What::about(About::Machines));
         result?;
         let tx = self.begin(Some(choice)).await?;
         self.commit(

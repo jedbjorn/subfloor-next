@@ -1,5 +1,5 @@
 //! The chat's status line and its Compact button.
-use crate::{Api, App, auth::Operator, conflict, missing};
+use crate::{Api, App, auth::Operator, changes::What, conflict, missing};
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -45,7 +45,7 @@ async fn compact(
     match super::run::request(&app, cid, &login).await? {
         Ok(id) => {
             crate::scheduler::wake();
-            app.private_changed(&login);
+            app.private_changed_in(&login, What::of(cid));
             Ok(Json(json!({"ok":true,"id":id})))
         }
         Err(refused) => Err(conflict(refused.text())),

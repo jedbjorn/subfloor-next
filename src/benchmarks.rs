@@ -246,7 +246,7 @@ pub(crate) async fn open(
         line = TOLD.into();
     }
     // What this seat did not hear last time is said once.
-    let notes = crate::receipt::due(db, run, role).await;
+    let notes = crate::receipt::due(db, run, role, session.is_none()).await;
     for note in &notes {
         line += &format!("{note}\n");
     }

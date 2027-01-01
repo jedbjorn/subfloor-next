@@ -22,7 +22,9 @@ pub(crate) use maintenance::{Boundary, bot_ready, observe};
 use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection, Operator},
-    bad, conflict, denied,
+    bad,
+    changes::What,
+    conflict, denied,
 };
 use axum::{
     Json, Router,
@@ -231,7 +233,7 @@ async fn configure(
     watch::wake();
     // Without one, finished work that waited for its merge concludes.
     crate::conductor::parallel::wake();
-    app.changed();
+    app.changed_in(What::project(id));
     Ok(Json(json!(saved)))
 }
 

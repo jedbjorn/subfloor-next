@@ -4,6 +4,7 @@ mod prerequisites;
 use super::{lease, rules};
 use crate::{
     App,
+    changes::{About, What},
     releases::results,
     runner::boxes::{self as transport, Outcome, Target},
 };
@@ -142,7 +143,7 @@ pub(crate) async fn take(
     .await?;
     let beat = beat(app, release);
     let mut changes = app.events.subscribe();
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     loop {
         let row = sqlx::query_as::<_, (Uuid,Uuid,String,String,String,Option<String>)>(&format!(

@@ -4,7 +4,9 @@
 //! is taken without a release of Subfloor.
 use super::{Fallback, Lead, catalog, presets::families};
 use crate::{
-    App, connections,
+    App,
+    changes::{About, What},
+    connections,
     runner::opencode::{self, Executable},
     vault::accounts,
 };
@@ -519,7 +521,7 @@ pub(crate) fn refresh(app: &App, login: &str) {
         loop {
             let (_, changed) = read(&app, &login).await;
             if changed {
-                app.private_changed(&login);
+                app.private_changed_in(&login, What::about(About::Settings));
             }
             let mut reading = READING.lock().unwrap();
             if reading.insert(login.clone(), false) != Some(true) {

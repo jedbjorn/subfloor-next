@@ -4,8 +4,10 @@
 import type { CheckIn, CheckItem, MessageWait, Project, ProjectBadge } from './api'
 import type { Pack, PendingRequest, Platform, ServerMachine } from './environments.ts'
 import { boxState, expired, forDev, platforms, requirements, setupIssue } from './environments.ts'
+import { launchKinds } from './launchOptions.ts'
 import type { StatusState } from './lib/ui/status/states.ts'
 import { mergeWords } from './merge.ts'
+import { featureLabel } from './references.ts'
 import { refusalLine } from './refusal.ts'
 import { roleName, stalledLine } from './roleMessages.ts'
 import { boxStatus, combine, projectStates, runState } from './statusMap.ts'
@@ -134,8 +136,8 @@ function thread(wait: MessageWait): WaitAction | undefined {
 
 /**
  * What waits on the owner and what waits on DevOps. On the owner: approvals
- * on GitHub, work kept from GitHub, threads that stopped waking, open questions, then the rest of Check in
- * order. On DevOps: a turn a project admin's message woke, and machine
+ * on GitHub, work kept from GitHub, threads that stopped waking, open questions, then the rest of Check in's
+ * questions. On DevOps: a turn a project admin's message woke, and machine
  * requests with no offer yet.
  */
 export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[], packs: Pack[], machines: { id: string; name: string }[] = []) {
@@ -169,8 +171,21 @@ export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[]
     you.push({ key: 'run:' + item.id,
       title: from(item) + (item.role_message ? ' · ' + sent(item.role_message) : ' asks'),
       detail: item.question ?? item.title, state: 'you',
-      label: item.live_question_id ? 'Allow a command?' : item.limit ? 'Usage limit' : item.escalation ? 'Escalated to you' : 'Question for you',
+      label: item.live_question_id ? 'Allow a command?' : item.limit ? 'Usage limit' : item.reserve ? 'Usage reserve' : item.escalation ? 'Escalated to you' : 'Question for you',
       action: chat(item) })
+  }
+  for (const wait of checkin?.cards ?? []) {
+    you.push({ key: 'card:' + wait.run_id, title: wait.project_name + ' · ' + featureLabel(wait.card.feature),
+      detail: 'Its whole spec is built.', state: 'you', label: 'Ship the card?',
+      action: { chat: wait.conversation_id, project: wait.project_id } })
+  }
+  for (const wait of checkin?.launches ?? []) {
+    you.push({ key: 'launch:' + wait.run_id, title: wait.project_name + ' · ' + wait.role,
+      detail: launchKinds[wait.proposal.kind].label + ' ready to start', state: 'you', label: 'Review a launch',
+      action: { chat: wait.conversation_id, project: wait.project_id } })
+  }
+  for (const stop of checkin?.standstills ?? []) {
+    you.push({ key: 'stop:' + stop.id, title: stop.what, detail: stop.why, state: 'you', label: 'Waiting for your choice' })
   }
   for (const item of checkin?.active ?? []) {
     if (item.role !== 'OPS' || !item.role_message) continue

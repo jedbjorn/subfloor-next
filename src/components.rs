@@ -15,7 +15,9 @@ pub(crate) use upkeep::{browsers_for_box, ensure, prepare, seed};
 use crate::{
     Api, ApiError, App,
     auth::{LOCAL, Operator},
-    bad, conflict, denied,
+    bad,
+    changes::{About, What},
+    conflict, denied,
 };
 use axum::{
     Json, Router,
@@ -383,7 +385,7 @@ pub(crate) async fn pin_listed(
     let version = Version::parse(version).ok_or_else(|| bad("Choose a listed release."))?;
     match upkeep::adopt(app, c, version, revision, by).await {
         Ok(()) => {
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             Ok(version.to_string())
         }
         Err(upkeep::AdoptError::Stale) => Err(conflict(
@@ -391,7 +393,7 @@ pub(crate) async fn pin_listed(
         )),
         Err(upkeep::AdoptError::NotListed) => Err(bad("Choose a newer listed release.")),
         Err(upkeep::AdoptError::Fetch(p)) => {
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             Err(ApiError(StatusCode::BAD_GATEWAY, problem_message(p).into()))
         }
         Err(upkeep::AdoptError::Db(e)) => Err(e.into()),

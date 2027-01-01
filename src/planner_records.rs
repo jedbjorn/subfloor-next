@@ -1,6 +1,7 @@
 //! Shared records from a guarded delivery. The caller locks the project, run
 //! and membership and commits the private receipt in this same transaction.
 //! Only explicit public fields from review, verification and PLN cross into the plan.
+use crate::changes::What;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -61,7 +62,7 @@ pub(crate) async fn criteria(app: &crate::App, run: Uuid, text: &str) -> Result<
     if saved.rows_affected() > 0 {
         changed(&mut tx, project).await?;
         tx.commit().await?;
-        app.changed();
+        app.changed_in(What::project(project));
     }
     Ok(())
 }

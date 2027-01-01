@@ -5,6 +5,7 @@ mod flags;
 
 use super::{Grant, number, read::member, refusal};
 use crate::{
+    changes::What,
     decisions,
     planning::{self, Document, Feature, Saved},
     vault::scrub,
@@ -227,9 +228,11 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         "feature" => planning::FEATURE_RECEIPT,
         _ => planning::DOC_RECEIPT,
     };
-    let _ = planning::finish(&g.app, tx, receipt.item, query)
+    let _ = planning::finish(&g.app, tx, g.project, receipt.item, query)
         .await
         .map_err(|e| refusal(&e))?;
+    // The line under the reply.
+    g.app.private_changed_in(&g.login, What::of(g.run));
     Ok(said(&receipt, &label, number, &title) + &left)
 }
 
@@ -687,7 +690,7 @@ async fn propose_rule(g: &Grant, a: &Args) -> Result<String, String> {
     };
     let (_, title, _) = record(g, &mut tx, &receipt).await.map_err(failed)?;
     tx.commit().await.map_err(|e| failed(e.into()))?;
-    g.app.changed();
+    g.app.changed_in(What::project(g.project));
     Ok(format!(
         "Proposed the project rule: {title}. It waits on Decisions. It is no rule until an admin saves it."
     ))

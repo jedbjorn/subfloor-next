@@ -5,7 +5,13 @@
 //! never runs a CLI unless the list is old, the CLI changed or the operator
 //! asked for a refresh.
 use super::{claude_effort, model_id, reserve};
-use crate::{Api, App, auth::Operator, bad, runner::process};
+use crate::{
+    Api, App,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    runner::process,
+};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
@@ -664,7 +670,7 @@ pub(super) async fn refresh(
     };
     let listing = listing(&app, &login, provider, true).await;
     if provider == "codex" && listing.status == "live" {
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::about(About::Settings));
     }
     super::defaults::refresh(&app, &login);
     Ok(Json(json!({"now":now(),provider:listing})))

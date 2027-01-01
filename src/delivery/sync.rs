@@ -6,6 +6,7 @@
 //! DEV repair. None of this counts as a review round, and the branch only
 //! grows: the push is a merge commit on what is there (`github::open`).
 use super::*;
+use crate::changes::What;
 use std::path::Path;
 
 /// The merge the host made, for the step that moves the worktree to it.
@@ -432,12 +433,12 @@ pub(crate) async fn answered(app: &App, id: Uuid) -> Result<bool> {
 /// Queue approved work again with `moved` as its next step, where its
 /// approval of `tree` still stands and its worktree holds just that.
 async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> Result<bool> {
-    let open = format!("SELECT r.delivery,r.worktree,c.owner_login {}", ci::OPEN);
-    let found = sqlx::query_as::<_, (Json<Plan>, String, String)>(&open)
+    let open = format!("SELECT r.delivery,r.worktree {}", ci::OPEN);
+    let found = sqlx::query_as::<_, (Json<Plan>, String)>(&open)
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-    let Some((_, worktree, _)) = found else {
+    let Some((_, worktree)) = found else {
         return Ok(false);
     };
     crate::worktrees::open_for(app, id).await?;
@@ -445,13 +446,13 @@ async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> R
         return Ok(false);
     }
     let mut tx = app.db.begin().await?;
-    let still = sqlx::query_as::<_, (Json<Plan>, String, String)>(&format!(
+    let still = sqlx::query_as::<_, (Json<Plan>, String)>(&format!(
         "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
     ))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((Json(mut plan), _, owner)) =
+    let Some((Json(mut plan), _)) =
         still.filter(|(plan, ..)| plan.rounds.last().is_some_and(|r| r.tree == tree))
     else {
         return Ok(false);
@@ -460,8 +461,7 @@ async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> R
     requeue(&mut tx, id, &plan, line).await?;
     card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&owner);
+    app.changed_in(What::around(id));
     crate::scheduler::wake();
     Ok(true)
 }

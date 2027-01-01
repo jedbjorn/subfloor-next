@@ -51,7 +51,7 @@ impl Session<'_> {
             receipt = format!("{receipt} {line}");
         }
         self.commit(tx, &receipt).await?;
-        crate::messages::wake_soon(self.app);
+        crate::inbox::wake_soon();
         Ok(())
     }
 }

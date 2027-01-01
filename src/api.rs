@@ -7,7 +7,9 @@ mod sprint;
 use crate::{
     Api, ApiError, App,
     auth::{LOCAL, Operator},
-    bad, conflict, denied,
+    bad,
+    changes::{About, What},
+    conflict, denied,
 };
 use axum::{
     Json,
@@ -57,62 +59,37 @@ pub(crate) async fn access(app: &App, id: Uuid, login: &str, admin: bool) -> Api
 
 pub async fn status(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
     let result=sqlx::query_scalar::<_,Value>("
-        WITH commands AS (
-            SELECT count(*) FILTER(WHERE j.state IN ('queued','running')) AS working,
-                   count(*) FILTER(WHERE j.state IN ('failed','timed_out','lost')
-                        AND coalesce(r.job_wake,'off') IN ('off','skipped')) AS attention
-            FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
-            LEFT JOIN runs r ON r.id=j.source_run
-            WHERE j.owner_login=$1 AND (j.finished_at IS NULL OR j.finished_at>now()-interval '24 hours')),
-        private_status AS (
-            SELECT i.status FROM check_in i WHERE i.owner_login=$1
-            UNION ALL SELECT 'blocked' FROM pending_questions WHERE owner_login=$1
-            UNION ALL SELECT 'blocked' FROM waiting_questions WHERE owner_login=$1)
         SELECT jsonb_build_object(
-            'running',count(*) FILTER(WHERE status IN ('queued','running'))+(SELECT working FROM commands)
+            'running',(SELECT count(*) FROM check_in WHERE owner_login=$1 AND status IN ('queued','running'))
+                +(SELECT count(*) FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
+                    WHERE j.owner_login=$1 AND j.state IN ('queued','running'))
                 +(SELECT count(*) FROM acceptance_checks a JOIN members m ON m.project_id=a.project_id
                     AND m.login=a.login WHERE a.login=$1 AND a.status IN ('queued','running')),
-            'action_needed',count(*) FILTER(WHERE status IN ('failed','blocked'))+(SELECT attention FROM commands))
-        FROM private_status")
+            'action_needed',(SELECT count(*) FROM waiting WHERE login=$1 AND level IN ('you','stop')))")
         .bind(login).fetch_one(&app.db).await?;
     Ok(Json(result))
 }
 
-// Personal project badges use Check in's latest-turn and dismissal rules.
+// Personal project badges: what waits there (`waiting`), then what runs.
 // The drawer and its notification dot request these summaries, throttled and
 // independently of state polling.
 pub async fn project_badges(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
     let result = sqlx::query_scalar::<_, Value>(
         "WITH signals AS (
-            SELECT project_id,CASE WHEN question IS NOT NULL OR status IN ('failed','blocked')
-                THEN 3 ELSE 2 END AS priority
-            FROM check_in WHERE owner_login=$1 AND project_id IS NOT NULL
+            SELECT project_id,3 AS priority FROM waiting WHERE login=$1 AND level IN ('you','stop')
             UNION ALL
-            SELECT project_id,3 FROM pending_questions WHERE owner_login=$1
+            SELECT project_id,2 FROM check_in WHERE owner_login=$1 AND status IN ('queued','running')
             UNION ALL
-            SELECT project_id,3 FROM waiting_questions WHERE owner_login=$1 AND project_id IS NOT NULL
-            UNION ALL
-            SELECT j.project_id,CASE WHEN j.state IN ('queued','running') THEN 2
-                WHEN j.state='succeeded' THEN 1 ELSE 3 END
+            SELECT j.project_id,CASE WHEN j.state='succeeded' THEN 1 ELSE 2 END
             FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
-            LEFT JOIN runs r ON r.id=j.source_run
-            WHERE j.owner_login=$1 AND (
-                j.state IN ('queued','running')
-                OR (j.finished_at>now()-interval '24 hours' AND
-                    (j.state='succeeded' OR (j.state IN ('failed','timed_out','lost')
-                        AND coalesce(r.job_wake,'off') IN ('off','skipped')))))
+            WHERE j.owner_login=$1 AND (j.state IN ('queued','running')
+                OR (j.state='succeeded' AND j.finished_at>now()-interval '24 hours'))
             UNION ALL
-            SELECT a.project_id,CASE WHEN a.status IN ('queued','running') THEN 2
-                WHEN a.status='passed' THEN 1 ELSE 3 END
+            SELECT a.project_id,CASE WHEN a.status='passed' THEN 1 ELSE 2 END
             FROM acceptance_checks a
             JOIN members m ON m.project_id=a.project_id AND m.login=a.login
-            JOIN runs r ON r.id=a.run_id
-            JOIN conversations c ON c.id=r.conversation_id AND c.project_id=a.project_id
-                AND c.owner_login=a.login
-            WHERE a.login=$1 AND (
-                a.status IN ('queued','running')
-                OR (a.status IN ('failed','blocked','passed') AND NOT a.cancel_requested
-                    AND a.finished_at>now()-interval '24 hours'))
+            WHERE a.login=$1 AND (a.status IN ('queued','running')
+                OR (a.status='passed' AND NOT a.cancel_requested AND a.finished_at>now()-interval '24 hours'))
             AND NOT EXISTS (SELECT FROM acceptance_checks newer WHERE newer.run_id=a.run_id
                 AND newer.login=a.login AND (newer.created_at,newer.id)>(a.created_at,a.id))
             UNION ALL
@@ -142,6 +119,62 @@ pub struct Selection {
     conversation: Option<Uuid>,
     review: Option<Uuid>,
     output: Option<Uuid>,
+    /// What the events said (`changes`), to read only that: subjects, chats
+    /// and projects, each separated by commas. Left out: everything.
+    about: Option<String>,
+    chats: Option<String>,
+    projects: Option<String>,
+}
+
+/// The parts of `/state` a reader gets. What belongs to none is in every
+/// answer.
+struct Parts {
+    settings: bool,
+    decisions: bool,
+    release: bool,
+    work: bool,
+    /// Only these chats, and the rows of these projects.
+    chats: Option<Vec<Uuid>>,
+    projects: Option<Vec<Uuid>>,
+}
+
+impl Parts {
+    fn of(sel: &Selection) -> Api<Self> {
+        let Some(about) = &sel.about else {
+            return Ok(Self {
+                settings: true,
+                decisions: true,
+                release: true,
+                work: true,
+                chats: None,
+                projects: None,
+            });
+        };
+        let about = about
+            .split(',')
+            .map(|word| serde_json::from_value::<About>(json!(word)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| bad("Unknown subject."))?;
+        let ids = |list: &Option<String>| {
+            let Some(list) = list else { return Ok(None) };
+            list.split(',')
+                .filter(|id| !id.is_empty())
+                .map(|id| id.parse())
+                .collect::<Result<Vec<Uuid>, _>>()
+                .map(Some)
+                .map_err(|_| bad("Unknown chat or project."))
+        };
+        let any = |of: &[About]| about.iter().any(|a| of.contains(a));
+        Ok(Self {
+            settings: any(&[About::Settings, About::Server, About::Machines]),
+            decisions: any(&[About::Decisions]),
+            release: any(&[About::Releases, About::Github]),
+            work: any(&[About::Work, About::Queue, About::Github, About::Research]),
+            // Only with the open chat does a list of chats say enough.
+            chats: ids(&sel.chats)?.filter(|_| sel.conversation.is_some()),
+            projects: ids(&sel.projects)?,
+        })
+    }
 }
 
 fn unavailable_link() -> ApiError {
@@ -159,6 +192,12 @@ pub async fn state(
     Query(sel): Query<Selection>,
 ) -> Api {
     let db = &app.db;
+    let parts = Parts::of(&sel)?;
+    // The open project is always there.
+    let wanted = parts.projects.clone().map(|mut ids| {
+        ids.extend(sel.project);
+        ids
+    });
     let rows = sqlx::query_as::<_, (Uuid, Value)>(&format!(
         "SELECT p.id,to_jsonb(p)||jsonb_build_object('role',m.role,'dev_paused',s.paused,
           'github',{},
@@ -170,10 +209,11 @@ pub async fn state(
         FROM projects p JOIN members m ON m.project_id=p.id
         JOIN machine_maintenance s ON s.machine_id=p.machine_id
         JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
-        WHERE m.login=$1 ORDER BY p.created_at",
+        WHERE m.login=$1 AND ($2::uuid[] IS NULL OR p.id=ANY($2)) ORDER BY p.created_at",
         crate::github::found::ROW
     ))
     .bind(&login)
+    .bind(wanted)
     .fetch_all(db)
     .await?;
     // Explicit links must resolve to their own chat, even if it is outside
@@ -211,7 +251,6 @@ pub async fn state(
                 .or_else(|| rows.first().map(|r| r.0));
             (pid, None, None)
         };
-    let invitations = crate::sharing::inbox(&app, &login).await?;
     let shared = rows
         .iter()
         .any(|r| Some(r.0) == pid && r.1["shared"] == true);
@@ -222,20 +261,133 @@ pub async fn state(
             row
         })
         .collect();
-    let release = match pid {
-        Some(id) => crate::releases::current(&app, id, &login).await?,
-        None => None,
+    let mut state = serde_json::Map::new();
+    let mut cid = selected;
+    if parts.work {
+        cid = add_work(&app, &login, pid, selected, target, shared, parts.chats, &mut state).await?;
+    }
+    if parts.decisions {
+        // Entries by the read rule: the reader's own, and teammates' decisions.
+        add(
+            &mut state,
+            json!({
+                "personal_preferences": crate::decisions::store::preferences(db, &login, pid).await?,
+                "decisions": crate::decisions::store::decisions(&app, &login, pid).await?,
+                "entry_receipts": crate::decisions::store::receipts(db, &login, pid).await?,
+            }),
+        );
+    }
+    if parts.release {
+        let release = match pid {
+            Some(id) => crate::releases::current(&app, id, &login).await?,
+            None => None,
+        };
+        add(&mut state, json!({"release": release}));
+    }
+    if parts.settings {
+        add(&mut state, settings(&app, &login, pid).await?);
+    }
+    let (now, questions, mark, retained) = sqlx::query_as::<_, (i64, i64, String, Vec<Uuid>)>(
+        "SELECT run_ms(clock_timestamp()),(SELECT count(*) FROM waiting_you WHERE login=$1),
+             -- Changes with any of their questions, so a client reads those only then.
+             concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',
+                 (SELECT count(*) FROM question_answers WHERE owner_login=$1 AND delivered_at IS NULL)),
+             -- Invalidate previews in older pages already loaded by this reader.
+             ARRAY(SELECT f.id FROM chat_files f JOIN members m ON m.project_id=f.project_id AND m.login=f.owner_login
+                   WHERE f.conversation_id=$2 AND f.owner_login=$1 AND f.deleted_at IS NULL)",
+    )
+    .bind(&login)
+    .bind(cid)
+    .fetch_one(db)
+    .await?;
+    add(
+        &mut state,
+        json!({"build":crate::server_update::running(),"projects":projects,"project_id":pid,
+        "user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"can_maintain":login==LOCAL && local,
+        "role_defaults":crate::models::defaults::shown(&app, &login),
+        "server_ms":now,"questions":questions,"questions_mark":mark}),
+    );
+    // Without them nobody asked for a chat.
+    if parts.work || cid.is_some() {
+        add(&mut state, json!({"conversation_id": cid, "retained_files": retained}));
+    }
+    Ok(Json(Value::Object(state)))
+}
+
+fn add(state: &mut serde_json::Map<String, Value>, part: Value) {
+    if let Value::Object(part) = part {
+        state.extend(part);
+    }
+}
+
+/// The chats, the open one's turns and the board, and what hangs on them.
+/// With `chats` only their rows, and the turns only if the open one is among
+/// them. Returns the open chat.
+#[allow(clippy::too_many_arguments)]
+async fn add_work(
+    app: &App,
+    login: &str,
+    pid: Option<Uuid>,
+    selected: Option<Uuid>,
+    target: Option<Uuid>,
+    shared: bool,
+    chats: Option<Vec<Uuid>>,
+    state: &mut serde_json::Map<String, Value>,
+) -> Api<Option<Uuid>> {
+    let db = &app.db;
+    let only = chats.as_deref();
+    let team_work = match pid {
+        Some(id) if shared => crate::teammates::work(app, id, login).await?,
+        _ => Vec::new(),
     };
+    add(state, json!({"team_work": team_work}));
+    // Someone else's work.
+    if only.is_some_and(|ids| ids.is_empty()) {
+        return Ok(selected);
+    }
+    let (cid, threads, agent_work) = chat_index(app, login, pid, selected, only, None).await?;
+    if only.is_none_or(|ids| cid.is_some_and(|cid| ids.contains(&cid))) {
+        let runs = turns(db, cid, pid, login, None, None, None, None).await?;
+        // Keep an isolated historical turn out of the contiguous paging window.
+        let linked_run = if let Some(id) = target
+            && !runs.iter().any(|r| r["id"] == id.to_string())
+        {
+            Some(
+                turns(db, cid, pid, login, None, None, Some(id), None)
+                    .await?
+                    .pop()
+                    .ok_or_else(unavailable_link)?,
+            )
+        } else {
+            None
+        };
+        add(state, json!({"runs": runs, "linked_run": linked_run}));
+    }
+    add(
+        state,
+        json!({
+            "conversations": threads,
+            "agent_history": crate::team::histories(db, pid, login).await?,
+            "agent_work": agent_work,
+            "sprints": turns(db, cid, pid, login, Some("sprint"), None, None, only).await?,
+            "mini_sprints": turns(db, cid, pid, login, Some("build"), None, None, only).await?,
+        }),
+    );
+    Ok(cid)
+}
+
+/// What a person chose and set up. It rarely changes.
+async fn settings(app: &App, login: &str, pid: Option<Uuid>) -> Api<Value> {
+    let db = &app.db;
     let delivery_defaults = match pid {
-        Some(id) => Some(defaults::current(db, id, &login).await?),
+        Some(id) => Some(defaults::current(db, id, login).await?),
         None => None,
     };
-    let global_delivery = defaults::global(db, &login).await?;
     let global_presets = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(g)-'login'||'{\"source\":\"global\"}'::jsonb FROM global_presets g
          WHERE login=$1 ORDER BY role,workload",
     )
-    .bind(&login)
+    .bind(login)
     .fetch_all(db)
     .await?;
     let prefs = sqlx::query_scalar::<_, Value>(
@@ -243,7 +395,7 @@ pub async fn state(
            'converter_profile',converter_profile,'converter_style',converter_style)
          FROM operators WHERE login=$1",
     )
-    .bind(&login)
+    .bind(login)
     .fetch_one(db)
     .await?;
     // What each role and workload runs on here. A global one says so.
@@ -254,74 +406,29 @@ pub async fn state(
          FROM effective_presets p WHERE project_id=$1 AND login=$2 ORDER BY role, workload",
     )
     .bind(pid)
-    .bind(&login)
+    .bind(login)
     .fetch_all(db)
     .await?;
-    let (cid, threads, agent_work) = chat_index(&app, &login, pid, selected, None).await?;
-    let agent_history = crate::team::histories(db, pid, &login).await?;
-    // Entries by the read rule: the reader's own, and teammates' decisions.
-    let personal = crate::decisions::store::preferences(db, &login, pid).await?;
-    let decisions = crate::decisions::store::decisions(&app, &login, pid).await?;
-    let entry_receipts = crate::decisions::store::receipts(db, &login, pid).await?;
-    let team_work = match pid {
-        Some(id) if shared => crate::teammates::work(&app, id, &login).await?,
-        _ => Vec::new(),
-    };
-    let runs = turns(db, cid, pid, &login, None, None, None).await?;
-    // Keep an isolated historical turn out of the contiguous paging window.
-    let linked_run = if let Some(id) = target
-        && !runs.iter().any(|r| r["id"] == id.to_string())
-    {
-        Some(
-            turns(db, cid, pid, &login, None, None, Some(id))
-                .await?
-                .pop()
-                .ok_or_else(unavailable_link)?,
-        )
-    } else {
-        None
-    };
-    let sprints = turns(db, cid, pid, &login, Some("sprint"), None, None).await?;
-    let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
-    let (now, questions, mark, retained) = sqlx::query_as::<_, (i64, i64, String, Vec<Uuid>)>(
-        "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
-             +(SELECT count(*) FROM waiting_questions WHERE owner_login=$1)
-             +(SELECT count(*) FROM waiting_cards WHERE login=$1)
-             +(SELECT count(*) FROM standstill_readers WHERE login=$1 AND state='open')
-             +(SELECT count(*) FROM waiting_launches WHERE login=$1),
-             -- Changes with any of their questions, so a client reads those only then.
-             concat((SELECT max(changed_at) FROM questions WHERE owner_login=$1),' ',
-                 (SELECT count(*) FROM question_answers WHERE owner_login=$1 AND delivered_at IS NULL)),
-             -- Invalidate previews in older pages already loaded by this reader.
-             ARRAY(SELECT f.id FROM chat_files f JOIN members m ON m.project_id=f.project_id AND m.login=f.owner_login
-                   WHERE f.conversation_id=$2 AND f.owner_login=$1 AND f.deleted_at IS NULL)
-         FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
-    )
-    .bind(&login)
-    .bind(cid)
-    .fetch_one(db)
-    .await?;
-    // Finished work that waits for their merge is a question too, as in Check in.
-    let merges = crate::github::merge::waiting_on(&app.db, &login).await?;
-    let questions = questions + merges.as_array().map_or(0, |list| list.len() as i64);
-    let opencode = crate::connections::opencode(&app, &login).await;
     let update_result = if login == LOCAL {
-        crate::server_update::result(&app).await?
+        crate::server_update::result(app).await?
     } else {
         None
     };
-    Ok(Json(
-        json!({"build":crate::server_update::running(),"update_result":update_result,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,"agent_history":agent_history,"agent_work":agent_work,
-        "personal_preferences":personal,"decisions":decisions,"entry_receipts":entry_receipts,"team_work":team_work,"release":release,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
-        "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
-        "commands_default":crate::commands::server_default(db).await?,
-        "server_defaults":crate::server_defaults::shown(db).await?,
-        "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
-        "global_presets":global_presets,"global_delivery":global_delivery,
-        "role_defaults":crate::models::defaults::shown(&app, &login),
-        "runs":runs,"retained_files":retained,"linked_run":linked_run,"sprints":sprints,
-        "mini_sprints":minis,"server_ms":now,"questions":questions,"questions_mark":mark}),
-    ))
+    Ok(json!({
+        "invitations": crate::sharing::inbox(app, login).await?,
+        "update_result": update_result,
+        "reserve": crate::limits::Limits::read(db).await?.reserve,
+        "model": app.cfg.model.as_deref().unwrap_or("Codex default"),
+        "effort": app.cfg.effort.as_deref().unwrap_or("default"),
+        "commands_default": crate::commands::server_default(db).await?,
+        "server_defaults": crate::server_defaults::shown(db).await?,
+        "preferences": prefs,
+        "presets": presets,
+        "delivery_defaults": delivery_defaults,
+        "opencode": crate::connections::opencode(app, login).await,
+        "global_presets": global_presets,
+        "global_delivery": defaults::global(db, login).await?,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -341,7 +448,7 @@ pub(crate) async fn history_page(
 ) -> Api {
     access(&app, id, &login, false).await?;
     Ok(Json(json!(
-        chat_index(&app, &login, Some(id), None, Some(page))
+        chat_index(&app, &login, Some(id), None, None, Some(page))
             .await?
             .1
     )))
@@ -352,6 +459,7 @@ async fn chat_index(
     login: &str,
     pid: Option<Uuid>,
     selected: Option<Uuid>,
+    only: Option<&[Uuid]>,
     page: Option<HistoryPage>,
 ) -> Api<(Option<Uuid>, Vec<Value>, Value)> {
     // Reserve a slot for the selected chat without sorting every thread.
@@ -367,9 +475,9 @@ async fn chat_index(
     } else {
         "WITH threads AS (
         (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id IS DISTINCT FROM $3
-         AND agent_history_chat(conversations) ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
+         AND agent_history_chat(conversations) AND ($4::uuid[] IS NULL OR id=ANY($4)) ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
         UNION ALL
-        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3)"
+        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND role<>'OPS' AND id=$3 AND ($4 IS NULL OR id=ANY($4)))"
     };
     let sql = with.to_owned()+"
         SELECT c.id,(to_jsonb(c)-'owner_login'-'auto_close')||CASE WHEN h.conversation_id IS NOT NULL THEN jsonb_build_object('current',true) ELSE '{}'::jsonb END||jsonb_strip_nulls(to_jsonb(last_turn))||jsonb_strip_nulls(to_jsonb(added)) FROM threads c
@@ -425,9 +533,10 @@ async fn chat_index(
             .fetch_all(&app.db)
             .await?
     } else {
-        query.bind(selected).fetch_all(&app.db).await?
+        query.bind(selected).bind(only).fetch_all(&app.db).await?
     };
-    if let Some(cid) = selected
+    if only.is_none()
+        && let Some(cid) = selected
         && !rows.iter().any(|r| r.0 == cid)
     {
         return Err(unavailable_link());
@@ -454,6 +563,7 @@ async fn chat_index(
     Ok((cid, threads, agents))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn turns(
     db: &sqlx::PgPool,
     cid: Option<Uuid>,
@@ -462,6 +572,7 @@ async fn turns(
     board: Option<&str>,
     before: Option<Uuid>,
     target: Option<Uuid>,
+    only: Option<&[Uuid]>,
 ) -> Api<Vec<Value>> {
     Ok(sqlx::query_scalar::<_, Value>(include_str!("turns.sql"))
         .bind(cid)
@@ -470,6 +581,7 @@ async fn turns(
         .bind(board)
         .bind(before)
         .bind(target)
+        .bind(only)
         .fetch_all(db)
         .await?
         .into_iter()
@@ -705,7 +817,7 @@ pub async fn edit_project(
     .await?;
     tx.commit().await?;
     value["role"] = json!("admin");
-    app.changed();
+    app.changed_in(What::project(id));
     Ok(Json(value))
 }
 #[derive(Deserialize, serde::Serialize)]
@@ -805,6 +917,9 @@ pub struct Turn {
     /// again. A request never carries it.
     #[serde(skip)]
     returns: bool,
+    /// Another role's message started this turn. Only the host says so.
+    #[serde(skip)]
+    message: Option<Uuid>,
 }
 
 /// Tells a field that is null from one that is left out.
@@ -932,7 +1047,7 @@ pub async fn submit(
         &sent,
     );
     // Queue membership affects the visible position of other operators' turns.
-    app.changed();
+    app.changed_in(What::project(id).on(About::Queue));
     Ok(receipt)
 }
 
@@ -999,6 +1114,12 @@ impl Turn {
                 None,
             )
         }
+    }
+
+    /// The same turn for another role's message, in the seat it names.
+    pub(crate) fn for_message(mut self, message: Uuid, seat: Option<i32>) -> Self {
+        (self.message, self.lane) = (Some(message), seat);
+        self
     }
 
     /// A mini-sprint in a DEV chat of its own.
@@ -1086,6 +1207,7 @@ impl Turn {
             mini: false,
             mini_return: None,
             returns: false,
+            message: None,
         }
     }
 }
@@ -1391,12 +1513,12 @@ pub(crate) async fn enqueue(
         ));
     }
     // What an admin asks in their own ADM chat can end in one setup
-    // operation. It takes the person's own message with a retry key: never a
-    // follow-up the host queued, or a turn another role's message woke.
+    // operation. It takes the person's own message with a retry key, or a
+    // role's message to ADM: never a follow-up the host queued.
     let setup_grant = admin_grant.filter(|_| {
         role == "ADM"
             && t.kind == "ask"
-            && t.request_id.is_some_and(|key| !key.is_nil())
+            && (t.message.is_some() || t.request_id.is_some_and(|key| !key.is_nil()))
             && !t.legacy_wake_on_jobs
     });
     // Only ordinary submissions get a job follow-up. Delivery and setup
@@ -1411,14 +1533,14 @@ pub(crate) async fn enqueue(
         .and_then(|plan| plan.decision_ids.as_deref())
         .unwrap_or_default();
     sqlx::query("INSERT INTO runs
-        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs,criteria)
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant,sprint_run,sprint_item,unspoken,job_follow_up,planner_lane,temporary_mini,mini_return,build_specs,criteria,role_message)
         SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
                CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12,$13,$14,$15,$16,$17,$18,$19,
-               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$22,$20,$21,$3='sprint') END,nullif(btrim($23),'')
+               CASE WHEN $3<>'ask' AND $13::uuid IS NULL THEN launch_specs(p.id,$6,$22,$20,$21,$3='sprint') END,nullif(btrim($23),''),$24
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
         .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant).bind(sprint).bind(item).bind(unspoken).bind(job_follow_up).bind(t.planner_lane).bind(t.mini).bind(t.mini_return)
-        .bind(t.spec).bind(t.proposal.or(t.plan_reply)).bind(scope_only).bind(&t.criteria)
+        .bind(t.spec).bind(t.proposal.or(t.plan_reply)).bind(scope_only).bind(&t.criteria).bind(t.message)
         .fetch_one(&mut **tx).await?;
     let to = crate::files::Message {
         project: id,
@@ -1489,29 +1611,6 @@ pub(crate) async fn enqueue(
     Ok(Json(json!({"id":rid,"conversation_id":cid})))
 }
 
-// Only the two transient text fields can be applied without reloading state.
-// An input boundary, cancellation or missing grant requires a full refresh.
-// An ended turn answers null: it is not an error to ask just as it ends.
-pub async fn activity(
-    State(app): State<App>,
-    Extension(Operator(login)): Actor,
-    Path(id): Path<Uuid>,
-) -> Api {
-    let value = sqlx::query_scalar::<_, Option<Value>>(
-        "SELECT CASE WHEN r.status='running' AND NOT r.cancel_requested THEN
-             jsonb_build_object('id',r.id,'conversation_id',c.id,'input_open',r.input_open,
-             'active_unit',r.delivery->'active_unit','progress',r.progress,'live_message',r.live_message) END
-         FROM runs r JOIN conversations c ON r.conversation_id=c.id
-         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         WHERE r.id=$1 AND c.owner_login=$2",
-    )
-    .bind(id)
-    .bind(login)
-    .fetch_one(&app.db)
-    .await?;
-    Ok(Json(value.unwrap_or_default()))
-}
-
 pub async fn cancel(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -1544,7 +1643,8 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     // Research the conversation started keeps running after a turn ends,
     // but not after the operator cancels it.
     crate::research::stop_conversation(app, login, conversation).await?;
-    app.changed();
+    // Other work on its feature, in any chat, may have waited for it.
+    app.changed_in(What::around(id).on(About::Queue));
     Ok(())
 }
 
@@ -1643,7 +1743,7 @@ pub async fn decide(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(pid).on(About::Decisions));
     Ok(Json(receipt))
 }
 
@@ -1711,7 +1811,7 @@ pub async fn preferences(
         .bind(p.converter_style)
         .execute(&app.db)
         .await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     ok()
 }
 
@@ -1742,6 +1842,7 @@ pub async fn older(
         None,
         Some(cursor.before),
         None,
+        None,
     )
     .await?;
     Ok(Json(json!(turns)))
@@ -1770,18 +1871,17 @@ mod batch_tests {
 }
 
 #[cfg(test)]
-mod activity_tests {
+mod state_tests {
     use super::*;
     use crate::{Config, connections::Access, test_db::Cluster};
     use clap::Parser;
     use std::sync::Arc;
 
-    /// The page asks just as a turn ends. That is no error: a run that does
-    /// not exist or is another person's still is not found. A turn paused at a
-    /// limit sends when it goes on, for the chat list and Check in.
+    /// A turn paused at a limit sends when it goes on, for the chat list and
+    /// Check in. A reader that heard what changed gets those parts alone, and
+    /// they are the same as in the whole.
     #[tokio::test]
-    async fn an_ended_turn_has_no_activity_and_a_paused_one_says_until_when() -> anyhow::Result<()>
-    {
+    async fn a_paused_turn_says_until_when_and_state_is_read_in_parts() -> anyhow::Result<()> {
         let Some(cluster) = Cluster::start() else {
             eprintln!("test skipped: PostgreSQL server tools are not installed");
             return Ok(());
@@ -1818,36 +1918,21 @@ mod activity_tests {
             .bind(project)
             .execute(&app.db)
             .await?;
-        let run: Uuid = sqlx::query_scalar(
+        sqlx::query(
             "WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
                 VALUES($1,'local','x','DEV') RETURNING id)
              INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
-             SELECT id,'build','x','','','running' FROM c RETURNING id",
+             SELECT id,'build','x','','','running' FROM c",
         )
         .bind(project)
-        .fetch_one(&app.db)
+        .execute(&app.db)
         .await?;
-        let ask = |login: &str, id: Uuid| {
-            activity(
-                State(app.clone()),
-                Extension(Operator(login.into())),
-                Path(id),
-            )
-        };
-        let found = ask(LOCAL, run).await.unwrap().0;
-        assert_eq!(found["id"], json!(run));
-
         sqlx::query(
             "UPDATE runs SET status='blocked',finished_at=now(),resume_at=to_timestamp(4007196300)",
         )
         .execute(&app.db)
         .await?;
-        assert_eq!(ask(LOCAL, run).await.unwrap().0, Value::Null);
-        for (login, id) in [(LOCAL, Uuid::new_v4()), ("another", run)] {
-            assert_eq!(ask(login, id).await.err().unwrap().0, StatusCode::NOT_FOUND);
-        }
-
-        let chats = chat_index(&app, LOCAL, Some(project), None, None)
+        let chats = chat_index(&app, LOCAL, Some(project), None, None, None)
             .await
             .unwrap()
             .1;
@@ -1858,10 +1943,71 @@ mod activity_tests {
             .0;
         assert_eq!(waiting["recent"][0]["resume_ms"], chats[0]["resume_ms"]);
         let chat = serde_json::from_value(chats[0]["id"].clone())?;
-        let shown = turns(&app.db, Some(chat), Some(project), LOCAL, None, None, None)
+        let shown = turns(&app.db, Some(chat), Some(project), LOCAL, None, None, None, None)
             .await
             .unwrap();
         assert_eq!(shown[0]["resume_ms"], chats[0]["resume_ms"]);
+
+        let other: Uuid = sqlx::query_scalar(
+            "INSERT INTO conversations(project_id,owner_login,title,role)
+             VALUES($1,'local','y','DEV') RETURNING id",
+        )
+        .bind(project)
+        .fetch_one(&app.db)
+        .await?;
+        sqlx::query(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+             VALUES($1,'build','y','','','complete')",
+        )
+        .bind(other)
+        .execute(&app.db)
+        .await?;
+        let read = async |more: Value| {
+            let mut ask = json!({"project": project, "conversation": chat});
+            for (key, value) in more.as_object().unwrap() {
+                ask[key] = value.clone();
+            }
+            let state = super::state(
+                State(app.clone()),
+                Extension(Operator(LOCAL.into())),
+                Extension(crate::auth::LocalConnection(true)),
+                Query(serde_json::from_value(ask).unwrap()),
+            );
+            state.await.map(|Json(state)| state)
+        };
+        let keys = |state: &Value| -> std::collections::BTreeSet<String> {
+            state.as_object().unwrap().keys().cloned().collect()
+        };
+        let whole = read(json!({})).await.unwrap();
+        // Every key belongs to a subject or is always there.
+        let all = read(json!({"about": "work,decisions,settings,releases"}))
+            .await
+            .unwrap();
+        assert_eq!(keys(&all), keys(&whole));
+        let head = read(json!({"about": "records"})).await.unwrap();
+        assert!(keys(&head).is_subset(&keys(&whole)) && head.get("conversations").is_none());
+        for key in ["user", "project_id", "conversation_id", "projects"] {
+            assert_eq!(head[key], whole[key]);
+        }
+        // One chat's rows are the ones in the whole list, and the open chat's
+        // turns come only when it is that one.
+        let of = |list: &Value, key: &str, chat: Uuid| -> Vec<Value> {
+            let rows = list.as_array().unwrap().iter();
+            rows.filter(|r| r[key] == json!(chat)).cloned().collect()
+        };
+        for (id, open) in [(other, false), (chat, true)] {
+            let part = read(json!({"about": "work", "chats": id})).await.unwrap();
+            assert_eq!(part["conversations"], json!(of(&whole["conversations"], "id", id)));
+            assert_eq!(
+                part["mini_sprints"],
+                json!(of(&whole["mini_sprints"], "conversation_id", id))
+            );
+            assert_eq!(part["mini_sprints"].as_array().unwrap().len(), 1);
+            assert_eq!(part.get("runs").is_some(), open);
+        }
+        let none = read(json!({"about": "work", "chats": ""})).await.unwrap();
+        assert!(none.get("conversations").is_none() && none.get("team_work").is_some());
+        assert!(read(json!({"about": "anything"})).await.is_err());
         Ok(())
     }
 }

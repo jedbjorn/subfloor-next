@@ -27,7 +27,7 @@
   let unread = $state('')
   let offered = $derived(seen?.filter(key => !selected(key)) ?? [])
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (ci !== 'required') return
     const controller = new AbortController()
     api<{ checks: CheckKey[] }>('/projects/' + ws.project!.id + '/github/checks', undefined, controller.signal)

@@ -42,7 +42,7 @@
 
   // Follow private workspace events without repeating any account or model probes.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     reload
     if (posting) return
     const controller = new AbortController()

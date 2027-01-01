@@ -4,7 +4,14 @@
 //! takes no new turns and closes once nothing runs on it. A mode change never
 //! cancels work and never deletes a chat. The selected seat stays with its
 //! chat. An unassigned chat gets its number at first admission.
-use crate::{Api, App, api::access, auth::Operator, bad, conflict, denied, missing};
+use crate::{
+    Api, App,
+    api::access,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict, denied, missing,
+};
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
@@ -139,13 +146,13 @@ pub(crate) async fn work(
 }
 
 #[derive(Deserialize)]
-struct Seen {
-    results: Vec<Uuid>,
+pub(crate) struct Seen {
+    pub(crate) results: Vec<Uuid>,
 }
 
 /// Acknowledge only exact receipt IDs in the person's own chat. Old tabs
 /// can retry safely and cannot accidentally clear later deliveries.
-async fn seen(
+pub(crate) async fn seen(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(id): Path<Uuid>,
@@ -172,7 +179,8 @@ async fn seen(
     .await?
     .ok_or_else(missing)?;
     if changed {
-        app.private_changed(&login);
+        // The chat that launched a mini-sprint shows its result too.
+        app.private_changed_in(&login, What::around(id).on(About::Work));
     }
     crate::api::ok()
 }
@@ -195,7 +203,7 @@ async fn enter(
          ) SELECT EXISTS(SELECT FROM saved) FROM entry"
     ).bind(id).bind(&login).fetch_optional(&app.db).await?.ok_or_else(missing)?;
     if changed {
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::around(id).on(About::Work));
     }
     Ok(Json(serde_json::json!({"ok":true})))
 }
@@ -249,7 +257,7 @@ async fn set(
     .ok_or_else(denied)?;
     let value = roster(&mut *tx, id).await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(id));
     Ok(Json(value))
 }
 

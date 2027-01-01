@@ -16,7 +16,7 @@
   // holder details, host addresses and recovery images stay on the owner API.
   $effect(() => {
     refresh
-    ws.receivedAt
+    ws.anywhere('machines')
     if (owner || !projects.length) return
     const controller = new AbortController()
     api<Inventory>('/projects/' + projects[0].id + '/environments', undefined, controller.signal)

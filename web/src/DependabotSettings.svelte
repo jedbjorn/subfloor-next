@@ -36,7 +36,7 @@
     drive: 'Allow reviewed fixes with the project’s Live drive scenario. A fix uses model turns.',
   }
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     refresh
     if (saving) return
     const controller = new AbortController()

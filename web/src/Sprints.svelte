@@ -40,7 +40,7 @@
   $effect(() => { if (ws.project) mergeSettings.load(ws.project.id) })
   // Finished rows have no PR chip. Keep using the one shared read.
   $effect(() => {
-    ws.receivedAt
+    ws.here('github', 'queue')
     if (ws.project && mergeSettings.github) pullRequests.refresh()
   })
   let moved = $state.raw<Run>()
