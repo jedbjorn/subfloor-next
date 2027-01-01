@@ -33,6 +33,9 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     if super::benchmarks::is(&args) {
         return super::benchmarks::run(g, &args).await;
     }
+    if args["kind"] == "context" {
+        return super::context::run(g, &args).await;
+    }
     let args: Args = serde_json::from_value(args).map_err(|_| FIELDS.to_owned())?;
     let item = number(args.number.as_ref())?;
     let page = page(args.page.as_ref())?;

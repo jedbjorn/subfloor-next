@@ -63,16 +63,20 @@ def request(path, data=None, *, status=200, remote=None, headers=None, raw=False
     return json.loads(body)
 
 
-def earlier_flow(on=True):
-    """Launches from here on are sprints from before one sprint had one branch.
-    They end the way they started: units one after another, or a pull request each."""
+def one_checkout(project_id, on=True):
+    """Sprints from here on are planned while the project is Solo: their units share
+    the sprint's checkout and go one after another. A Solo project starts no sprint,
+    so the person changes it after the start, and back once PLN is at work."""
     if not on:
-        sql("DROP TRIGGER earlier_flow ON runs; DROP FUNCTION earlier_flow()")
+        sql("DROP TRIGGER solo ON runs; DROP TRIGGER small ON runs; DROP FUNCTION mode_to()")
         return
-    sql("""CREATE FUNCTION earlier_flow() RETURNS trigger LANGUAGE plpgsql AS
-           $$ BEGIN NEW.delivery := NEW.delivery - 'flow'; RETURN NEW; END $$;
-           CREATE TRIGGER earlier_flow BEFORE INSERT ON runs FOR EACH ROW
-           WHEN (NEW.delivery IS NOT NULL) EXECUTE FUNCTION earlier_flow()""")
+    sql(f"""CREATE FUNCTION mode_to() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN UPDATE projects SET mode=TG_NAME WHERE id='{project_id}'; RETURN NULL; END $$;
+            CREATE TRIGGER solo AFTER INSERT ON runs FOR EACH ROW
+            WHEN (NEW.kind='sprint' AND NEW.status='queued') EXECUTE FUNCTION mode_to();
+            CREATE TRIGGER small AFTER UPDATE ON runs FOR EACH ROW
+            WHEN (OLD.progress IS DISTINCT FROM NEW.progress
+                  AND NEW.progress='PLN is checking the scope and test environment') EXECUTE FUNCTION mode_to()""")
 
 
 def wait_for(result, expected, project=None, timeout=30, limit=None):

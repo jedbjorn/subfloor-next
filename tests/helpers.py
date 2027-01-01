@@ -282,7 +282,7 @@ def shared_limits(h, project, fresh, profile, medium):
     state = h.request("state?conversation=" + dev["conversation_id"])
     assert state["runs"][-1]["subagents"] == 4
     assert next(a["work"] for a in state["agent_work"] if a["role"] == "DEV")["subagents"] == 4
-    planner = w.batch(project, "planner", 4, role="PLN", remote=h.USER, note="You choose the model.")
+    planner = w.batch(project, "planner", 4, role="PLN", remote=h.USER, note="Use them on your own model.")
     w.check(planner, 4, 4, "planner", 4)
     assert len(list((profile / ".codex" / "holds").glob("planner*.started"))) == 4
     reviewer = w.batch(project, "reviewer", 3, role="REV")

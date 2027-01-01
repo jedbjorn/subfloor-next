@@ -398,7 +398,12 @@ def boxes(h, ops, project, fresh):
     (h.fixture_home / "fleet-release").touch()
     try:
         until(gate.read_text, "the command preflight")
-        api(accept, {"revision": revision}, status=409)
+        # An accept waits for the command and takes nothing meanwhile.
+        try:
+            api(accept, {"revision": revision}, timeout=1)
+            raise AssertionError("accepted during a command")
+        except TimeoutError:
+            assert box.owner()["box"]["state"] == "needs_look"
         assert not box.lease() and (box.root / "opt/left").is_dir()
     finally:
         gate.unlink(missing_ok=True)

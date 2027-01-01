@@ -209,6 +209,7 @@ fi
 
     sql = box.h.sql
     endpoint = f"machines/{box.machine}/test-box/recheck"
+    accept = f"machines/{box.machine}/test-box/accept"
 
     def recheck(ok):
         revision = box.owner()["box"]["revision"]
@@ -220,7 +221,7 @@ fi
     assert sql(f"SELECT reference->'ubuntu-proof' ? 'v2' FROM test_boxes WHERE machine_id='{box.machine}'") == "t"
 
     # Who asks while the host checks the same finding gets the result of that
-    # check, also with the revision from before it.
+    # check, also with the revision from before it. So does who accepts it.
     hold, held = root / "fake-state/hold-check", root / "fake-state/check-held"
     ports = root / "fakebin/ss"
     stock_ports = ports.read_text()
@@ -233,13 +234,38 @@ fi
                      look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
             until(held.exists, "the host's own check")
             seen = {"revision": box.owner()["box"]["revision"]}
-            asked = pool.submit(box.h.request, endpoint, seen, timeout=60)
-            assert not wait([asked], timeout=.5).done, asked.result()
+            asked = [pool.submit(box.h.request, to, seen, timeout=60) for to in (endpoint, accept)]
+            assert not wait(asked, timeout=.5).done
         finally:
             hold.unlink()
-        assert asked.result() == {"ok": True} and box.owner()["box"]["state"] == "idle"
-    assert box.h.request(endpoint, seen) == {"ok": True}
+        assert [a.result() for a in asked] == [{"ok": True}] * 2 and box.owner()["box"]["state"] == "idle"
+        assert box.h.request(endpoint, seen) == {"ok": True}
+        # Accepted is what was seen. When the check finds something else, the
+        # accept is refused with the new finding; an unchanged one is accepted.
+        blocker = root / "etc/sudoers"
+        blocker.touch()
+        sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
+                 look='{{"reason":"changes","residue":["path added: /etc/seen"]}}' WHERE machine_id='{box.machine}'""")
+        for status in (409, 200):
+            held.unlink()
+            hold.touch()
+            try:
+                seen = {"revision": box.owner()["box"]["revision"]}
+                checked = pool.submit(box.h.request, endpoint, seen, timeout=60)
+                until(held.exists, "the recheck")
+                accepted = pool.submit(box.h.request, accept, seen, status=status, timeout=60)
+                assert not wait([accepted], timeout=.5).done
+            finally:
+                hold.unlink()
+            assert checked.result() == {"ok": False}
+            if status == 409:
+                assert "/etc/sudoers" in accepted.result()["error"] and box.owner()["box"]["state"] == "needs_look"
+            else:
+                assert accepted.result() == {"ok": True} and box.owner()["box"]["cleanup"]["result"] == "accepted"
+    blocker.unlink()
     ports.write_text(stock_ports)
+    sql(f"UPDATE test_boxes SET state='needs_look',look='{{\"reason\":\"setup\"}}',reference=NULL,revision=revision+1 WHERE machine_id='{box.machine}'")
+    recheck(True)
 
     # Report an interrupted return without a note, as when inventory was
     # unavailable. An apparently tidy filesystem cannot attest process exit.

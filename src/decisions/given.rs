@@ -55,13 +55,17 @@ struct Row {
 }
 
 impl Row {
-    fn place(&self) -> &'static str {
-        match self.list.as_str() {
-            "stream" => "stream decision",
-            "related" => "related decision",
-            "project" => "whole-project decision",
-            "preference" => "project preference",
-            _ => "global preference",
+    /// Which list it is in. `of`: the stream whose lists these are, when it
+    /// is not the one of the chat's card.
+    fn place(&self, of: Option<&str>) -> String {
+        match (self.list.as_str(), of) {
+            ("stream", None) => "stream decision".into(),
+            ("stream", Some(stream)) => format!("{stream} decision"),
+            ("related", None) => "related decision".into(),
+            ("related", Some(stream)) => format!("decision related to {stream}"),
+            ("project", _) => "whole-project decision".into(),
+            ("preference", _) => "project preference".into(),
+            _ => "global preference".into(),
         }
     }
 
@@ -85,6 +89,11 @@ impl Row {
     /// One entry in one line: its number, what it says, where it came from
     /// and how it was read.
     fn shown(&self) -> String {
+        self.line(false)
+    }
+
+    /// `short`: where it came from by its number alone.
+    fn line(&self, short: bool) -> String {
         let mut text = match self.number {
             Some(number) => format!("Decision #{number} · {}", self.title),
             None => self.title.clone(),
@@ -95,7 +104,8 @@ impl Row {
             &self.made_on
         };
         if let Some(from) = from {
-            text += &format!(" · from {from}");
+            let number = from.split(" · ").next().unwrap_or_default();
+            text += &format!(" · from {}", if short { number } else { from });
         }
         if let Some(mark) = mark(self.mark.as_deref()) {
             text += &format!(" · {mark}");
@@ -133,7 +143,17 @@ pub(crate) struct Given {
     rows: Vec<Row>,
     /// "Stream #N · name" of the feature the work is on.
     stream: Option<String>,
+    /// The stream whose lists these are, where no card brought them.
+    of: Option<String>,
     at: String,
+}
+
+/// One thing that is not as a session was told, in one line.
+pub(crate) struct Difference {
+    /// The entry it is about: two lists can hold the same one.
+    pub id: Uuid,
+    pub impact: f64,
+    pub text: String,
 }
 
 /// `request` only ranks the long records that do not all fit.
@@ -144,20 +164,58 @@ pub(crate) async fn read(
     feature: Option<Uuid>,
     request: &str,
 ) -> sqlx::Result<Given> {
-    let (at, stream): (String, Option<String>) = sqlx::query_as(
-        "SELECT clock_timestamp()::text,(SELECT 'Stream #'||n.number||' · '||s.name FROM features f
-            JOIN streams s ON s.id=f.stream_id JOIN stream_numbers n ON n.stream_id=s.id
-            WHERE f.id=$1 AND f.project_id=$2)",
+    let (at, id, stream): (String, Option<Uuid>, Option<String>) = sqlx::query_as(
+        "SELECT clock_timestamp()::text,s.id,'Stream #'||n.number||' · '||s.name
+         FROM (SELECT 1) one LEFT JOIN features f ON f.id=$1 AND f.project_id=$2
+         LEFT JOIN streams s ON s.id=f.stream_id LEFT JOIN stream_numbers n ON n.stream_id=s.id",
     )
     .bind(feature)
     .bind(project)
     .fetch_one(&mut *db)
     .await?;
-    // Newest first by when the person said it: a line distilled today from
-    // an old record is as old as the record.
-    let rows = sqlx::query_as(
-        "WITH card AS (SELECT stream_id FROM features WHERE id=$3 AND project_id=$2)
-         SELECT e.id,CASE WHEN e.kind='decision' THEN held.list WHEN e.project_id IS NULL THEN 'global'
+    let rows = rows(db, person, project, id, feature, request, false).await?;
+    Ok(Given {
+        rows,
+        stream,
+        of: None,
+        at,
+    })
+}
+
+/// The lists of one stream alone, `named` "Stream #N": its decisions and
+/// those related to it, by the same rule and in the same order.
+pub(crate) async fn of_stream(
+    db: &mut PgConnection,
+    person: &str,
+    project: Uuid,
+    stream: Uuid,
+    named: &str,
+) -> sqlx::Result<Given> {
+    let at = sqlx::query_scalar("SELECT clock_timestamp()::text")
+        .fetch_one(&mut *db)
+        .await?;
+    let rows = rows(db, person, project, Some(stream), None, "", true).await?;
+    Ok(Given {
+        rows,
+        stream: None,
+        of: Some(named.to_owned()),
+        at,
+    })
+}
+
+/// Newest first by when the person said it: a line distilled today from an
+/// old record is as old as the record. `alone`: the stream's lists only.
+async fn rows(
+    db: &mut PgConnection,
+    person: &str,
+    project: Uuid,
+    stream: Option<Uuid>,
+    feature: Option<Uuid>,
+    request: &str,
+    alone: bool,
+) -> sqlx::Result<Vec<Row>> {
+    sqlx::query_as(
+        "SELECT e.id,CASE WHEN e.kind='decision' THEN held.list WHEN e.project_id IS NULL THEN 'global'
                 ELSE 'preference' END AS list,e.mark,n.number,e.body,
             CASE WHEN e.line THEN e.body ELSE decision_title(e.body) END AS title,e.line,
             coalesce(e.impact,0.5)::float8 AS impact,
@@ -167,43 +225,61 @@ pub(crate) async fn read(
                 JOIN stream_numbers sn ON sn.stream_id=s.id WHERE s.id=e.stream_id AND held.list='related') AS home,
             (SELECT max(coalesce(r.score,1))::float8 FROM decision_related r
                 WHERE r.decision_id=e.id AND r.removed_by IS NULL AND held.list='related'
-                  AND r.stream_id IN (SELECT split_from((SELECT stream_id FROM card)))) AS score,
+                  AND r.stream_id IN (SELECT split_from($5))) AS score,
             e.distilled_from,
             EXISTS(SELECT FROM feature_decisions l WHERE l.decision_id=e.id AND l.feature_id=$3) AS linked,
             ts_rank(to_tsvector('english',e.body),
                 replace(plainto_tsquery('english',left($4,1000))::text,' & ',' | ')::tsquery) AS rank
          FROM entries_given($1,$2) e
-         LEFT JOIN decisions_for($1,$2,(SELECT stream_id FROM card)) held ON held.id=e.id
+         LEFT JOIN decisions_for($1,$2,$5) held ON held.id=e.id
          LEFT JOIN decision_numbers n ON n.decision_id=e.id
-         WHERE e.kind='preference' OR held.list IS NOT NULL
+         WHERE CASE WHEN $6 THEN held.list IN ('stream','related')
+            ELSE e.kind='preference' OR held.list IS NOT NULL END
          ORDER BY entry_said(e.id) DESC,e.id",
     )
     .bind(person)
     .bind(project)
     .bind(feature)
     .bind(request)
+    .bind(stream)
+    .bind(alone)
     .fetch_all(&mut *db)
-    .await?;
-    Ok(Given { rows, stream, at })
+    .await
 }
 
 impl Given {
+    /// The stream's own decisions, newest first. Then the ten related ones
+    /// with the highest score, the newest first among equals, and how many
+    /// more there are.
+    fn held(&self) -> (Vec<&Row>, Vec<&Row>, usize) {
+        let own = self.rows.iter().filter(|r| r.list == "stream").collect();
+        let mut related: Vec<&Row> = self.rows.iter().filter(|r| r.list == "related").collect();
+        related.sort_by(|a, b| b.score.unwrap_or(1.0).total_cmp(&a.score.unwrap_or(1.0)));
+        let more = related.len().saturating_sub(SHOWN);
+        related.truncate(SHOWN);
+        (own, related, more)
+    }
+
+    /// The same two lists in short lines, a long record by its title, and
+    /// how many related ones there are in all.
+    pub(crate) fn short(&self) -> (Vec<String>, Vec<String>, usize) {
+        let (own, related, more) = self.held();
+        let all = related.len() + more;
+        let short = |rows: Vec<&Row>| rows.iter().map(|r| r.line(true)).collect();
+        (short(own), short(related), all)
+    }
+
     /// The three lists of decisions under `heading`, and the decisions in
     /// them. Empty when the person has none here.
     pub(crate) fn decisions(&self, heading: &str) -> (String, Vec<Uuid>) {
-        // The ten related decisions with the highest score, the newest
-        // first among equals.
-        let mut related: Vec<&Row> = self.rows.iter().filter(|r| r.list == "related").collect();
-        related.sort_by(|a, b| b.score.unwrap_or(1.0).total_cmp(&a.score.unwrap_or(1.0)));
-        let more_related = related.len().saturating_sub(SHOWN);
-        related.truncate(SHOWN);
+        let (own, related, more_related) = self.held();
         let lists = [
             (
                 format!(
                     "Stream decisions, {}",
                     self.stream.as_deref().unwrap_or_default()
                 ),
-                self.rows.iter().filter(|r| r.list == "stream").collect(),
+                own,
                 0,
             ),
             ("Related decisions".to_owned(), related, more_related),
@@ -300,23 +376,28 @@ impl Given {
         json!({"at":self.at,"has":has})
     }
 
-    /// The one note for a chat that keeps its session: only what differs
-    /// from `had`, the part it kept. Empty when nothing does.
-    pub(crate) async fn note(
+    /// What differs from `had`, the part a chat that keeps its session
+    /// kept. `also`: the other parts of that session. An entry it was told
+    /// in one of their lists is not new to it here.
+    pub(crate) async fn changes(
         &self,
         db: &mut PgConnection,
         had: &Value,
+        also: &[&Value],
         conversation: Uuid,
-    ) -> sqlx::Result<String> {
-        let mut known: HashMap<Uuid, String> = had["has"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, state)| Some((id.parse().ok()?, state.as_str()?.to_owned())))
-            .collect();
+    ) -> sqlx::Result<Vec<Difference>> {
+        let mut known: HashMap<Uuid, String> = held(had).collect();
+        for (id, state) in also.iter().flat_map(|part| held(part)) {
+            if self.rows.iter().any(|r| r.id == id) {
+                known.entry(id).or_insert(state);
+            }
+        }
+        let here: HashSet<Uuid> = self.rows.iter().map(|r| r.id).collect();
         // What this chat filed since then it has, as filed: only what was
-        // done to it afterwards is a difference.
-        let filed: Vec<Uuid> = sqlx::query_scalar(
+        // done to it afterwards is a difference. The lists of one stream
+        // never had what was filed elsewhere. What is taken back before they
+        // showed it, the session's own lists tell.
+        let mut filed: Vec<Uuid> = sqlx::query_scalar(
             "SELECT entry_id FROM entry_jobs
              WHERE conversation_id=$1 AND why='filed' AND queued_at>$2::timestamptz",
         )
@@ -324,6 +405,7 @@ impl Given {
         .bind(had["at"].as_str())
         .fetch_all(&mut *db)
         .await?;
+        filed.retain(|id| self.of.is_none() || here.contains(id));
         // Placed elsewhere since, by the engine or the person, it is told
         // even where it still holds for this chat.
         let moved: HashSet<Uuid> = sqlx::query_scalar(
@@ -343,7 +425,6 @@ impl Given {
             let state = if moved.contains(&id) { MOVED } else { FILED };
             known.entry(id).or_insert_with(|| state.into());
         }
-        let here: HashSet<Uuid> = self.rows.iter().map(|r| r.id).collect();
         let left: Vec<Uuid> = known
             .keys()
             .filter(|id| !here.contains(id))
@@ -360,13 +441,24 @@ impl Given {
         .bind(&left)
         .fetch_all(&mut *db)
         .await?;
-        Ok(differences(&self.rows, &known, &gone))
+        Ok(differences(&self.rows, &known, &gone, self.of.as_deref()))
     }
 }
 
-/// One line for each difference, the ten with the highest impact when there
-/// are more. A long record that was distilled is none, nor are its lines.
-fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> String {
+/// The entries a part holds, with their state.
+fn held(part: &Value) -> impl Iterator<Item = (Uuid, String)> {
+    (part["has"].as_object().into_iter().flatten())
+        .filter_map(|(id, state)| Some((id.parse().ok()?, state.as_str()?.to_owned())))
+}
+
+/// One line for each difference. A long record that was distilled is none,
+/// nor are its lines.
+fn differences(
+    rows: &[Row],
+    known: &HashMap<Uuid, String>,
+    gone: &[Gone],
+    of: Option<&str>,
+) -> Vec<Difference> {
     // The entries whose own line says what they stand in place of.
     let mut told: HashSet<Uuid> = HashSet::new();
     // What stands in place of entries this session has.
@@ -374,7 +466,7 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
     for old in gone.iter().filter(|g| g.now != g.id) {
         replaced.entry(old.now).or_default().push(old);
     }
-    let mut lines: Vec<(f64, String)> = Vec::new();
+    let mut lines = Vec::new();
     for row in rows {
         let had = known.get(&row.id).map(String::as_str);
         let text = match had {
@@ -382,11 +474,11 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
             Some(had) if had.len() > 1 && row.mark.is_none() => {
                 format!(
                     "Changed, {}: {} · it applies again",
-                    row.place(),
+                    row.place(of),
                     row.shown()
                 )
             }
-            Some(_) => format!("Changed, {}: {}", row.place(), row.shown()),
+            Some(_) => format!("Changed, {}: {}", row.place(of), row.shown()),
             None if row.distilled_from.is_some_and(|d| known.contains_key(&d)) => continue,
             None => match replaced.get(&row.id) {
                 Some(old) => {
@@ -400,9 +492,9 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
                     } else {
                         numbers.join(" and ")
                     };
-                    format!("In place of {old}, {}: {}", row.place(), row.shown())
+                    format!("In place of {old}, {}: {}", row.place(of), row.shown())
                 }
-                None => format!("New {}: {}", row.place(), row.shown()),
+                None => format!("New {}: {}", row.place(of), row.shown()),
             },
         };
         let long = match row.number.filter(|_| row.long()) {
@@ -411,7 +503,11 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
             }
             None => String::new(),
         };
-        lines.push((row.impact, format!("{text}{long}")));
+        lines.push(Difference {
+            id: row.id,
+            impact: row.impact,
+            text: format!("{text}{long}"),
+        });
     }
     for old in gone {
         if told.contains(&old.now) || old.retired_why.as_deref() == Some("distilled") {
@@ -420,6 +516,7 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
         // What took its place can be an entry the session has already, as
         // told before or as filed by it: that entry gets no line, this does.
         let by = rows.iter().find(|r| r.id == old.now);
+        let here = of.map_or("here".to_owned(), |stream| format!("for {stream}"));
         let text = match (by, &old.place, old.current) {
             (Some(by), ..) => {
                 format!(
@@ -429,26 +526,38 @@ fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> St
                 )
             }
             (None, Some(place), true) => {
-                format!("No longer holds here: {} · now for {place}", old.shown())
+                format!("No longer holds {here}: {} · now for {place}", old.shown())
             }
-            (None, None, true) => format!("No longer holds here: {}", old.shown()),
+            (None, None, true) => format!("No longer holds {here}: {}", old.shown()),
             (None, _, false) => format!("No longer in force: {}", old.shown()),
         };
-        lines.push((old.impact, text));
+        lines.push(Difference {
+            id: old.id,
+            impact: old.impact,
+            text,
+        });
     }
+    lines
+}
+
+/// The one note for a chat that keeps its session: what differs from what it
+/// was told, the ten with the highest impact when there are more. Nothing
+/// when nothing does.
+pub(crate) fn note(mut lines: Vec<Difference>) -> String {
+    let mut told = HashSet::new();
+    lines.retain(|line| told.insert(line.id));
     if lines.is_empty() {
         return String::new();
     }
-    lines.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut note = String::from(
-        "This person's decisions and preferences changed. Only these differ; the rest stand.\n",
-    );
-    for (_, line) in lines.iter().take(SHOWN) {
-        note += &format!("- {line}\n");
+    lines.sort_by(|a, b| b.impact.total_cmp(&a.impact));
+    let mut note =
+        String::from("What this chat was told changed. Only these differ; the rest stand.\n");
+    for line in lines.iter().take(SHOWN) {
+        note += &format!("- {}\n", line.text);
     }
     if lines.len() > SHOWN {
         note += &format!(
-            "{} more differences are not listed: project_records, kind decision, has the current decisions.\n",
+            "{} more differences are not listed: project_records has the records as they are now.\n",
             lines.len() - SHOWN
         );
     }
@@ -472,10 +581,15 @@ mod tests {
         }
     }
 
+    fn differences(rows: &[Row], known: &HashMap<Uuid, String>, gone: &[Gone]) -> String {
+        note(super::differences(rows, known, gone, None))
+    }
+
     fn given(rows: Vec<Row>) -> Given {
         Given {
             rows,
             stream: Some("Stream #2 · Billing".into()),
+            of: None,
             at: String::new(),
         }
     }
@@ -664,7 +778,7 @@ mod tests {
         assert_eq!(
             note,
             format!(
-                "This person's decisions and preferences changed. Only these differ; the rest stand.\n\
+                "What this chat was told changed. Only these differ; the rest stand.\n\
                  - In place of Decision #1 and Decision #5, stream decision: Decision #9 · Prices in euros with two decimals\n\
                  - Changed, stream decision: Decision #2 · Merge when green · One case: it changes nothing else\n\
                  - Changed, whole-project decision: Decision #3 · Ship on Fridays\n\
@@ -686,7 +800,13 @@ mod tests {
         // told again.
         let sqlite = row("stream", Some(16), "Use SQLite");
         let postgres = Uuid::new_v4();
-        let dead = [was(postgres, sqlite.id, "replaced", Some(15), "Use Postgres")];
+        let dead = [was(
+            postgres,
+            sqlite.id,
+            "replaced",
+            Some(15),
+            "Use Postgres",
+        )];
         for state in ["s", FILED] {
             let had = HashMap::from([(postgres, "s".to_owned()), (sqlite.id, state.to_owned())]);
             assert_eq!(
@@ -694,7 +814,9 @@ mod tests {
                     .lines()
                     .skip(1)
                     .collect::<Vec<_>>(),
-                ["- No longer in force: Decision #15 · Use Postgres · replaced by Decision #16 · Use SQLite"]
+                [
+                    "- No longer in force: Decision #15 · Use Postgres · replaced by Decision #16 · Use SQLite"
+                ]
             );
         }
         // A session without it is told of both in the one line.

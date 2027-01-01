@@ -556,21 +556,6 @@ pub(super) async fn unplace(repo: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Move a conversation's worktree without edits of its own to `commit`. Its
-/// recorded base stays, so its changes are everything since then.
-pub(super) async fn move_to(path: &Path, commit: &str) -> Result<()> {
-    let path = fs::canonicalize(path).await?;
-    top_level(&path).await?;
-    let clean = query(&path, &["rev-parse", "--verify", "HEAD^{tree}"]).await?;
-    ensure!(
-        query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD"
-            && task_tree(&path, true).await? == clean,
-        "The sprint's own worktree has edits"
-    );
-    query(&path, &["checkout", "--detach", "--quiet", commit]).await?;
-    Ok(())
-}
-
 /// A tree merged with a later commit of the default branch.
 pub(crate) struct Merged {
     pub tree: String,
@@ -684,13 +669,6 @@ pub(super) async fn sync(path: &Path, before: Option<&str>, tip: &str, tree: &st
         .args(NOTES);
     let names = process::output(&mut list, 4 << 20).await?;
     fs::write(brought(&path).await?, names).await?;
-    Ok(())
-}
-
-/// The work until here is on the default branch: later work in this
-/// conversation is measured from where its worktree is now.
-pub(super) async fn settle_base(path: &Path) -> Result<()> {
-    query(path, &["update-ref", BASE, "HEAD"]).await?;
     Ok(())
 }
 

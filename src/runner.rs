@@ -381,12 +381,6 @@ pub(crate) async fn unplace(repo: &Path, path: &Path) -> Result<()> {
     git::unplace(repo, path).await
 }
 
-pub(crate) async fn move_to(path: &Path, commit: &str) -> Result<()> {
-    timeout(Duration::from_secs(300), git::move_to(path, commit))
-        .await
-        .context("Timed out moving the worktree")?
-}
-
 pub(crate) use git::Merged;
 
 /// `tree` merged with the default branch at `tip`: see `git::merged_onto`. A
@@ -441,10 +435,6 @@ pub(crate) async fn sync(
     timeout(Duration::from_secs(300), work)
         .await
         .context("Timed out moving the worktree")?
-}
-
-pub(crate) async fn settle_base(path: &Path) -> Result<()> {
-    git::settle_base(path).await
 }
 
 pub(crate) async fn file_at(
@@ -1014,20 +1004,6 @@ pub(crate) async fn planned_checkout(job: &Job) -> Result<Outcome> {
         base: checkout.base,
         tree,
         diff,
-        ..Outcome::default()
-    })
-}
-
-/// The sprint's checkout after its units were merged. A change too large to
-/// show, or one this host will not repeat, leaves the code itself to read.
-pub(crate) async fn merged_checkout(job: &Job) -> Result<Outcome> {
-    let checkout = git::Checkout::prepare(job).await?;
-    let tree = checkout.snapshot().await?;
-    let patch = checkout.patch_from(&checkout.base, &tree, false).await;
-    Ok(Outcome {
-        base: checkout.base,
-        tree,
-        diff: patch.and_then(clean).unwrap_or_default(),
         ..Outcome::default()
     })
 }

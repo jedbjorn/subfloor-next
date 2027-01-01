@@ -10,7 +10,9 @@ use crate::{
     environments::{advice, operations},
     history,
     marks::Grant,
-    outputs, resume, roles,
+    outputs,
+    records::context::{self as streams, Reader},
+    resume, roles,
     runner::{self, Activity, Job},
     teammates,
 };
@@ -586,9 +588,7 @@ async fn context(
         dynamic += "\nEnd of saved spec. Give advice only. Do not approve a candidate, edit files, commit changes or start another review.\n";
     }
     instructions += WORK;
-    instructions += crate::helpers::DIRECTION;
-    instructions += " ";
-    instructions += crate::helpers::GUIDANCE;
+    instructions += &crate::helpers::guidance(a.role == "PLN");
     if let Some(choices) = &a.helpers {
         instructions += &crate::helpers::consult_guidance(choices);
     }
@@ -733,21 +733,50 @@ async fn context(
     }
     // A new session has the lists. One that goes on is told what differs
     // from the part it kept, once; one that was compacted gets the lists
-    // again. A session from before this part existed has them from its
-    // start. A step of reviewed work under way is told nothing.
+    // again, also when reviewed work goes on in it. A session from before
+    // this part existed has them from its start. Reviewed work is told
+    // nothing else.
+    // The streams its chat has read go the same way (`records::context`).
     let had = parts["entries"].take();
-    if history.session.is_none() || (plan.is_none() && (history.compacted || had.is_null())) {
-        if history.session.is_some() && history.compacted {
+    let reader = Reader {
+        chat: a.conversation_id,
+        person: &a.owner_login,
+        project: a.project_id,
+        card: a.feature_id,
+    };
+    let mut db = app.db.acquire().await?;
+    let held = streams::held(&mut db, a.conversation_id, &parts).await?;
+    let mut changes = Vec::new();
+    // `compacted` is only said of a session that goes on.
+    let whole = history.session.is_none() || history.compacted;
+    if whole || (plan.is_none() && had.is_null()) {
+        if history.compacted {
             notes += &entries;
         }
         parts["entries"] = given.part();
     } else if plan.is_none() {
-        let mut db = app.db.acquire().await?;
-        notes += &given.note(&mut db, &had, a.conversation_id).await?;
+        let also: Vec<&Value> = held.iter().map(|(_, part)| part).collect();
+        changes = given
+            .changes(&mut db, &had, &also, a.conversation_id)
+            .await?;
         parts["entries"] = given.part();
     } else {
-        parts["entries"] = had;
+        parts["entries"] = had.clone();
     }
+    let packets = if whole {
+        streams::packets(&mut db, &reader, &held, &mut parts).await?
+    } else if plan.is_some() {
+        // For a later editing session that starts over. This one has them.
+        streams::packets(&mut db, &reader, &held, &mut json!({})).await?
+    } else {
+        changes.extend(streams::changes(&mut db, &reader, &held, &had, &mut parts).await?);
+        String::new()
+    };
+    drop(db);
+    if history.compacted {
+        notes += &packets;
+    }
+    notes += &crate::decisions::given::note(changes);
     parts["kinds"][&kind] = json!(true);
     parts
         .as_object_mut()
@@ -847,6 +876,7 @@ async fn context(
     let mut seen = history.decisions;
     if history.session.is_none() || plan.is_some() {
         instructions += &entries;
+        instructions += &packets;
         if history.session.is_none() {
             seen = shown;
         }

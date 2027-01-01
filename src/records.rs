@@ -9,12 +9,14 @@
 //! Scope is the run's project under its owner's membership, checked on every
 //! call: numbers resolve inside that project only and every answer is
 //! scrubbed of vault values. Chat text is never read, but for the person's
-//! own sprints and quick fixes: what was asked and reported (`work`). Writes
+//! own sprints and quick fixes: what was asked and reported (`work`). The
+//! context of a stream comes in one call, once per chat (`context`). Writes
 //! carry the owner's authority through the app's own cores
 //! (`planning::save_*_in`, `decisions`), so validation, numbering, revisions
 //! and conflicts are the app's; each leaves a
 //! receipt on the turn (`run_record_writes`). A harness only carries the calls (`lead_tools`).
 mod benchmarks;
+pub(crate) mod context;
 mod read;
 pub(crate) use read::{cut, page};
 mod work;
@@ -50,12 +52,21 @@ macro_rules! flag_guidance {
     };
 }
 
+/// How any role gets oriented in a stream.
+macro_rules! context_guidance {
+    () => {
+        "Once per chat, kind context gives you a stream's decisions, features and flags in short lines: when you start a spec or work in a stream, or are unsure what the posture there is. "
+    };
+}
+
 /// Guidance where both tools are offered. One text for every kind of turn,
 /// so a chat keeps its native session across Ask, Build, sprint and
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a card is shipped once its whole spec is built, never for a part of it. Where the project publishes releases here, the release ships it. ",
+    "Project records: look up what you need with project_records instead of asking the person to paste it. ",
+    context_guidance!(),
+    "Keep the project's records current with update_project_record: a card is shipped once its whole spec is built, never for a part of it. Where the project publishes releases here, the release ships it. ",
     flag_guidance!(),
     crate::decisions::decision_guidance!(),
     " In an Ask, keep the flags, decisions and preferences of your own work current; change other existing records only as the person asked. In reviewed work the host records review findings and moves the card at the end.\n",
@@ -63,7 +74,9 @@ pub(crate) const GUIDANCE: &str = concat!(
 );
 /// Guidance for the independent delivery roles, which only read.
 pub(crate) const READ_GUIDANCE: &str = concat!(
-    "Look up project records with project_records instead of guessing.\n",
+    "Look up project records with project_records instead of guessing. ",
+    context_guidance!(),
+    "\n",
     crate::markdown_guidance!()
 );
 
@@ -85,6 +98,11 @@ pub(crate) struct Grant {
     feature: Option<Uuid>,
     /// A step of reviewed work, which only reads.
     step: bool,
+    /// A subagent or a release's live drive: no part of the chat's thread.
+    alone: bool,
+    /// The harness session this turn goes on in, and this start of it.
+    session: Option<Uuid>,
+    launch: Uuid,
     /// What this turn is told about benchmarks, and what its checks left.
     pub(crate) bench: crate::benchmarks::Bench,
 }
@@ -95,6 +113,7 @@ impl Grant {
     pub(crate) fn read_only(&self) -> Self {
         Self {
             step: true,
+            alone: true,
             bench: Default::default(),
             ..self.clone()
         }
@@ -148,6 +167,9 @@ impl Grant {
             role: role.to_owned(),
             feature,
             step: false,
+            alone: false,
+            session: None,
+            launch: Uuid::new_v4(),
             bench: Default::default(),
         }
     }
@@ -158,13 +180,19 @@ impl Grant {
 /// delivery roles (REV, PLN planning and conclusion), nothing elsewhere.
 /// A chat's turns all get the same tools, so a native session that keeps
 /// its tool definitions (Codex) can resume across them.
-pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
+pub(crate) fn offered(job: &Job) -> Option<(Grant, bool)> {
     let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
-    match job.kind.as_str() {
-        "ask" | "build" | "sprint" => Some((grant, !grant.step)),
-        "review" => Some((grant, false)),
-        _ => None,
-    }
+    let write = match job.kind.as_str() {
+        "ask" | "build" | "sprint" => !grant.step,
+        "review" => false,
+        _ => return None,
+    };
+    let grant = Grant {
+        session: job.session,
+        launch: Uuid::new_v4(),
+        ..grant.clone()
+    };
+    Some((grant, write))
 }
 
 /// The guidance for a project turn of `kind` on `provider`, matching
@@ -261,10 +289,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, benchmarks (current results of what was tested or measured), project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, benchmarks (current results of what was tested or measured), project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind context, once per chat: a stream's decisions, features and open flags in short lines, for the stream with that number or of this chat's card. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","rule","work","skill","benchmark"]},
+            "kind":{"type":"string","enum":["context","stream","feature","document","decision","flag","report","rule","work","skill","benchmark"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
@@ -318,11 +346,11 @@ pub(crate) struct Turn {
 }
 
 impl Turn {
-    pub(crate) fn new(grant: &Grant, write: bool) -> Self {
+    pub(crate) fn new(grant: Grant, write: bool) -> Self {
         Self {
             grant: Grant {
                 step: !write,
-                ..grant.clone()
+                ..grant
             },
             write,
             state: Arc::default(),

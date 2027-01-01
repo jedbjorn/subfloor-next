@@ -19,7 +19,7 @@ def exercise(h, project):
     editor = {"provider": "codex", "workload": "medium"}
     reader = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 
-    h.earlier_flow()  # Its units in one run, one prompt after another.
+    h.one_checkout(pid)  # Its units in one run, one prompt after another.
 
     def sprint(prompt, expected):
         created = h.request(path + "/runs", {

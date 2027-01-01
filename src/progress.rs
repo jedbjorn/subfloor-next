@@ -167,7 +167,7 @@ fn timed(query: &str) -> String {
     format!(
         "WITH measured AS (
             SELECT t.* FROM timed_deliveries t
-            -- Units side by side wait for merges, which measure people.
+            -- A sprint with units side by side waits for them, and for people with them.
             WHERE t.delivery->>'parallel' IS NULL AND t.delivery->>'branch' IS NULL AND NOT EXISTS (
               SELECT FROM jsonb_array_elements(t.delivery->'units') AS units(item)
               WHERE item->>'state' IS DISTINCT FROM 'done'

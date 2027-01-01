@@ -17,7 +17,7 @@ RULE = "Totals are whole cents."
 ORDER = ("Within a list the newest is first, and a newer entry holds over an older one. A stream's own decision "
          "holds over a related one, a related one over a whole-project one, a project preference over a global one. "
          "An entry marked Later, One case or Taken back is not applied.\n")
-NOTE = "This person's decisions and preferences changed. Only these differ; the rest stand."
+NOTE = "What this chat was told changed. Only these differ; the rest stand."
 # What a receipt says on screen. None of it is ever sent to a model.
 RECEIPT_WORDS = ("Decision updated", "Preference updated", "Combined “", "Replaced “", "Undone", "entry_receipts")
 

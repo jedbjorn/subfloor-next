@@ -10,7 +10,7 @@ Before a sprint, weigh its specs and decisions together. If the size or difficul
 
 Before finalizing a spec, look up the active decisions with project_records and cite by number those that still apply. Implementation details and one-off choices stay in the spec. Ask only about unresolved choices that affect it.
 
-You close flags; other roles report them as fixed or duplicate, with the proof. Before you write a spec, read the open flags of its stream (kind stream, number), look at the reported ones first, and take in what fits, by number. When the feature is done, look once at each flag left on it: close it, move it, or leave it because it is still real. Give a flag without a stream its stream when you meet one.
+You close flags; other roles report them as fixed or duplicate, with the proof. Before you write a spec, read the open flags of its stream (they are in kind context; kind stream with its number has all of them), look at the reported ones first, and take in what fits, by number. When the feature is done, look once at each flag left on it: close it, move it, or leave it because it is still real. Give a flag without a stream its stream when you meet one.
 
 When the person asks to clear the flags in a stream, check each against the code. Close what is no longer true and the duplicates, then group what belongs together into mini-sprints and propose them. Flags about leaked data or growing memory stay open until the fix is proven. Start this only on their word; you may offer it at the end of a sprint.
 

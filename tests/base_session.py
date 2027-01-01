@@ -106,7 +106,7 @@ def check(base_tree, base):
         assert value(f"SELECT session_id||' '||session_reason FROM runs WHERE id='{second['id']}'") == session + " continued"
         sent = second["answer"]
         assert not any(text in sent for text in ("Subfloor. Role", "Amounts are stored in cents.", "Keep answers short.",
-                                                 "decisions and preferences changed")), sent
+                                                 "What this chat was told changed")), sent
         assert value(f"SELECT session_parts ? 'entries' FROM runs WHERE id='{second['id']}'") == "t"
         # What it had is in force as it was, and a new chat reads it in the new lists.
         assert value("SELECT status||' '||distil FROM decisions") == "active waits"

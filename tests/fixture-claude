@@ -715,6 +715,7 @@ else:
 lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if every_tool else []
 advice = prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:"))
+advice = advice or prompt.startswith("Subfloor. You are a read-only research subagent.")
 small = prompt.startswith(("Subfloor. Summarize the output of ", "Subfloor. Describe "))
 assert ("--no-session-persistence" in args) is (closing or snapshot and (guides or small))
 if closing:
@@ -977,6 +978,10 @@ if "CONSULT " in request:
     sys.dont_write_bytecode = True
     import fixture_helpers
     lead_extra = fixture_helpers.consult(request, lead_call)
+if "READER " in (request or prompt) and "Role " in prompt[:20]:
+    sys.dont_write_bytecode = True
+    import fixture_helpers
+    lead_extra += fixture_helpers.reader(request or prompt, prompt, lead_call)
 if can_ask:
     lead_extra += fixture_questions.lead(request, prompt, lead_call)
 if "report usage" in request:
@@ -1058,6 +1063,7 @@ elif readonly:
                 tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
         if not shell:
             fixture_marks.through(lead_call)
+        fixture_delivery.context(_config, "review", resumed, lead_call)
         answer = fixture_delivery.review(prompt)
     elif "MANAGE_DIRECTIVE" in request:
         # PLN acts on a sprint on the operator's word.

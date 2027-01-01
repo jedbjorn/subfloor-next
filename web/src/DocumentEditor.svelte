@@ -32,6 +32,8 @@
   let error = $state('')
   let confirm = $state(false)
   let current = $derived(existing && ws.plan.docs.find(d => d.id === existing.id))
+  // What a restore replaces: the document as it is now.
+  let replaced = $derived(current ?? existing)
   // Another save meanwhile stays in the history. Only what can no longer be written stops this one.
   let closed = $derived(existing && (!current || current.frozen))
   let missing = $derived(linked && !featureFor(linked))
@@ -78,18 +80,18 @@
           {/if}
         </div>
       {/if}
-      {#if restore && existing}
+      {#if restore && replaced}
         <div class="restore small">
-          <strong>Restoring v{restore.revision} over v{(current ?? existing).revision}</strong>
-          <p>Current · {documentLabel(existing)}</p>
-          {#if existing.feature_id !== (linked || null)}
-            <p>{existing.feature_id ? featureLabel(featureFor(existing.feature_id)) : 'No feature'} → {linked ? featureLabel(featureFor(linked)) : 'No feature'}</p>
+          <strong>Restoring v{restore.revision} over v{replaced.revision}</strong>
+          <p>Current · {documentLabel(replaced)}</p>
+          {#if replaced.feature_id !== (linked || null)}
+            <p>{replaced.feature_id ? featureLabel(featureFor(replaced.feature_id)) : 'No feature'} → {linked ? featureLabel(featureFor(linked)) : 'No feature'}</p>
           {/if}
-          {#if existing.title !== title.trim() || existing.kind !== kind}
+          {#if replaced.title !== title.trim() || replaced.kind !== kind}
             <p>New {kind === 'spec' ? 'spec' : 'document'} title · <bdi>{title.trim()}</bdi></p>
           {/if}
           <p>Saving publishes a new revision.</p>
-          {#if existing.retired !== retired}<p>{retired ? 'Active → Retired' : 'Retired → Active'}</p>{/if}
+          {#if replaced.retired !== retired}<p>{retired ? 'Active → Retired' : 'Retired → Active'}</p>{/if}
         </div>
       {/if}
       <div class="row wrap">

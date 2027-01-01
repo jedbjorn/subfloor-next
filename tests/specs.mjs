@@ -242,6 +242,31 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('doc'), spec)
   assert.deepEqual(issues, [])
   console.log('✓ Ordinary follow-ups, private reports on a narrow phone, manual sharing and original chat and document links')
+
+  // A last paragraph is taken out while someone else rewrites it: the later save stays.
+  const steps = async () => (await page.request.get(endpoint + '/docs/' + standalone)).json()
+  await page.goto(origin + link(standalone))
+  await edit(page, '# Steps\n\nKeep this.\n\nOld step.')
+  await phone.goto('https://subfloor.example.ts.net' + link(standalone))
+  await click(phone, 'Edit')
+  assert.match(await field(phone, 'Markdown').inputValue(), /Old step/)
+  await edit(page, '# Steps\n\nKeep this.\n\nNew step.')
+  await page.locator('dialog[open]').waitFor({ state: 'detached' })
+  const before = (await steps()).revision
+  await field(phone, 'Markdown').fill('# Steps\n\nKeep this.')
+  await click(phone, 'Save changes')
+  await phone.locator('dialog[open]').waitFor({ state: 'detached' })
+  assert.deepEqual((({ revision, body }) => [revision, body])(await steps()), [before + 1, '# Steps\n\nKeep this.'])
+  // A restore names the revision it replaces, also when that one is new.
+  await page.reload()
+  await restore(page, before)
+  await modal(page).getByText(`Restoring v${before} over v${before + 1}`).waitFor()
+  await edit(phone, '# Other steps')
+  await modal(page).getByText(`Restoring v${before} over v${before + 2}`).waitFor()
+  assert.match(await modal(page).locator('.restore').innerText(), new RegExp('Current · .* revision ' + (before + 2) + '\\n'))
+  await click(page, 'Cancel')
+  assert.deepEqual(issues, [])
+  console.log('✓ A paragraph taken out stays out when someone else rewrote it, and a restore names one current revision')
 } catch (error) {
   for (const tab of [page, phone]) console.error(tab.url(), (await tab.locator('body').innerText()).slice(-1600))
   console.error(issues)

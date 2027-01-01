@@ -53,6 +53,16 @@ test('a text that is saved already is not added twice', () => {
   assert.equal(merged('Which port?\nOld line', 'Which port?', 'Which port?\nOld line\n\nAnswer: any'), 'Which port?\n\nAnswer: any')
 })
 
+test('lines taken away from the end stay out, whatever became of them meanwhile', () => {
+  // The last paragraph, the last line, and all but the first line.
+  assert.equal(merged('A\n\nOld step', 'A', 'A\n\nNew step'), 'A')
+  assert.equal(merged('A\n\nOld step', 'A\n\n', 'A\n\nNew step'), 'A\n\n')
+  assert.equal(merged('make test\nmake lint', 'make test', 'make test\nmake docs'), 'make test')
+  assert.equal(merged('A\nB\nC', 'A', 'A\nOther\nC'), 'A')
+  assert.deepEqual(merged({ title: 'Steps', body: 'A\nOld' }, { title: 'Steps', body: 'A' }, { title: 'Plan', body: 'A\nNew' }),
+    { title: 'Plan', body: 'A' })
+})
+
 test('a flag without a text keeps the first words and the answer, once', () => {
   assert.equal(mergedBody('', 'Mine', 'Answer: any'), 'Mine\n\nAnswer: any')
   assert.equal(mergedBody('', 'Mine', 'Mine'), 'Mine')

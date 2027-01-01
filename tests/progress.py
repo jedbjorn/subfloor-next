@@ -278,8 +278,8 @@ def check(h, project, fresh):
     assert blocked["timing"]["steps"][0]["state"] == "stopped"
     print("✓ Question preset Build, reviewed mini, full repair, post-plan ETA, timing, stall and failure", flush=True)
 
-    # Units one after another: sprints from before the sprint branch.
-    sys.modules["__main__"].earlier_flow()
+    # Units one after another.
+    sys.modules["__main__"].one_checkout(pid)
     # Dispatch knows only the authorized cap. A plan choosing fewer turns
     # still belongs to that cohort. Never borrow the single-DEV history.
     chain = wait(sprint("UNITS_CHAIN TIMING_COLD PLN_ESTIMATE", max_units=4), "verified")

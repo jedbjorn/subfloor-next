@@ -141,22 +141,21 @@ def exercise(h, project):
     assert sql(sessions % run["id"]) == "2"
     print("✓ A repair waits for its job; after a large session it starts fresh", flush=True)
 
-    # 6. So does each unit of a sprint, in runs of their own and, in work from
-    # before the sprint branch, one after the other in one session. There only
-    # the first unit's prompt has the request, and with it the job.
-    for earlier in (False, True):
-        if earlier:
-            h.earlier_flow()
+    # 6. So does each unit of a sprint, in runs of their own and one after the
+    # other in one session. There only the first unit's prompt has the request,
+    # and with it the job.
+    for in_turn in (False, True):
+        if in_turn:
+            h.one_checkout(pid)
         run = launch("UNITS_PAIR JOB_WAIT:passes", kind="sprint", planner=DEV, max_units=4)
-        if earlier:
-            h.earlier_flow(False)
         done = h.wait_for(run, "verified", timeout=120)
-        count = 1 if earlier else 2
-        assert len(turns()) == count and all(t["resumed"] for t in turns()), (earlier, turns())
-        assert done["answer"].count("Acted on the results.") == count, (earlier, done["answer"])
-        if earlier:
+        count = 1 if in_turn else 2
+        assert len(turns()) == count and all(t["resumed"] for t in turns()), (in_turn, turns())
+        assert done["answer"].count("Acted on the results.") == count, (in_turn, done["answer"])
+        if in_turn:
             assert usage(done) == "plan,unit1,unit1,unit2,review,conclusion", usage(done)
             assert sql(f"SELECT count(DISTINCT session_id) FROM runs WHERE parent_run='{run['id']}' AND step='unit'") == "1"
+    h.one_checkout(pid, False)
     print("✓ Every unit of a sprint waits for its own job", flush=True)
 
     # 7. In an ordinary chat a job that ended before the answer brings its

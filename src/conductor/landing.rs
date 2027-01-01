@@ -20,7 +20,7 @@ pub(super) struct Unit {
     pub(super) run: Uuid,
 }
 
-/// Do what is due for a sprint with a branch of its own.
+/// Do what is due for a sprint.
 pub(super) async fn tend(app: &App, id: Uuid, due: Due) -> Result<()> {
     if due.start.is_empty() && due.report.is_none() && !due.conclude && due.land.is_empty() {
         return Ok(());
@@ -45,11 +45,8 @@ pub(super) async fn tend(app: &App, id: Uuid, due: Due) -> Result<()> {
             landed = true;
         }
     }
-    let seen: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
-        .fetch_one(&app.db)
-        .await?;
     for unit in &due.start {
-        let result = parallel::start(app, id, *unit, project.id, &repo, &tip, &seen).await;
+        let result = parallel::start(app, id, *unit, project.id, &repo, &tip).await;
         parallel::attempted(app, id, *unit, "start", result).await?;
     }
     if landed {

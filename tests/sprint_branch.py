@@ -341,6 +341,20 @@ def exercise(h, project, fresh):
     assert steps(run).count("review") == 2 and merged()[before:] == [n]
     shared = git("show", "main:shared.txt")
     assert "line 5 of the sprint" in shared and "line nine" in shared, shared
+    # GitHub wants the branch current and no file is in both: what passed still stands.
+    ci = ci_file.read_text()
+    run = sprint(unit("Strict note", write={"strict.txt": "s\n"}), unit("Strict other", write={"strict2.txt": "s\n"}))
+    stage(run, "merging")
+    n = until(lambda: watch(run), "its pull request")["number"]
+    commit("meanwhile.txt", "m\n")
+    ci_file.write_text(json.dumps({**json.loads(ci), "strict": True}))
+    allow(n)
+    first, kept = finished(run, 120)["delivery"]["rounds"]
+    ci_file.write_text(ci)
+    assert kept["sync"] == {"carried": 1, "checked": 1} and kept["check"] == "passed", kept
+    assert kept["tree"] != first["tree"] and "Not run again" in kept["verification"], kept
+    assert steps(run).count("check") == steps(run).count("review") == 1, steps(run)
+    assert merged()[-1] == n and {"strict.txt", "strict2.txt", "meanwhile.txt"} <= set(notes())
     # Closed on GitHub instead: the person decides what now.
     run = sprint(unit("Closed note", write={"closed.txt": "c\n"}), unit("Closed other", write={"closed2.txt": "c\n"}))
     stage(run, "merging")

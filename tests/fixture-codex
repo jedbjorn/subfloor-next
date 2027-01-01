@@ -599,6 +599,9 @@ if "RELEASE_SC " in request:
     import fixture_jobs
     lead_research += fixture_jobs.release(request)
 # The tools stay with the thread: a resumed one names none.
+if "READER " in request and "Role " in prompt[:20]:
+    import fixture_helpers
+    lead_research += fixture_helpers.reader(request, prompt, machine_call)
 if "BATCH " in request:
     import fixture_helpers
     lead_research += fixture_helpers.batch(request, prompt, machine_call)
@@ -611,6 +614,10 @@ if prompt.startswith("Subfloor. Decision agent."):
     import fixture_decisions
     assert snapshot and not resumed and not names and not list(Path.cwd().iterdir())
     aside = fixture_decisions.compile_memory(home_dir, params["model"], prompt, frame["params"].get("outputSchema"))
+elif prompt.startswith("Subfloor. You are a read-only research subagent."):
+    import fixture_helpers
+    assert readonly
+    aside = fixture_helpers.reads(prompt)
 elif prompt.startswith("Subfloor. You are a read-only subagent."):
     import fixture_helpers
     aside = fixture_helpers.worker(readonly, names)
@@ -735,6 +742,7 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     import fixture_marks
     # DEV repairs in its own conversation; REV and PLN always start fresh.
     assert readonly == reviewing and resumed == ("\nContinue this conversation: " in prompt)
+    fixture_delivery.context(home_dir, "review" if reviewing else "repair", resumed, machine_call)
     if pr_repair or ("Dependabot PR #" in prompt and Path("changes.patch").stat().st_size <= 65536):
         assert "Dependabot PR #" in prompt and (reviewing or pr_repair)
         command = "test ! -w . && " + ("test ! -s .git && cat package.json" if pr_repair else "cat changes.patch")

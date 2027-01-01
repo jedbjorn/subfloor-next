@@ -192,7 +192,7 @@ impl Sprint<'_> {
         current(self.app, self.id).await?;
         self.begin_linked(job).await?;
         let initial = runner::planned_checkout(job).await?;
-        let split = self.can_split(&initial).await?;
+        let split = self.can_split().await?;
         let (_, route_reason) = self.planner(job).await?;
         self.save(
             "planning",
@@ -359,7 +359,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         self.publish_conclusion(
             job,
             candidate,
-            Some(last),
+            last,
             closing,
             route_reason,
             stop,
@@ -409,7 +409,7 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
         &mut self,
         job: &mut Job,
         candidate: &Outcome,
-        round: Option<usize>,
+        round: usize,
         closing: Closing,
         route_reason: Option<String>,
         stop: &mut watch::Receiver<bool>,
@@ -420,7 +420,7 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
             usage: "conclusion",
             candidate,
             repair: None,
-            round,
+            round: Some(round),
             reason: route_reason.as_deref(),
             accept: Some(Closing::acceptable),
             beside: Default::default(),
@@ -428,10 +428,7 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
         let Some((_, closing, planner)) = self.marked(job, &turn, closing, stop).await? else {
             return Ok(());
         };
-        let message = match round {
-            Some(_) => format!("{}. {message}", self.plan.approval()),
-            None => message.to_owned(),
-        };
+        let message = format!("{}. {message}", self.plan.approval());
         self.finish(
             job,
             candidate,

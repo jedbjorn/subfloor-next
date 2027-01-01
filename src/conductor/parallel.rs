@@ -6,21 +6,13 @@
 //!
 //! Mechanics only, read from the record each time: a unit is ready once the
 //! units it requires are on the sprint's branch, and starts from there
-//! (`landing`). The rest of this file is a sprint from before that branch,
-//! which ends as it began: a pull request per unit, and a unit is ready once
-//! the ones it requires are merged; it starts from the default branch as
-//! GitHub has it then. The host fetches that; if it cannot, the start waits and is
-//! tried again. Nothing here merges or allows a merge: `github::merge` does,
-//! on the person's word. The sprint only says which merge it waits for. When
-//! the default branch moves, approved units that are still open are brought
-//! up to date with it first (`crate::delivery::sync`).
+//! (`landing`).
 //!
 //! Locks: the sprint's row, then its units' rows.
 use super::{Attempt, landing};
 use crate::{
     App,
     changes::{About, What},
-    delivery::sync::Follow,
     delivery::{Plan, manage},
     github::{broker::Repository, sync, watch as pulls},
     loops::{On, run_loop},
@@ -38,14 +30,8 @@ use std::{
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
-/// Seconds before a start GitHub held up is tried again, and between looks
-/// when nothing says a unit moved.
+/// Seconds between looks when nothing says a unit moved.
 const RETRY: f64 = 30.0;
-/// Seconds between looks at the default branch for commits from outside this
-/// server, and before one that GitHub's word on a pull request asks for.
-const OUTSIDE: f64 = 600.0;
-const TOLD: f64 = 60.0;
-
 static WAKE: Notify = Notify::const_new();
 /// Sprints being looked after now, and whether to look again after.
 static BUSY: LazyLock<Mutex<HashMap<Uuid, bool>>> = LazyLock::new(Mutex::default);
@@ -118,19 +104,9 @@ struct Line {
     asks: bool,
     paused: bool,
     empty: bool,
-    number: Option<i32>,
-    pull: Option<String>,
-    merge_wait: Option<String>,
-    granted: bool,
-    merged: bool,
-    merge_sha: Option<String>,
-    note: Option<String>,
-    look: bool,
-    apart: bool,
     on_hold: bool,
     stepping: bool,
-    /// It lands on the sprint's branch, and where it did.
-    local: bool,
+    /// Where it landed on the sprint's branch.
     landed: Option<String>,
     /// The person went on without it.
     skipped: bool,
@@ -143,18 +119,9 @@ const LINES: &str =
         coalesce(r.status='blocked' AND (r.question IS NOT NULL OR r.delivery->>'stage'='escalated'),false) AS asks,
         coalesce(r.status='blocked' AND r.delivery->>'stage'='limited',false) AS paused,
         coalesce(r.status='verified' AND r.diff='',false) AS empty,
-        p.number,p.state AS pull,p.merge_wait,
-        EXISTS(SELECT FROM merge_word(p)) AS granted,
-        coalesce(p.state='merged' OR m.state='merged',false) AS merged,
-        CASE WHEN m.state='merged' AND m.merge_sha<>m.head_sha THEN m.merge_sha END AS merge_sha,d.note,
-        coalesce(r.status='verified' AND r.diff<>'' AND p.state='open' AND m.id IS NULL
-            AND p.approved_tree=p.pushed_tree AND (base_moved(w) OR w.seen_at<now()-$2*interval '1 second'
-                OR (p.mergeable_state IN ('dirty','behind') AND w.seen_at<now()-$3*interval '1 second')),false) AS look,
-        coalesce(p.mergeable_state='behind',false) AS apart,w.on_hold,w.landed,w.skipped,
-        coalesce(r.delivery#>>'{part,local}'='true',false) AS local,
+        w.on_hold,w.landed,w.skipped,
         EXISTS(SELECT FROM runs s WHERE s.parent_run=r.id AND s.status='running') AS stepping
-     FROM work_items w LEFT JOIN runs r ON r.id=w.unit_run LEFT JOIN pull_requests p ON p.run_id=r.id
-     LEFT JOIN merges m ON m.pull_request=p.id LEFT JOIN draft_pulls d ON d.run_id=r.id
+     FROM work_items w LEFT JOIN runs r ON r.id=w.unit_run
      WHERE w.run_id=$1 ORDER BY w.position";
 
 /// Where a unit stands: its row's state and what it waits for.
@@ -168,16 +135,6 @@ struct Standing {
 impl Line {
     fn builds(&self) -> bool {
         self.kind == "build"
-    }
-
-    /// Approved, with a pull request only the person can let through.
-    fn your_merge(&self) -> Option<i32> {
-        self.number.filter(|_| {
-            self.status.as_deref() == Some("verified")
-                && self.pull.as_deref() == Some("open")
-                && !self.granted
-                && !self.merged
-        })
     }
 
     fn standing(&self, all: &[Line]) -> Standing {
@@ -198,7 +155,7 @@ impl Line {
         // A start or join can stop without changing a unit run: it
         // either doesn't exist yet or still holds its genuine approval.
         if self.state == "stopped"
-            && (self.run.is_none() || self.local && self.status.as_deref() == Some("verified"))
+            && (self.run.is_none() || self.status.as_deref() == Some("verified"))
             && self.landed.is_none()
         {
             return yours(
@@ -233,32 +190,8 @@ impl Line {
                 "Waits for your answer".into(),
                 format!("Unit {unit} waits for your answer"),
             ),
-            "verified" if self.merged || self.empty || self.landed.is_some() => at("done", None),
-            "verified" if self.local => at("active", Some("Joining the sprint branch".into())),
-            "verified" => match (self.number, self.pull.as_deref()) {
-                (None, _) => at(
-                    "active",
-                    Some(
-                        self.note
-                            .clone()
-                            .unwrap_or("Opening its pull request".into()),
-                    ),
-                ),
-                (Some(number), Some("closed")) => yours(
-                    "stopped",
-                    format!("#{number} was closed"),
-                    format!("#{number} of unit {unit} was closed"),
-                ),
-                (Some(number), _) if self.granted => at(
-                    "active",
-                    Some(format!("#{number} {}", merging(self.merge_wait.as_deref()))),
-                ),
-                (Some(number), _) => yours(
-                    "active",
-                    format!("Waits for you to merge #{number}"),
-                    format!("Merge #{number}{}", self.unblocks(all)),
-                ),
-            },
+            "verified" if self.empty || self.landed.is_some() => at("done", None),
+            "verified" => at("active", Some("Joining the sprint branch".into())),
             "cancelled" => yours(
                 "stopped",
                 self.reason.clone().unwrap_or_else(|| "Cancelled".into()),
@@ -282,11 +215,7 @@ impl Line {
 
     /// What a unit that has not started starts after.
     fn after(&self, all: &[Line]) -> Option<String> {
-        let unmet = self.unmet(all);
-        if let Some(number) = unmet.iter().find_map(|l| l.your_merge()) {
-            return Some(format!("Starts when you merge #{number}"));
-        }
-        let names: Vec<_> = unmet.iter().map(|l| l.unit.to_string()).collect();
+        let names: Vec<_> = self.unmet(all).iter().map(|l| l.unit.to_string()).collect();
         match names.as_slice() {
             [] => None,
             [one] => Some(format!("Starts after unit {one}")),
@@ -296,63 +225,17 @@ impl Line {
             )),
         }
     }
-
-    /// The units that wait for this merge alone.
-    fn unblocks(&self, all: &[Line]) -> String {
-        let next: Vec<_> = all
-            .iter()
-            .filter(|l| l.run.is_none() && l.state != "done")
-            .filter(|l| matches!(l.unmet(all).as_slice(), [only] if only.unit == self.unit))
-            .map(|l| l.unit.to_string())
-            .collect();
-        match next.as_slice() {
-            [] => String::new(),
-            [one] => format!(" to start unit {one}"),
-            many => format!(" to start units {}", many.join(", ")),
-        }
-    }
-}
-
-/// What a pull request the person already allowed to merge waits on.
-pub(super) fn merging(wait: Option<&str>) -> &'static str {
-    match wait {
-        Some("checks_running") => "merges when its checks pass",
-        Some("checks_failed") => "waits: checks failed",
-        Some("approval" | "blocked") => "waits for approval on GitHub",
-        Some("conflicted") => "conflicts with the default branch",
-        Some("behind") => "is behind the default branch",
-        Some("rule" | "refused") => "waits: GitHub refused the merge",
-        Some("head_moved" | "approval_changed") => "waits: it changed since the review",
-        Some("binding" | "authority") => "waits: the merge permission ended",
-        _ => "is merging",
-    }
-}
-
-/// Why a merge that was allowed needs the person's own click after all.
-pub(super) fn yours(wait: &str) -> Option<&'static str> {
-    match wait {
-        "overlaps" => Some("the default branch changed the same files since the review"),
-        "answered" => Some("your answer came after the review"),
-        _ => None,
-    }
 }
 
 /// The sprint's own line while it waits: how far it is, then what it asks.
-fn summary(lines: &[Line], standings: &[Standing], branch: bool) -> String {
+fn summary(lines: &[Line], standings: &[Standing]) -> String {
     let out = lines.iter().filter(|l| l.skipped).count();
     let done = standings.iter().filter(|s| s.state == "done").count() - out;
-    let word = if branch { "landed" } else { "done" };
-    let mut text = format!("{done} of {} units {word}", lines.len());
+    let mut text = format!("{done} of {} units landed", lines.len());
     if out > 0 {
         text += &format!(" · {out} left out");
     }
-    // A merge that starts another unit first.
-    let asks: Vec<_> = standings.iter().filter_map(|s| s.yours.as_ref()).collect();
-    if let Some(ask) = asks
-        .iter()
-        .find(|a| a.contains(" to start unit"))
-        .or(asks.first())
-    {
+    if let Some(ask) = standings.iter().find_map(|s| s.yours.as_ref()) {
         text += &format!(" · {ask}");
     }
     text
@@ -363,19 +246,10 @@ fn summary(lines: &[Line], standings: &[Standing], branch: bool) -> String {
 pub(super) struct Due {
     /// Units that can start now, in PLN's order.
     pub(super) start: Vec<i32>,
-    /// A report is ready, and whether it builds on merged units.
+    /// A report is ready, and whether it builds on units that landed.
     pub(super) report: Option<bool>,
     pub(super) conclude: bool,
-    /// No unit was launched yet.
-    first: bool,
-    /// Merge commits the default branch must hold before anything starts.
-    merges: Vec<String>,
-    /// Approved units to compare with the default branch: the run, its row,
-    /// and whether to sync it also when nothing overlaps.
-    looks: Vec<(Uuid, i64, bool)>,
-    /// The sprint has a branch of its own: `landing` moves it on.
-    branch: bool,
-    /// Approved units to put on it.
+    /// Approved units to put on the sprint's branch.
     pub(super) land: Vec<landing::Unit>,
 }
 
@@ -383,19 +257,13 @@ pub(super) struct Due {
 /// sprint is no longer waiting for units.
 async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
     let mut tx = app.db.begin().await?;
-    let Some((plan, owner, status, stepping)) = open(&mut tx, id).await? else {
+    let Some((_, owner, status, stepping)) = open(&mut tx, id).await? else {
         return Ok(None);
     };
     let on_hold: bool = sqlx::query_scalar("SELECT on_hold FROM runs WHERE id=$1")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    if plan.next() == Some(crate::delivery::Next::Conclude) {
-        // Merged and moved already: only the step is missing.
-        tx.commit().await?;
-        super::advance_one(app, id).await?;
-        return Ok(None);
-    }
     let mut lines = lines(&mut tx, id).await?;
     if lines.is_empty() {
         return Ok(None);
@@ -407,7 +275,6 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
         line.state = (*state).into();
     }
     let standings: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
-    let branch = plan.one_branch();
     let mut changed = false;
     for ((line, now), before) in lines.iter_mut().zip(&standings).zip(&before) {
         let waits = now.waits.as_deref().map(|w| {
@@ -452,17 +319,15 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
                 || l.stepping
                 || l.paused
                 || matches!(l.status.as_deref(), Some("queued" | "running"))
-                || l.state == "active" && !l.asks && (l.run.is_none() || l.local)
+                || l.state == "active" && !l.asks
         });
-    let stopped = lines
-        .iter()
-        .position(|l| l.state == "stopped" && (l.local || l.status.as_deref() != Some("verified")));
+    let stopped = lines.iter().position(|l| l.state == "stopped");
     if let Some(i) = stopped.filter(|_| !busy) {
         let why = standings[i]
             .waits
             .as_deref()
             .unwrap_or("This unit stopped.");
-        let Some(stopping) = ask(&mut tx, id, &lines, &lines[i], why, branch).await? else {
+        let Some(stopping) = ask(&mut tx, id, &lines, &lines[i], why).await? else {
             tx.commit().await?;
             return Ok(None);
         };
@@ -482,9 +347,9 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
             sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1 AND progress IS DISTINCT FROM $2")
                 .bind(id)
                 .bind(if on_hold {
-                    format!("Paused · {}", summary(&lines, &standings, branch))
+                    format!("Paused · {}", summary(&lines, &standings))
                 } else {
-                    summary(&lines, &standings, branch)
+                    summary(&lines, &standings)
                 })
                 .execute(&mut *tx)
                 .await?
@@ -514,17 +379,9 @@ async fn follow(app: &App, id: Uuid) -> Result<Option<Due>> {
                     .any(|other| other.builds() && l.requires.contains(&other.unit))
             }),
         conclude: !stepping && status == "running" && lines.iter().all(|l| l.state == "done"),
-        first: lines.iter().all(|l| l.run.is_none() && l.state != "done"),
-        merges: lines.iter().filter_map(|l| l.merge_sha.clone()).collect(),
-        looks: lines
-            .iter()
-            .filter(|l| l.look)
-            .filter_map(|l| Some((l.run?, l.id, l.apart)))
-            .collect(),
-        branch,
         land: lines
             .iter()
-            .filter(|l| branch && l.status.as_deref() == Some("verified") && l.state == "active")
+            .filter(|l| l.status.as_deref() == Some("verified") && l.state == "active")
             .filter_map(|l| {
                 Some(landing::Unit {
                     item: l.id,
@@ -544,7 +401,6 @@ async fn ask(
     lines: &[Line],
     line: &Line,
     why: &str,
-    branch: bool,
 ) -> Result<Option<Vec<Uuid>>> {
     let unit = line.unit;
     let (number, previous, answer) = sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
@@ -575,7 +431,7 @@ async fn ask(
         .await?
         .filter(|_| same);
     let Some(answer) = answer else {
-        raise_unit(tx, id, lines, line, why, branch, &what).await?;
+        raise_unit(tx, id, lines, line, why, &what).await?;
         return Ok(Some(vec![]));
     };
     let mut save = sqlx::Acquire::begin(&mut **tx).await?;
@@ -586,7 +442,7 @@ async fn ask(
         }
         Err(error) => {
             save.rollback().await?;
-            raise_unit(tx, id, lines, line, &super::reason(&error), branch, &what).await?;
+            raise_unit(tx, id, lines, line, &super::reason(&error), &what).await?;
             Ok(Some(vec![]))
         }
     }
@@ -598,7 +454,6 @@ async fn raise_unit(
     lines: &[Line],
     line: &Line,
     why: &str,
-    branch: bool,
     what: &str,
 ) -> Result<()> {
     let unit = line.unit;
@@ -607,10 +462,9 @@ async fn raise_unit(
         .map(|l| (l.unit, l.requires.as_slice()))
         .collect();
     let out = manage::with_what_needs(&needs, unit);
-    let skip = branch
-        && lines
-            .iter()
-            .any(|l| l.builds() && !l.skipped && !out.contains(&l.unit));
+    let skip = lines
+        .iter()
+        .any(|l| l.builds() && !l.skipped && !out.contains(&l.unit));
     let waiting: Vec<_> = lines
         .iter()
         .filter(|l| l.unit != unit && l.state != "done" && out.contains(&l.unit))
@@ -620,8 +474,7 @@ async fn raise_unit(
         .iter()
         .filter(|l| l.state == "done" && !l.skipped)
         .count();
-    let word = if branch { "landed" } else { "done" };
-    let mut meanwhile = format!("{done} of {} units {word}. ", lines.len());
+    let mut meanwhile = format!("{done} of {} units landed. ", lines.len());
     meanwhile += &match waiting.as_slice() {
         [] => "No other units wait for this one.".into(),
         [one] => format!("Unit {one} waits for unit {unit}."),
@@ -700,12 +553,7 @@ pub(super) async fn open(
 }
 
 async fn lines(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Vec<Line>> {
-    Ok(sqlx::query_as(LINES)
-        .bind(id)
-        .bind(pulls::secs(OUTSIDE))
-        .bind(pulls::secs(TOLD))
-        .fetch_all(&mut **tx)
-        .await?)
+    Ok(sqlx::query_as(LINES).bind(id).fetch_all(&mut **tx).await?)
 }
 
 #[derive(sqlx::FromRow)]
@@ -748,76 +596,10 @@ pub(super) async fn tend(app: &App, id: Uuid) -> Result<()> {
 }
 
 async fn move_on(app: &App, id: Uuid) -> Result<()> {
-    let Some(due) = follow(app, id).await? else {
-        return Ok(());
-    };
-    if due.branch {
-        return landing::tend(app, id, due).await;
+    match follow(app, id).await? {
+        Some(due) => landing::tend(app, id, due).await,
+        None => Ok(()),
     }
-    let still = due.start.is_empty() && due.report.is_none() && !due.conclude;
-    if still && due.looks.is_empty() {
-        return Ok(());
-    }
-    if due.report == Some(false) && due.start.is_empty() && due.looks.is_empty() {
-        super::advance_one(app, id).await?;
-        return Ok(());
-    }
-    crate::worktrees::open_for(app, id).await?;
-    let project = project(app, id).await?;
-    let (repo, own) = (
-        PathBuf::from(&project.path),
-        PathBuf::from(&project.worktree),
-    );
-    let planned = runner::base_revision(&repo, &own).await?;
-    // What is merged after this moment is for the next look.
-    let seen: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
-        .fetch_one(&app.db)
-        .await?;
-    let base = match default_branch(app, &project, &planned, &due.merges).await {
-        Ok(base) => base,
-        Err(error) => {
-            // The next look tries again; the line says why nothing starts.
-            if still {
-                return Ok(());
-            }
-            return Err(error.context("Waiting for GitHub"));
-        }
-    };
-    if due.first && !runner::follow::ancestor(&repo, &planned, &base).await? {
-        // The checkout holds commits GitHub does not have: pull requests
-        // from the default branch would miss them. Unit by unit, as before.
-        return one_by_one(app, id).await;
-    }
-    for unit in &due.start {
-        let result = start(app, id, *unit, project.id, &repo, &base, &seen).await;
-        attempted(app, id, *unit, "start", result).await?;
-    }
-    for (run, item, apart) in &due.looks {
-        look(app, *run, *item, *apart, &repo, &base, &seen).await?;
-    }
-    if due.report == Some(true) || due.conclude {
-        runner::move_to(&own, &base).await?;
-    }
-    if due.conclude {
-        let mut tx = app.db.begin().await?;
-        let Some((mut plan, _, _, false)) = open(&mut tx, id).await? else {
-            return Ok(());
-        };
-        if !lines(&mut tx, id).await?.iter().all(|l| l.state == "done") {
-            return Ok(());
-        }
-        plan.all_merged(&base);
-        sqlx::query("UPDATE runs SET delivery=$2 WHERE id=$1")
-            .bind(id)
-            .bind(Json(&plan))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-    }
-    if due.report.is_some() || due.conclude {
-        super::advance_one(app, id).await?;
-    }
-    Ok(())
 }
 
 /// The default branch as GitHub has it now, fetched, with every merge the
@@ -879,81 +661,6 @@ pub(super) async fn attempted<T>(
     Ok(None)
 }
 
-/// Nothing started yet: the units go one after another in the sprint's own
-/// checkout, and the sprint ends in one pull request.
-async fn one_by_one(app: &App, id: Uuid) -> Result<()> {
-    let mut tx = app.db.begin().await?;
-    let Some((mut plan, _, _, _)) = open(&mut tx, id).await? else {
-        return Ok(());
-    };
-    plan.one_by_one();
-    sqlx::query("UPDATE runs SET delivery=$2 WHERE id=$1")
-        .bind(id)
-        .bind(Json(&plan))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE work_items SET waits=NULL WHERE run_id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    super::advance_one(app, id).await?;
-    Ok(())
-}
-
-/// Compare an approved unit with the default branch at `base`, and queue it
-/// to be brought up to date where it has to be. Otherwise it stands as it is,
-/// and a merge that waited for this look goes on.
-async fn look(
-    app: &App,
-    run: Uuid,
-    item: i64,
-    apart: bool,
-    repo: &std::path::Path,
-    base: &str,
-    seen: &str,
-) -> Result<()> {
-    let queued = crate::delivery::sync::follow(app, run, repo, base, apart)
-        .await
-        .unwrap_or_else(|error| {
-            // GitHub's own check of the merge still stands before any merge.
-            eprintln!("Could not sync unit {run} with the default branch: {error:#}");
-            Follow::Clean
-        });
-    sqlx::query("UPDATE work_items SET seen_at=$2::timestamptz WHERE id=$1")
-        .bind(item)
-        .bind(seen)
-        .execute(&app.db)
-        .await?;
-    if queued == Follow::Back {
-        wake();
-        return Ok(());
-    }
-    let waited = sqlx::query(
-        "UPDATE pull_requests SET merge_next_at=now() WHERE run_id=$1 AND merge_wait='behind' AND state='open'",
-    )
-    .bind(run)
-    .execute(&app.db)
-    .await?;
-    if waited.rows_affected() > 0 {
-        crate::github::merge::wake();
-    }
-    Ok(())
-}
-
-/// Whether a unit's pull request waits for that look before it is merged.
-pub(crate) async fn looks_first(db: &sqlx::PgPool, pull: Uuid) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM pull_requests p JOIN work_items w ON w.unit_run=p.run_id
-            JOIN runs s ON s.id=w.run_id
-            WHERE p.id=$1 AND NOT s.cancel_requested AND base_moved(w)
-              AND (s.status='running' OR (s.status='blocked' AND s.resume_at IS NOT NULL)))",
-    )
-    .bind(pull)
-    .fetch_one(db)
-    .await
-}
-
 /// Launch one unit from `base`: its chat, worktree and run. The scheduler
 /// gives it a seat and a turn like any other work.
 pub(super) async fn start(
@@ -963,12 +670,11 @@ pub(super) async fn start(
     project: Uuid,
     repo: &std::path::Path,
     base: &str,
-    seen: &str,
 ) -> Result<()> {
     let (chat, run) = (Uuid::new_v4(), Uuid::new_v4());
     let tree = app.cfg.state.join("worktrees").join(chat.to_string());
     runner::place(repo, &tree, base).await?;
-    let launched = launch(app, id, unit, project, chat, run, seen).await;
+    let launched = launch(app, id, unit, project, chat, run).await;
     if !matches!(launched, Ok(true)) {
         // Cancelled meanwhile, or not saved: nothing refers to it.
         let _ = runner::unplace(repo, &tree).await;
@@ -988,7 +694,6 @@ async fn launch(
     project: Uuid,
     chat: Uuid,
     run: Uuid,
-    seen: &str,
 ) -> Result<bool> {
     let mut tx = app.db.begin().await?;
     let Some((plan, owner, _, _)) = open(&mut tx, id).await? else {
@@ -1050,13 +755,12 @@ async fn launch(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE work_items SET unit_run=$2,conversation_id=$3,state='active',waits=NULL,seen_at=$4::timestamptz
+        "UPDATE work_items SET unit_run=$2,conversation_id=$3,state='active',waits=NULL
          WHERE id=$1",
     )
     .bind(item)
     .bind(run)
     .bind(chat)
-    .bind(seen)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1095,8 +799,8 @@ pub(super) async fn no_report(
 }
 
 /// The unit a chat builds, when a person goes on with it there: the last run
-/// of that unit ended without an approval and its sprint still waits. The
-/// new run takes the unit over, to the same spec.
+/// of that unit ended without an approval and its sprint still waits, or goes
+/// on and waits for a seat. The new run takes the unit over, to the same spec.
 pub(crate) async fn unit_of(
     tx: &mut Transaction<'_, Postgres>,
     chat: Uuid,
@@ -1105,7 +809,9 @@ pub(crate) async fn unit_of(
         "SELECT s.id,w.id,r.delivery,w.title||E'\n\n'||unit_task(w) FROM work_items w JOIN runs r ON r.id=w.unit_run
          JOIN runs s ON s.id=w.run_id
          WHERE r.conversation_id=$1 AND w.state<>'done' AND r.status IN ('blocked','failed','cancelled')
-           AND s.status IN ('running','blocked') AND NOT s.cancel_requested AND s.delivery->>'parallel'='true'
+           AND (s.status IN ('queued','running') OR (s.status='blocked'
+                AND (s.resume_at IS NOT NULL OR s.delivery->>'stage' IN ('limited','escalated'))))
+           AND NOT s.cancel_requested AND s.delivery->>'parallel'='true'
          FOR NO KEY UPDATE OF s",
     )
     .bind(chat)
@@ -1177,66 +883,16 @@ mod tests {
             asks: false,
             paused: false,
             empty: false,
-            number: None,
-            pull: None,
-            merge_wait: None,
-            granted: false,
-            merged: false,
-            merge_sha: None,
-            note: None,
-            look: false,
-            apart: false,
             on_hold: false,
             stepping: false,
-            local: false,
             landed: None,
             skipped: false,
-        }
-    }
-
-    fn approved(unit: i32, number: i32) -> Line {
-        Line {
-            number: Some(number),
-            pull: Some("open".into()),
-            state: "active".into(),
-            ..line(unit, &[], Some("verified"))
         }
     }
 
     fn waits(lines: &[Line], n: usize) -> (&'static str, String) {
         let s = lines[n].standing(lines);
         (s.state, s.waits.unwrap_or_default())
-    }
-
-    #[test]
-    fn an_approved_unit_waits_for_the_persons_merge_and_says_what_it_starts() {
-        let mut lines = vec![
-            approved(1, 12),
-            line(2, &[1], None),
-            line(3, &[], Some("running")),
-        ];
-        assert_eq!(
-            waits(&lines, 0),
-            ("active", "Waits for you to merge #12".into())
-        );
-        assert_eq!(
-            waits(&lines, 1),
-            ("pending", "Starts when you merge #12".into())
-        );
-        assert_eq!(waits(&lines, 2), ("active", String::new()));
-        let all: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
-        assert_eq!(
-            summary(&lines, &all, false),
-            "0 of 3 units done · Merge #12 to start unit 2"
-        );
-        // With their word it waits for GitHub, and asks for nothing.
-        lines[0].granted = true;
-        lines[0].merge_wait = Some("checks_running".into());
-        assert_eq!(waits(&lines, 0).1, "#12 merges when its checks pass");
-        assert_eq!(waits(&lines, 1).1, "Starts after unit 1");
-        assert!(lines[0].standing(&lines).yours.is_none());
-        lines[0].merged = true;
-        assert_eq!(waits(&lines, 0), ("done", String::new()));
     }
 
     #[test]
@@ -1263,7 +919,6 @@ mod tests {
             line(2, &[1], None),
             line(3, &[], Some("failed")),
         ];
-        lines[0].local = true;
         assert_eq!(
             waits(&lines, 0),
             ("active", "Joining the sprint branch".into())
@@ -1275,18 +930,12 @@ mod tests {
         lines[2].skipped = true;
         assert_eq!(waits(&lines, 2), ("done", "Left out".into()));
         let all: Vec<_> = lines.iter().map(|l| l.standing(&lines)).collect();
-        assert_eq!(
-            summary(&lines, &all, true),
-            "1 of 3 units landed · 1 left out"
-        );
+        assert_eq!(summary(&lines, &all), "1 of 3 units landed · 1 left out");
     }
 
     #[test]
-    fn an_approved_unit_without_a_change_needs_no_merge() {
+    fn an_approved_unit_without_a_change_has_nothing_to_land() {
         let mut lines = vec![line(1, &[], Some("verified"))];
-        assert_eq!(waits(&lines, 0).1, "Opening its pull request");
-        lines[0].note = Some("Draft PR held · possible secret found".into());
-        assert_eq!(waits(&lines, 0).1, "Draft PR held · possible secret found");
         lines[0].empty = true;
         assert_eq!(waits(&lines, 0).0, "done");
     }

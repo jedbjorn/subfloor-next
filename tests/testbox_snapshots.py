@@ -5,6 +5,7 @@ No real hypervisor, VM or network is touched."""
 import json
 import subprocess
 import time
+from http.client import HTTPConnection
 
 import testbox
 from testbox import DOMAIN, VMBOX
@@ -185,11 +186,12 @@ def adopt(box):
         assert api(url, {**base, "snapshot": "clean"}, status=400, timeout=60)["error"] == testbox.NO_CLIENT
         assert box.domain()["state"] == "shut off"
         # The page is closed while the VM is up: the host finishes all the same.
-        try:
-            api(url, {**base, "snapshot": "clean"}, timeout=1)
-            raise AssertionError("the check cannot be this fast")
-        except TimeoutError:
-            assert box.domain()["state"] == "running"
+        # Closed any earlier, nothing has begun and nothing would.
+        page = HTTPConnection("127.0.0.1", h.port, timeout=60)
+        page.request("POST", "/api/" + url, json.dumps({**base, "snapshot": "clean"}),
+                     {"content-type": "application/json", **h.owner_headers()})
+        until(lambda: box.domain()["state"] == "running", "the host to start the VM")
+        page.close()
         # Back on the page while it runs: say so, not that the VM should be shut down.
         assert api(url, {**base, "snapshot": "clean"}, status=409)["error"] == \
             "The host is already checking this box. It will be free when that finishes."

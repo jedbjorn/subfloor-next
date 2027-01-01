@@ -40,7 +40,8 @@ export function merged<T>(opened: T, form: T, live: T): T {
     // Saved once already, and the answer came after that.
     if (form.length > opened.length && below(form)) return live
     if (below(opened)) return form.trimEnd() + live.slice(opened.trimEnd().length) as T
-    if (below(form)) return live
+    // The same for a shorter one, unless the person took lines away from the end: theirs is the later save.
+    if (below(form) && !opened.startsWith(form.trimEnd() + '\n')) return live
   }
   return form
 }

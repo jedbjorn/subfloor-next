@@ -275,8 +275,6 @@ export type MergeWait = {
   run_id: string; project_id: string; project_name: string; number: number; repository: string
   url: string; conversation_id: string; since: number
   wait: 'approval' | 'blocked' | 'yours'
-  /** `yours`: the sprint's unit it holds, and the units that start after it. */
-  unit?: number; starts?: number[]
   /** `yours`: why a merge allowed for the whole sprint still waits. */
   why?: 'overlaps' | 'answered' | null
 }
@@ -538,7 +536,7 @@ export interface Delivery {
   branch?: string
   /** The units build side by side, each a run of its own (`Run.unit_runs`). */
   parallel?: boolean
-  /** The default branch with every unit merged. */
+  /** The commit of the default branch that has it. */
   merged?: string
   /** The unit of a sprint this run builds. */
   part?: { sprint: string; unit: number; of: number }

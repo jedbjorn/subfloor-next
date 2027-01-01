@@ -74,7 +74,12 @@ def exercise(h, box):
         assert sql("SELECT count(*) " + history + " AND outcome='started'") == "1"
         assert sql("SELECT count(*) FROM ops_requests") == ops
         revision = box.owner()["box"]["revision"]
-        api(f"machines/{box.machine}/test-box/accept", {"revision": revision}, status=409)
+        # An accept waits for the host's work and takes nothing meanwhile.
+        try:
+            api(f"machines/{box.machine}/test-box/accept", {"revision": revision}, timeout=1)
+            raise AssertionError("accepted during a repair")
+        except TimeoutError:
+            assert box.owner()["box"]["state"] == "needs_look"
         (state / "working").unlink()
         answer = box.record(action, timeout=60)
         box.finished(run)

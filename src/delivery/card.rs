@@ -31,27 +31,15 @@ pub(super) fn kept(text: String) -> Result<String, String> {
 
 impl Plan {
     /// Whether what was approved was seen working, by Live drive or in the
-    /// verification. Units side by side
-    /// each drove their own final candidate, synced with the ones before it.
-    async fn driven(&self, tx: &mut Transaction<'_, Postgres>, id: Uuid) -> sqlx::Result<bool> {
+    /// verification.
+    fn driven(&self) -> bool {
         if self.live_drive.is_none() || self.seen_working() {
-            return Ok(self.seen_working());
+            return self.seen_working();
         }
-        if self.parallel {
-            return sqlx::query_scalar(
-                "SELECT coalesce(bool_and(coalesce(u.delivery#>'{rounds,-1,drive,passed}'='true',false)),false)
-                 FROM work_items w LEFT JOIN runs u ON u.id=w.unit_run
-                 WHERE w.run_id=$1 AND w.kind='build'",
-            )
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await;
-        }
-        Ok(self
-            .rounds
+        self.rounds
             .last()
             .and_then(|r| r.drive.as_ref())
-            .is_some_and(|d| d.passed))
+            .is_some_and(|d| d.passed)
     }
 
     /// The role that judged the work whole, for the change it makes.
@@ -132,7 +120,7 @@ pub(super) async fn settle(
         ("left", None)
     } else if releases {
         ("built", None)
-    } else if plan.driven(tx, id).await? {
+    } else if plan.driven() {
         let from = planner_records::move_card(tx, id, plan.judge(), feature, "shipped").await?;
         ("shipped", from)
     } else if kept {

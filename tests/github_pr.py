@@ -492,7 +492,7 @@ def scripted_ci(root, method, route, listed, remote):
     """CI by commit (draft_pr.py). ci.json gives check runs per commit, or by
     how many of the host's commits are on the base ("rounds", "0" the base
     itself), and the job logs by check name. No checks are listed for a
-    commit it does not name."""
+    commit it does not name. "strict": a branch must hold all of the base."""
     assert method == "GET", route
     config = json.loads((root / "ci.json").read_text())
 
@@ -502,11 +502,6 @@ def scripted_ci(root, method, route, listed, remote):
     def checks(sha):
         if sha in config.get("commits", {}):
             return config["commits"][sha]
-        # Or by what the commit holds: a file it has, one it lacks (parallel.py).
-        for has, lacks, found in config.get("files", []):
-            names = git("ls-tree", "--name-only", sha).stdout.split()
-            if has in names and lacks not in names:
-                return found
         names = subprocess.run(["git", "--git-dir", str(remote), "log", "--first-parent", "--format=%cn", sha],
                                capture_output=True, text=True).stdout.splitlines()
         own = next((i for i, name in enumerate(names) if name != "Subfloor Next"), len(names))
@@ -518,7 +513,8 @@ def scripted_ci(root, method, route, listed, remote):
         pull = next(p for p in listed if str(p["number"]) == found.group(1))
         head = git("rev-parse", "--verify", "-q", "refs/heads/" + pull["head"]["ref"]).stdout.strip()
         apart = head and git("merge-tree", "--write-tree", "refs/heads/main", head).returncode
-        answer(200, {}, {"merged": False, "mergeable_state": "dirty" if apart else "clean", **pull})
+        behind = config.get("strict") and git("merge-base", "--is-ancestor", "refs/heads/main", head).returncode
+        answer(200, {}, {"merged": False, "mergeable_state": "dirty" if apart else "behind" if behind else "clean", **pull})
         return True
     found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?.*", route)
     if found:

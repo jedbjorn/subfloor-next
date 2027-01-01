@@ -48,7 +48,7 @@ def exercise(h, project):
     assert sql(f"SELECT count(*) FROM work_items WHERE run_id='{joined['id']}' AND unit_run IS NOT NULL")=="2"
     print("✓ The second repair of joined builds ran in the first repair's session",flush=True)
 
-    h.earlier_flow()
+    h.one_checkout(pid)
     # PLN array order differs from execution. The only editing session
     # resumes with the previous edit still on disk, in the same checkout.
     key = str(uuid.uuid4())

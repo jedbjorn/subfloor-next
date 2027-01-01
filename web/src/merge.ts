@@ -45,11 +45,11 @@ export function needsPerson(pr: { state: string; merge?: MergeView | null } | un
 }
 
 /** What a merge in Check in waits for. */
-export function mergeWords({ wait, starts, why }: Pick<MergeWait, 'wait' | 'starts' | 'why'>) {
+export function mergeWords({ wait, why }: Pick<MergeWait, 'wait' | 'why'>) {
   if (why) return 'Look before you merge: ' + held[why]
   if (wait === 'blocked') return 'Blocked on GitHub'
   if (wait === 'approval') return 'Needs your approval on GitHub'
-  return 'Ready to merge' + (starts?.length ? ' · starts ' + (starts.length > 1 ? 'units ' : 'unit ') + starts.join(', ') : '')
+  return 'Ready to merge'
 }
 
 export type Line = { state?: StatusState; label: string }
