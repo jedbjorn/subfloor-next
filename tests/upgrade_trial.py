@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import ctypes
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import uuid
 
@@ -34,13 +35,15 @@ def trial(package, env):
         os.chdir(previous)
 
 
-def check(previous, candidate, root):
+def check(previous, candidate, root, source=None):
     old = unpack(previous, root / "previous")
     new = unpack(candidate, root / "candidate")
     home = root / "home"
     home.mkdir(mode=0o700)
     env = pilot.trial_environment(home)
-    prior_env = dict(env, **previous_tools(root / "previous-tools", old.name))
+    if source:
+        shutil.copytree(source / "tests", root / "previous-tools")
+    prior_env = dict(env, **previous_tools(root / "previous-tools"))
     state = home / ".local/state/subfloor-next-trial"
     backup = root / "stopped-copy"
     with trial(old, prior_env):
@@ -124,6 +127,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--source", type=Path, metavar="FOLDER",
+                        help="the previous version's source: its stand-in agents serve the previous host")
     args = parser.parse_args()
     with launcher.trial_folder("sf-trial-upgrade-") as directory:
-        check(args.previous.resolve(), args.candidate.resolve(), Path(directory))
+        check(args.previous.resolve(), args.candidate.resolve(), Path(directory),
+              args.source and args.source.resolve())
