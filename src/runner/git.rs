@@ -870,29 +870,40 @@ impl Checkout {
     // project's object database. List new paths without reading their contents,
     // then have Git verify tracked entries against a fresh, stat-free index.
     pub async fn copy_matches(&self, dir: &Path, tree: &str) -> Result<bool> {
+        Ok(self.copy_changes(dir, tree, false).await?.is_none())
+    }
+
+    /// A mismatch, with a few changed paths when the caller can report them.
+    pub async fn copy_changes(
+        &self,
+        dir: &Path,
+        tree: &str,
+        report_paths: bool,
+    ) -> Result<Option<Vec<String>>> {
         if !fs::symlink_metadata(dir).await?.is_dir() {
-            return Ok(false);
+            return Ok(Some(Vec::new()));
         }
         match fs::symlink_metadata(dir.join(".git")).await {
             Ok(meta) if meta.is_file() && meta.len() == 0 => {}
-            Ok(_) => return Ok(false),
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+            Ok(_) => return Ok(Some(Vec::new())),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Some(Vec::new())),
             Err(err) => return Err(err.into()),
         }
         let scratch = process::scratch()?;
         let index = scratch.path().join("index");
-        let run = |args: &[&str]| {
+        let run = |args: &[&str], limit| {
             let mut cmd = git(&self.path);
             cmd.env("GIT_INDEX_FILE", &index)
                 .env("GIT_WORK_TREE", dir)
                 .args(["-c", "core.splitIndex=false"])
                 .args(args);
-            async move { process::execute(&mut cmd, &[], |p| process::capture(p, 1)).await }
+            async move { process::execute(&mut cmd, &[], |p| process::capture(p, limit)).await }
         };
-        let (status, _, _) = run(&["read-tree", tree]).await?;
+        let (status, _, _) = run(&["read-tree", tree], 1).await?;
         ensure!(status.success(), "Cannot read the candidate tree");
         // A snapshot removes tracked proof files too. A committed tree with
         // that reserved path would therefore fail the same identity check.
+        let mut changed = false;
         for args in [
             &["ls-files", "--cached", "--", ".subfloor-outputs"][..],
             &[
@@ -905,18 +916,44 @@ impl Checkout {
                 ":(top,exclude).subfloor-outputs",
             ],
         ] {
-            let (status, paths, _) = run(args).await?;
+            let (status, paths, _) = run(args, 1).await?;
             ensure!(status.success(), "Cannot check candidate paths");
             if !paths.bytes.is_empty() {
-                return Ok(false);
+                if !report_paths {
+                    return Ok(Some(Vec::new()));
+                }
+                changed = true;
             }
         }
-        let (status, _, _) = run(&["update-index", "--really-refresh"]).await?;
+        let (status, _, _) = run(&["update-index", "--really-refresh"], 1).await?;
         ensure!(
             matches!(status.code(), Some(0 | 1)),
             "Cannot verify tracked files"
         );
-        Ok(status.success())
+        if !changed && status.success() {
+            return Ok(None);
+        }
+        let mut paths = Vec::new();
+        if report_paths {
+            let (status, names, _) = run(
+                &[
+                    "ls-files", "-m", "-o", "--exclude-standard", "-z", "--",
+                    ".", ":(top,exclude).subfloor-outputs",
+                ],
+                32 * 1024,
+            )
+            .await?;
+            if status.success() {
+                let end = names.bytes.iter().rposition(|&b| b == 0).unwrap_or(0);
+                paths = names.bytes[..end]
+                    .split(|&b| b == 0)
+                    .filter(|path| !path.is_empty())
+                    .take(5)
+                    .map(|path| String::from_utf8_lossy(path).into_owned())
+                    .collect();
+            }
+        }
+        Ok(Some(paths))
     }
 
     // Export only objects reachable from the exact candidate tree. No refs,

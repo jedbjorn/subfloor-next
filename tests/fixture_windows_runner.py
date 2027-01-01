@@ -60,6 +60,7 @@ def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=Fals
     if command[:6] == ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]:
         assert end and "echo check" in Path(command[6]).read_text(encoding="utf-8-sig")
         assert (Path(cwd) / "calculator.py").is_file()
+        assert Path(cwd).parent.parent == home / ".sf" and len(str(cwd)) <= len(str(home)) + 25
         assert (Path(env["SF_TEST_FILES"]) / "private.rfa").read_bytes() == b"private sample"
         (home / "checking").touch()
         for _ in range(300):
@@ -80,7 +81,7 @@ def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=Fals
     # Children start from the account's folders only.
     assert "SF_FIXTURE_DECOY" not in env and "HOME" not in env, env
     assert env["LOCALAPPDATA"] == str(local) and env["TEMP"] == str(cwd)
-    assert Path(cwd).parent.name == "drive-workspaces"
+    assert Path(cwd).parent == home / ".sf"
     name = Path(command[0]).name
     if command[:4] == ["pwsh", "-NoProfile", "-NonInteractive", "-Command"]:
         assert len(command) == 5 and command[4] == G["SIGNATURE"], command

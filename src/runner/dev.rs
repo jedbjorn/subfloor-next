@@ -1003,8 +1003,11 @@ impl Remote {
         let code = v["code"].as_i64();
         if !matches!(mode, Verification::Direct) {
             if v["unchanged"] == false {
-                return Err(checks::Stop::ChangedFiles
-                    .error("The remote check changed the candidate. Verify a clean build."));
+                return Err(candidate_changed(
+                    &v,
+                    "The remote check changed the candidate. Verify a clean build.",
+                    code,
+                ));
             }
             ensure!(
                 code.is_none_or(|code| (code == 0) == passed),
@@ -1042,8 +1045,11 @@ impl Remote {
         );
         ensure!(v["unchanged"].is_boolean(), "Missing Live drive result");
         if v["unchanged"] == false {
-            return Err(checks::Stop::ChangedFiles
-                .error("Live drive changed project files. Use a clean build."));
+            return Err(candidate_changed(
+                &v,
+                "Live drive changed project files. Use a clean build.",
+                v["observation"]["code"].as_i64(),
+            ));
         }
         serde_json::from_value(v["observation"].take()).context("Missing Live drive observation")
     }
@@ -1364,6 +1370,16 @@ impl Remote {
         );
         Ok(v)
     }
+}
+
+fn candidate_changed(value: &Value, detail: &str, code: Option<i64>) -> anyhow::Error {
+    let paths = value["changed_paths"]
+        .as_array()
+        .filter(|_| code == Some(0))
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    checks::Stop::changed(detail, paths)
 }
 
 #[cfg(test)]

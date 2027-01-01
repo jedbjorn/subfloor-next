@@ -156,7 +156,10 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     failure("Run with a missing tool", ["Verification blocked · exit 127", "Clean checkout skipped",
             "Live drive skipped"], verify="printf 'diagnosis-private\\n' >&2\nsf_missing_tool_fixture")
     failure("Try a check that writes files", ["Verification blocked · project files changed",
-            "Live drive skipped"], verify="printf 'diagnosis-private\\n' >&2\necho changed >> calculator.py")
+            'Changed paths include ".cache/example", "calculator.py".', "Live drive skipped"],
+            verify="printf 'diagnosis-private\\n' >&2\nmkdir .cache\ntouch .cache/example\necho changed >> calculator.py")
+    failure("Find a remote check's generated file", ["Verification blocked · project files changed",
+            'Changed paths include ".cache/example".'], target="@Builder", verify="mkdir .cache && touch .cache/example")
     failure("Run a failing drive", ["Live drive failed · exit 7", *diagnostic], live_drive=output + "exit 7")
     assert "no transcript or media" in continued["answer"]
     print("✓ Changed commit, named exit, missing command, modified files, drive failure, silent success and retry", flush=True)

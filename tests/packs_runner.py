@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,11 @@ test "$(psql -XAt "$url" -c 'select current_database()')" = project_test
                            tree=tree, bytes=len(pack), script=database, packs=["postgres"]), extra=pack)
     assert verified["passed"], verified
     print("✓ Private UTF-8 Postgres supports a project-created database and URL round trip", flush=True)
+    script = 'mkdir .cache; for n in 1 2 3 4 5 6; do touch ".cache/example-$n"; done'
+    changed = invoke(dict(status, operation="verify", run=str(uuid.uuid4()), project=str(uuid.uuid4()),
+                          tree=tree, bytes=len(pack), script=script, packs=[]), extra=pack)
+    assert changed["code"] == 0 and not changed["passed"] and not changed["unchanged"], changed
+    assert changed["changed_paths"] == [f".cache/example-{n}" for n in range(1, 6)], changed
     mark, bystander = (f"300.{uuid.uuid4().int}" for _ in range(2))
     script = (f"sleep {mark} & setsid sleep {mark} & (trap '' TERM; setsid sleep {mark} &)\n"
               f"until [ $(grep -lsz '^{mark}$' /proc/[0-9]*/cmdline | wc -l) = 3 ]; do sleep 0.05; done")
@@ -119,7 +125,16 @@ test "$(psql -XAt "$url" -c 'select current_database()')" = project_test
 def synthetic_targets(runner, home, status):
     """Only Windows and Mac process launch and OS locking are simulated."""
     pair = home / ".config/subfloor-next/dev-machine"
-    scratch = pair.with_name("drive-workspaces")
+    old = pair.with_name("drive-workspaces")
+    scratch = home / ".sf"
+    old.mkdir(mode=0o700, exist_ok=True)
+    scratch.mkdir(mode=0o700)
+    abandoned = old / "candidate-example1"
+    abandoned.mkdir(mode=0o700, parents=True)
+    (abandoned / "workspace").mkdir()
+    keep = old / "example"
+    keep.touch()
+    (scratch / "c-example1").mkdir(mode=0o700, parents=True)
     programs = home / "Program Files"
     for year in ("2024", "2026", "2027 Trial", "20XX"):
         path = programs / "Autodesk" / ("Revit " + year) / "Revit.exe"
@@ -161,17 +176,24 @@ def synthetic_targets(runner, home, status):
         return 0, "Apple clang version 16.0.0 (clang-123)\nInstalledDir: /private/fixture\n"
 
     def verify(request, revit, root):
+        assert root.parent == scratch and scratch == home / ".sf"
+        assert len(str(root / "workspace")) <= len(str(home)) + 25
         seen.append(revit.parent.name)
         return {"unchanged": True}
 
     fake = dict(PAIR=pair, SYSTEM="windows", SHELL="pwsh", GIT="git", execute=command,
-                runner_slot=lambda: nullcontext(True), recover_workspaces=lambda: scratch,
+                runner_slot=lambda: nullcontext(True),
+                private_directory=lambda info: stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700,
                 windows_drive_job=lambda: None, verify=verify)
     with patch.dict(main.__globals__, fake), patch.object(sys, "argv", [RUNNER]), \
             patch.dict(os.environ, {"ProgramFiles": str(programs), "USERPROFILE": str(home),
                                     "HOME": str(home), "EXAMPLE": "example"}, clear=True), \
             patch("shutil.which", side_effect=lambda name: name):
         info = invoke(status)
+        assert not abandoned.exists() and keep.exists()
+        keep.unlink()
+        invoke(status)
+        assert not old.exists()
         assert info["tools"] == ["windows", "revit"] and info["test_packs"] == ["windows", "revit", "browser"]
         assert info["revit_years"] == ["2024", "2026"]
         with patch("shutil.which", return_value=None):
@@ -214,6 +236,7 @@ def synthetic_targets(runner, home, status):
             assert all(call.kwargs["env"]["GIT_CONFIG_GLOBAL"] == os.devnull
                        and call.kwargs["env"]["GIT_CONFIG_NOSYSTEM"] == "1" for call in git.call_args_list)
 
+        scratch = old
         main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
         info = invoke(status)
         assert info["test_packs"] == ["macos", "browser"] and "postgres" in info["tools"]
@@ -263,7 +286,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.5" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.7.6" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")

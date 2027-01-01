@@ -49,20 +49,44 @@ pub(super) enum Stop {
 
 impl Stop {
     pub fn error(self, detail: impl Into<String>) -> anyhow::Error {
-        anyhow::Error::new(Stopped(self, detail.into()))
+        anyhow::Error::new(Stopped(self, detail.into(), String::new()))
+    }
+
+    pub fn changed<'a>(detail: &str, paths: impl IntoIterator<Item = &'a str>) -> anyhow::Error {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !path.is_empty())
+            .take(5)
+            .map(|path| {
+                let clean = crate::vault::scrub::scrub(path);
+                let end = clean.floor_char_boundary(clean.len().min(512));
+                format!("\"{}\"", clean[..end].escape_debug())
+            })
+            .collect();
+        let paths = if paths.is_empty() {
+            String::new()
+        } else {
+            format!(" Changed paths include {}.", paths.join(", "))
+        };
+        anyhow::Error::new(Stopped(Self::ChangedFiles, detail.to_owned(), paths))
     }
 
     pub fn reason(error: &anyhow::Error) -> Option<Self> {
         error.downcast_ref::<Stopped>().map(|e| e.0)
     }
+
+    pub fn changed_paths(error: &anyhow::Error) -> &str {
+        error.downcast_ref::<Stopped>().map_or("", |e| e.2.as_str())
+    }
 }
 
 #[derive(Debug)]
-struct Stopped(Stop, String);
+struct Stopped(Stop, String, String);
 
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
+        f.write_str(&self.1)?;
+        f.write_str(&self.2)
     }
 }
 impl std::error::Error for Stopped {}

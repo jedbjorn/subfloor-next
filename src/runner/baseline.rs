@@ -532,9 +532,10 @@ impl Steps {
             Ok((Some(code), _)) => self.record(&format!("blocked · runner returned {code}. Check the runner.")),
             Ok((None, _)) => self.record("blocked · no exit code. Check the runner."),
             Err(e) => match checks::Stop::reason(&e) {
-                Some(checks::Stop::ChangedFiles) => self.record(
-                    "blocked · project files changed. Write output to a temporary directory."
-                ),
+                Some(checks::Stop::ChangedFiles) => self.record(&format!(
+                    "blocked · project files changed. Write output to a temporary directory.{}",
+                    checks::Stop::changed_paths(&e),
+                )),
                 Some(checks::Stop::Unavailable(code)) => self.record(&format!(
                     "blocked · exit {code}. Check the command name and executable tools on the target."
                 )),

@@ -1800,8 +1800,11 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
-    if !checkout.copy_matches(dir, tree).await? {
-        return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
+    if let Some(paths) = checkout.copy_changes(dir, tree, result.code == Some(0)).await? {
+        return Err(checks::Stop::changed(
+            "The saved check changed project files.",
+            paths.iter().map(String::as_str),
+        ));
     }
     Ok(result)
 }

@@ -230,11 +230,15 @@ pub(super) async fn observe(
             "Live drive could not run in the local sandbox. {}",
             err.display()
         );
-        if !checkout.copy_matches(&dir, tree).await? {
-            return Err(Stop::ChangedFiles
-                .error("Live drive changed project files. Use a clean build or write to /tmp."));
+        let observed = serde_json::from_slice::<Observation>(&out.bytes);
+        let passed = observed.as_ref().is_ok_and(|result| result.code == 0);
+        if let Some(paths) = checkout.copy_changes(&dir, tree, passed).await? {
+            return Err(Stop::changed(
+                "Live drive changed project files. Use a clean build or write to /tmp.",
+                paths.iter().map(String::as_str),
+            ));
         }
-        serde_json::from_slice(&out.bytes).context("Missing Live drive observation")?
+        observed.context("Missing Live drive observation")?
     };
     // Proof files are media and are not scanned. The transcript is text.
     let mut observed = observed;
