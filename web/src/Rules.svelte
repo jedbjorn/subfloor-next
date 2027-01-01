@@ -22,7 +22,7 @@
 
   const load = (signal?: AbortSignal) => loadRules(project.id, signal).then(found => all = found.rules)
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     const controller = new AbortController()
     load(controller.signal).catch(e => { if (!controller.signal.aborted) error = message(e) })
     return () => controller.abort()

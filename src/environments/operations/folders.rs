@@ -1,7 +1,7 @@
 //! Folders that server DevOps names: the host resolves and checks each one,
 //! adds it as a project, and reads its repository.
 use super::*;
-use crate::runner::process;
+use crate::{changes::What, runner::process};
 use std::{
     path::{Component, Path, PathBuf},
     time::Duration,
@@ -143,7 +143,7 @@ impl Session<'_> {
         .bind(text)
         .execute(&self.app.db)
         .await;
-        self.app.private_changed(&self.login);
+        self.app.private_changed_in(&self.login, What::of(self.run));
     }
 
     /// Save a receipt for a step that changed nothing in the database.

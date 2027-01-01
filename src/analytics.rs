@@ -41,9 +41,14 @@ async fn show(
     if login != LOCAL {
         return Err(denied());
     }
+    let tz = match view.tz.as_deref().unwrap_or("UTC") {
+        // Chromium can send the legacy name even when PostgreSQL only has Kolkata.
+        "Asia/Calcutta" => "Asia/Kolkata",
+        tz => tz,
+    };
     let sqlx::types::Json(value) =
         sqlx::query_scalar::<_, sqlx::types::Json<Value>>(include_str!("analytics.sql"))
-            .bind(view.tz.as_deref().unwrap_or("UTC"))
+            .bind(tz)
             .bind(view.days.unwrap_or(7).clamp(1, 3660))
             .bind(&view.project)
             .bind(&view.harness)

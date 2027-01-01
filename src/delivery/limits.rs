@@ -5,9 +5,12 @@
 //! operator's pick, then the sprint planner's, then the preset with its
 //! automatic fallback, and the reason is recorded with the step.
 use super::*;
-use crate::auth::Operator;
 use crate::resume;
 use crate::runner::limits::{Interruption, Limited, clock, interruption, now, provider_name};
+use crate::{
+    auth::Operator,
+    changes::{About, What},
+};
 use axum::extract::{Extension, Path, State};
 
 pub(crate) const BY_YOU: &str = "switched by you";
@@ -379,7 +382,7 @@ impl Sprint<'_> {
             }
         }
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        self.app.private_changed_in(self.login, What::of(self.id));
         Ok(())
     }
 
@@ -433,7 +436,7 @@ impl Sprint<'_> {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        self.app.private_changed_in(self.login, What::of(self.id));
         Ok(())
     }
 
@@ -540,13 +543,13 @@ pub(crate) async fn go_on(
 /// already ended a single turn's wait. Reviewed work goes on beside questions
 /// asked in its chat, only not past newer editing work. Without a known
 /// reset, a fresh reading below the limit is as good.
-pub(crate) async fn wake(app: &App) -> sqlx::Result<bool> {
+pub(crate) async fn wake(app: &App) -> sqlx::Result<()> {
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let apart = LAST
         .lock()
         .expect("last limit reset")
         .is_none_or(|at| at.elapsed() >= resume::APART);
-    let woke = sqlx::query_scalar::<_, bool>(
+    let woke = sqlx::query_as::<_, (Uuid, bool)>(
         "WITH due AS (
             SELECT r.id,coalesce(r.delivery#>>'{paused,choice}'='continue',false) AS picked
             FROM runs r JOIN conversations c ON c.id=r.conversation_id
@@ -571,15 +574,19 @@ pub(crate) async fn wake(app: &App) -> sqlx::Result<bool> {
                 'paused',(r.delivery->'paused')||jsonb_build_object('choice',CASE WHEN due.picked THEN 'continue' ELSE 'reset' END),
                 'limits',coalesce((SELECT jsonb_agg(m) FROM jsonb_array_elements(r.delivery->'limits') m
                     WHERE m->>'reset_at' IS NOT NULL),'[]')) END
-         FROM due WHERE r.id=due.id RETURNING due.picked",
+         FROM due WHERE r.id=due.id RETURNING r.id,due.picked",
     )
     .bind(apart)
     .fetch_optional(&app.db)
     .await?;
-    if woke == Some(false) {
+    let Some((id, picked)) = woke else {
+        return Ok(());
+    };
+    if !picked {
         *LAST.lock().expect("last limit reset") = Some(std::time::Instant::now());
     }
-    Ok(woke.is_some())
+    app.changed_in(What::of(id).on(About::Queue));
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -784,7 +791,7 @@ pub(crate) async fn set_route(
     for id in &stopped {
         crate::scheduler::interrupt(*id);
     }
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
     Ok(axum::Json(
         json!({"ok":true,"stopping":!stopped.is_empty()}),
     ))
@@ -860,7 +867,7 @@ pub(crate) async fn answer(
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        app.changed();
+        app.changed_in(What::of(id).on(About::Queue));
         return Ok(axum::Json(json!({"ok":true})));
     };
     if kind == "sprint"
@@ -894,7 +901,7 @@ pub(crate) async fn answer(
     .await?;
     go_on(&mut tx, id, &mut plan, &lead).await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
     Ok(axum::Json(json!({"ok":true})))
 }
 

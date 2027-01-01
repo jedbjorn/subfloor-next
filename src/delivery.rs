@@ -33,7 +33,9 @@ pub(crate) use steps::{Next, Start};
 pub(crate) use units::Unit;
 
 use crate::{
-    Api, App, bad, connections,
+    Api, App, bad,
+    changes::{About, What},
+    connections,
     github::boundary,
     jobs,
     models::{self, Fallback, Lead, Policy, Selection, reserve},
@@ -509,12 +511,19 @@ impl Sprint<'_> {
         message: &str,
         candidate: Option<&Outcome>,
     ) -> Result<()> {
+        let merging = self.plan.merging() || stage == "merging";
         self.plan.stage = stage.into();
         let mut tx = self.app.db.begin().await?;
         self.checkpoint(&mut *tx, message, candidate).await?;
         self.sync_units(&mut tx).await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        let what = What::of(self.id);
+        if merging {
+            // The project's admins can merge it too.
+            self.app.changed_in(what.on(About::Github));
+        } else {
+            self.app.private_changed_in(self.login, what);
+        }
         Ok(())
     }
 
@@ -1002,9 +1011,9 @@ impl Sprint<'_> {
             .await?;
         tx.commit().await?;
         if flagged {
-            self.app.changed();
+            self.app.changed_in(What::around(self.id));
         } else {
-            self.app.private_changed(self.login);
+            self.app.private_changed_in(self.login, What::of(self.id));
         }
         Ok(())
     }
@@ -1066,8 +1075,7 @@ impl Sprint<'_> {
         while job.questions.is_some()
             && first.question.is_none()
             && first.session.is_some()
-            && let Some(text) =
-                crate::questions::after_step(self.app, self.id, self.login, stop).await?
+            && let Some(text) = crate::questions::after_step(self.app, self.id, stop).await?
         {
             first = self.again(job, first, text, stop).await?;
         }

@@ -20,7 +20,9 @@ pub(crate) mod retention;
 use crate::{
     Api, ApiError, App,
     auth::Operator,
-    bad, conflict, full,
+    bad,
+    changes::What,
+    conflict, full,
     labels::single_line,
     missing,
     models::{self, Lead},
@@ -787,7 +789,7 @@ async fn reopen(
     .bind(&login)
     .fetch_one(&app.db)
     .await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::of(cid));
     crate::api::ok()
 }
 

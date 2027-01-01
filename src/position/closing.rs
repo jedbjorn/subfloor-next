@@ -42,7 +42,7 @@ pub(super) async fn last(
         "SELECT c.id FROM conversations c
          JOIN LATERAL (
            SELECT r.created_at FROM runs r WHERE r.conversation_id=c.id
-             AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL AND r.live_drive IS NULL
+             AND r.role_message IS NULL AND r.sprint_run IS NULL AND r.job_parent IS NULL AND r.release_news IS NULL AND r.live_drive IS NULL
              AND ($4::uuid IS NULL OR r.created_at < (
                 SELECT created_at FROM runs WHERE conversation_id=$4 ORDER BY created_at,id LIMIT 1))
            ORDER BY r.created_at DESC,r.id DESC LIMIT 1
@@ -151,9 +151,9 @@ async fn quiet(app: &App) -> sqlx::Result<()> {
            AND NOT EXISTS(SELECT FROM chat_closings k WHERE k.conversation_id=c.id AND k.run_id=r.id)
            AND NOT EXISTS(SELECT FROM conversations n WHERE n.project_id=c.project_id AND n.owner_login=c.owner_login
                AND n.role=c.role AND n.lane IS NOT DISTINCT FROM c.lane AND n.updated_at>c.updated_at AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=n.id
-                   AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL))
+                   AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL AND w.release_news IS NULL))
            AND EXISTS(SELECT FROM runs w WHERE w.conversation_id=c.id
-               AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL)
+               AND w.role_message IS NULL AND w.sprint_run IS NULL AND w.job_parent IS NULL AND w.release_news IS NULL)
          ON CONFLICT DO NOTHING"
     ))
     .bind(from("claude") as i32)

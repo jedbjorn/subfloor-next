@@ -3,7 +3,7 @@
 //! cancellation. There are no persisted reservations to recover on restart.
 //! A lead waiting for a subagent never occupies a permit itself.
 use super::{RESERVE_MB, Wait, available, memory, ready, starting};
-use crate::App;
+use crate::{App, changes::What};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -144,7 +144,7 @@ pub(crate) async fn executing(live: bool) -> sqlx::Result<()> {
     if !live {
         TEMPORARY.with(|t| t.permit.take());
     }
-    app.changed();
+    app.changed_in(What::of(step));
     Ok(())
 }
 

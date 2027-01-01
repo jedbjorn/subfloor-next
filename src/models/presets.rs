@@ -5,7 +5,9 @@ use super::{Fallback, validate_lead, validate_workload};
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, conflict,
+    bad,
+    changes::{About, What},
+    conflict,
 };
 use axum::{
     Json,
@@ -249,7 +251,7 @@ pub(super) async fn save(
         }
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     Ok(Json(json!({"ok":true})))
 }
 
@@ -318,7 +320,7 @@ pub(super) async fn fill(
         p.preset.insert(&mut tx, project, &login, false).await?;
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     Ok(Json(json!({"added":additions.len()})))
 }
 
@@ -376,6 +378,6 @@ pub(super) async fn save_global(
         .await?;
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     Ok(Json(json!({"ok":true})))
 }

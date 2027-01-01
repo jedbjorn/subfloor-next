@@ -2,7 +2,7 @@
 //! rounds without approval the host pauses the work, holding no model turn,
 //! and asks the operator. Only the operator's answer moves it on.
 use super::*;
-use crate::auth::Operator;
+use crate::{auth::Operator, changes::What};
 use axum::extract::{Extension, Path, State};
 
 /// Rounds per stretch before the operator is asked, unless saved otherwise.
@@ -288,7 +288,7 @@ impl Sprint<'_> {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        self.app.private_changed_in(self.login, What::of(self.id));
         Ok(())
     }
 }
@@ -602,7 +602,7 @@ pub(crate) async fn answer(
             ended => ended?,
         }
     }
-    app.changed();
+    app.changed_in(What::around(id));
     Ok(axum::Json(reply))
 }
 

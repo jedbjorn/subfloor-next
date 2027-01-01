@@ -4,7 +4,15 @@
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::{Escalation, Next, Plan, Verdict, limits, sync};
 use crate::{
-    Api, App, api::Turn, auth::Operator, bad, conflict, marks::Args, models::Selection, questions,
+    Api, App,
+    api::Turn,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict,
+    marks::Args,
+    models::Selection,
+    questions,
 };
 use axum::{
     Extension, Json,
@@ -183,7 +191,7 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
         return Err(conflict("That unit is done or not in this sprint."));
     }
     tx.commit().await?;
-    app.private_changed(login);
+    app.private_changed_in(login, What::of(id));
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
     Ok(())
@@ -204,8 +212,7 @@ pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec
     for run in stopping {
         crate::scheduler::interrupt(run);
     }
-    app.changed();
-    app.private_changed(login);
+    app.changed_in(What::of(id).on(About::Queue));
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
     Ok(out)
@@ -375,7 +382,7 @@ pub(super) async fn order(app: &App, login: &str, id: Uuid, first: &[i32]) -> Ap
             .await?;
     }
     tx.commit().await?;
-    app.private_changed(login);
+    app.private_changed_in(login, What::of(id));
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
     Ok(now)
@@ -504,8 +511,7 @@ pub(super) async fn tell(
             let _ =
                 crate::api::enqueue(app, &mut tx, to.project, login, turn, Uuid::new_v4()).await?;
             tx.commit().await?;
-            app.changed();
-            app.private_changed(login);
+            app.changed_in(What::project(to.project).on(About::Queue));
             crate::scheduler::wake();
             Ok("DEV goes on with it in its chat. Its merge waits for your own word.")
         }

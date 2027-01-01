@@ -1,6 +1,6 @@
 import { active, api, ApiError, message, allRoles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
 
-import { readActivity } from './activity'
+import { merge, speak, Touched, type Change, type Live, type Subject } from './changes'
 import { emptyPlan, type Plan, type PlanDoc } from './planning'
 import { featureLabel, specLabel, streamLabel } from './references'
 import type { LeadRequest, Selection } from './models.svelte'
@@ -175,7 +175,24 @@ function transcript(route?: Location) {
 
 class Workspace {
   data = $state.raw<State>()
+  /** When the server said its time last (clock.svelte.ts). */
   receivedAt = $state(0)
+  private heardOf = $state<Record<string, number>>({})
+
+  /** Read again when this changed in the open project. Without a subject, when anything did. */
+  here(...about: Subject[]) { return this.count('here', about) }
+  /** The same over every project of the person. */
+  anywhere(...about: Subject[]) { return this.count('anywhere', about) }
+
+  private count(where: 'here' | 'anywhere', about: Subject[]) {
+    return ['all', ...about.length ? about : ['any']].reduce((n, a) => n + (this.heardOf[where + ' ' + a] ?? 0), 0)
+  }
+  private tell(touched?: Touched) {
+    const keys = !touched || touched.everything ? ['here all', 'anywhere all'] :
+      [...[...touched.here].map(a => 'here ' + a), ...[...touched.anywhere].map(a => 'anywhere ' + a)]
+    for (const key of keys) this.heardOf[key] = (this.heardOf[key] ?? 0) + 1
+  }
+
   route = $state.raw<Location>(readLocation())
   private link = openedLink()
   private entering = transcript(this.link)
@@ -247,8 +264,10 @@ class Workspace {
   output = $derived(this.outputGroup?.find(o => o.id === this.route.output))
 
   private request?: AbortController
-  private transient = false
-  private queued?: 'activity' | 'refresh'
+  /** What arrived since the last read began. */
+  private waiting: Change[] = []
+  /** Text that arrived while a read was under way: the answer may be older. */
+  private spoken = new Map<string, Live>()
   private last = 0
   private later?: ReturnType<typeof setTimeout>
   private planKey = ''
@@ -256,29 +275,36 @@ class Workspace {
 
   // Agents save in bursts, and every open screen hears each save. The first
   // one shows at once, the rest together a second later.
-  private heard() {
-    if (this.later) return
+  private heard(change: Change) {
+    this.waiting.push(change)
+    this.next()
+  }
+
+  // What arrives during a read waits for its end.
+  private next() {
+    if (this.request || this.later || !this.waiting.length) return
     const wait = this.last + 1000 - performance.now()
     if (this.last && wait > 0) {
-      this.later = setTimeout(() => { this.later = undefined; this.heard() }, wait)
-    } else {
-      this.last = performance.now()
-      this.changed()
+      this.later = setTimeout(() => { this.later = undefined; this.next() }, wait)
+      return
     }
+    this.last = performance.now()
+    void this.refresh(this.waiting)
   }
 
-  // Progress notifications can arrive faster than a phone can fetch state.
-  // Full reads always supersede transient text, even when it is in flight.
-  private changed(kind: 'activity' | 'refresh' = 'refresh') {
-    if (this.request && (!this.transient || kind === 'activity')) {
-      if (this.queued !== 'refresh') this.queued = kind
-    } else void this.refresh(kind)
+  private speak(live: Live) {
+    if (this.request) this.spoken.set(live.id, live)
+    if (!this.data || !this.connected || live.project !== this.data.project_id) return
+    const next = speak(this.data, live)
+    if (next !== 'behind') this.data = next
+    else this.heard({ project: this.data.project_id ?? undefined, about: 'work', chats: [live.conversation_id] })
   }
 
-  async refresh(kind: 'activity' | 'refresh' = 'refresh') {
+  /** Read the workspace: all of it, or what the events touched. */
+  async refresh(changes?: Change[]) {
     this.request?.abort()
-    this.queued = undefined
-    this.transient = kind === 'activity' && !!this.data && this.connected && !this.loading
+    this.waiting = []
+    this.spoken.clear()
     const request = this.request = new AbortController()
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
     const params = new URLSearchParams()
@@ -286,17 +312,16 @@ class Workspace {
     if (this.route.conversation) params.set('conversation', this.route.conversation)
     if (this.route.review) params.set('review', this.route.review)
     if (this.route.output) params.set('output', this.route.output)
+    const touched = changes && this.data && !this.loading && !this.stale ? new Touched(changes, this.data) : undefined
+    const whole = !touched || touched.everything
+    if (!whole) touched.ask(params, this.route.conversation)
     try {
-      if (this.transient && this.data) {
-        const next = await readActivity(this.data, signal).catch(() => null)
-        if (request.signal.aborted) return
-        if (!next) void this.refresh()
-        else if (this.connected) this.data = next
-        return
-      }
-      const data = await api<State>('/state?' + params, undefined, signal)
-      const receivedAt = performance.now()
+      const answer = await api<State>('/state?' + params, undefined, signal)
       if (request.signal.aborted) return
+      const read = whole ? answer : merge(this.data!, answer, params)
+      if (!read) { void this.refresh(); return }
+      let data = read
+      const receivedAt = performance.now()
       if (this.data && data.user !== this.data.user) {
         location.replace('/')
         return
@@ -320,6 +345,10 @@ class Workspace {
       else if (this.older.length && this.data && data.runs[0]?.id !== this.data.runs[0]?.id) {
         const first = this.data.runs.findIndex(r => r.id === data.runs[0]?.id)
         this.older = first < 0 ? [] : [...this.older, ...this.data.runs.slice(0, first)]
+      }
+      for (const live of this.spoken.values()) {
+        const next = speak(data, live)
+        if (next !== 'behind') data = next
       }
       // Refresh retained file metadata even if the linked turn is in older history.
       if (data.linked_run && this.older.length) {
@@ -346,6 +375,7 @@ class Workspace {
       }
       this.receivedAt = receivedAt
       this.data = data
+      this.tell(touched)
       if (this.link) {
         // A link to a project that is not there lands on another one.
         const { project, conversation, review, output } = this.link
@@ -364,16 +394,17 @@ class Workspace {
         data.runs.some(run => run.questions?.some(q => q.id === local.id && q.submitted_ms !== null)))) {
         this.questionDraft = undefined
       }
-      const { draft } = this.route
-      this.route = {
-        ...this.route,
-        project: data.project_id ?? undefined,
-        conversation: draft ? undefined : data.conversation_id ?? undefined,
+      const project = data.project_id ?? undefined
+      const conversation = this.route.draft ? undefined : data.conversation_id ?? undefined
+      if (project !== this.route.project || conversation !== this.route.conversation) {
+        this.route = { ...this.route, project, conversation }
       }
       history.replaceState(history.state, '', href(this.route))
       this.rememberEntry()
     } catch (e) {
       if (request.signal.aborted) return
+      // Only a whole read says that the view itself is gone.
+      if (!whole && e instanceof ApiError && e.status < 500) { void this.refresh(); return }
       // Keep the current chat (including the keyboard and draft) mounted
       // during a network failure. Never retain it on an access error.
       this.stale = !(e instanceof ApiError) || e.status >= 500
@@ -390,7 +421,7 @@ class Workspace {
       if (!request.signal.aborted) {
         this.loading = false
         this.request = undefined
-        if (this.queued) this.changed(this.queued)
+        this.next()
       }
     }
   }
@@ -411,9 +442,9 @@ class Workspace {
     }
     this.writing = this.writing.then(async () => {
       await api('/conversations/' + conversation + '/current', {}, AbortSignal.timeout(10_000))
-      if (!this.connected) this.changed()
+      if (!this.connected) this.heard({})
     }).catch(() => {
-      if (this.route.conversation === conversation) this.changed()
+      if (this.route.conversation === conversation) this.heard({})
     })
   }
 
@@ -670,16 +701,20 @@ class Workspace {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
       socket = new WebSocket(protocol + '//' + location.host + '/api/events')
       socket.onopen = () => {
-        socket.send('activity')
-        socket.send('refresh-attention')
+        socket.send('details')
         this.listening = true
         delay = 1000
-        this.changed()
+        this.heard({})
       }
       socket.onmessage = ({ data }) => {
-        if (data === 'refresh-attention') onAttentionChange()
-        if (data === 'refresh' || data === 'refresh-attention') this.heard()
-        if (data === 'activity') this.changed(data)
+        if (data.startsWith('{')) {
+          const change = JSON.parse(data) as Change & { live?: Live }
+          if (change.live) this.speak({ ...change.live, project: change.project ?? null })
+          else {
+            if (change.about === 'attention') onAttentionChange()
+            this.heard(change)
+          }
+        } else if (data === 'refresh') this.heard({}) // Sent before the server read `details`.
         // A read already in flight can predate a membership change.
         if (data === 'revalidate' || data === 'access-changed') {
           this.stale = true

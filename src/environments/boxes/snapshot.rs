@@ -4,7 +4,9 @@
 //! restart in the middle is reported as an unknown outcome, never retried.
 use super::lease;
 use crate::{
-    Api, App, bad, conflict,
+    Api, App, bad,
+    changes::{About, What},
+    conflict,
     runner::{
         boxes::{
             self as transport, Outcome as Ran, Target,
@@ -195,7 +197,7 @@ pub(super) async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Resul
         .bind(power.as_str())
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -417,7 +419,7 @@ pub async fn blocked(app: &App, machine: Uuid, stop: &Stop) -> sqlx::Result<()> 
     .bind(power)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -705,7 +707,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         json!({"reset":"snapshots","generation":generation}),
     )
     .await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     lease::poke();
     Ok(())
 }

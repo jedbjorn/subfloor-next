@@ -15,7 +15,9 @@ use crate::{
     Api, App,
     api::{access, text as bounded},
     auth::Operator,
-    bad, project_guidance, teammates,
+    bad,
+    changes::What,
+    project_guidance, teammates,
     vault::scrub,
 };
 use anyhow::Result;
@@ -361,7 +363,7 @@ async fn save(
         .await?
     };
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(project));
     Ok(Json(json!({"ok":true,"id":id})))
 }
 
@@ -378,7 +380,7 @@ async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(project));
     Ok(Json(json!({"ok":true})))
 }
 
@@ -390,7 +392,7 @@ async fn sorted(
 ) -> Api {
     access(&app, project, &login, true).await?;
     project_guidance::sorted(&app.db, project).await?;
-    app.changed();
+    app.changed_in(What::project(project));
     Ok(Json(json!({"ok":true})))
 }
 

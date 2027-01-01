@@ -16,7 +16,9 @@ use super::{
 use crate::{
     Api, ApiError, App,
     auth::{LOCAL, LocalConnection, Operator},
-    bad, conflict, denied, missing,
+    bad,
+    changes::{About, What},
+    conflict, denied, missing,
 };
 use axum::{
     Json, Router,
@@ -506,7 +508,7 @@ async fn rotate(
         .await
         .map_err(failure)?;
     // Other tabs must re-read Check in and its badge after the rotation commits.
-    app.attention_changed(Some(&login));
+    app.private_changed_in(&login, What::about(About::Attention));
     Ok(Json(done))
 }
 

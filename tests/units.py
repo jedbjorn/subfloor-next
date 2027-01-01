@@ -109,7 +109,7 @@ def exercise(h, project):
     turn=launch("UNITS_CHAIN UNITS_STEER REV_REPAIR REV_LOW",selection=codex,reviewer=claude,live_drive=True)
     steer="runs/"+turn["id"]+"/steer"
     a=active(turn,3)
-    assert request("runs/"+turn["id"]+"/activity")["active_unit"]==3
+    assert a["delivery"]["active_unit"]==3
     assert states(a)==["done","active","pending"]
     first={**h.update("Preserve cents and finish now"),"unit":3,"stage":"development","round":1}
     request(steer,h.update("Draft with no recipient"),status=409)

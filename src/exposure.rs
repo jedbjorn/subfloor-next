@@ -20,6 +20,7 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
+    changes::{About, What},
     conflict, missing,
     vault::detect::{self, Kind, Passage, Scope, Sighting},
 };
@@ -216,23 +217,24 @@ pub(crate) async fn record(
     let place = resolve(&app.db, scope).await?;
     store(&app.db, &place, kind, fingerprint, sighting).await?;
     // Badges and Check in read on the next workspace update.
-    if let Kind::Vault { entry, .. } = kind
-        && let Some(holder) =
-            sqlx::query_scalar::<_, String>("SELECT owner_login FROM vault_entries WHERE id=$1")
-                .bind(entry)
-                .fetch_optional(&app.db)
-                .await?
-    {
-        app.private_changed(&holder);
+    // `exposure_visible`: a project's admins see token shapes in every chat.
+    match place.project {
+        Some(project) => app.changed_in(What::project(project).on(About::Attention)),
+        None => app.private_changed_in(LOCAL, What::about(About::Attention)),
     }
-    match (&place.owner, place.project) {
-        (Some(owner), Some(_)) => {
-            app.private_changed(owner);
-            app.private_changed(LOCAL);
-            // Project admins see token shapes in every chat.
-            app.changed();
-        }
-        _ => app.private_changed(LOCAL),
+    // A vault value is its holder's, who may not have heard that.
+    if let Kind::Vault { entry, .. } = kind
+        && let Some(holder) = sqlx::query_scalar::<_, String>(
+            "SELECT v.owner_login FROM vault_entries v WHERE v.id=$1 AND CASE WHEN $2::uuid IS NULL THEN v.owner_login<>$3
+                ELSE NOT EXISTS(SELECT FROM members m WHERE m.project_id=$2 AND m.login=v.owner_login) END",
+        )
+        .bind(entry)
+        .bind(place.project)
+        .bind(LOCAL)
+        .fetch_optional(&app.db)
+        .await?
+    {
+        app.private_changed_in(&holder, What::about(About::Attention));
     }
     Ok(())
 }
@@ -289,17 +291,6 @@ async fn close_rotated(db: &PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// The visibility rule over finding alias `f` and `m`, the caller's
-/// membership of the finding's project. `$1` is the login, `$2` owner. A
-/// vault value's finding is for the person whose entry it is.
-fn may_see(f: &str) -> String {
-    format!(
-        "CASE WHEN {f}.entry_id IS NOT NULL THEN coalesce({f}.entry_owner,'local')=$1
-         WHEN {f}.project_id IS NULL THEN $2
-         ELSE coalesce(m.role='admin',false) OR (m.login IS NOT NULL AND $1=ANY({f}.seen_by)) END"
-    )
-}
-
 /// The latest 200 findings per status this caller may see. The history is
 /// ordered by when each finding was handled, not when it was last seen.
 async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
@@ -308,8 +299,7 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
         "WITH ranked AS (
             SELECT f.id,row_number() OVER (PARTITION BY f.status
                 ORDER BY coalesce(f.handled_at,f.last_seen) DESC,f.id) AS position
-            FROM exposure_findings f LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
-            WHERE ({}) AND ($3::uuid IS NULL OR f.id=$3)
+            FROM exposure_findings f WHERE exposure_visible(f,$1) AND ($3::uuid IS NULL OR f.id=$3)
          )
          SELECT jsonb_strip_nulls(jsonb_build_object(
             'id',f.id,'project_id',CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,
@@ -338,7 +328,6 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
          LEFT JOIN vault_entries v ON v.id=f.entry_id
          WHERE ranked.position<=200
          ORDER BY f.status='open' DESC,ranked.position",
-        may_see("f")
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(&sql)
         .bind(login)
@@ -378,17 +367,13 @@ pub(crate) async fn recent(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>>
 /// Open findings as (project, first seen) for the attention badge.
 pub(crate) async fn attention(db: &PgPool, login: &str) -> sqlx::Result<Vec<(Option<Uuid>, i64)>> {
     close_rotated(db).await?;
-    let sql = format!(
-        "SELECT CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,floor(extract(epoch FROM f.first_seen))::bigint
-         FROM exposure_findings f LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
-         WHERE f.status='open' AND ({}) ORDER BY f.first_seen LIMIT 200",
-        may_see("f")
-    );
-    sqlx::query_as(&sql)
-        .bind(login)
-        .bind(login == LOCAL)
-        .fetch_all(db)
-        .await
+    sqlx::query_as(
+        "SELECT project_id,floor(extract(epoch FROM created_at))::bigint FROM waiting
+         WHERE login=$1 AND kind='exposure' ORDER BY created_at LIMIT 200",
+    )
+    .bind(login)
+    .fetch_all(db)
+    .await
 }
 
 async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
@@ -446,13 +431,10 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
     };
     let sql = format!(
         "UPDATE exposure_findings f SET {set}
-         FROM exposure_findings x LEFT JOIN members m ON m.project_id=x.project_id AND m.login=$1
-         WHERE f.id=$3 AND x.id=f.id AND ({}) AND ({from}) RETURNING f.id",
-        may_see("x")
+         WHERE f.id=$2 AND exposure_visible(f,$1) AND ({from}) RETURNING f.id",
     );
     let changed = sqlx::query_scalar::<_, Uuid>(&sql)
         .bind(login)
-        .bind(login == LOCAL)
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
@@ -462,7 +444,12 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
     };
     if changed.is_some() {
         let private = finding["kind"] == "vault" || finding["project_id"].is_null();
-        app.attention_changed(private.then_some(login));
+        if private {
+            app.private_changed_in(login, What::about(About::Attention));
+        } else {
+            let project = finding["project_id"].as_str().and_then(|id| id.parse().ok());
+            app.changed_in(project.map_or_else(What::default, What::project).on(About::Attention));
+        }
     }
     if !handled && finding["handled_by"] == "rotation" {
         return Err(conflict("Closed by rotation."));
@@ -508,7 +495,10 @@ async fn except(
     .await?;
     tx.commit().await?;
     detect::forget(&fingerprint);
-    app.attention_changed(project.is_none().then_some(&login));
+    match project {
+        None => app.private_changed_in(&login, What::about(About::Attention)),
+        Some(project) => app.changed_in(What::project(project).on(About::Attention)),
+    }
     let saved = visible(&app.db, &login, Some(id))
         .await?
         .pop()

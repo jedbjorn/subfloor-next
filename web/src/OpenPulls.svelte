@@ -23,7 +23,7 @@
 
   let of = $derived(scope === 'all' ? '' : ws.project!.id)
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     const key = of
     if (ws.stale) return
     const controller = new AbortController()

@@ -5,6 +5,7 @@
 //! for this: what did not work out is for the next one.
 use super::worker::Work;
 use crate::{
+    changes::What,
     github::broker::Read,
     planner_records,
     runner::{follow, keep},
@@ -145,7 +146,7 @@ impl Work {
             }
         }
         tx.commit().await?;
-        self.app.changed();
+        self.app.changed_in(What::project(self.row.project_id));
         Ok(lines)
     }
 

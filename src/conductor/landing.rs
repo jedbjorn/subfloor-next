@@ -7,7 +7,7 @@
 //! to REV together, and what does not merge goes to DEV first, both on the
 //! unit's own run. One that cannot land holds up only what needs it.
 use super::parallel::{self, Due};
-use crate::{App, delivery::Plan, runner, runner::branch};
+use crate::{App, changes::What, delivery::Plan, runner, runner::branch};
 use anyhow::{Context, Result};
 use sqlx::types::Json;
 use std::path::{Path, PathBuf};
@@ -82,7 +82,7 @@ pub(super) async fn tend(app: &App, id: Uuid, due: Due) -> Result<()> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        app.private_changed(&owner);
+        app.private_changed_in(&owner, What::of(id));
     }
     if due.report.is_some() || due.conclude {
         super::advance_one(app, id).await?;

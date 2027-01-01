@@ -14,6 +14,7 @@ use crate::{
     Api, App,
     attribution::{self, Credits},
     auth::Operator,
+    changes::{About, What},
     conflict, missing,
 };
 use axum::{
@@ -240,7 +241,7 @@ pub(crate) async fn open(
                 return with_replaced(&app, &login, run, view).await;
             }
         }
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::of(run).on(About::Github));
     } else {
         // It is there already. If it does not have this tree or its approval
         // yet, the host was about to bring it up to date: do that now.
@@ -263,8 +264,7 @@ pub(super) async fn refuse(app: &App, work: &Work, mut findings: Vec<Finding>) -
     let repository = work.repository.as_deref().unwrap_or_default();
     boundary::name(&app.db, work.run, &mut findings).await?;
     boundary::store(&app.db, work.run, work.project, repository, &findings).await?;
-    app.changed();
-    app.private_changed(&work.owner);
+    app.changed_in(What::of(work.run).on(About::Github));
     Ok(())
 }
 
@@ -462,7 +462,7 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
         Some(p) => {
             if p.head_sha != sent.head {
                 watch::pushed(&app.db, p.id, &sent.head, &work.tree, &work.base).await?;
-                app.private_changed(&work.owner);
+                app.private_changed_in(&work.owner, What::of(work.run).on(About::Github));
             }
             (p.number, p.described)
         }
@@ -475,7 +475,8 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     };
     // The approval holds whatever the text on GitHub says by now.
     mark(app, work.run).await?;
-    app.private_changed(&work.owner);
+    // The project's admins can merge it too.
+    app.changed_in(What::of(work.run).on(About::Github));
     told
 }
 

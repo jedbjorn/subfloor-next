@@ -80,10 +80,10 @@ const leads = new NextLeads()
 export function nextLeads(asked: () => (Asked | undefined)[], chat = () => ws.route.conversation ?? ws.route.draft) {
   // The same question asks again only when the workspace was read again.
   const key = $derived(JSON.stringify(asked().filter(a => a)))
+  const now = $derived(key + chat())
   let seen = ''
   $effect(() => {
-    void ws.receivedAt
-    const now = key + chat()
+    void ws.anywhere('queue', 'settings', 'server')
     const opened = now !== seen
     seen = now
     const stop = (JSON.parse(key) as Asked[]).map(one => leads.show(one, opened))

@@ -15,7 +15,8 @@ export async function pushes(page) {
     socket = opened
     const host = opened.connectToServer()
     host.onMessage(frame => {
-      if (!String(frame).startsWith('refresh')) return opened.send(frame)
+      // A turn's live text makes the page read nothing.
+      if (!String(frame).startsWith('{') || 'live' in JSON.parse(frame)) return opened.send(frame)
       if (held) missed = true
       else {
         now()

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Clock from '@lucide/svelte/icons/clock'
   import Fold from '@lucide/svelte/icons/chevrons-down-up'
+  import { untrack } from 'svelte'
   import { api, message, timestamp } from './api'
   import { ago, blocked, cache, size, tokens } from './chatStatus'
   import { chatContext } from './chatContext.svelte'
@@ -19,9 +20,12 @@
   // "Continue here" hides the notice until the chat is used again.
   let dismissed = $state<string>()
 
+  // The chat's row changes with every word of a running turn. Its id does not.
+  let chat = $derived(cid)
   $effect(() => {
     void version
-    void chatContext.read(cid)
+    const id = chat
+    untrack(() => void chatContext.read(id))
   })
   $effect(() => {
     const timer = setInterval(() => now = Date.now(), 30_000)

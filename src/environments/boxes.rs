@@ -28,7 +28,9 @@ use rules::{Viewer, may_take};
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, conflict, denied,
+    bad,
+    changes::{About, What},
+    conflict, denied,
     runner::boxes::{self as transport, Outcome, Target},
 };
 use axum::{
@@ -1029,7 +1031,7 @@ impl Caller {
         if marked.rows_affected() == 0 {
             return Err(conflict("This run does not hold a test box."));
         }
-        self.app.changed();
+        self.app.changed_in(What::about(About::Machines));
         let app = self.app.clone();
         let released = lease::whole(async move {
             lease::release(&app, &claim, true)
@@ -1065,7 +1067,7 @@ impl Caller {
         .fetch_optional(&self.app.db)
         .await?
         .ok_or_else(|| conflict(Self::YIELD))?;
-        self.app.changed();
+        self.app.changed_in(What::about(About::Machines));
         Ok(json!({"state":"held","minutes_left":left}))
     }
 }

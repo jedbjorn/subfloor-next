@@ -143,15 +143,15 @@
 
   // A stopped question can be answered or set aside on another device.
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere()
     untrack(() => { if ((ops.running || ops.last?.question) && !ops.loading) void ops.read() })
   })
   // The reference follows the workspace: it reads again when the server reports a change, not
   // for the report that was already there when the screen opened. The server starts DevOps by
   // itself too, for a box or a request: the chat list follows, at most every two seconds.
-  let followed = untrack(() => ws.receivedAt)
+  let followed = untrack(() => ws.anywhere())
   $effect(() => {
-    const at = ws.receivedAt
+    const at = ws.anywhere()
     if (at === followed) return
     followed = at
     untrack(() => {

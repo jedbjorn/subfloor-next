@@ -40,7 +40,9 @@ pub(crate) mod subagents;
 use crate::{
     Api, App, Change,
     auth::{LOCAL, Operator},
-    bad, denied,
+    bad,
+    changes::{About, What},
+    denied,
 };
 use axum::{
     Json, Router,
@@ -575,7 +577,7 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
         CASE WHEN r.parent_run IS NULL THEN c.role ELSE coalesce(r.seat,'') END AS role,
         assignment_lane(r,e,c) AS previous,
         r.lane,r.provider,
-        CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
+        CASE WHEN e.job_parent IS NOT NULL OR e.release_news IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
              WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL
                  OR EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by IN ('box','request')) THEN 1
              ELSE 0 END AS class,
@@ -780,20 +782,18 @@ async fn pass(
         Ok(())
     });
     decision.held.extend(paused);
-    let mut changed = false;
+    let mut moved = Vec::new();
     for (id, lane) in decision.admit {
         if *shutdown.borrow() {
             break;
         }
         if compacting.contains(&id) {
             if crate::compaction::claim(app, id).await? {
-                changed = true;
                 starting(RESERVE_MB);
                 let app = app.clone();
                 let stop = shutdown.clone();
                 tasks.spawn(async move {
                     crate::compaction::execute(&app, id, stop).await;
-                    app.changed();
                     wake();
                 });
             }
@@ -802,7 +802,7 @@ async fn pass(
         let Some(claimed) = crate::progress::claim(app, id, lane).await? else {
             continue;
         };
-        changed = true;
+        moved.push(id);
         let permit = permits.remove(&id);
         if permit.is_none() {
             starting(RESERVE_MB);
@@ -839,7 +839,7 @@ async fn pass(
                     running.remove(&parent);
                 }
             }
-            app.changed();
+            app.changed_in(What::of(id).on(About::Queue));
             wake();
         });
     }
@@ -848,32 +848,34 @@ async fn pass(
         .iter()
         .map(|(id, wait)| (*id, wait.text()))
         .unzip();
-    let held = sqlx::query(
+    moved.extend(sqlx::query_scalar::<_, Uuid>(
         "UPDATE runs r SET held=h.reason,
             progress=CASE WHEN r.progress='Queued' OR r.held IS NOT NULL THEN h.reason ELSE r.progress END
          FROM unnest($1::uuid[],$2::text[]) h(id,reason)
-         WHERE r.id=h.id AND r.status='queued' AND r.held IS DISTINCT FROM h.reason",
+         WHERE r.id=h.id AND r.status='queued' AND r.held IS DISTINCT FROM h.reason
+         RETURNING r.id",
     )
     .bind(&ids)
     .bind(&reasons)
-    .execute(&app.db)
-    .await?;
+    .fetch_all(&app.db)
+    .await?);
     // The work shows why its next step waits: a launched or resumed
     // envelope is queued until its first step starts, like any turn.
-    let shown = sqlx::query(
+    moved.extend(sqlx::query_scalar::<_, Uuid>(
         "UPDATE runs e SET held=CASE WHEN e.status='queued' THEN s.held ELSE e.held END,
             progress=CASE WHEN e.status='running' OR e.progress='Queued' OR e.held IS NOT NULL
                 THEN s.held ELSE e.progress END
          FROM runs s
          WHERE s.id=ANY($1) AND s.parent_run=e.id AND s.status='queued' AND s.held IS NOT NULL
            AND e.status IN ('queued','running') AND NOT e.cancel_requested
-           AND (e.progress IS DISTINCT FROM s.held OR (e.status='queued' AND e.held IS DISTINCT FROM s.held))",
+           AND (e.progress IS DISTINCT FROM s.held OR (e.status='queued' AND e.held IS DISTINCT FROM s.held))
+         RETURNING e.id",
     )
     .bind(&ids)
-    .execute(&app.db)
-    .await?;
-    if changed || held.rows_affected() > 0 || shown.rows_affected() > 0 {
-        app.changed();
+    .fetch_all(&app.db)
+    .await?);
+    for id in moved {
+        app.changed_in(What::of(id).on(About::Queue));
     }
     Ok(())
 }
@@ -916,20 +918,8 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
     while !*stop.borrow() {
         // Paused steps whose usage limit has reset go back in the queue. This
         // runs at least every 5 seconds, queue or not.
-        match crate::delivery::limits::wake(&app).await {
-            Ok(true) => app.changed(),
-            Ok(false) => {}
-            Err(error) => eprintln!("Could not resume work after a usage limit reset: {error}"),
-        }
-        loop {
-            match crate::background::continue_chat(&app).await {
-                Ok(true) => app.changed(),
-                Ok(false) => break,
-                Err(error) => {
-                    eprintln!("Could not check pending job follow-ups: {error}");
-                    break;
-                }
-            }
+        if let Err(error) = crate::delivery::limits::wake(&app).await {
+            eprintln!("Could not resume work after a usage limit reset: {error}");
         }
         // The hidden turns that write where a chat stopped, for the next one.
         if let Err(error) = crate::position::pass(&app, &mut tasks, &shutdown).await {
@@ -1071,7 +1061,7 @@ async fn set(
         .execute(&app.db)
         .await?;
     wake();
-    app.private_changed(LOCAL);
+    app.private_changed_in(LOCAL, What::about(About::Server));
     snapshot(&app).await
 }
 

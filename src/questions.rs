@@ -12,12 +12,13 @@
 //! Commands that wait for Allow or Deny are not questions (`held`).
 mod answers;
 mod person;
-pub(crate) use answers::{after_step, read, reviewed, wake_soon, worker};
+pub(crate) use answers::{after_step, live, read, reviewed, wake};
 pub(crate) use person::pass_on;
 pub use person::routes;
 
 use crate::{
     App,
+    changes::What,
     held::safe,
     research::tool::{Pending, Reply},
     runner::Job,
@@ -381,8 +382,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         numbers.push(format!("Q{n}"));
     }
     tx.commit().await.map_err(broken)?;
-    g.app.changed();
-    g.app.private_changed(&g.login);
+    g.app.changed_in(What::of(g.run));
     // The server's DevOps works while nobody looks at its chat.
     if added > 0 && g.role == "OPS" && g.project.is_none() {
         crate::maintenance::notify::question(&g.app, g.run);
@@ -404,16 +404,6 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         done.push(crate::receipt::MASKED.into());
     }
     Ok(done.join(" "))
-}
-
-/// How many questions of the server's DevOps wait for the owner.
-pub(crate) async fn devops(app: &App) -> sqlx::Result<i64> {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM waiting_questions WHERE role='OPS' AND project_id IS NULL AND owner_login=$1",
-    )
-    .bind(crate::auth::LOCAL)
-    .fetch_one(&app.db)
-    .await
 }
 
 /// The open questions of this role in the project, the chat's own first.

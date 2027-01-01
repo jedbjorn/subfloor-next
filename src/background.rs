@@ -7,14 +7,16 @@ mod worker;
 pub use agent::{Agent, Mailbox};
 pub(crate) use news::{News, Of};
 pub(crate) use worker::name as log_name;
-pub(crate) use worker::goes_on;
-pub use worker::{continue_chat, expire, recover, worker};
+pub(crate) use worker::{continue_chat, goes_on, going_round};
+pub use worker::{expire, recover, worker};
 
 use crate::{
     Api, App,
     api::{access, text},
     auth::{LocalConnection, Operator},
-    bad, conflict, denied, missing, runner,
+    bad,
+    changes::What,
+    conflict, denied, missing, runner,
 };
 use axum::{
     Json, Router,
@@ -111,7 +113,10 @@ impl<'a> Scope<'a> {
             .bind(self.login).bind(id).bind(self.conversation)
             .fetch_optional(&self.app.db).await?;
         if stopped.is_some() {
-            self.app.private_changed(self.login);
+            self.app.private_changed_in(
+                self.login,
+                self.conversation.map(What::of).unwrap_or_default(),
+            );
         }
         self.get(id, false).await
     }
@@ -180,7 +185,8 @@ impl<'a> Scope<'a> {
             .bind(req.label.trim()).bind(tree).bind(req.timeout).bind(&req.argv)
             .fetch_one(&mut *tx).await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        self.app
+            .private_changed_in(self.login, What::work(project, source));
         self.get(id, false).await
     }
 }

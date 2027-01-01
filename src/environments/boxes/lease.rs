@@ -10,7 +10,9 @@ use super::{
     snapshot::{self, Stop, Vm},
 };
 use crate::{
-    Api, App, conflict,
+    Api, App,
+    changes::{About, What},
+    conflict,
     runner::{
         boxes::{self as transport, Fingerprint, Outcome, Target},
         client::Fault,
@@ -223,13 +225,13 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     .execute(&app.db)
     .await?;
     if invalid.rows_affected() > 0 {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
     }
     // Collect idle upkeep under the same reservation before a new borrower.
     super::repair::poll(app).await?;
     for (queued, machine) in candidates(&app.db).await? {
         if promote(&app.db, queued, machine).await? {
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             spawn_prepare(app, machine);
             // A request at the head on several machines only took one.
             poke();
@@ -324,7 +326,7 @@ pub(super) async fn end_if(
     };
     let ended = mark_end(&app.db, machine, ending, release_id, seen).await?;
     if ended {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
         let app = app.clone();
         tokio::spawn(async move {
             if let Err(e) = release(&app, &claim, false).await {
@@ -780,7 +782,7 @@ pub(super) async fn prepare(
         json!({"image":image}),
     )
     .await;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -990,7 +992,7 @@ async fn mismatch(app: &App, machine: Uuid, w: &Work, tool: &str) -> sqlx::Resul
     .bind(tool)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -1086,7 +1088,7 @@ async fn postpone(app: &App, machine: Uuid, w: &Work, stop: &Stop) -> sqlx::Resu
         .bind(stop.message())
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -1137,7 +1139,7 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -1768,7 +1770,7 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
             .execute(&app.db)
             .await?;
             event(app, machine, "returned", Some(w.lease), w.run, detail).await;
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             Ok(Released::Returned(lines))
         }
         Settle::NeedsLook => {
@@ -1834,7 +1836,7 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
     .bind(extra)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 

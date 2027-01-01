@@ -9,7 +9,12 @@ use super::{
     broker::{Answer, Failure, Read, Repository, sha},
     checks::{self, Key, Policy, Source, Verdict},
 };
-use crate::{Api, App, auth::Operator, missing};
+use crate::{
+    Api, App,
+    auth::Operator,
+    changes::{About, What},
+    missing,
+};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -617,7 +622,13 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
     for t in recorded {
         let _ = CHANGES.send(t);
     }
-    app.private_changed(&row.opened_by);
+    let what = What::project(row.project_id).on(About::Github);
+    if open {
+        app.private_changed_in(&row.opened_by, what);
+    } else {
+        // It waits for the project's admins no more.
+        app.changed_in(what);
+    }
     Ok(())
 }
 
@@ -685,7 +696,10 @@ async fn failed(app: &App, row: &Row, failure: Failure, revision: i64) -> sqlx::
         };
         eprintln!("GitHub watch: {}#{} {what}", row.repository, row.number);
     }
-    app.private_changed(&row.opened_by);
+    app.private_changed_in(
+        &row.opened_by,
+        What::project(row.project_id).on(About::Github),
+    );
     Ok(())
 }
 

@@ -8,6 +8,7 @@
 //! with what landed since it started. Otherwise REV judges the two together
 //! first, and DEV resolves what does not merge.
 use super::*;
+use crate::changes::{About, What};
 use sync::{Moved, Synced};
 
 /// Work that ends the way this version does. See `Plan::flow`.
@@ -86,8 +87,8 @@ pub(crate) async fn rejoin(
     merge: runner::Merged,
 ) -> Result<bool> {
     let mut tx = app.db.begin().await?;
-    let row = sqlx::query_as::<_, (Json<Plan>, String)>(
-        "SELECT r.delivery,c.owner_login FROM runs r JOIN conversations c ON c.id=r.conversation_id
+    let row = sqlx::query_scalar::<_, Json<Plan>>(
+        "SELECT r.delivery FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND r.status='verified' AND NOT r.cancel_requested
            AND r.delivery#>>'{rounds,-1,tree}'=$2 FOR UPDATE OF r FOR SHARE OF c,m",
@@ -96,7 +97,7 @@ pub(crate) async fn rejoin(
     .bind(before)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((Json(mut plan), owner)) = row else {
+    let Some(Json(mut plan)) = row else {
         return Ok(false);
     };
     plan.follow_on(Moved::new(
@@ -112,8 +113,7 @@ pub(crate) async fn rejoin(
     )
     .await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&owner);
+    app.changed_in(What::of(id).on(About::Queue));
     crate::scheduler::wake();
     Ok(true)
 }

@@ -22,7 +22,7 @@
   let here = $derived(view?.files.filter(f => !f.moved_to) ?? [])
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     round
     const controller = new AbortController()
     api<View>(path, undefined, controller.signal)

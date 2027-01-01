@@ -35,6 +35,29 @@ def previous_tools(folder, _release=None):
     return {"SF_CODEX": str(folder / "fixture-codex"), "SF_CLAUDE": str(folder / "fixture-claude")}
 
 
+def leave_news(h, chat):
+    """What waits for this chat's next turn: an answer of the person whose next try is later, a
+    message, one past the hourly limit and a note. The last line was read before. A release that
+    stopped earlier is no news."""
+    lines = ["The example answer is blue.", "The example box is free.", "Use the example box.",
+             "An example note.", "An example message from before."]
+    messages = ",".join(f"('{kind}','{body}',{wake},{held},{read})" for kind, body, wake, held, read in (
+        ("info", lines[1], "false", "NULL", "false"), ("request", lines[2], "true", "'hourly'", "false"),
+        ("info", lines[4], "false", "NULL", "true")))
+    h.sql(f"""WITH c AS (SELECT c.*,r.id AS run FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id='{chat['id']}'),
+        answer AS (INSERT INTO question_answers(submission,owner_login,project_id,role,asked_run,conversation_id,title,body,items,questions,retry_at)
+            SELECT gen_random_uuid(),owner_login,project_id,role,run,id,'Example','{lines[0]}','[]','{{}}',now()+interval '1 day' FROM c),
+        note AS (INSERT INTO agent_notes(conversation_id,role,note) SELECT id,role,'{lines[3]}' FROM c),
+        release AS (INSERT INTO releases(project_id,login,conversation_id,version,notes,prerelease,repository,status,problem,finished_at)
+            SELECT project_id,owner_login,id,'0.0.1','Example',false,'example/example','failed','No room.',now() FROM c),
+        adm AS (INSERT INTO conversations(project_id,owner_login,title,role) SELECT project_id,owner_login,'Example','ADM' FROM c RETURNING *)
+        INSERT INTO role_messages(thread_id,hops,kind,subject,body,wake,held,delivered_run,from_role,from_project,from_conversation,
+                owner_login,to_role,to_project,to_conversation)
+            SELECT gen_random_uuid(),1,m.kind,'Example',m.body,m.wake,m.held,CASE WHEN m.read THEN c.run END,'ADM',c.project_id,adm.id,
+                c.owner_login,c.role,c.project_id,c.id FROM c,adm,(VALUES {messages}) m(kind,body,wake,held,read)""")
+    return lines
+
+
 def exercise(h, project):
     from acceptance import approve, endpoint, integrate, settings, start, wait
 
@@ -71,6 +94,7 @@ def exercise(h, project):
     assert "Subfloor. Role" in chat["answer"]
     session = h.sql(f"SELECT session_id FROM runs WHERE id='{chat['id']}'")
     assert session
+    waiting = leave_news(h, chat)
     h.stop()
     os.chdir(next_host)
     h.env["SF_CODEX"] = str(running / "tests/fixture-codex")
@@ -87,10 +111,18 @@ def exercise(h, project):
         assert results[0]["passed"] and results[0]["commit"] == commit
         if attempt == 1:
             assert results[0]["id"] == first["id"] and original["current"]
+            assert h.request("state")["questions"] == h.request("check-in")["waiting"] == 1
+            # What the previous host left waiting starts no turn by itself.
+            assert h.sql("SELECT count(*) FROM waking_news") == "0"
             follow = ask("require resume. repeat context", conversation_id=chat["conversation_id"])
             assert h.sql(f"SELECT session_id||' '||session_reason FROM runs WHERE id='{follow['id']}'") == session + " continued"
             assert "Subfloor. Role" not in follow["answer"] and "Before the upgrade" not in follow["answer"]
             print("✓ Previous chat continued in the same session without replaying the prompt", flush=True)
+            assert [follow["answer"].count(line) for line in waiting] == [1, 1, 1, 1, 0], follow["answer"]
+            assert h.request("state")["questions"] == 0 and "waiting" not in h.request("check-in")
+            later = ask("require resume. repeat context again", conversation_id=chat["conversation_id"])
+            assert not any(line in later["answer"] for line in waiting), later["answer"]
+            print("✓ News that waited in the previous host came with the chat's next turn, once", flush=True)
             start(h, run)
             second = wait(h, run)
             assert second["current"] and second["id"] != first["id"]

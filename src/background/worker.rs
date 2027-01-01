@@ -1,10 +1,11 @@
 use crate::{
     App,
+    changes::{About, What},
     runner::{self, process},
     standstill::{self, FOLLOW_UPS},
 };
 use anyhow::{Context, Result};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, Postgres, Transaction};
 use std::{
     path::Path,
     process::Stdio,
@@ -29,6 +30,12 @@ struct Task {
     project_id: Uuid,
     source_run: Option<Uuid>,
     conversation_id: Option<Uuid>,
+}
+
+impl Task {
+    fn what(&self) -> What {
+        What::work(self.project_id, self.source_run)
+    }
 }
 
 pub async fn recover(app: &App) -> Result<()> {
@@ -179,7 +186,7 @@ const STOPPED: &str = "stopped";
 
 async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<()> {
     crate::vault::scrub::settle().await;
-    app.private_changed(&task.owner_login);
+    app.private_changed_in(&task.owner_login, task.what());
     // A job from the server's command line belongs to no chat.
     let files = task
         .source_run
@@ -237,7 +244,7 @@ async fn execute(app: &App, task: Task, stop: watch::Receiver<bool>) -> Result<(
     .bind(log)
     .execute(&app.db)
     .await?;
-    app.private_changed(&task.owner_login);
+    app.private_changed_in(&task.owner_login, task.what());
     Ok(())
 }
 
@@ -358,7 +365,7 @@ impl Watch {
             .bind(trouble)
             .execute(&app.db)
             .await?;
-            app.private_changed(&task.owner_login);
+            app.private_changed_in(&task.owner_login, task.what());
         }
         Ok(())
     }
@@ -451,25 +458,32 @@ async fn run(
 /// that take a while never get there.
 const ROUND: i64 = 20;
 
-/// The chat's last turn, when its jobs would wake it once too often.
-async fn going_round(
-    db: &mut PgConnection,
-    parent: Uuid,
-    chat: Uuid,
-) -> sqlx::Result<Option<Uuid>> {
-    sqlx::query_scalar(
-        "SELECT f.last FROM eligible_job_follow_ups f WHERE f.id=$1 AND $3<=(
-            SELECT count(*) FROM runs r WHERE r.conversation_id=$2 AND r.job_parent IS NOT NULL
+/// Whether results alone kept this chat going too often: the person is told,
+/// and the chat's next turn gets what is left. The caller commits.
+pub(crate) async fn going_round(db: &mut Transaction<'_, Postgres>, chat: Uuid) -> Result<bool> {
+    let last = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM runs WHERE conversation_id=$1 AND live_drive IS NULL AND parent_run IS NULL AND $2<=(
+            SELECT count(*) FROM runs r WHERE r.conversation_id=$1 AND (r.job_parent IS NOT NULL OR r.release_news IS NOT NULL)
                 AND r.created_at>greatest(now()-interval '1 hour',
-                    (SELECT max(created_at) FROM runs WHERE conversation_id=$2 AND job_parent IS NULL
+                    (SELECT max(created_at) FROM runs WHERE conversation_id=$1 AND job_parent IS NULL AND release_news IS NULL
                         AND parent_run IS NULL AND role_message IS NULL AND live_drive IS NULL),
-                    (SELECT max(i.created_at) FROM run_inputs i JOIN runs s ON s.id=i.run_id WHERE s.conversation_id=$2)))",
+                    (SELECT max(i.created_at) FROM run_inputs i JOIN runs s ON s.id=i.run_id WHERE s.conversation_id=$1)))
+         ORDER BY created_at DESC,id DESC LIMIT 1",
     )
-    .bind(parent)
     .bind(chat)
     .bind(ROUND)
-    .fetch_optional(db)
-    .await
+    .fetch_optional(&mut **db)
+    .await?;
+    let Some(last) = last else {
+        return Ok(false);
+    };
+    let card = FOLLOW_UPS.card(
+        "Job follow-ups stopped",
+        "Results woke this chat 20 times in an hour without a word from you.",
+        "The agent gets the last results with the chat's next turn.",
+    );
+    standstill::raise(db, last, card).await?;
+    Ok(true)
 }
 
 /// The next turn has the results: the line in Check in goes.
@@ -486,7 +500,7 @@ pub(crate) async fn goes_on(app: &App, chat: Uuid) -> sqlx::Result<()> {
         let mut tx = app.db.begin().await?;
         standstill::close(&mut tx, run, &FOLLOW_UPS).await?;
         tx.commit().await?;
-        app.changed();
+        app.changed_in(What::of(run).on(About::Queue));
     }
     Ok(())
 }
@@ -497,39 +511,28 @@ pub(crate) async fn goes_on(app: &App, chat: Uuid) -> sqlx::Result<()> {
 /// cannot be woken now (its last turn asked something or was stopped) the
 /// next turn is told. A job supplies no prompt, credentials, recipient or
 /// model selection. The unique parent and transaction prevent replay.
-pub async fn continue_chat(app: &App) -> Result<bool> {
+pub(crate) async fn continue_chat(app: &App, parent: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
-    let Some((parent, chat)) = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "SELECT r.id,c.id
+    let Some((chat, eligible)) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT c.id,EXISTS(SELECT FROM eligible_job_follow_ups f WHERE f.id=r.id)
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
-         JOIN projects p ON p.id=c.project_id WHERE r.job_wake='pending' AND r.job_follow_up
+         JOIN projects p ON p.id=c.project_id WHERE r.id=$1 AND r.job_wake='pending'
          AND NOT EXISTS (SELECT FROM runs d WHERE d.conversation_id=c.id AND d.status IN ('running','queued'))
-         -- One that stands still may never end: its agent looks, once.
-         AND NOT EXISTS (SELECT FROM background_jobs j WHERE j.source_run=r.id AND (j.state='queued'
-            OR (j.state='running' AND j.trouble IS DISTINCT FROM 'stalled')))
-         AND (NOT EXISTS (SELECT FROM background_jobs j WHERE j.source_run=r.id AND j.state='running')
-            OR EXISTS (SELECT FROM background_jobs j WHERE j.source_run=r.id
-                AND CASE j.state WHEN 'running' THEN NOT j.trouble_read ELSE NOT j.result_read END))
-         ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p,c,r SKIP LOCKED",
+         FOR UPDATE OF p,c,r SKIP LOCKED",
     )
+    .bind(parent)
     .fetch_optional(&mut *tx)
     .await?
     else {
         return Ok(false);
     };
-    if let Some(last) = going_round(&mut tx, parent, chat).await? {
-        let card = FOLLOW_UPS.card(
-            "Job follow-ups stopped",
-            "Jobs woke this chat 20 times in an hour without a word from you.",
-            "The agent gets the last results with the chat's next turn.",
-        );
-        standstill::raise(&mut tx, last, card).await?;
+    if eligible && going_round(&mut tx, chat).await? {
         sqlx::query("UPDATE runs SET job_wake='skipped' WHERE id=$1")
             .bind(parent)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        app.changed();
+        app.changed_in(What::of(parent).on(About::Queue));
         return Ok(true);
     }
     // The agent receives job labels and results separately as data at
@@ -575,6 +578,7 @@ pub async fn continue_chat(app: &App) -> Result<bool> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    app.changed_in(What::of(parent).on(About::Queue));
     Ok(true)
 }
 
@@ -641,7 +645,7 @@ mod tests {
             loop {
                 turn().await?;
                 assert!(standstill::list(&db, "tester").await?.is_empty());
-                assert!(continue_chat(&app).await?);
+                assert!(crate::inbox::deliver(&app).await?);
                 if queued().await? == 0 {
                     break;
                 }
@@ -649,7 +653,7 @@ mod tests {
                 assert!(woken <= ROUND, "without end");
             }
             assert_eq!(woken, ROUND);
-            assert!(!continue_chat(&app).await?);
+            assert!(!crate::inbox::deliver(&app).await?);
             assert_eq!(standstill::list(&db, "tester").await?.len(), 1);
             // The board shows the newest of the chain, which waits for the person.
             let stop: serde_json::Value = sqlx::query_scalar(
@@ -671,7 +675,7 @@ mod tests {
             .execute(&db)
             .await?;
         turn().await?;
-        assert!(continue_chat(&app).await?);
+        assert!(crate::inbox::deliver(&app).await?);
         assert_eq!(queued().await?, 1);
         Ok(())
     }

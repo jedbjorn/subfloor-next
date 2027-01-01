@@ -27,7 +27,7 @@
   let head = $derived(watch ? headline(watch) : { state: 'done' as const, label: 'Pull request open' })
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (busy) return
     const controller = new AbortController()
     api<Opened>(path, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))

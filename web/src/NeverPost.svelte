@@ -15,7 +15,7 @@
   let error = $state('')
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (busy) return
     const controller = new AbortController()
     api<{ words: Word[] }>(path, undefined, controller.signal)

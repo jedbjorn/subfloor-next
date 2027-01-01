@@ -2,7 +2,7 @@
 //! stand-in. Only a signed-in admin reads or changes them. They reach no
 //! prompt, log or error.
 use super::private::{Known, StandIns};
-use crate::{Api, App, api::access, auth::Operator, bad, vault::detect};
+use crate::{Api, App, api::access, auth::Operator, bad, changes::What, vault::detect};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -173,6 +173,6 @@ pub(crate) async fn save(
         }
     }
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(project));
     Ok(Json(json!({"words": list(&app.db, project).await?})))
 }

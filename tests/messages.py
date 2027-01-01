@@ -58,7 +58,8 @@ def exercise(h, project, fresh):
         while time.monotonic() < until:
             # One statement, so a wake landing between two counts is not missed.
             busy = sql("""SELECT (SELECT count(*) FROM runs WHERE status IN ('queued','running'))
-                + (SELECT count(*) FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL)""")
+                + (SELECT count(*) FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL
+                    AND delivered_run IS NULL)""")
             if busy == "0":
                 return
             time.sleep(.1)

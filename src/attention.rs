@@ -373,8 +373,13 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
         items.extend(box_items(&reasons));
     }
     if owner
-        && let Ok(approvals) = crate::environments::trust::waiting(app).await
-        && let Ok(questions) = crate::questions::devops(app).await
+        && let Ok((approvals, questions)) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE kind='trust'),count(*) FILTER (WHERE level='you')
+             FROM waiting WHERE login=$1 AND role='OPS' AND project_id IS NULL AND kind<>'message'",
+        )
+        .bind(login)
+        .fetch_one(&app.db)
+        .await
     {
         items.extend(devops_items(approvals, questions));
     }

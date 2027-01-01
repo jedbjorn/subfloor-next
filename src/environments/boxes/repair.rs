@@ -4,6 +4,7 @@
 use super::{images, lease, manage, power, snapshot, upkeep};
 use crate::{
     App,
+    changes::{About, What},
     runner::boxes::{self as transport, Fingerprint, Outcome, Target},
 };
 use serde_json::json;
@@ -310,7 +311,7 @@ pub(crate) async fn recover(app: &App, claim: &lease::Claim) -> sqlx::Result<boo
     ).bind(machine).bind(finding.revision).bind(ok).bind(finding.managed && !short).execute(&mut *tx).await?;
     tx.commit().await?;
     if changed {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
     }
     Ok(ok)
 }

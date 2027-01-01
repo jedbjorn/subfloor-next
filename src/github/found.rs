@@ -12,7 +12,7 @@ use super::{
     broker::{self, Access, Repository},
     watch::{self, secs},
 };
-use crate::App;
+use crate::{App, changes::What};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{
@@ -122,7 +122,7 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
                             },
                         );
                         if changed || before.is_none_or(|l| l.reason != reason) {
-                            app.changed();
+                            app.changed_in(What::project(id));
                         }
                     }
                     Err(e) => eprintln!("Could not connect project {id} to GitHub: {e}"),

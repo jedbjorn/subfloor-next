@@ -555,7 +555,7 @@
     {#if !ws.available && !running}
       <p class="notice small" role="status">This agent is unavailable. You can still read this chat and keep your draft.</p>
     {/if}
-    {#if ws.thread && ws.available}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.askNewChat(ws.role)}/>{/if}
+    {#if ws.thread && ws.available}<ChatStatus cid={ws.thread.id} version={ws.here('chat')} newChat={() => ws.askNewChat(ws.role)}/>{/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>

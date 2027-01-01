@@ -34,9 +34,9 @@ def check(h, project, key):
     turn = api(url + "/runs", {"kind": "build", "prompt": "hold for steering VAULT_ECHO"})
     live = None
     for _ in range(120):
-        feed = api(f"runs/{turn['id']}/activity")  # null until it runs
+        feed = api(f"state?conversation={turn['conversation_id']}")["runs"][-1]
         absent(json.dumps(feed), FIRST, where="live feed")
-        if feed and FIXED in feed["live_message"]:
+        if FIXED in feed["live_message"]:
             live = feed
             break
         time.sleep(0.05)

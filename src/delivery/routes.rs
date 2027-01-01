@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     App,
+    changes::{About, What},
     marks::{self, Acting, Args},
     models::{self, Lead},
     runner::limits::{clock, provider_name},
@@ -393,7 +394,7 @@ impl Offer {
                 .1;
         }
         tx.commit().await.map_err(|_| UNAVAILABLE.to_owned())?;
-        app.changed();
+        app.changed_in(What::of(id).on(About::Queue));
         let seat = match route.unit {
             Some(unit) => format!("DEV unit {unit}"),
             None => route.role,

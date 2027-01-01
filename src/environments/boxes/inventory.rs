@@ -1,7 +1,12 @@
 //! Live designation is the authority. These records keep a stable machine
 //! for leases, existing settings and images, even while the tag is absent.
 use super::{exclusion, lease};
-use crate::{App, environments::Tx, runner::boxes as transport};
+use crate::{
+    App,
+    changes::{About, What},
+    environments::Tx,
+    runner::boxes as transport,
+};
 use serde_json::Value;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -13,7 +18,7 @@ static SCAN: Mutex<()> = Mutex::const_new(());
 pub(crate) async fn refresh(app: &App) -> sqlx::Result<()> {
     let _scan = SCAN.lock().await;
     if observe_status(&app.db, transport::status().await).await? {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
         lease::poke();
     }
     Ok(())

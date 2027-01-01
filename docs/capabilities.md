@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.38 MVP capability map
+# Subfloor Next 0.4.0-alpha.39 MVP capability map
 
 The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.
 
@@ -49,9 +49,9 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 ## Can Next replace v1 for a project?
 
-Use Next 0.4.0-alpha.38 for a Linux dev pilot. Add the repository as a project and let its planner save what still counts from v1. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [bring a v1 project in](admin.md#bring-a-v1-project-in) and [original Subfloor parity inventory](research/v1-feature-parity.md).
+Use Next 0.4.0-alpha.39 for a Linux dev pilot. Add the repository as a project and let its planner save what still counts from v1. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [bring a v1 project in](admin.md#bring-a-v1-project-in) and [original Subfloor parity inventory](research/v1-feature-parity.md).
 
-| Workflow | Available in 0.4.0-alpha.38 | Longer-term capability |
+| Workflow | Available in 0.4.0-alpha.39 | Longer-term capability |
 | --- | --- | --- |
 | Plan a feature | Shared roadmap, scoped specs, frozen copy when a sprint or mini-sprint concludes, editable successor, blockers and flags, the person's decisions for the card's stream, up to ten work units per full sprint | Work across independent branches and larger graphs |
 | Choose leads and roles | Default models for each role with the rest of its row behind them (`src/models/defaults.rs`), saved Codex, Claude Code and OpenCode presets, per-turn reserve, opt-in idle updates, user-directed subagents, read-only advice from other models, explicit independent roles, original calibrated role prompts | Wider installer support, parallel cross-provider editing |

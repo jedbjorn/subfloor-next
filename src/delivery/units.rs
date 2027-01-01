@@ -2,6 +2,7 @@
 //! each a step of its own with its unit in a row (`crate::conductor::items`).
 //! IDs come from PLN array positions. Only actual prerequisites constrain order.
 use super::*;
+use crate::changes::What;
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -504,7 +505,7 @@ impl Sprint<'_> {
         self.checkpoint(&mut *tx, message, Some(candidate)).await?;
         self.sync_units(&mut tx).await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        self.app.private_changed_in(self.login, What::of(self.id));
         Ok(())
     }
 

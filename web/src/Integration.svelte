@@ -18,7 +18,7 @@
   let history = $state(false)
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (busy || ws.stale) return
     const controller = new AbortController()
     api<{ checks: Check[] }>(path, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))

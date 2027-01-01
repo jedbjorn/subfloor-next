@@ -16,7 +16,7 @@
   let steps = $derived(data?.steps?.plan)
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     const controller = new AbortController()
     api<Releases>(path, undefined, controller.signal).then(found => { data = found; error = '' })
       .catch(e => { if (!controller.signal.aborted) error = message(e) })

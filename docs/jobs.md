@@ -43,6 +43,10 @@ Jobs of setup-authorized ADM turns and of turns another role or an answer woke d
 
 The board tracks background waits and follow-up steps under the original assignment. Timings for an automatic continuation are separate from the initiating run and excluded from comparable-history estimates. No follow-up starts if the chat's last turn was cancelled or waits for an answer, access was revoked, the dev settings changed, or the only results are of jobs you stopped. The results then come with your next message. A failed, lost or timed-out job starts the follow-up so the agent can diagnose it. A follow-up that fails is not started again by itself. After 20 follow-ups in an hour without a message of yours the chat stops waking, Check in says so, and the results come with the next turn. A reserve-blocked follow-up requires manual continuation.
 
+### One inbox per chat
+
+Your answers, job results, a release of the chat that stopped or needs a person, and requests of other roles reach a chat the same way. While a turn runs they wait, except an answer to a turn that takes input, which goes right in. Once the chat is free, one turn starts for all of them. It is started for your answer first, then for job results, a release and a role's request, and it may do what that first one allows; the rest it reads. A Build leaves requests of other roles for the chat's next Ask, and a request from another person's chat gets a turn of its own, because its answer goes back there. ADM and DevOps read requests only in a turn that a role's message started, never in yours, because yours may change more. If you write first, your turn reads what waits. News that asks nothing of the agent, such as a published release, starts no turn and comes with the next one. What a turn got is not told again, and a turn that fails or is cancelled before its agent starts passes it on to the next one, which a request then starts. The 20 follow-ups in an hour count job results and releases together.
+
 | Job state | Meaning |
 | --- | --- |
 | Queued / Running | Waiting for the background worker or executing. |

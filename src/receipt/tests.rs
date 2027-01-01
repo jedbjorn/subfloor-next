@@ -180,13 +180,13 @@ async fn a_file_lands_once_and_a_lost_answer_comes_by_itself() {
     .execute(&db)
     .await
     .unwrap();
-    assert!(due(&db, id(NEXT), "PLN").await.is_empty());
-    let told = due(&db, id(NEXT), "DEV").await;
+    assert!(due(&db, id(NEXT), "PLN", false).await.is_empty());
+    let told = due(&db, id(NEXT), "DEV", false).await;
     assert_eq!(
         told,
         [format!(
             "Answers you did not get last time:\n“sc job start”: job #1 is queued\n“{save}”: Benchmark #1 recorded: search."
         )]
     );
-    assert!(due(&db, id(NEXT), "DEV").await.is_empty());
+    assert!(due(&db, id(NEXT), "DEV", false).await.is_empty());
 }

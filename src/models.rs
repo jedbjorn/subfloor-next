@@ -12,7 +12,14 @@ mod probe;
 pub(crate) mod reserve;
 pub(crate) use catalog::Listing;
 
-use crate::{Api, App, auth::Operator, bad, conflict, denied, runner::opencode};
+use crate::{
+    Api, App,
+    auth::Operator,
+    bad,
+    changes::{About, What},
+    conflict, denied,
+    runner::opencode,
+};
 use axum::{
     Json, Router,
     extract::{Extension, State},
@@ -675,7 +682,7 @@ async fn refresh(
     // Keep the Codex-only CLI/API call and its error status.
     if !req.is_some_and(|Json(req)| req.all) {
         let (receipt, _, _) = refresh_codex(&app, &login, home).await?;
-        app.private_changed(&login);
+        app.private_changed_in(&login, What::about(About::Settings));
         return Ok(Json(json!({"ok":true,"family_refresh":receipt})));
     }
 
@@ -717,7 +724,7 @@ async fn refresh(
         available["codex"] = json!(list);
     }
     // Let default leads keep their own refresh schedule: that scan also probes OpenCode.
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     Ok(Json(
         json!({"ok":true,"family_refresh":receipt,"available":available,"issues":issues}),
     ))

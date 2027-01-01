@@ -9,7 +9,9 @@ use super::{
     snapshot::{self, Stop, Vm, boot_wait},
 };
 use crate::{
-    Api, App, bad, conflict,
+    Api, App, bad,
+    changes::{About, What},
+    conflict,
     runner::boxes::{
         self as transport, Outcome as Ran, Target,
         hypervisor::{Domain, Hypervisor, Outcome, Power, Provider},
@@ -113,7 +115,7 @@ async fn pass(app: &App) -> sqlx::Result<()> {
         .fetch_one(&app.db)
         .await?;
         if seen.power.as_deref() != Some(&after) {
-            app.changed();
+            app.changed_in(What::about(About::Machines));
         }
         let app = app.clone();
         if seen.retry {
@@ -207,7 +209,7 @@ async fn retry(app: &App, machine: Uuid) -> Api<()> {
     .execute(&app.db)
     .await?;
     if well {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
         lease::poke();
     }
     Ok(())
@@ -333,7 +335,7 @@ pub(super) async fn starting(app: &App, machine: Uuid) -> sqlx::Result<()> {
         .bind(machine)
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
@@ -435,7 +437,7 @@ async fn link(
         tx.commit().await?;
         let detail = json!({"vm":name,"by":by});
         lease::event(app, machine, "vm_linked", None, None, detail).await;
-        app.changed();
+        app.changed_in(What::about(About::Machines));
         lease::poke();
     }
     Ok(linked)

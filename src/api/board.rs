@@ -1,6 +1,7 @@
 //! Private placement of stopped assignments. This never updates the run, its
 //! review or Check in. New activity takes precedence even after a filing.
 use super::*;
+use crate::changes::What;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +64,6 @@ pub(crate) async fn file(
             .await?;
     }
     tx.commit().await?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::of(id));
     ok()
 }

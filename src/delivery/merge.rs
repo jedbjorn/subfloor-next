@@ -10,6 +10,7 @@
 //! (`ci::reopen`), and a default branch that moved in the same files is
 //! brought in and judged again (`sync::follow`).
 use super::*;
+use crate::changes::{About, What};
 
 /// Approved work waiting for its merge.
 const MERGING: &str = "merging";
@@ -134,7 +135,8 @@ impl Sprint<'_> {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        self.app.private_changed(self.login);
+        // The project's admins can merge it too.
+        self.app.changed_in(What::of(self.id).on(About::Github));
         crate::github::draft::wake();
         crate::github::merge::wake();
         crate::conductor::parallel::wake();

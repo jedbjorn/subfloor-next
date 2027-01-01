@@ -30,7 +30,7 @@
   let unread = $derived(githubNotice(attention.items, ws.project!.id, clock))
 
   $effect(() => {
-    ws.receivedAt
+    ws.here()
     if (busy) return
     const controller = new AbortController()
     api<GitHubSettings>(path, undefined, controller.signal).then(result => {

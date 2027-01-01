@@ -42,7 +42,7 @@
   }
 
   $effect(() => {
-    ws.receivedAt
+    ws.anywhere('queue', 'server')
     const controller = new AbortController()
     void read(controller.signal)
     return () => controller.abort()

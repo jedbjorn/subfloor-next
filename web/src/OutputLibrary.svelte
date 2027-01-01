@@ -47,7 +47,7 @@
   let restore = prior?.id
   $effect(() => {
     refresh
-    ws.receivedAt
+    ws.here()
     if (ws.stale) {
       result = undefined
       return

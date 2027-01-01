@@ -65,13 +65,6 @@ pub(super) async fn pending(tx: &mut Tx<'_>) -> sqlx::Result<Vec<String>> {
         .await
 }
 
-/// How many wait, for the attention bell.
-pub(crate) async fn waiting(app: &App) -> sqlx::Result<i64> {
-    sqlx::query_scalar("SELECT count(*) FROM trusted_devices WHERE state='pending'")
-        .fetch_one(&app.db)
-        .await
-}
-
 /// The device's own tailnet IP, so that no name server decides where the
 /// host key is read. It must be tagged for tests, not production, and online.
 async fn reach(address: &str) -> Api<String> {
@@ -249,7 +242,6 @@ async fn decide(
             settle(&app, id, "approved", "removed").await?;
         }
     }
-    app.private_changed(LOCAL);
     app.changed();
     Ok(Json(json!({"ok":true})))
 }

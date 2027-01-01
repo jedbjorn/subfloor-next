@@ -23,6 +23,7 @@ use super::broker::Repository;
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
+    changes::{self, About},
     conflict, missing,
     runner::Job,
     vault::{
@@ -787,7 +788,7 @@ async fn allow_replaced(app: &App, login: &str, run: Uuid, choice: &str) -> Api 
         return Err(conflict("Ask a project admin to allow this."));
     }
     remember(&app.db, &repository, digest, kind, login).await?;
-    app.changed();
+    app.changed_in(changes::What::of(run).on(About::Github));
     Ok(Json(json!({"replaced": shown(&app.db, login, run).await?})))
 }
 
@@ -916,9 +917,8 @@ async fn visible(db: &PgPool, login: &str, run: Option<Uuid>) -> sqlx::Result<Ve
          JOIN runs r ON r.id=x.run_id JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=x.project_id AND m.login=$1
          WHERE (m.role='admin' OR c.owner_login=$1)
-           AND CASE WHEN $2::uuid IS NULL THEN NOT EXISTS(SELECT FROM runs l
-                WHERE l.conversation_id=c.id AND l.kind<>'ask' AND l.created_at>r.created_at)
-               ELSE x.run_id=$2 END
+           AND CASE WHEN $2::uuid IS NULL THEN x.id::text IN (SELECT source FROM waiting_you
+                WHERE login=$1 AND kind='refusal') ELSE x.run_id=$2 END
          ORDER BY x.created_at DESC LIMIT 100",
     )
     .bind(login)
@@ -1024,7 +1024,7 @@ pub(super) async fn allow(
             .await?;
     }
     tx.commit().await?;
-    app.changed();
+    app.changed_in(changes::What::of(run).on(About::Github));
     if left.is_empty() {
         super::draft::again(&app.db, run).await?;
     }
@@ -1087,8 +1087,7 @@ pub(super) async fn repair(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    app.changed();
-    app.private_changed(&login);
+    app.changed_in(changes::What::around(run));
     Ok(queued)
 }
 
@@ -1100,7 +1099,7 @@ pub(super) async fn set_aside(
 ) -> Api {
     one(&app, &login, run).await?;
     clear(&app.db, run).await?;
-    app.changed();
+    app.changed_in(changes::What::of(run).on(About::Github));
     Ok(Json(json!({"ok": true})))
 }
 

@@ -3,6 +3,7 @@ use super::{
     Api, Caller, Uuid, Value, bad, conflict, exclusion::WINDOWS_RUNNER, images, json, lease, line,
     rules,
 };
+use crate::changes::{About, What};
 
 impl Caller {
     pub(super) const WAITING: &str =
@@ -81,7 +82,7 @@ impl Caller {
         .execute(&app.db)
         .await?;
         if inserted.rows_affected() > 0 {
-            app.changed();
+            app.changed_in(What::about(About::Machines));
             lease::poke();
         }
         self.current(
@@ -110,7 +111,7 @@ impl Caller {
         if cancelled.rows_affected() == 0 {
             return Err(conflict("This test box request has ended."));
         }
-        self.app.changed();
+        self.app.changed_in(What::about(About::Machines));
         lease::poke();
         Ok(json!({"state":"cancelled"}))
     }

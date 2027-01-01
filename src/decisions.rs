@@ -20,7 +20,9 @@ pub(crate) mod worker;
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, denied, handoff, launch,
+    bad,
+    changes::{About, What},
+    denied, handoff, launch,
 };
 use axum::{
     Json, Router,
@@ -134,10 +136,12 @@ pub(crate) async fn file(app: &App, f: &Filing<'_>) -> Result<String, String> {
     .map_err(|e| refused(e.into()))?;
     tx.commit().await.map_err(|e| refused(e.into()))?;
     if f.preference {
-        app.private_changed(f.login);
+        app.private_changed_in(f.login, What::about(About::Decisions));
     } else {
-        app.changed();
+        app.changed_in(What::project(f.project).on(About::Decisions));
     }
+    // The line under the reply.
+    app.private_changed_in(f.login, What::of(f.run));
     Ok(format!("{what} recorded, in force: {body}{say}"))
 }
 

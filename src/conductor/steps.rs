@@ -1,13 +1,16 @@
 //! One step's turn: run it with its envelope's assignment, record how it
 //! ended on its own row, and let the conductor queue what comes next.
 use super::Step;
-use crate::App;
+use crate::{
+    App,
+    changes::{About, What},
+};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 /// The scheduler spawns this for each admitted step.
 pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch::Receiver<bool>) {
-    app.changed();
+    app.changed_in(What::of(id).on(About::Queue));
     let step = match Step::load(app, id).await {
         Ok(Some(step)) => step,
         Ok(None) => return,
@@ -38,7 +41,7 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
         && awake.slept()
         && crate::resume::after_sleep(app, id).await.unwrap_or(false)
     {
-        app.changed();
+        app.changed_in(What::of(id).on(About::Queue));
         return;
     }
     ended(app, id, parent, result, stopping).await;
@@ -75,5 +78,6 @@ async fn ended(app: &App, id: Uuid, parent: Uuid, result: anyhow::Result<()>, st
     {
         crate::maintenance::notify::finished(app, parent);
     }
-    app.changed();
+    // The end of a step can also end or start other units.
+    app.changed_in(What::around(id).on(About::Queue));
 }
