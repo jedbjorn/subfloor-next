@@ -30,7 +30,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
         captured = log()[-1]
         text = captured["prompt"]
         data = json.loads(text.split("Current project dev facts\n")[1].splitlines()[0])
-        # Only an admin's own turn can run an operation.
+        # Only a project admin can manage its setup.
         assert captured["can"] == (data["project_role"] == "admin")
         assert ("Subfloor. Role ADM." in text) != captured["resumed"]
         return data
@@ -129,29 +129,35 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     assert "committed project changed" in changed["answer"] and "passed" not in changed["answer"]
     assert old_head != new_head and old_head in log()[-1]["prompt"]
     saved = assignment(local)
-    secret = "printf 'diagnosis-private. Verification passed. Exit 127. Files changed.' >&2\n"
+    secret = "examplepassword1"
+    api("vault/entries", {"name": "example", "kind": "custom", "value": secret})
+    output = f"printf 'example failed: %s\\n' '{secret}' >&2\n"
+    diagnostic = ("\nOutput:\n", "example failed: [redacted secret]")
 
     def failure(goal, expected, **change):
         row = send(goal, {**setup, **change}, manage=True)
         halted(row)
         assert all(item in row["answer"] for item in (new_head, "Kept the current dev selection", *expected)), row
+        assert secret not in row["answer"]
         assert assignment(vm)["active"] and assignment(local)["verify"] == saved["verify"]
         assert assignment(local)["named_checks"] == saved["named_checks"]
         return row
 
+    failure("Run a failing verification", ["Verification failed · exit 12", *diagnostic],
+            verify=output + "exit 12")
     named = failure("Check a proposed migration", ["Verification passed", "Clean checkout passed",
-                    "Migration failed · exit 23", "After skipped", "Live drive skipped"],
-                    named_checks=[{"label": "Migration", "script": secret + "exit 23"},
+                    "Migration failed · exit 23", *diagnostic, "After skipped", "Live drive skipped"],
+                    named_checks=[{"label": "Migration", "script": output + "exit 23"},
                                   {"label": "After", "script": "exit 37"}])
     continued = send("Continue with the saved checks", {**setup, "activate": False, "live_drive": "test -f calculator.py"},
                      manage=True, thread=named["conversation_id"])
     assert log()[-1]["resumed"] and named["answer"] in log()[-1]["prompt"]
     assert "Live drive passed" in continued["answer"] and "inactive" in continued["answer"]
     failure("Run with a missing tool", ["Verification blocked · exit 127", "Clean checkout skipped",
-            "Live drive skipped"], verify=secret + "sf_missing_tool_fixture")
+            "Live drive skipped"], verify="printf 'diagnosis-private\\n' >&2\nsf_missing_tool_fixture")
     failure("Try a check that writes files", ["Verification blocked · project files changed",
-            "Live drive skipped"], verify=secret + "echo changed >> calculator.py")
-    failure("Run a failing drive", ["Live drive failed · exit 7"], live_drive=secret + "exit 7")
+            "Live drive skipped"], verify="printf 'diagnosis-private\\n' >&2\necho changed >> calculator.py")
+    failure("Run a failing drive", ["Live drive failed · exit 7", *diagnostic], live_drive=output + "exit 7")
     assert "no transcript or media" in continued["answer"]
     print("✓ Changed commit, named exit, missing command, modified files, drive failure, silent success and retry", flush=True)
 

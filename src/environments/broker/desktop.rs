@@ -123,9 +123,10 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     let home = &grant.app.cfg.state;
-    // A desktop call must finish before cleanup; its session never
-    // crosses a lease boundary. Paired dev sessions retain their guard.
-    let _using = if target.test_box {
+    // Pool Windows desktops release their check reservation after each call.
+    // Attached private dev sessions retain their guard.
+    let using_loan = target.uses_loan();
+    let _using = if using_loan {
         Some(lease::using(machine).await)
     } else {
         None
@@ -181,7 +182,7 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
                 () = withdrawn(granted.as_ref(), home) => {}
             }
         } => {
-            if target.test_box {
+            if using_loan {
                 grant.caller().unseen(machine).await;
             }
             close("stopped").await;
@@ -191,7 +192,7 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     let value = match answer {
         Ok(Ok(value)) => value,
         failed => {
-            if target.test_box {
+            if using_loan {
                 grant.caller().unseen(machine).await;
             }
             close("lost").await;
@@ -229,7 +230,7 @@ async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
             "Another run is using the desktop of {name}. Do something else first, then try again."
         ));
     };
-    let granted = (!target.test_box)
+    let granted = (!target.uses_loan())
         .then(|| target.machine.granted(&grant.app.cfg.state))
         .flatten();
     let (mut cmd, _, _check) = connect(grant, target, String::new()).await?;

@@ -243,6 +243,7 @@ pub(crate) struct Context {
     pub(super) loopback: bool,
     pub(super) who: Who,
     pub(super) asked: bool,
+    pub(super) setup_from_role: bool,
     /// The inventory as the agent reads it.
     pub(super) data: Value,
 }
@@ -284,8 +285,11 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let (login,pid,grant,role,asked)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>,String,bool)>(
-        "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,persons_word(r.id)
+    let (login,pid,grant,role,asked,setup_from_role)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>,String,bool,bool)>(
+        "SELECT c.owner_login,c.project_id,r.setup_grant,c.role,persons_word(r.id),
+            c.role='ADM' AND EXISTS(SELECT FROM role_messages m
+                WHERE m.id=r.role_message AND m.woke_run=r.id
+                  AND (m.from_project=c.project_id OR (m.from_role='OPS' AND m.from_project IS NULL)))
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
            AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.job_follow_up
@@ -571,6 +575,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         loopback,
         who,
         asked,
+        setup_from_role,
         data,
     })
 }

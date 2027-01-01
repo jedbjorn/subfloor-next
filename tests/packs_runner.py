@@ -126,6 +126,7 @@ def synthetic_targets(runner, home, status):
         path.parent.mkdir(parents=True)
         path.touch()
     main = runner["main"]
+    real_verify = main.__globals__["verify"]
     seen = []
 
     def invoke(request, refuse=False):
@@ -140,7 +141,8 @@ def synthetic_targets(runner, home, status):
             return json.loads(output.getvalue())
 
     def command(argv, cwd, env, *, limit, timeout):
-        assert cwd.parent == scratch and Path(env["HOME"]).parent == cwd
+        assert cwd.parent == scratch and env["HOME"] == str(home)
+        assert env["EXAMPLE"] == "example" and env["TMPDIR"] == str(cwd)
         assert limit <= 4096 and timeout <= 20 and "PM2_HOME" not in env
         assert "PGHOST" not in env and "DATABASE_URL" not in env
         if argv[0] == "pwsh":
@@ -166,7 +168,8 @@ def synthetic_targets(runner, home, status):
                 runner_slot=lambda: nullcontext(True), recover_workspaces=lambda: scratch,
                 windows_drive_job=lambda: None, verify=verify)
     with patch.dict(main.__globals__, fake), patch.object(sys, "argv", [RUNNER]), \
-            patch.dict(os.environ, {"ProgramFiles": str(programs)}), \
+            patch.dict(os.environ, {"ProgramFiles": str(programs), "USERPROFILE": str(home),
+                                    "HOME": str(home), "EXAMPLE": "example"}, clear=True), \
             patch("shutil.which", side_effect=lambda name: name):
         info = invoke(status)
         assert info["tools"] == ["windows", "revit"] and info["test_packs"] == ["windows", "revit", "browser"]
@@ -189,6 +192,24 @@ def synthetic_targets(runner, home, status):
             invoke(dict(header, revit_year="2025"), refuse=True)
         assert seen == ["Revit 2024", "Revit 2026", "Revit 2024", "Revit 2024"]
         assert not list(programs.rglob("*.addin"))
+
+        def verify_log(argv, cwd, env, request):
+            assert argv[1:-1] == ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+            assert request["script"] in Path(argv[-1]).read_text(encoding="utf-8-sig")
+            assert env["HOME"] == str(home) and env["EXAMPLE"] == "example"
+            return 0, "example"
+
+        tree = "1" * 40
+        header = dict(status, operation="verify", tree=tree, run=str(uuid.uuid4()),
+                      project=str(uuid.uuid4()), packs=["windows"], script="Write-Output 'example'", bytes=1)
+        with tempfile.TemporaryDirectory(dir=scratch) as root, \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"x"))), \
+                patch.object(subprocess, "run") as git, \
+                patch.dict(main.__globals__, {"check_log": verify_log, "end_leftovers": lambda _: None}):
+            git.return_value.stdout = tree.encode()
+            checked = real_verify(header, None, Path(root))
+            assert checked["passed"] and "example" in checked["log"]
+
         main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
         info = invoke(status)
         assert info["test_packs"] == ["macos", "browser"] and "postgres" in info["tools"]
@@ -238,7 +259,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.3" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.7.4" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")

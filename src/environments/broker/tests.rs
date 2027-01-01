@@ -205,6 +205,24 @@ fn a_turn_reaches_only_its_projects_machines() {
         assert!(exclusion::begin(&app.db, alias).await.is_err());
         assert_eq!(go(&turn, RUN, json!({})).await.text, "This project's machines: Builder (linux).");
 
+        // Every role with the tools sees pool Windows without an assignment.
+        exec(&app, "INSERT INTO dev_machines(name,kind,address,platform)
+            VALUES('example','tailscale','windows.example.com','windows');
+            INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines WHERE name='example'
+                ON CONFLICT DO NOTHING;
+            INSERT INTO test_boxes(machine_id,reset,platform,peer_id,live,online)
+                SELECT id,'rolling',platform,'example',true,true FROM dev_machines WHERE name='example'").await;
+        let windows: Uuid = sqlx::query_scalar("SELECT id FROM dev_machines WHERE name='example'")
+            .fetch_one(&app.db).await.unwrap();
+        let _held = exclusion::begin(&app.db, windows).await.unwrap();
+        for role in ["ADM", "PLN", "REV", "DEV"] {
+            let grant = grant(&app, ADMIN, "two", role, "ask").await.unwrap();
+            let turn = Turn::new(&grant);
+            assert!(turn.handles(DESKTOP) && grant.names.iter().any(|name| name == "example"));
+            let ran = go(&turn, RUN, json!({"machine":"example","command":"Write-Output 'example'"})).await;
+            assert!(!ran.ok && ran.text == exclusion::IN_USE, "{role}: {}", ran.text);
+        }
+
         exec(&app, "UPDATE machine_maintenance SET paused=true WHERE machine_id=(SELECT id FROM dev_machines WHERE name='Builder')").await;
         let reply = go(&turn, RUN, json!({"machine":"Builder","command":"true"})).await;
         assert_eq!(reply.text, "Builder is paused.");

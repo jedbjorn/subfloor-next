@@ -16,7 +16,7 @@ pub(super) struct Check {
 }
 
 // Keep trusted process facts separate from untrusted command output.
-// Normal review retains the log. Setup consumes only status and code.
+// Normal review retains the log. Setup uses a short excerpt on failure.
 pub(super) struct Execution {
     pub passed: bool,
     pub code: Option<i64>,

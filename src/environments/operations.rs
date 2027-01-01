@@ -111,6 +111,7 @@ struct Session<'a> {
     who: Who,
     /// A person asked for this, not a role, a test box or a machine request.
     asked: bool,
+    setup_from_role: bool,
     project: Option<Project>,
     request: Option<Request>,
     stop: watch::Receiver<bool>,
@@ -332,6 +333,7 @@ async fn step(
         loopback,
         who,
         asked,
+        setup_from_role,
         ..
     } = context;
     let mut session = Session {
@@ -340,6 +342,7 @@ async fn step(
         login,
         who,
         asked,
+        setup_from_role,
         project,
         request: None,
         stop: stop.clone(),
@@ -604,7 +607,11 @@ impl Session<'_> {
     async fn refresh(&mut self) -> Api<Context> {
         self.retried = true;
         let fresh = context::load(self.app, self.run, self.taken).await?;
-        if fresh.who != self.who || fresh.login != self.login || fresh.asked != self.asked {
+        if fresh.who != self.who
+            || fresh.login != self.login
+            || fresh.asked != self.asked
+            || fresh.setup_from_role != self.setup_from_role
+        {
             return Err(denied());
         }
         if let Some(p) = &mut self.project {
@@ -633,8 +640,11 @@ impl Session<'_> {
                 "Only DevOps or the server owner can take a box as it is. ADM can run box_command and recheck.",
             ));
         }
-        // A role message never authorizes a change to the project's setup.
-        if matches!(self.who, Who::Adm { .. }) && !self.asked && !action.repairs_box() {
+        if matches!(self.who, Who::Adm { .. })
+            && !self.asked
+            && !action.repairs_box()
+            && !(self.setup_from_role && action.adm_setup())
+        {
             return Err(denied());
         }
         if !action.allowed(self.who) {

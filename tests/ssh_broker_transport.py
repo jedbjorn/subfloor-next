@@ -3,13 +3,16 @@
 connection. Each alias is a folder acting as that machine's home; its command
 runs in a session of its own, as on a real server: ending the client only
 closes its input."""
+import base64
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
 args = sys.argv[1:]
+options = []
 if not args[0].startswith("-"):
     # The same inventory, setup and cleanup as the test-box fixture. For
     # broker operations use our command/desktop simulator and its trace.
@@ -32,6 +35,8 @@ else:
         print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
         sys.exit(0)
 home = HERE / alias
+if alias == "studio-ssh":
+    assert options[:2] == ["-F", "none"] and "-oUser=example" in options, options
 with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([alias, command]) + "\n")
 if (home / ".unknown").exists():
@@ -45,5 +50,16 @@ os.chdir(home)
 if command == ["dos-win-mcp attach"]:
     os.execve(sys.executable, [sys.executable, "-I", "-B", str(HERE / "desktop.py")],
               {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+if alias == "studio-ssh":
+    encoded = command[0].removeprefix("powershell -NoProfile -NonInteractive -EncodedCommand ")
+    bootstrap = base64.b64decode(encoded).decode("utf-16le")
+    assert "-ExecutionPolicy Bypass -File" in bootstrap and "$i.UseShellExecute = $false" in bootstrap
+    assert "$i.Environment" not in bootstrap
+    mark = re.search(r"^\$m = '(SF-[0-9a-f]+)'", bootstrap).group(1)
+    print(f"{mark} start", flush=True)
+    assert sys.stdin.readline().rstrip() == "Write-Output $env:EXAMPLE"
+    assert sys.stdin.readline().rstrip() == mark
+    print(f"example\n\n{mark} 0", flush=True)
+    sys.exit(0)
 os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command[0]],
           {"HOME": str(home), "USER": "dev", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"})

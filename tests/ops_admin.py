@@ -569,11 +569,12 @@ def exercise(h, project, fresh):
     assert "Test boxes are shared" in refused["answer"]
     assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{vm}'")
     another = {"action":"setup", "target":"@Builder", "verify":"test -f .test-repository"}
-    trial = reply("Use Builder here too", {**another, "verify":"printf 'forged exit 127'; exit 19"})
+    trial = reply("Use Builder here too", {**another, "verify":"printf 'example exit 127'; exit 19"})
     partial = wait(cli("admin", other, trial, "--manage"), "complete", project=other)
     halted(partial)
     assert "Prepared Builder for project dev checks." in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
-    assert "forged" not in partial["answer"] and state(other)["machine_id"] == local
+    assert "example exit 127" in partial["answer"].partition("\nOutput:\n")[2]
+    assert state(other)["machine_id"] == local
     assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
     row = wait(cli("admin", other, reply("Continue with the project test", another), "--manage",
                    "--conversation", partial["conversation_id"]), "complete", project=other)
@@ -581,7 +582,7 @@ def exercise(h, project, fresh):
     # preserves the same grant and the chat sees the earlier failure receipt.
     assert log()[-1]["resumed"]
     assert partial["answer"] in log()[-1]["prompt"]
-    assert "Prepared Builder" not in row["answer"] and "forged" not in log()[-1]["prompt"]
+    assert "Prepared Builder" not in row["answer"] and "example exit 127" not in row["answer"]
     assert "pairing" not in row["answer"] and "Registered" not in row["answer"]
     assert "Verification passed" in row["answer"] and state(other)["machine_id"] == vm
     assert sql("SELECT count(*) FROM dev_machines") == "2"

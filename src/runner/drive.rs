@@ -261,8 +261,8 @@ impl Observation {
     }
 }
 
-// Setup keeps only the outcome, not the transcript or files.
-pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
+// Setup uses the exit and silence status, with a log excerpt on failure.
+pub(super) fn baseline(observed: Observation) -> Result<(i32, bool, String)> {
     let code = observed.exit()?;
     let silent = observed.log.trim().is_empty()
         && !observed.files.iter().any(|(name, data)| {
@@ -270,7 +270,7 @@ pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
                 .decode(data)
                 .is_ok_and(|bytes| outputs::proof_format(name, &bytes).is_some())
         });
-    Ok((code, silent))
+    Ok((code, silent, observed.log))
 }
 
 impl Receipt {

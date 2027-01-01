@@ -8,7 +8,8 @@
 //! Who: every project role in its chats, an Ask too, and DEV in a sprint,
 //! also in its verification. A planning, review or conclusion step gets none.
 //! Where: the shared pool and machines attached to the run's own project.
-//! A test box needs this run's lease. Of the others, a
+//! A Windows pool machine uses its dev connection during each call.
+//! Other test boxes need this run's lease. Of the attached machines, a
 //! member's work reaches the project's current one, as its checks do, and
 //! an admin's every attached one. This server and production are never
 //! reached (`dev::Machine::connect`). The rule is read again on every call
@@ -69,6 +70,7 @@ const ENDED: &str = "This turn has ended, or access to the project was removed."
 const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
+const WINDOWS_TOOLS: &str = "Use run_on_machine and windows_desktop directly on Windows pool machines.";
 /// What a releasing agent reads when the host finds changes on a box.
 const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
 
@@ -99,6 +101,12 @@ struct Usable {
     setup: bool,
     #[sqlx(flatten)]
     machine: Machine,
+}
+
+impl Usable {
+    fn uses_loan(&self) -> bool {
+        self.test_box && self.machine.platform != "windows"
+    }
 }
 
 impl Grant {
@@ -335,7 +343,7 @@ fn specs(windows: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
-            description: "Run a command on another machine of this project. The host connects for you; SSH does not work from here. Leave machine out to see their names. It runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
+            description: "Run a command on another machine. The host connects for you; SSH does not work from here. Leave machine out to see their names. Use Windows pool machines directly. The command runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
             schema: json!({"type":"object","properties":{
                 "machine":{"type":"string","description":"The machine's name."},
                 "command":{"type":"string","description":"A command line or a whole script."},
@@ -626,7 +634,7 @@ async fn run(
     let started = Arc::new(Started {
         id,
         name,
-        test_box: target.test_box,
+        test_box: target.uses_loan(),
         log,
         ended,
         stop,
@@ -637,7 +645,7 @@ async fn run(
     // on this call still finds it with `machine_output`.
     tokio::spawn(async move {
         let (grant, started) = task;
-        let _using = if target.test_box {
+        let _using = if target.uses_loan() {
             Some(boxes::lease::using(machine).await)
         } else {
             None
@@ -651,9 +659,8 @@ async fn run(
                 return;
             }
         };
-        // A test box has its own connection: Tailscale SSH.
         let state = &grant.app.cfg.state;
-        let granted = (!target.test_box)
+        let granted = (!target.uses_loan())
             .then(|| target.machine.granted(state))
             .flatten();
         let revoked = AtomicBool::new(false);
@@ -716,10 +723,7 @@ async fn connect(
     if target.setup {
         return Err(format!("{name} is being set up. Try again later."));
     }
-    if target.test_box {
-        if target.lease.is_none() && target.machine.platform == "windows" {
-            return Err(boxes::lease::NOT_LENT.into());
-        }
+    if target.uses_loan() {
         if target.lease.is_none() || !grant.still(target).await {
             return Err(format!("Take {name} first. This run does not hold it."));
         }
@@ -739,8 +743,8 @@ async fn connect(
     let held = boxes::exclusion::begin(&grant.app.db, target.machine.id)
         .await
         .map_err(str::to_owned)?;
-    // A formerly private device may have become a box since lookup.
-    if held.shared() || !grant.still(target).await {
+    // The guest must still be in the same inventory when the reservation starts.
+    if held.shared() != target.test_box || !grant.still(target).await {
         return Err(ENDED.into());
     }
     let cmd = target
@@ -871,6 +875,31 @@ async fn test_box(
     let Ok(args) = serde_json::from_value::<BoxArgs>(args) else {
         return no(BOX_FIELDS);
     };
+    if args.action == "take" {
+        let windows = match (args.platform.as_deref(), args.machine.as_deref()) {
+            (Some("windows"), _) => true,
+            (None, Some(name)) => match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
+                 JOIN test_boxes b ON b.machine_id=a.box_id
+                 WHERE lower(d.name)=lower($1) AND b.live AND b.platform='windows')",
+            )
+            .bind(name.trim())
+            .fetch_one(&grant.app.db)
+            .await
+            {
+                Ok(windows) => windows,
+                Err(_) => return no(UNAVAILABLE),
+            },
+            _ => false,
+        };
+        if windows {
+            return match grant.active().await {
+                Ok(true) => no(WINDOWS_TOOLS),
+                Ok(false) => no(ENDED),
+                Err(_) => no(UNAVAILABLE),
+            };
+        }
+    }
     // The host keeps a box for a run it hears from, as `sc` does for Codex.
     if !std::mem::replace(&mut state.lock().unwrap().beating, true) {
         let (app, run) = (grant.app.clone(), grant.run);
@@ -917,6 +946,7 @@ async fn test_box(
             }
             yes(scrub::scrub_owned(value.to_string()))
         }
+        Err(e) if e.1 == boxes::lease::NOT_LENT => no(WINDOWS_TOOLS),
         Err(e) if e.0.is_client_error() => no(e.1),
         Err(_) => no(UNAVAILABLE),
     }

@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.7.3"
+RUNNER_VERSION = "1.7.4"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -471,6 +471,13 @@ def sandbox_drive(request, repo, root, tests):
 
 
 def check_environment(root):
+    if SYSTEM in ("windows", "macos"):
+        # Keep the user's environment and put temporary files in the workspace.
+        env = dict(os.environ)
+        if SYSTEM == "windows":
+            env["HOME"] = env.get("USERPROFILE", str(root))
+        env.update(TMP=str(root), TEMP=str(root), TMPDIR=str(root), GIT_TERMINAL_PROMPT="0")
+        return env
     home = root / "home"
     home.mkdir()
     env = {k: os.environ[k] for k in ("PATH","SystemRoot","ComSpec","PATHEXT","ProgramFiles","ProgramFiles(x86)","LANG") if k in os.environ}
@@ -1182,7 +1189,7 @@ def verify(request, revit, root):
             command_file = root/"check.ps1"
             command_file.write_text("$ErrorActionPreference = 'Stop'\n" + request["script"] +
                                     "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n", encoding="utf-8-sig")
-            command = [SHELL, "-NoProfile", "-NonInteractive", "-File", str(command_file)]
+            command = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(command_file)]
         else:
             command = [SHELL, "-e", "-c", request["script"]]
         if drive:
