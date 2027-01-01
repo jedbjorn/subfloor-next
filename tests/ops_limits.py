@@ -318,10 +318,11 @@ def windows(h, ops):
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state.parent / "bench/studio")})
     record = lambda: sql(f"SELECT state,revision,look,upkeep FROM test_boxes WHERE machine_id='{machine}'")
+    direct = "Use run_on_machine and windows_desktop directly on Windows pool machines."
     seen = record()
     for task in ("prepare", "check", "recheck"):
         said = ops.ask("Studio: " + task, {"action": "test_box", "target": "@studio", "do": task}, expected="refused")
-        assert "needs a connection the owner approved" in said["answer"], said
+        assert direct in said["answer"], said
     assert record() == seen and seen.startswith("idle|")
 
     approved = APPROVED.replace("bench", "studio")
@@ -341,7 +342,7 @@ def windows(h, ops):
         assert sql(f"SELECT runner<>'' FROM dev_machines WHERE id='{machine}'") == "t" and record().startswith("idle|")
         assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
         said = ops.ask(f"Prepare Studio, {left}", {"action": "test_box", "target": "@studio", "do": "prepare"}, expected="refused")
-        assert "for dev checks only" in said["answer"], said
+        assert direct in said["answer"], said
         api("trust/" + device["id"], {"action": "remove"})
         sql(f"UPDATE dev_machines SET runner='',revision=revision+1 WHERE id='{machine}'")
     status.write_text(before)

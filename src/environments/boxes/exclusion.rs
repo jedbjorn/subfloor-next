@@ -125,7 +125,8 @@ pub(crate) async fn waiting(
         "SELECT EXISTS(SELECT FROM box_aliases a JOIN test_boxes b ON b.machine_id=a.box_id
               JOIN box_pool p ON p.machine_id=b.machine_id
               WHERE a.machine_id=$1 AND b.live AND (NOT p.paused OR ({ASSIGNED}))
-              AND (b.state='idle' OR (b.state='needs_look' AND box_in_hand(b.look,p.paused))))"
+              AND (b.state='idle' OR (b.state='needs_look' AND
+                  ((b.platform='windows' AND b.reset='rolling') OR box_in_hand(b.look,p.paused)))))"
     ))
     .bind(requested)
     .bind(run)
@@ -147,7 +148,8 @@ pub(crate) async fn reserve(
     inventory::lift_unreached(db).await.map_err(|_| IN_USE)?;
     let shared = sqlx::query_as::<_, (Uuid, Option<String>, String, String, bool, bool)>(&format!(
         "SELECT b.machine_id,b.peer_id,b.account,d.address,job.assigned,
-            b.live AND b.state='idle' AND b.operation IS NULL
+            b.live AND (b.state='idle' OR (b.state='needs_look' AND b.platform='windows' AND b.reset='rolling'))
+            AND b.operation IS NULL
             AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
             AND NOT EXISTS(SELECT FROM machine_maintenance m
                            WHERE (m.machine_id=b.machine_id OR m.machine_id IN
@@ -405,11 +407,12 @@ mod tests {
             r#"{"reason":"setup","ending":"run_ended"}"#,
         ] {
             mark(look).await;
-            assert!(begin(&db, paired).await.is_err(), "{look}");
+            assert!(begin(&db, paired).await.is_ok(), "{look}");
+            assert!(begin(&db, bench).await.is_err(), "{look}");
         }
         let found = json!({"reason":"setup","repair":"blocked","note":repair::PRIVATE});
         mark(&found.to_string()).await;
-        assert!(begin(&db, paired).await.is_err(), "{found}");
+        assert!(begin(&db, paired).await.is_ok(), "{found}");
         // A repair that may have run there is no mark of a closed door.
         mark(&setup.to_string()).await;
         sqlx::query(
@@ -419,7 +422,7 @@ mod tests {
         .bind(studio)
         .execute(&db)
         .await?;
-        assert!(begin(&db, paired).await.is_err());
+        assert!(begin(&db, paired).await.is_ok());
         for (hold, free) in [
             (
                 "UPDATE test_boxes SET live=false",

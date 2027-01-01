@@ -157,15 +157,22 @@ pub(crate) async fn to_runner(
 }
 
 /// The native runner's empty list discards the project view and every
-/// staged object under the runner slot. Keep records until it confirms.
-pub(crate) async fn clear_windows(app: &crate::App, machine: &Machine) -> Result<()> {
+/// staged object under the runner slot. Preserve the active project's copy
+/// when supplied, and keep records until the runner confirms removal.
+pub(crate) async fn clear_windows(
+    app: &crate::App,
+    machine: &Machine,
+    keep: Option<Uuid>,
+) -> Result<()> {
     let _one = alone(machine.id).await;
     let copies = sqlx::query_as::<_, (Uuid, Uuid)>(
         "SELECT f.machine_id,f.project_id FROM test_file_copies f
          JOIN box_aliases a ON a.machine_id=f.machine_id
-         WHERE a.box_id=(SELECT box_id FROM box_aliases WHERE machine_id=$1)",
+         WHERE a.box_id=(SELECT box_id FROM box_aliases WHERE machine_id=$1)
+           AND f.project_id IS DISTINCT FROM $2",
     )
     .bind(machine.id)
+    .bind(keep)
     .fetch_all(&app.db)
     .await?;
     for (id, project) in copies {

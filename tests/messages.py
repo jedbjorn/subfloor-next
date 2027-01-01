@@ -82,7 +82,8 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT role FROM conversations WHERE id='{adm_cid}'") == "ADM"
     text = prompts("ADM")[-1]
     assert WOKEN in text and 'Message from DEV 1 in project "Calculator" · escalation · thread ' + sent["thread_id"] in text
-    assert "DEV is working on" in text and "not by the operator" in text
+    assert "DEV is working on" in text and "A role's message woke this turn." in text
+    assert "ADM can run setup for its project when woken by DevOps or a role in the project." in text
     assert "Current operator request:" not in text
     assert "You can write to DevOps, and DEV only after the operator allows it" in text
     reply, = rows(f"thread_id='{sent['thread_id']}' AND from_role='ADM'")

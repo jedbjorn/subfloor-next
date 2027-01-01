@@ -434,6 +434,7 @@ async fn project_ops_waits_for_the_machine_without_holding_the_project() {
         login: view.login,
         who: view.who,
         asked: view.asked,
+        setup_from_role: view.setup_from_role,
         project: view.project,
         request: None,
         stop: _stop.subscribe(),
@@ -490,9 +491,8 @@ async fn project_ops_waits_for_the_machine_without_holding_the_project() {
 }
 
 /// A request that waits while the person's own turn runs is not read there:
-/// that turn may change the setup and do what cannot be undone. It gets a turn
-/// of its own, and there both gates are shut. The same holds when the person's
-/// word is their answer to a question of a turn that a message started.
+/// that turn carries their word. The request gets its own turn, where ADM can
+/// change setup and DevOps still needs the owner for irreversible operations.
 #[tokio::test]
 async fn a_waiting_request_never_borrows_the_persons_word() {
     let Some(cluster) = crate::test_db::Cluster::start() else {
@@ -508,12 +508,15 @@ async fn a_waiting_request_never_borrows_the_persons_word() {
         INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'local',r,r FROM projects,unnest(ARRAY['DEV','ADM']) r;
         INSERT INTO conversations(owner_login,title,role) VALUES('local','OPS','OPS')")
         .execute(&app.db).await.unwrap();
-    for (role, line, refusal) in [
-        ("ADM", "merging yes", denied().1),
+    let refusal = denied().1;
+    for (role, sender, line, receipt) in [
+        ("ADM", "DEV", "merging yes", Ok("Saved: merging deploys")),
+        ("ADM", "OPS", "merging no", Err(refusal.as_str())),
         (
             "OPS",
+            "ADM",
             "server-update cancel",
-            "Not done: this cannot be undone".into(),
+            Ok("Not done: this cannot be undone"),
         ),
     ] {
         let mut own: Uuid = sqlx::query_scalar("INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,setup_grant,machine_id,environment_revision)
@@ -524,8 +527,8 @@ async fn a_waiting_request_never_borrows_the_persons_word() {
         for answered in [false, true] {
             sqlx::query("INSERT INTO role_messages(thread_id,hops,kind,subject,body,from_role,from_project,from_conversation,owner_login,to_role,to_project,wake)
             SELECT gen_random_uuid(),1,'request','Setup','Change the setup.',f.role,f.project_id,f.id,'local',c.role,c.project_id,true
-            FROM conversations f,conversations c WHERE c.role=$1 AND f.role=CASE WHEN $1='ADM' THEN 'DEV' ELSE 'ADM' END")
-            .bind(role).execute(&app.db).await.unwrap();
+            FROM conversations f,conversations c WHERE c.role=$1 AND f.role=$2")
+            .bind(role).bind(sender).execute(&app.db).await.unwrap();
 
             // The person's turn has their word, and nobody else's request.
             if answered {
@@ -562,10 +565,18 @@ async fn a_waiting_request_never_borrows_the_persons_word() {
             .bind(role).fetch_one(&app.db).await.unwrap();
             let view = snapshot(&app, woken, false).await.unwrap();
             assert!(!view.asked, "{role}");
+            assert_eq!(view.setup_from_role, role == "ADM");
             let (_stop, rx) = watch::channel(false);
             let said = step(&app, view, action(line), line, &rx, &mut Ledger::default()).await;
-            let said = said.unwrap_or_else(|e| e);
-            assert!(said.contains(&refusal), "{role}: {said}");
+            match receipt {
+                Ok(text) => assert!(said.unwrap().contains(text), "{sender} to {role}"),
+                Err(text) => assert_eq!(said.unwrap_err(), text, "{sender} to {role}"),
+            }
+            if role == "ADM" {
+                let deploys: bool = sqlx::query_scalar("SELECT merge_deploys FROM projects")
+                    .fetch_one(&app.db).await.unwrap();
+                assert!(deploys);
+            }
             sqlx::query(
                 "UPDATE runs SET status='complete',answer='No.',finished_at=now() WHERE id=$1",
             )

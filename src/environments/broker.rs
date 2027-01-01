@@ -8,7 +8,8 @@
 //! Who: every project role in its chats, an Ask too, and DEV in a sprint,
 //! also in its verification. A planning, review or conclusion step gets none.
 //! Where: the shared pool and machines attached to the run's own project.
-//! A test box needs this run's lease. Of the others, a
+//! A Windows pool machine uses its dev connection during each call.
+//! Other test boxes need this run's lease. Of the attached machines, a
 //! member's work reaches the project's current one, as its checks do, and
 //! an admin's every attached one. This server and production are never
 //! reached (`dev::Machine::connect`). The rule is read again on every call
@@ -16,7 +17,7 @@
 //!
 //! A command belongs to its turn and ends with it. Each one is recorded in
 //! `machine_commands`, without its output.
-use super::boxes::{self, Caller, Request, rules};
+use super::boxes::{self, Caller, Request, exclusion, manage::WINDOWS_TOOLS, rules};
 use crate::{
     App,
     research::tool::{Pending, Reply},
@@ -33,12 +34,12 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 use uuid::Uuid;
 
 mod desktop;
@@ -69,6 +70,8 @@ const ENDED: &str = "This turn has ended, or access to the project was removed."
 const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
+const WINDOWS_WAIT: Duration = Duration::from_secs(30);
+const WINDOWS_CLEANUP: Duration = Duration::from_secs(60);
 /// What a releasing agent reads when the host finds changes on a box.
 const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
 
@@ -99,6 +102,22 @@ struct Usable {
     setup: bool,
     #[sqlx(flatten)]
     machine: Machine,
+}
+
+impl Usable {
+    fn pool_windows(&self) -> bool {
+        self.test_box && self.machine.platform == "windows"
+    }
+
+    fn approved_windows(&self, state: &std::path::Path) -> Option<Machine> {
+        let mut machine = self.machine.clone();
+        machine.granted(state)?.bind(&mut machine).ok()?;
+        Some(machine)
+    }
+
+    fn uses_loan(&self) -> bool {
+        self.test_box && self.machine.platform != "windows"
+    }
 }
 
 impl Grant {
@@ -180,7 +199,7 @@ impl Grant {
     /// The paired machine gets the project's test files before the command
     /// and reads them through `SF_TEST_FILES`. When it cannot, the command's
     /// output says so first.
-    async fn test_files(&self, target: &Usable) -> String {
+    async fn test_files(&self, target: &Usable, machine: &Machine) -> String {
         let windows = target.machine.platform == "windows";
         let given = async {
             let repo: String = sqlx::query_scalar(
@@ -193,7 +212,7 @@ impl Grant {
             .await?;
             crate::test_files::to_runner(
                 &self.app.cfg.state,
-                &target.machine,
+                machine,
                 &target.name,
                 &crate::test_files::Project::of(&self.app, self.project),
                 std::path::Path::new(&repo),
@@ -335,7 +354,7 @@ fn specs(windows: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
-            description: "Run a command on another machine of this project. The host connects for you; SSH does not work from here. Leave machine out to see their names. It runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
+            description: "Run a command on another machine. The host connects for you; SSH does not work from here. Leave machine out to see their names. Use Windows pool machines directly. The command runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
             schema: json!({"type":"object","properties":{
                 "machine":{"type":"string","description":"The machine's name."},
                 "command":{"type":"string","description":"A command line or a whole script."},
@@ -410,6 +429,77 @@ struct State {
     beating: bool,
     /// Open desktops by machine.
     desktops: HashMap<Uuid, desktop::Session>,
+    /// Calls own the strong references, including while they wait for the guest.
+    windows: HashMap<Uuid, Weak<OnceCell<WindowsReservation>>>,
+}
+
+struct WindowsReservation {
+    _check: exclusion::Check,
+    cleanup_done: OnceCell<()>,
+    cleanup_deadline: tokio::time::Instant,
+    desktop: tokio::sync::Mutex<()>,
+}
+
+async fn windows_reservation(
+    grant: &Grant,
+    state: &Mutex<State>,
+    target: &Usable,
+) -> Result<Option<Arc<OnceCell<WindowsReservation>>>, String> {
+    if !target.pool_windows() || target.paused || target.setup {
+        return Ok(None);
+    }
+    let reservation = {
+        let mut state = state.lock().unwrap();
+        let slot = state.windows.entry(target.machine.id).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let cell = Arc::new(OnceCell::new());
+            *slot = Arc::downgrade(&cell);
+            cell
+        })
+    };
+    let held = tokio::time::timeout(
+        WINDOWS_WAIT,
+        reservation.get_or_try_init(|| async {
+            loop {
+                if !grant.still(target).await {
+                    return Err(ENDED.to_owned());
+                }
+                if let Ok(check) = exclusion::begin(&grant.app.db, target.machine.id).await {
+                    if !check.shared() {
+                        return Err(ENDED.to_owned());
+                    }
+                    return Ok(WindowsReservation {
+                        _check: check,
+                        cleanup_done: OnceCell::new(),
+                        cleanup_deadline: tokio::time::Instant::now() + WINDOWS_CLEANUP,
+                        desktop: Default::default(),
+                    });
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "Another run or check is using {} right now. Try again in a moment, or use another machine.",
+            target.name
+        )
+    })??;
+    held.cleanup_done
+        .get_or_init(|| async {
+            if let Some(machine) = target.approved_windows(&grant.app.cfg.state) {
+                let cleanup =
+                    crate::test_files::clear_windows(&grant.app, &machine, Some(grant.project));
+                match tokio::time::timeout_at(held.cleanup_deadline, cleanup).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => eprintln!("Windows Test files cleanup failed."),
+                    Err(_) => eprintln!("Windows Test files cleanup timed out."),
+                }
+            }
+        })
+        .await;
+    Ok(Some(reservation))
 }
 
 /// The machine tools of one lead turn. Its commands end when it is dropped.
@@ -577,7 +667,7 @@ fn listing(all: &[Usable]) -> String {
 
 async fn run(
     grant: &Grant,
-    state: &Mutex<State>,
+    state: &Arc<Mutex<State>>,
     alive: watch::Receiver<()>,
     args: Value,
 ) -> Reply {
@@ -626,23 +716,39 @@ async fn run(
     let started = Arc::new(Started {
         id,
         name,
-        test_box: target.test_box,
+        test_box: target.uses_loan(),
         log,
         ended,
         stop,
     });
     state.lock().unwrap().started.push(started.clone());
     let task = (grant.clone(), started.clone());
+    let turn = state.clone();
     // From here the command has a life of its own: a harness that gives up
     // on this call still finds it with `machine_output`.
     tokio::spawn(async move {
         let (grant, started) = task;
-        let _using = if target.test_box {
+        let _using = if target.uses_loan() {
             Some(boxes::lease::using(machine).await)
         } else {
             None
         };
-        let (cmd, script, _held) = match connect(&grant, &target, command).await {
+        let ready = async {
+            let pool = windows_reservation(&grant, &turn, &target).await?;
+            let connection = connect(&grant, &target, command, pool.as_deref()).await?;
+            Ok::<_, String>((connection, pool))
+        };
+        let ready = if target.pool_windows() {
+            tokio::select! {
+                done = ready => done,
+                _ = stopped.wait_for(|s| *s) => Err("The command was stopped.".into()),
+                () = gone(alive.clone()) => Err(ENDED.into()),
+            }
+        } else {
+            ready.await
+        };
+        drop(turn);
+        let ((cmd, script, _held), pool) = match ready {
             Ok(ready) => ready,
             Err(why) => {
                 started.log.finish();
@@ -651,9 +757,8 @@ async fn run(
                 return;
             }
         };
-        // A test box has its own connection: Tailscale SSH.
         let state = &grant.app.cfg.state;
-        let granted = (!target.test_box)
+        let granted = (!target.uses_loan())
             .then(|| target.machine.granted(state))
             .flatten();
         let revoked = AtomicBool::new(false);
@@ -687,6 +792,7 @@ async fn run(
         if started.test_box && matches!(how, End::Lost | End::Stopped) {
             grant.caller().unseen(machine).await;
         }
+        drop(pool);
         let _ = end.send(Some(Ending::Ran {
             how,
             revoked: revoked.into_inner(),
@@ -701,6 +807,7 @@ async fn connect(
     grant: &Grant,
     target: &Usable,
     command: String,
+    pool: Option<&OnceCell<WindowsReservation>>,
 ) -> Result<
     (
         tokio::process::Command,
@@ -716,10 +823,7 @@ async fn connect(
     if target.setup {
         return Err(format!("{name} is being set up. Try again later."));
     }
-    if target.test_box {
-        if target.lease.is_none() && target.machine.platform == "windows" {
-            return Err(boxes::lease::NOT_LENT.into());
-        }
+    if target.uses_loan() {
         if target.lease.is_none() || !grant.still(target).await {
             return Err(format!("Take {name} first. This run does not hold it."));
         }
@@ -736,30 +840,46 @@ async fn connect(
         }
         return Ok((cmd, layer + &command, None));
     }
-    let held = boxes::exclusion::begin(&grant.app.db, target.machine.id)
-        .await
-        .map_err(str::to_owned)?;
-    // A formerly private device may have become a box since lookup.
-    if held.shared() || !grant.still(target).await {
+    let held = if target.pool_windows() {
+        if pool.and_then(OnceCell::get).is_none() {
+            return Err(ENDED.into());
+        }
+        None
+    } else {
+        let held = exclusion::begin(&grant.app.db, target.machine.id)
+            .await
+            .map_err(str::to_owned)?;
+        // A private target may have joined the pool since lookup.
+        if held.shared() {
+            return Err(ENDED.into());
+        }
+        Some(held)
+    };
+    if !grant.still(target).await {
         return Err(ENDED.into());
     }
-    let cmd = target
-        .machine
-        .connect(&grant.app.cfg.state)
+    let state = &grant.app.cfg.state;
+    let approved;
+    let machine = if target.pool_windows() {
+        approved = target.approved_windows(state).ok_or_else(|| {
+            format!("{name} needs a connection the owner approves; DevOps proposes it.")
+        })?;
+        &approved
+    } else {
+        &target.machine
+    };
+    let cmd = machine
+        .connect(state)
         .await
         .map_err(|e| format!("The host cannot use {name} now. {e}"))?;
-    let prefix = grant.test_files(target).await;
+    let prefix = grant.test_files(target, machine).await;
     if !grant.still(target).await
         || (!prefix.is_empty()
-            && target
-                .machine
-                .preflight(&grant.app.cfg.state)
-                .await
-                .is_err())
+            && machine.preflight(state).await.is_err())
     {
         return Err(ENDED.into());
     }
-    Ok((cmd, prefix + &command, Some(held)))
+    Ok((cmd, prefix + &command, held))
 }
 
 async fn output(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
@@ -871,6 +991,31 @@ async fn test_box(
     let Ok(args) = serde_json::from_value::<BoxArgs>(args) else {
         return no(BOX_FIELDS);
     };
+    if args.action == "take" {
+        let windows = match (args.platform.as_deref(), args.machine.as_deref()) {
+            (Some("windows"), _) => true,
+            (None, Some(name)) => match sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
+                 JOIN test_boxes b ON b.machine_id=a.box_id
+                 WHERE lower(d.name)=lower($1) AND b.live AND b.platform='windows')",
+            )
+            .bind(name.trim())
+            .fetch_one(&grant.app.db)
+            .await
+            {
+                Ok(windows) => windows,
+                Err(_) => return no(UNAVAILABLE),
+            },
+            _ => false,
+        };
+        if windows {
+            return match grant.active().await {
+                Ok(true) => no(WINDOWS_TOOLS),
+                Ok(false) => no(ENDED),
+                Err(_) => no(UNAVAILABLE),
+            };
+        }
+    }
     // The host keeps a box for a run it hears from, as `sc` does for Codex.
     if !std::mem::replace(&mut state.lock().unwrap().beating, true) {
         let (app, run) = (grant.app.clone(), grant.run);

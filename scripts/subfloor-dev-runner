@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.7.3"
+RUNNER_VERSION = "1.7.6"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -143,20 +143,29 @@ def private_directory(info):
     return info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
 
 
-def recover_workspaces():
-    """Only the paired caller holding the slot may recover a lost checkout."""
-    # Keep the existing location so a new runner also cleans an interrupted
-    # Live drive from an older installation. Never search the system temp dir.
-    root = PAIR.with_name("drive-workspaces")
-    root.mkdir(mode=0o700, exist_ok=True)
-    require(private_directory(root.lstat()))
+def clean_workspaces(root, prefixes):
     with os.scandir(root) as entries:
         for entry in entries:
             # TemporaryDirectory uses eight lowercase letters, digits or '_'.
-            if (re.fullmatch(r"candidate-[a-z0-9_]{8}", entry.name)
+            if (re.fullmatch(prefixes + r"[a-z0-9_]{8}", entry.name)
                     and private_directory(entry.stat(follow_symlinks=False))):
                 end_leftovers(Path(entry.path))
                 shutil.rmtree(entry.path)
+
+
+def recover_workspaces():
+    """Only the paired caller holding the slot may recover a lost checkout."""
+    old = PAIR.with_name("drive-workspaces")
+    root = Path.home() / ".sf" if SYSTEM == "windows" else old
+    root.mkdir(mode=0o700, exist_ok=True)
+    require(private_directory(root.lstat()))
+    if SYSTEM == "windows":
+        with contextlib.suppress(FileNotFoundError):
+            if private_directory(old.lstat()):
+                clean_workspaces(old, "candidate-")
+                if not any(old.iterdir()):
+                    old.rmdir()
+    clean_workspaces(root, "(?:candidate-|c-)" if SYSTEM == "windows" else "candidate-")
     return root
 
 
@@ -471,6 +480,13 @@ def sandbox_drive(request, repo, root, tests):
 
 
 def check_environment(root):
+    if SYSTEM in ("windows", "macos"):
+        # Keep the user's environment and put temporary files in the workspace.
+        env = dict(os.environ)
+        if SYSTEM == "windows":
+            env["HOME"] = env.get("USERPROFILE", str(root))
+        env.update(TMP=str(root), TEMP=str(root), TMPDIR=str(root), GIT_TERMINAL_PROMPT="0")
+        return env
     home = root / "home"
     home.mkdir()
     env = {k: os.environ[k] for k in ("PATH","SystemRoot","ComSpec","PATHEXT","ProgramFiles","ProgramFiles(x86)","LANG") if k in os.environ}
@@ -1126,8 +1142,9 @@ def verify(request, revit, root):
     repo.mkdir()
     env = check_environment(root)
     def git(*args, payload=b""):
+        git_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         return sp.run([GIT, "-c", "core.autocrlf=false", "-c", "gc.auto=0", *args], input=payload,
-                      stdout=sp.PIPE, stderr=sp.DEVNULL, cwd=repo, env=env, check=True, timeout=60).stdout
+                      stdout=sp.PIPE, stderr=sp.DEVNULL, cwd=repo, env=git_env, check=True, timeout=60).stdout
     git("init", "--quiet", "--template=", "--object-format=" + ("sha256" if len(tree)==64 else "sha1"))
     git("unpack-objects", "-q", "--strict", payload=data)
     del data
@@ -1136,11 +1153,20 @@ def verify(request, revit, root):
     git("checkout-index", "-a")
     require(git("write-tree").strip().decode()==tree)
 
+    def changes(code):
+        git("add", "-A", "--", ".")
+        unchanged = git("write-tree").strip().decode() == tree
+        result = dict(unchanged=unchanged)
+        if not unchanged and code == 0:
+            paths = git("diff", "--cached", "--name-only", "--no-renames", "-z", tree, "--")
+            result["changed_paths"] = [path.decode("utf-8", "replace")
+                                       for path in paths.split(b"\0", 5)[:5] if path]
+        return result
+
     drive = request["operation"] == "drive"
     if drive and SYSTEM == "linux":
         observation = sandbox_drive(request, repo, root, tests)
-        git("add", "-A", "--", ".")
-        return dict(observation=observation, unchanged=git("write-tree").strip().decode() == tree)
+        return dict(observation=observation, **changes(observation["code"]))
 
     with contextlib.ExitStack() as cleanup:
         # Last, once the add-ons below have stopped in their own way.
@@ -1182,7 +1208,7 @@ def verify(request, revit, root):
             command_file = root/"check.ps1"
             command_file.write_text("$ErrorActionPreference = 'Stop'\n" + request["script"] +
                                     "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n", encoding="utf-8-sig")
-            command = [SHELL, "-NoProfile", "-NonInteractive", "-File", str(command_file)]
+            command = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(command_file)]
         else:
             command = [SHELL, "-e", "-c", request["script"]]
         if drive:
@@ -1190,14 +1216,13 @@ def verify(request, revit, root):
         else:
             measured = benchmarks_folder(repo)
             code, log = check_log(command, repo, env, request)
-        git("add", "-A", "--", ".")
-        unchanged = git("write-tree").strip().decode()==tree
         if drive:
-            return dict(observation=observation, unchanged=unchanged)
-        if not unchanged:
+            return dict(observation=observation, **changes(observation["code"]))
+        changed = changes(code)
+        if not changed["unchanged"]:
             log += "\nThe remote check changed the candidate. Verify a clean build."
-        return {"passed":code==0 and unchanged, "log":f"Check exit {code}\n{log}",
-                "code":code, "unchanged":unchanged, "benchmarks":benchmarks(measured)}
+        return {"passed":code==0 and changed["unchanged"], "log":f"Check exit {code}\n{log}",
+                "code":code, "benchmarks":benchmarks(measured), **changed}
 
 
 def install_local(dest):
@@ -1318,7 +1343,8 @@ def main():
                         raise InterruptedError("Dev check stopped")
                     signal.signal(signal.SIGHUP, abort)
                     signal.signal(signal.SIGTERM, abort)
-            with tempfile.TemporaryDirectory(prefix="candidate-",dir=scratch) as tmp:
+            prefix = "c-" if SYSTEM == "windows" else "candidate-"
+            with tempfile.TemporaryDirectory(prefix=prefix, dir=scratch) as tmp:
                 result.update(verify(request, revit, Path(tmp)))
     print(json.dumps(result))
 

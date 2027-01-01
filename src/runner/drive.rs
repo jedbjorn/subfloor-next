@@ -230,11 +230,15 @@ pub(super) async fn observe(
             "Live drive could not run in the local sandbox. {}",
             err.display()
         );
-        if !checkout.copy_matches(&dir, tree).await? {
-            return Err(Stop::ChangedFiles
-                .error("Live drive changed project files. Use a clean build or write to /tmp."));
+        let observed = serde_json::from_slice::<Observation>(&out.bytes);
+        let passed = observed.as_ref().is_ok_and(|result| result.code == 0);
+        if let Some(paths) = checkout.copy_changes(&dir, tree, passed).await? {
+            return Err(Stop::changed(
+                "Live drive changed project files. Use a clean build or write to /tmp.",
+                paths.iter().map(String::as_str),
+            ));
         }
-        serde_json::from_slice(&out.bytes).context("Missing Live drive observation")?
+        observed.context("Missing Live drive observation")?
     };
     // Proof files are media and are not scanned. The transcript is text.
     let mut observed = observed;
@@ -261,8 +265,8 @@ impl Observation {
     }
 }
 
-// Setup keeps only the outcome, not the transcript or files.
-pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
+// Setup uses the exit and silence status, with a log excerpt on failure.
+pub(super) fn baseline(observed: Observation) -> Result<(i32, bool, String)> {
     let code = observed.exit()?;
     let silent = observed.log.trim().is_empty()
         && !observed.files.iter().any(|(name, data)| {
@@ -270,7 +274,7 @@ pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
                 .decode(data)
                 .is_ok_and(|bytes| outputs::proof_format(name, &bytes).is_some())
         });
-    Ok((code, silent))
+    Ok((code, silent, observed.log))
 }
 
 impl Receipt {

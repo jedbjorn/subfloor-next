@@ -62,6 +62,8 @@ def install(h):
         {alias: "elsewhere.example.ts.net" if name == "Detour" else address
          for name, (address, alias) in MACHINES.items()}))
     (hosts / "desktop.py").write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
+    shutil.copyfile(h.ROOT / "tests/fixture_windows_runner.py", hosts / "windows-runner.py")
+    shutil.copyfile(h.ROOT / "scripts/subfloor-dev-runner", hosts / "subfloor-dev-runner")
     script = hosts / "ssh"
     script.write_text((h.ROOT / "tests/ssh_broker_transport.py").read_text())
     script.chmod(0o700)
@@ -89,21 +91,24 @@ def check(h, project, fresh):
     def take(name):
         return {"tool": "test_box", "args": {"action": "take", "machine": name, "why": "broker check"}}
 
-    def start(steps, selection=CLAUDE, **person):
-        shutil.rmtree(out, ignore_errors=True)
-        out.mkdir()
-        script = json.dumps({"steps": steps, "out": str(out)})
-        return api(url + "/runs", {"kind": "build", "prompt": f"Correct addition MACHINES {script} END",
-                                   "selection": selection}, **person)
+    def start(steps, selection=CLAUDE, *, target=pid, folder=out, kind="build", **person):
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        script = json.dumps({"steps": steps, "out": str(folder)})
+        return api(f"projects/{target}/runs", {"kind": kind, "prompt": f"Correct addition MACHINES {script} END",
+                                               "selection": selection}, **person)
 
     def results(row):
         return json.loads(row["answer"].split(" Machines ", 1)[1].rstrip("."))
 
-    def go(steps, selection=CLAUDE, **person):
+    def go(steps, selection=CLAUDE, *, expected="verified", **person):
         turn = start(steps, selection, **person)
         return turn, results(ended(lambda: json.loads(sql(
             "SELECT json_build_object('status',status,'progress',progress,'answer',answer) "
-            f"FROM runs WHERE id='{turn['id']}'")), "verified", timeout=90))
+            f"FROM runs WHERE id='{turn['id']}'")), expected, timeout=90))
+
+    def other_project(steps):
+        return go(steps, target=other, folder=out.with_name("example-steps"), kind="ask", expected="complete")
 
     def borrowed(name, steps, selection=CLAUDE):
         turn, answers = go([take(name), *steps], selection)
@@ -294,37 +299,41 @@ def check(h, project, fresh):
     print("✓ A vault value in output is removed even where a page cuts it, is not kept with the command, and "
           "both it and an unknown key shape are exposure notices", flush=True)
 
-    # ---- A Windows machine is never lent, by name or by system.
+    # ---- Windows uses its approved dev connection directly from either project.
     machine = testbox.discovered(h, MACHINES["Studio"][0])
-    turn, answers = go([{"tool": "test_box", "args": {"action": "take", "why": "broker check", **which}}
-                        for which in ({"machine": "Studio"}, {"platform": "windows"})]
-                       + [run("Studio", "touch ~/reached"), {"tool": "windows_desktop", "args": {"machine": "Studio", "tool": "observe"}}])
-    lent = "Windows machines are for dev checks only and are never lent as test boxes. Use one as this project's dev target."
-    assert answers == [[False, "This Windows machine first needs a connection the owner approved; DevOps proposes it."],
-                       *[[False, lent]] * 3], answers
-    assert not (hosts / "studio-ssh/reached").exists() and not (hosts / "studio-ssh/attached").exists()
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{machine}'") == "idle"
-    print("✓ A Windows machine is never lent: each request says so at once and nothing is sent there", flush=True)
-
-    # ---- A Windows machine's desktop. The app gives no run one now, so the
-    # loan is written by hand: what the tool does with one stays checked.
-    # It lasts as long as the run.
-    sql(f"""CREATE FUNCTION seat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-            DELETE FROM box_leases WHERE run_id=NEW.id;
-            IF NEW.status='running' THEN
-                INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,why,phase,until,heartbeat_until,
-                    grant_id,environment_revision)
-                SELECT '{machine}','run',NEW.id,p.id,m.login,'DEV','broker check','held',now()+interval '1 hour',
-                    now()+interval '1 hour',m.grant_id,p.environment_revision
-                FROM projects p JOIN members m ON m.project_id=p.id AND m.login='local' WHERE p.id='{pid}';
-            END IF;
-            RETURN NULL; END $$;
-        CREATE TRIGGER seat AFTER UPDATE ON runs FOR EACH ROW
-            WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION seat()""")
-
     studio = hosts / "studio-ssh"
     desktop = lambda tool="", machine="studio", **args: {"tool": "windows_desktop", "args": {
         "machine": machine, **({"tool": tool, "args": args} if tool else {})}}
+    example = run("Studio", "Write-Output $env:EXAMPLE")
+    _, answers = go([take("Studio"), {"tool": "test_box", "args": {"action": "take", "platform": "windows"}},
+                     example, desktop("observe")])
+    direct = "Use run_on_machine and windows_desktop directly on Windows pool machines."
+    assert answers[:2] == [[False, direct]] * 2, answers
+    unapproved = "Studio needs a connection the owner approves; DevOps proposes it."
+    assert answers[2:] == [[False, unapproved]] * 2, answers
+    assert not (studio / "attached").exists()
+    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
+    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{machine}'")
+
+    address, alias = MACHINES["Studio"]
+    with (h.state / "dev_ssh_config").open("a") as config:
+        config.write(f"\n# subfloor-dev {alias} tailscale windows {address}\n"
+                     f"Host {alias}\n    HostName {address}\n    User example\n"
+                     f"    IdentityFile {h.state / 'example'}\n    IdentitiesOnly yes\n")
+    sql(f"UPDATE dev_machines SET runner='{alias}',revision=revision+1 WHERE id='{machine}'")
+    pair = studio / ".config/subfloor-next/dev-machine"
+    pair.parent.mkdir(parents=True)
+    pair.write_text(machine + "\n")
+    second = Path(fresh["path"])
+    for file in (".test-repository", "calculator.py"):
+        shutil.copyfile(h.repo / file, second / file)
+    h.commit_fixture(second)
+    _, (ran,) = other_project([example])
+    assert ran[0] and "exit code 0" in ran[1] and ran[1].endswith("example\n"), ran
+    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{machine}'") == "idle"
+    print("✓ A Windows command uses the approved connection across projects without an assignment or loan", flush=True)
+
     picture = " [picture of 900008 bytes]"
     for selection in (CLAUDE, CODEX, OPENCODE):
         (studio / "typed").unlink(missing_ok=True)
@@ -344,7 +353,57 @@ def check(h, project, fresh):
             ("Studio", 'windows_desktop act {"action":"fly"}', "exited")], rows(turn)
         pids = (studio / "attached").read_text().split()
         until(lambda: not any(Path(f"/proc/{p}").exists() for p in pids), "the desktop client to go")
-    print("✓ On all three harnesses a build sees a leased Windows desktop and types into it", flush=True)
+    print("✓ On all three harnesses a build sees the pool Windows desktop directly and types into it", flush=True)
+
+    # Commands and desktop calls share the turn's reservation and its Test files.
+    import test_files
+    test_files.put(h, pid, "example.txt", b"example")
+    _, serial = go([example, example, desktop("observe")])
+    assert all(ok for ok, _ in serial), serial
+    trace = [json.loads(line)["op"] for line in (studio / "runner.log").read_text().splitlines()]
+    # One manifest and one upload. Reacquiring in the same project sends neither again.
+    assert trace == ["files", "files"], trace
+    copy = studio / ".sf-tests" / pid[:8]
+    assert (copy / "files/example.txt").read_bytes() == b"example"
+
+    holder = start([run("Studio", "Write-Output 'example hold'", pause=1),
+                    example, desktop("observe"), {"await": "example-finish"}])
+    answers = seen(3)
+    assert all(ok for ok, _ in answers), answers
+    assert "still running" in answers[0][1]
+    assert (copy / "files/example.txt").read_bytes() == b"example"
+    second_out = out.with_name("example-steps")
+    waiting = start([example], target=other, folder=second_out, kind="ask")
+    until(lambda: rows(waiting), "the second command to request the machine")
+    assert rows(waiting)[0][4] == "running"
+    (studio / "example-release").touch()
+    waited = wait(waiting, "complete", project=other)
+    assert results(waited)[0][0], waited
+    assert not copy.exists() and not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
+    assert sql(f"SELECT status FROM runs WHERE id='{holder['id']}'") == "running"
+    (out / "example-finish").touch()
+    wait(holder, "verified")
+    print("✓ Same-project Windows calls reuse Test files, and the next project clears the old copy as it acquires the machine",
+          flush=True)
+
+    _, (sent,) = go([example])
+    assert sent[0] and copy.exists()
+    hang = studio / "example-hang-clear"
+    hang.touch()
+    try:
+        started = time.monotonic()
+        _, (ran,) = other_project([example])
+        assert ran[0] and "exit code 0" in ran[1] and time.monotonic() - started >= 59, ran
+        assert copy.exists() and sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}' AND project_id='{pid}'")
+        cleanup_pid = (studio / "example-cleanup-pid").read_text()
+        until(lambda: not Path(f"/proc/{cleanup_pid}").exists(), "the timed-out cleanup process to exit")
+    finally:
+        hang.unlink()
+    _, (ran,) = other_project([example])
+    assert ran[0] and not copy.exists()
+    assert not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
+    api(f"projects/{pid}/test-files?path=example.txt", method="DELETE")
+    print("✓ A hanging Windows cleanup times out, the command runs, and the next reservation can clear the copy", flush=True)
 
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
     turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
@@ -355,19 +414,19 @@ def check(h, project, fresh):
     assert [r[4] for r in rows(turn)] == ["lost", "exited"] and value not in json.dumps(rows(turn)), rows(turn)
     turn = start([desktop("wait", until="settled")])
     until(lambda: (studio / "waiting").exists())
+    _, (busy,) = other_project([example])
+    assert busy == [False, "Another run or check is using Studio right now. Try again in a moment, or use another machine."], busy
     tag("Studio", False)
     assert seen(1)[0] == [False, "Stopped: this run may no longer use Studio."], seen(1)
     wait(turn, "verified", timeout=60)
     tag("Studio", True)
-    returned("Studio")
+    assert testbox.discovered(h, address) == machine
     (studio / ".signed-out").touch()
     turn, answers = go([desktop("observe")])
     assert answers == [[False, "Desktop control on Studio did not start. It said: Desktop startup failed on port "
                                "8765: no one is signed in to the desktop"]], answers
     print("✓ A desktop that ends, loses its tag or has nobody signed in says so in one sentence, and a typed vault "
           "value is neither shown nor kept", flush=True)
-
-    sql("DROP TRIGGER seat ON runs; DROP FUNCTION seat()")
 
     # ---- The owner's own Firefox, once FAI Browser is paired on this computer.
     fai = h.state.parent / "fai"

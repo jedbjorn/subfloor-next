@@ -205,6 +205,43 @@ fn a_turn_reaches_only_its_projects_machines() {
         assert!(exclusion::begin(&app.db, alias).await.is_err());
         assert_eq!(go(&turn, RUN, json!({})).await.text, "This project's machines: Builder (linux).");
 
+        // Every role with the tools sees pool Windows without an assignment.
+        exec(&app, "INSERT INTO dev_machines(name,kind,address,platform)
+            VALUES('example','tailscale','windows.example.com','windows');
+            INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines WHERE name='example'
+                ON CONFLICT DO NOTHING;
+            INSERT INTO test_boxes(machine_id,reset,platform,peer_id,live,online)
+                SELECT id,'rolling',platform,'example',true,true FROM dev_machines WHERE name='example'").await;
+        let windows: Uuid = sqlx::query_scalar("SELECT id FROM dev_machines WHERE name='example'")
+            .fetch_one(&app.db).await.unwrap();
+        for role in ["ADM", "PLN", "REV", "DEV"] {
+            let grant = grant(&app, ADMIN, "two", role, "ask").await.unwrap();
+            let turn = Turn::new(&grant);
+            assert!(turn.handles(DESKTOP) && grant.names.iter().any(|name| name == "example"));
+        }
+
+        let target = other.machines().await.unwrap().into_iter()
+            .find(|machine| machine.machine.id == windows).unwrap();
+        let probe = exclusion::begin(&app.db, windows).await.unwrap();
+        let state = Mutex::default();
+        let first = windows_reservation(&other, &state, &target);
+        let second = windows_reservation(&other, &state, &target);
+        let calls = async { tokio::join!(first, second) };
+        tokio::pin!(calls);
+        let short = Duration::from_millis(100);
+        assert!(tokio::time::timeout(short, &mut calls).await.is_err());
+        drop(probe);
+        let (first, second) = calls.await;
+        let (first, second) = (first.unwrap().unwrap(), second.unwrap().unwrap());
+        assert!(Arc::ptr_eq(&first, &second));
+        let next = Mutex::default();
+        let waiting = windows_reservation(&admin, &next, &target);
+        tokio::pin!(waiting);
+        drop(first);
+        assert!(tokio::time::timeout(short, &mut waiting).await.is_err());
+        drop(second);
+        assert!(waiting.await.unwrap().is_some());
+
         exec(&app, "UPDATE machine_maintenance SET paused=true WHERE machine_id=(SELECT id FROM dev_machines WHERE name='Builder')").await;
         let reply = go(&turn, RUN, json!({"machine":"Builder","command":"true"})).await;
         assert_eq!(reply.text, "Builder is paused.");

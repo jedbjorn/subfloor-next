@@ -37,7 +37,7 @@ impl<'a> Reservation<'a> {
     pub(super) async fn begin(remote: &'a Remote, check: Check) -> Result<Self> {
         remote.machine.windows_runner(&remote.app, &check).await?;
         // A previous interrupted transfer is recorded before its first byte.
-        test_files::clear_windows(&remote.app, &remote.machine).await?;
+        test_files::clear_windows(&remote.app, &remote.machine, None).await?;
         Ok(Self {
             remote,
             check: Some(check),
@@ -45,7 +45,7 @@ impl<'a> Reservation<'a> {
     }
 
     pub(super) async fn finish(mut self) -> Result<()> {
-        let result = test_files::clear_windows(&self.remote.app, &self.remote.machine).await;
+        let result = test_files::clear_windows(&self.remote.app, &self.remote.machine, None).await;
         self.check.take();
         result
     }
@@ -61,7 +61,7 @@ impl Drop for Reservation<'_> {
             let machine = self.remote.machine.clone();
             tokio::spawn(async move {
                 let _check = check;
-                if test_files::clear_windows(&app, &machine).await.is_err() {
+                if test_files::clear_windows(&app, &machine, None).await.is_err() {
                     eprintln!("Windows runner cleanup still needs verification.");
                 }
             });

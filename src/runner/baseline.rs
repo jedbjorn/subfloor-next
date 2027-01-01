@@ -401,12 +401,15 @@ impl Lease<'_> {
         snapshot.tests = Some(crate::test_files::Project::of(self.app, p.project));
         steps.phase = None;
         // Same validated, ordered plan as delivery. Stop at the first issue.
-        // Never send a transcript or an arbitrary error back to the model.
         for check in plan {
-            let result = self
-                .command(&snapshot, &check.script)
-                .await
-                .map(|result| result.code);
+            let result = self.command(&snapshot, &check.script).await.map(|result| {
+                let log = if result.code.is_some_and(|code| code > 0) {
+                    result.log.end(FAILURE_BYTES)
+                } else {
+                    String::new()
+                };
+                (result.code, log)
+            });
             if !steps.outcome(result) {
                 return Ok(false);
             }
@@ -426,8 +429,8 @@ impl Lease<'_> {
             .await;
             self.authorized().await?;
             let result = observed.and_then(drive::baseline);
-            let silent = matches!(result, Ok((_, true)));
-            let passed = steps.outcome(result.map(|(code, _)| Some(code.into())));
+            let silent = matches!(result, Ok((_, true, _)));
+            let passed = steps.outcome(result.map(|(code, _, log)| (Some(code.into()), log)));
             if silent {
                 steps
                     .details
@@ -508,21 +511,31 @@ impl Steps {
         self.details.push(format!("{label} {result}"));
     }
 
-    fn outcome(&mut self, result: Result<Option<i64>>) -> bool {
+    fn outcome(&mut self, result: Result<(Option<i64>, String)>) -> bool {
         match result {
-            Ok(Some(0)) => {
+            Ok((Some(0), _)) => {
                 self.record("passed");
                 return true;
             }
-            Ok(Some(code)) if code > 0 => self.record(&format!(
-                "failed · exit {code}. Review the test. For a code fix, use DEV, integrate, then retry."
-            )),
-            Ok(Some(code)) => self.record(&format!("blocked · runner returned {code}. Check the runner.")),
-            Ok(None) => self.record("blocked · no exit code. Check the runner."),
+            Ok((Some(code), log)) if code > 0 => {
+                let mut detail = format!(
+                    "failed · exit {code}. Review the test. For a code fix, use DEV, integrate, then retry."
+                );
+                let log = log.replace('\0', "�");
+                let excerpt = failure_tail(&log);
+                if !excerpt.trim().is_empty() {
+                    detail.push_str("\nOutput:\n");
+                    detail.push_str(excerpt);
+                }
+                self.record(&detail);
+            }
+            Ok((Some(code), _)) => self.record(&format!("blocked · runner returned {code}. Check the runner.")),
+            Ok((None, _)) => self.record("blocked · no exit code. Check the runner."),
             Err(e) => match checks::Stop::reason(&e) {
-                Some(checks::Stop::ChangedFiles) => self.record(
-                    "blocked · project files changed. Write output to a temporary directory."
-                ),
+                Some(checks::Stop::ChangedFiles) => self.record(&format!(
+                    "blocked · project files changed. Write output to a temporary directory.{}",
+                    checks::Stop::changed_paths(&e),
+                )),
                 Some(checks::Stop::Unavailable(code)) => self.record(&format!(
                     "blocked · exit {code}. Check the command name and executable tools on the target."
                 )),
@@ -543,6 +556,14 @@ impl Steps {
         );
         self.details.join("\n")
     }
+}
+
+const FAILURE_BYTES: usize = 4 * 1024;
+
+// Both check logs and Live drive transcripts are scrubbed before being cut.
+fn failure_tail(log: &str) -> &str {
+    let bytes: usize = log.split_inclusive('\n').rev().take(40).map(str::len).sum();
+    &log[log.ceil_char_boundary(log.len() - bytes.min(FAILURE_BYTES))..]
 }
 
 pub(crate) async fn run(
@@ -635,19 +656,31 @@ mod tests {
         };
         assert_eq!(
             observed(0, "observed response", json!([])).unwrap(),
-            (0, false)
+            (0, false, "observed response".into())
         );
         assert_eq!(
             observed(1, "assertion failed", json!([])).unwrap(),
-            (1, false)
+            (1, false, "assertion failed".into())
         );
         assert!(observed(127, "missing tool", json!([])).is_err());
-        assert_eq!(observed(0, "", json!([])).unwrap(), (0, true));
-        assert_eq!(observed(1, "", json!([])).unwrap(), (1, true));
+        assert_eq!(observed(0, "", json!([])).unwrap(), (0, true, String::new()));
+        assert_eq!(observed(1, "", json!([])).unwrap(), (1, true, String::new()));
         assert_eq!(
             observed(0, "", json!([["unrelated.html", "YQ=="]])).unwrap(),
-            (0, true)
+            (0, true, String::new())
         );
         assert!(observed(0, &"x".repeat(100_001), json!([])).is_err());
+    }
+
+    #[test]
+    fn setup_failure_tail_caps_lines_and_bytes() {
+        let log: String = (0..45).map(|line| format!("example {line}\r\n")).collect();
+        let tail = failure_tail(&log);
+        assert_eq!(tail.lines().count(), 40);
+        assert!(tail.starts_with("example 5\r\n") && tail.ends_with("example 44\r\n"));
+        let log = format!("{}\nexample", "界".repeat(2000));
+        let tail = failure_tail(&log);
+        assert!((FAILURE_BYTES - 2..=FAILURE_BYTES).contains(&tail.len()));
+        assert!(tail.ends_with("\nexample"));
     }
 }

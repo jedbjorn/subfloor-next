@@ -11,6 +11,7 @@ $env:NO_COLOR = '1'
 $h = $PID
 do { $o = Get-CimInstance Win32_Process -Filter "ProcessId=$h"; $h = $o.ParentProcessId } while ($h -and $o.Name -ne 'sshd.exe')
 $h = $o.ProcessId
+# The child inherits the SSH user's full environment. Keep UseShellExecute off.
 $i = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/d /s /c "chcp 65001 >NUL & "' + $e + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $f + '" 2>&1 <NUL"')
 $i.UseShellExecute = $false
 $p = [Diagnostics.Process]::Start($i)

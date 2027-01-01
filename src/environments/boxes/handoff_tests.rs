@@ -229,12 +229,7 @@ async fn windows_never_lent() {
             .handle(ask(name, platform, Uuid::new_v4()))
             .await
             .unwrap_err();
-        let wanted = if name.is_some() {
-            manage::UNCONNECTED
-        } else {
-            lease::NOT_LENT
-        };
-        assert_eq!(said.1, wanted);
+        assert_eq!(said.1, manage::WINDOWS_TOOLS);
     }
     let release: Uuid = sqlx::query_scalar(
         "INSERT INTO releases(project_id,login,version,notes,prerelease,repository,status,step,started_at,grant_id)
