@@ -410,7 +410,7 @@ def exercise(h, project, fresh):
     h.env["SF_MAX_SUBAGENTS"] = "1"
     h.launch()
     workers = Workers(h)
-    held = workers.batch(project, "alongside", 1, role="PLN")
+    held = workers.batch(project, "alongside", 1, role="PLN", note="Use them on your own model.")
     workers.check(held, 1, 1, "alongside", 1)
     polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header."}))
     assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
