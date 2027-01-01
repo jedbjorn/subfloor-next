@@ -1,6 +1,7 @@
 // Run through integration.py --permissions: the Commands control in project
 // settings, the global default in Global settings → Defaults, and the mode on a run.
 import { strict as assert } from 'node:assert'
+import { until } from './page.mjs'
 
 export async function permissions(page, url, { project, conversation, waiting, stopped }) {
   const dir = process.env.SF_SCREENSHOTS
@@ -15,19 +16,9 @@ export async function permissions(page, url, { project, conversation, waiting, s
   const state = async () => (await (await page.request.get(url + '/api/state?project=' + project)).json())
   const mine = async () => (await state()).projects.find(p => p.id === project)
   // Asked from here: waitForFunction takes an async check's promise for a yes.
-  const saved = async mode => {
-    for (let i = 0; (await state()).commands_default !== mode; i++) {
-      assert.ok(i < 60, 'The global default never became ' + mode)
-      await page.waitForTimeout(250)
-    }
-  }
+  const saved = mode => until(async () => (await state()).commands_default === mode, 'the global default to become ' + mode)
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
-  const stored = async mode => {
-    for (let i = 0; (await mine()).commands !== mode; i++) {
-      assert.ok(i < 60, 'The project never stored ' + mode)
-      await page.waitForTimeout(250)
-    }
-  }
+  const stored = mode => until(async () => (await mine()).commands === mode, 'the project to store ' + mode)
 
   // Project settings: two choices, following the global default until one is chosen.
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -48,6 +39,19 @@ export async function permissions(page, url, { project, conversation, waiting, s
   const name = page.getByRole('textbox', { name: 'Project name', exact: true })
   const before = (await mine()).name
   await name.fill(before + ' draft')
+  // Saved elsewhere meanwhile: the field nobody typed in follows, the name stays as typed.
+  const check = page.getByLabel('Verification command', { exact: true })
+  const verify = await check.inputValue()
+  const elsewhere = async value => {
+    const saved = await mine()
+    const response = await page.request.post(new URL(page.url()).origin + '/api/projects/' + saved.id, { data: {
+      name: saved.name, verify: value, mode: saved.mode, environment_revision: saved.environment_revision, target_id: saved.machine_id } })
+    assert(response.ok(), await response.text())
+    await page.waitForFunction(text => document.querySelector('textarea[aria-label="Verification command"]').value === text, value)
+  }
+  await elsewhere('true # elsewhere')
+  assert.equal(await name.inputValue(), before + ' draft')
+  await elsewhere(verify)
   await button('Full access', control).click()
   await field.getByText('Project', { exact: true }).waitFor()
   assert.equal(await button('Full access', control).getAttribute('aria-pressed'), 'true')

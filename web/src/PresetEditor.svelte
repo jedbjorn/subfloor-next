@@ -4,10 +4,11 @@
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
   import Pencil from '@lucide/svelte/icons/pencil'
-  import { api, ApiError, message, allRoles, type Role, type Source } from './api'
+  import { api, message, allRoles, type Role, type Source } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
-  import { asFallback, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
+  import { chosenOver } from './lastSave'
+  import { asFallback, asLead, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
   import DeliveryDefaults from './DeliveryDefaults.svelte'
   import { devSetup } from './devSetup.svelte'
   import LeadFields from './LeadFields.svelte'
@@ -43,9 +44,11 @@
   let issue = $derived(editing && [{ provider, model }, ...fallbacks].map(l => models.issue(l.provider, l.model)).find(Boolean))
   let unknown = $state(false)
   // The latest release is followed for the first choice, or for the model right behind it.
-  let follower = $derived(provider === 'codex' ? { model, effort } : fallbacks[0]?.provider === 'codex' ? fallbacks[0] : undefined)
+  const followed = ([first, second]: ChosenLead[]) => first.provider === 'codex' ? first : second?.provider === 'codex' ? second : undefined
+  const follows = (lead?: ChosenLead) => !!lead && !!codexFamily(lead.model) && codexEfforts.includes(lead.effort)
+  let follower = $derived(followed([{ provider, model, effort }, ...fallbacks]))
   let family = $derived(codexFamily(follower?.model ?? ''))
-  let canFollow = $derived(!!family && codexEfforts.includes(follower!.effort))
+  let canFollow = $derived(follows(follower))
   let following = $state(false)
   // Another model clears the effort. Require fresh consent for it.
   $effect(() => { if (!canFollow) following = false })
@@ -59,7 +62,7 @@
     return () => clearTimeout(timer)
   })
 
-  // What the project itself has saved, which is what a save is checked against.
+  // What the project itself has saved, and whose it is.
   function snapshot() {
     return { project: ws.project!.id, user: ws.data!.user, presets: ws.data!.presets.filter(p => p.source !== 'global') }
   }
@@ -69,16 +72,25 @@
     ws.navigate(global ? { preset } : { settings: 'presets', preset })
   }
 
-  function edit(role: Role) {
-    // Without a saved preset the editor starts from the role's default models.
+  /** A preset as the form holds it. Without a saved one it starts from the role's default models. */
+  function form(role: Role, workload: Workload) {
     const preset = models.preset(role, workload, presets)
     const fallback = preset?.fallback
-    provider = preset?.provider ?? 'codex'
-    fallbacks = fallback ? [fallback, ...fallback.more ?? []].map(chosen) : []
-    unknown = fallback ? fallback.standard || fallback.allow_unknown : true
-    model = preset?.model ?? ''
-    effort = preset?.effort ?? ''
-    following = !!preset?.follow_latest
+    return {
+      lead: preset ? chosen(preset) : { provider: 'codex' as Provider, model: '', effort: '' },
+      behind: { leads: fallback ? [fallback, ...fallback.more ?? []].map(chosen) : [],
+        unknown: fallback ? fallback.standard || fallback.allow_unknown : true },
+      following: !!preset?.follow_latest,
+    }
+  }
+  let opened: ReturnType<typeof form>
+
+  function edit(role: Role) {
+    opened = form(role, workload)
+    ;({ provider, model, effort } = opened.lead)
+    fallbacks = opened.behind.leads.map(lead => ({ ...lead }))
+    unknown = opened.behind.unknown
+    following = opened.following
     saved = undefined
     error = ''
     result = ''
@@ -91,20 +103,22 @@
     error = ''
     const { role, workload, preview } = editing
     const project = preview?.project
-    const choice = { role, workload, provider: reset ? 'codex' : provider,
-      model: reset ? null : model || null, effort: reset ? null : effort || null,
-      reset, fallback: reset ? null : asFallback(fallbacks, unknown) }
+    // The model and what stands behind it are two choices: one of them leaves the other as it is now.
+    const live = form(role, workload)
+    const lead = chosenOver(opened.lead, { provider, model, effort }, live.lead)
+    const behind = chosenOver(opened.behind, { leads: $state.snapshot(fallbacks), unknown }, live.behind)
+    const follow_latest = !reset && chosenOver(opened.following, following, live.following) && follows(followed([lead, ...behind.leads]))
+    const choice = { role, workload, ...reset ? { provider: 'codex', model: null, effort: null } : asLead(lead),
+      reset, fallback: reset ? null : asFallback(behind.leads, behind.unknown) }
     try {
-      if (preview) await api('/projects/' + project + '/presets', { ...choice, preview, follow_latest: !reset && canFollow && following })
+      if (preview) await api('/projects/' + project + '/presets', { ...choice, preview, follow_latest })
       else await api('/defaults/presets', choice)
       if (project && project !== ws.project?.id) return
       await ws.refresh()
       saved = role
       editing = undefined
-    } catch (e) {
-      error = message(e)
-      if (e instanceof ApiError && e.status === 409) await ws.refresh()
-    } finally { busy = false }
+    } catch (e) { error = message(e) }
+    finally { busy = false }
   }
 </script>
 

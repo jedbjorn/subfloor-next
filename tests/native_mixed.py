@@ -130,7 +130,8 @@ def respond(handler, body, home, claude, command, api):
     return finish(ANSWER if repair else "Added a positive regression case.")
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     api = h.request
     (root.parent/"native-mixed").touch()
     (root.parent/"operator/.netrc").write_text(SECRET)

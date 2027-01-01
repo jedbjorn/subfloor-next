@@ -3,6 +3,7 @@ frozen spec and a doc, opens and resolves a flag, moves its feature, revises
 a doc. Neither role can file an unquoted decision. The records,
 their revision history and the receipts on each turn are checked here, the
 tool answers in tests/fixture_records.py."""
+from waiting import ended
 
 
 def check(h, project, fresh):
@@ -34,15 +35,8 @@ def exercise(h, api, url, feature, doc, numbers):
     def turn(prompt, remote=None):
         started = api(url + "/runs", {"kind": "ask", "prompt": prompt, "role": "PLN",
                                       "feature_id": feature["id"]}, remote=remote)
-        until = h.time.monotonic() + 90
-        while h.time.monotonic() < until:
-            runs = api("state?conversation=" + started["conversation_id"], remote=remote)["runs"]
-            row = next(r for r in runs if r["id"] == started["id"])
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == "complete", row
-                return row
-            h.time.sleep(.15)
-        raise AssertionError(started)
+        return ended(lambda: next(r for r in api("state?conversation=" + started["conversation_id"], remote=remote)["runs"]
+                                  if r["id"] == started["id"]), "complete", timeout=90)
 
     row = turn(f"RECORDS_LEAD {numbers}")
     assert row["answer"].endswith("Records done."), row["answer"]

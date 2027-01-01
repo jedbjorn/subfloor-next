@@ -4,8 +4,8 @@ import json
 import socket
 from pathlib import Path
 import subprocess
-import time
 import uuid
+from waiting import until
 
 
 def archived(h, pid):
@@ -22,9 +22,12 @@ def archived(h, pid):
                 UPDATE conversations SET closed_at=updated_at WHERE id IN (
                     SELECT id FROM conversations WHERE project_id='{pid}'
                     AND title LIKE 'Archived calculation %' ORDER BY id LIMIT 469)""")
+        # SQL tells the worker nothing, so it would look at its slow timer
+        # only. Saving no change tells it, with a refresh of its own first.
+        h.request("server/defaults", {})
         frames = b""
         owner.settimeout(10)
-        while b"refresh" not in frames:
+        while frames.count(b"refresh") < 2:
             data = owner.recv(4096)
             assert data
             frames += data
@@ -37,7 +40,7 @@ def archived(h, pid):
                 frames += data
         except socket.timeout:
             pass
-        assert frames.count(b"refresh") == 1, frames
+        assert frames.count(b"refresh") == 2, frames
     print("✓ 32 closures in the 501-chat history produced one private refresh", flush=True)
 
 
@@ -61,7 +64,7 @@ def standstill(h, pid):
     sql(f"DELETE FROM runs WHERE id='{run}'; DELETE FROM conversations WHERE id='{chat}'")
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     api, wait, sql = h.request, h.wait_for, h.sql
     pid, other = project["id"], fresh["id"]
     url = f"projects/{pid}"
@@ -117,7 +120,7 @@ def check(h, project, fresh, root):
     sql(f"""UPDATE conversations SET title='Check the export environment'
               WHERE id='{active["conversation_id"]}'""")
     # One hosted origin and one local checkout. Status reads the metadata without a fetch.
-    subprocess.run(["git", "-C", str(root), "config", "--local", "remote.origin.url",
+    subprocess.run(["git", "-C", str(h.repo), "config", "--local", "remote.origin.url",
                     "git@github.com:example/calculator.git"], check=True)
     holds = Path(h.env["CODEX_HOME"]) / "holds"
     holds.mkdir(exist_ok=True)
@@ -138,17 +141,17 @@ def check(h, project, fresh, root):
             INSERT INTO runs(conversation_id,kind,prompt,answer,status,progress,finished_at,dev,verify)
               SELECT id,'ask',title,'','failed','The check failed.',now(),'Local','' FROM c""")
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--dismiss-issues", json.dumps({"project": pid})], check=True)
-    activity(h, fresh, root)
+    activity(h, fresh)
 
 
-def activity(h, fresh, root):
+def activity(h, fresh):
     """Deliveries and assignment priority in a project with an independent private history."""
     api, sql = h.request, h.sql
     workspace = api("projects", {"name": "Receipts", "path": str(Path(fresh["path"]).parent / "receipts"),
                                   "create": True, "verify": h.CHECK})
     path = Path(workspace["path"])
     for name in (".test-repository", "calculator.py"):
-        (path / name).write_bytes((root / name).read_bytes())
+        (path / name).write_bytes((h.repo / name).read_bytes())
     h.commit_fixture(path)
     pid = workspace["id"]
     api(f"projects/{pid}/members", {"login": h.USER, "role": "user"})
@@ -224,13 +227,7 @@ def late_mini(h, pid):
         AND state='needs' AND role='DEV' AND lane IS NULL""") == checkout
     api("questions/submit", {"id": str(uuid.uuid4()), "conversation": checkout,
         "answers": [{"id": qid, "version": 1, "comment": "Invoice number"}]})
-    until = time.monotonic() + 10
-    while time.monotonic() < until:
-        returned = sql(f"SELECT id FROM runs WHERE conversation_id='{checkout}' AND mini_return='{work}'")
-        if returned:
-            break
-        time.sleep(.1)
-    assert returned
+    returned = until(lambda: sql(f"SELECT id FROM runs WHERE conversation_id='{checkout}' AND mini_return='{work}'"))
     h.wait_for({"id": returned, "conversation_id": checkout}, "complete")
     assert sql(f"SELECT lane IS NULL FROM runs WHERE id='{returned}'") == "t"
     assert sql(hidden) == "t" and sql(linked) == origin

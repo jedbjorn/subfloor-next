@@ -1,4 +1,4 @@
-"""Disposable browser fixture for integration.py --helpers-ui."""
+"""Disposable browser fixture for integration.py --helpers."""
 import json
 import subprocess
 

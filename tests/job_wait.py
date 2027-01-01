@@ -3,7 +3,7 @@ watches the job and goes on with the step when there is something to say
 (Decision #159). A job that shows nothing for three seconds stands still here."""
 import json
 from pathlib import Path
-import time
+from waiting import until
 
 DEV = {"provider": "codex", "workload": "big", "model": "standard"}
 REV = {"provider": "claude", "workload": "medium", "model": "sonnet", "effort": "high"}
@@ -21,14 +21,6 @@ def exercise(h, project):
 
     def turns():
         return [json.loads(line) for line in log.read_text().splitlines()]
-
-    def until(check, what, timeout=30):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if found := check():
-                return found
-            time.sleep(.05)
-        raise AssertionError((what, sql("SELECT kind,step,status,job_wake,progress FROM runs ORDER BY created_at DESC LIMIT 6")))
 
     def jobs(run):
         rows = sql(f"SELECT id,state,restarts,coalesce(trouble,'') FROM background_jobs WHERE source_run='{run['id']}' ORDER BY id")

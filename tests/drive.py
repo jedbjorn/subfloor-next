@@ -9,6 +9,7 @@ import sys
 import time
 
 import testbox
+from waiting import until
 
 
 # Exercise the candidate by making an actual HTTP request. The screenshot and
@@ -141,10 +142,7 @@ runpy.run_path(sys.argv.pop(), run_name="__main__")
         try:
             child.stdin.write(message({**verify, "script": pause}, pack))
             child.stdin.close()
-            until = time.monotonic() + 8
-            while not any(scratch.glob("candidate-*/pending")) and time.monotonic() < until:
-                assert child.poll() is None
-                time.sleep(.05)
+            until(lambda: any(scratch.glob("candidate-*/pending")) or child.poll() is not None)
             pending, = scratch.glob("candidate-*/pending")
             workspace = pending.parent / "workspace"
             assert Path(pending.read_text().strip()) == workspace
@@ -215,7 +213,7 @@ def exercise(h, project):
     initial = settings(local, live_drive=HTTP, packs=[])
     request(endpoint, initial, remote=h.USER, status=403)
     request(endpoint, initial)
-    request(endpoint, initial, status=409)
+    request(endpoint, initial)  # The last save wins, also from an earlier read.
     changed = state()
     assert changed["environment_revision"] == first + 1 and changed["live_drive"] == HTTP.strip()
     request(endpoint, settings(local))  # older pack-only and project clients
@@ -399,10 +397,7 @@ def exercise(h, project):
         # The interrupted step is a record of its own: the restart runs it
         # again from the worktree. Cancelling it then cleans up as before.
         resumed = f"SELECT count(*) FROM runs WHERE parent_run='{turn['id']}' AND restarts=1 AND status='running'"
-        deadline = time.monotonic() + 30
-        while sql(resumed) != "1":
-            assert time.monotonic() < deadline, "The interrupted step did not resume"
-            time.sleep(0.2)
+        until(lambda: sql(resumed) == "1", "The interrupted step did not resume")
         request("runs/" + turn["id"] + "/cancel", {})
         row = wait(turn, "cancelled")
         assert not list(runner.iterdir()) and not list(scratch.iterdir())
@@ -489,3 +484,17 @@ def exercise(h, project):
         assert "Live drive" in stopped["progress"]
         assert not stopped["delivery"]["rounds"][0]["drive"]
     print("✓ Older runner still verifies ordinary builds. Missing and mismatched observations cannot pass", flush=True)
+
+
+def thinking(h, project):
+    """What the page shows while an agent works."""
+    pid = project["id"]
+    url = "projects/" + pid
+    h.request(url, {**project, "mode": "small"})
+    target = next(e for e in h.request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
+    h.request(url + "/environments", {"action": "configure", "id": target["id"],
+              "revision": target["settings_revision"], "activate": True, "packs": [],
+              "verify": "sleep 1.5\n" + h.CHECK, "live_drive": "sleep 1\n" + HTTP})
+    # The page shows a build queued behind one running turn.
+    h.request("server/turns", {"turns": 1})
+    subprocess.run(["node", "tests/thinking.mjs", str(h.port), pid], check=True)

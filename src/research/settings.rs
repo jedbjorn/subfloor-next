@@ -8,7 +8,7 @@
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, conflict, denied,
+    bad, denied,
 };
 use axum::{
     Json, Router,
@@ -35,7 +35,6 @@ pub(crate) const KEY_REJECTED: &str =
 /// Not ready: the vault cannot open any key.
 pub(crate) const VAULT_LOCKED: &str = "Research is paused because the vault is locked.";
 const UNKNOWN: &str = "Choose Native or a listed client.";
-const STALE: &str = "Research settings changed elsewhere; reload and try again.";
 const FIELDS: &str = "Check the request fields.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -232,7 +231,9 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Oper
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Choice {
-    revision: i64,
+    /// Earlier clients send the revision they read. The last choice wins.
+    #[serde(default, rename = "revision")]
+    _revision: serde::de::IgnoredAny,
     backend: String,
 }
 
@@ -247,21 +248,15 @@ async fn write(
     let choice: Choice = serde_json::from_slice(&body).map_err(|_| bad(FIELDS))?;
     let backend = Backend::parse(&choice.backend).ok_or_else(|| bad(UNKNOWN))?;
     let before = status(&app.db, &login).await?;
-    if before.revision != choice.revision {
-        return Err(conflict(STALE));
-    }
     choosable(backend, before.key(backend)).map_err(bad)?;
     sqlx::query(
         "UPDATE research_settings
-         SET revision = revision + (backend IS DISTINCT FROM $2)::integer, backend = $2,
-             updated_at = CASE WHEN backend IS DISTINCT FROM $2 THEN now() ELSE updated_at END
-         WHERE revision = $1 RETURNING revision",
+         SET revision = revision + 1, backend = $1, updated_at = now()
+         WHERE backend IS DISTINCT FROM $1",
     )
-    .bind(choice.revision)
     .bind(backend.id())
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(|| conflict(STALE))?;
+    .execute(&app.db)
+    .await?;
     app.private_changed(&login);
     Ok(Json(status(&app.db, &login).await?.json()))
 }
@@ -365,14 +360,7 @@ mod tests {
         assert_eq!(rejected["message"], KEY_REJECTED);
         // Native ignores keys.
         assert_eq!(status(Backend::Native, Key::Missing).json()["ready"], true);
-        for message in [
-            NEEDS_KEY,
-            KEY_MISSING,
-            KEY_REJECTED,
-            VAULT_LOCKED,
-            UNKNOWN,
-            STALE,
-        ] {
+        for message in [NEEDS_KEY, KEY_MISSING, KEY_REJECTED, VAULT_LOCKED, UNKNOWN] {
             assert_eq!(message.matches(". ").count(), 0, "{message}");
             assert!(message.ends_with('.'), "{message}");
         }

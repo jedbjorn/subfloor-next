@@ -2,6 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { pickPreset, runsOn } from './model_field.mjs'
+import { settled, until } from './page.mjs'
 
 const expected = {
   DEV: ['UI fix or bug'],
@@ -42,7 +43,7 @@ export async function roleStarters(page, browser, url, data, shot) {
       assert(last.y + last.height <= box.y + box.height + 1 && box.y + box.height <= note.y + 1, name + suffix + ' overlaps: ' + JSON.stringify([box, last, note]))
       for (const value of ['Light', 'Dark']) {
         await theme(value)
-        await page.waitForTimeout(300)
+        await settled(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
     }
@@ -143,7 +144,7 @@ export async function roleStarters(page, browser, url, data, shot) {
   const text = page.getByRole('dialog').getByRole('textbox').first()
   assert(await text.evaluate(el => el === document.activeElement))
   assert.deepEqual(posts, [])
-  await page.waitForTimeout(300)
+  await settled(page)
   await shot('mini-sprint-chosen')
   await page.keyboard.press('Control+Enter')
   await log.getByText('What should it do?').waitFor({ timeout: 20000 })
@@ -167,7 +168,7 @@ export async function roleStarters(page, browser, url, data, shot) {
   assert.equal(await launched(), 1)
   const built = async () => (await state()).mini_sprints[0]
   assert.notEqual((await built()).conversation_id, new URL(page.url()).searchParams.get('conversation'), 'DEV builds in its own chat')
-  for (let i = 0; (await built()).status !== 'verified' && i < 300; i++) await page.waitForTimeout(300)
+  await until(async () => (await built()).status === 'verified', 'the build', 90000)
   assert.equal((await built()).delivery.stage, 'concluded')
   await composer.fill(say.after)
   await composer.press('Enter')

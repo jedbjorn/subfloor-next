@@ -3,14 +3,11 @@
 // SF_SCREENSHOTS is set. The last view presses `press` on the line.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, name, version, line, buttons, settings, press } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const issues = []
 const views = [['Light', 1180, 860, ''], ['Dark', 1180, 860, ''], ['Dark', 390, 844, '-phone'], ['Light', 390, 844, '-phone']]
 try {

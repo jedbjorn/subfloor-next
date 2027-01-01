@@ -92,7 +92,8 @@ def unchanged(found):
         assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest, path
 
 
-def exercise(h, repo):
+def exercise(h):
+    repo = h.repo
     top = repo.parent
     home, codex, claude = Path(h.env["HOME"]), top / "codex", top / "claude"
     found = plant_home(home, claude=claude, codex=codex, repo=repo)

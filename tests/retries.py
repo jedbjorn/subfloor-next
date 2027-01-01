@@ -5,11 +5,12 @@ from threading import Barrier
 import json
 import re
 import subprocess
-import time
 import uuid
+from waiting import until
 
 
-def exercise(h, project, other, browser_port):
+def exercise(h, project, fresh):
+    other = fresh["id"]
     request, wait, sql = h.request, h.wait_for, h.sql
     pid = project["id"]
     url = f"projects/{pid}"
@@ -100,8 +101,7 @@ def exercise(h, project, other, browser_port):
     print("✓ Reviewed sprint receipts survive completion, preset replacement and a newer plan", flush=True)
 
     cli_retries(h, pid)
-    if browser_port:
-        subprocess.run(["node", "tests/browser.mjs", str(browser_port), "--retries", pid], check=True)
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--retries", pid], check=True)
 
 
 def cli_retries(h, pid):
@@ -184,10 +184,7 @@ def cli_retries(h, pid):
         run = h.wait_for(receipt, "verified")
         assert run["delivery"]["stage"] == "concluded" and run["delivery"]["rounds"][0]["drive"]["passed"]
         job, = run["jobs"]
-        until = time.monotonic() + 15
-        while (result := h.request(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
-            assert time.monotonic() < until, result
-            time.sleep(.1)
+        result = until(lambda: ((result := h.request(f"jobs/{job['id']}"))["state"] not in ("queued", "running")) and result, timeout=15)
         assert result["state"] == "succeeded" and result["wake"] == "off" and not result["follow_up"], result
     finally:
         configure(previous)

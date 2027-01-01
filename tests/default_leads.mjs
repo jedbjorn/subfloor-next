@@ -1,15 +1,13 @@
-// Run via integration.py --default-leads-ui: what a role without a saved preset
+// Run via integration.py --default-leads: what a role without a saved preset
 // shows in Settings, the composer, the sprint form and DevOps, and the way back.
 import { strict as assert } from 'node:assert'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { rmSync, writeFileSync } from 'node:fs'
+import { launch, settled, until } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, phase, meter] = process.argv.slice(2)
 const origin = 'http://127.0.0.1:' + port
 const url = origin + '/?project=' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
 page.setDefaultTimeout(15000)
 const issues = []
@@ -24,7 +22,7 @@ async function shots(name) {
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme)
     for (const [size, width, height] of [['phone', 390, 844], ['desktop', 1366, 900], ['wide', 1920, 1080]]) {
       await page.setViewportSize({ width, height })
-      await page.waitForTimeout(250)
+      await settled(page)
       const wide = await page.evaluate(() => [...document.querySelectorAll('body, main, dialog, dialog .body, .page-body, .composer, .composer .helpers')]
         .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
       assert.deepEqual(wide, [], name + ' ' + size)
@@ -108,10 +106,10 @@ try {
     await button('Send message').click()
     const { id, conversation_id } = await (await sent).json()
     let run
-    for (let n = 0; n < 200 && run?.status !== 'complete'; n++) {
+    await until(async () => {
       run = (await (await page.request.get(origin + '/api/state?project=' + project + '&conversation=' + conversation_id)).json()).runs.find(r => r.id === id)
-      await page.waitForTimeout(200)
-    }
+      return run?.status === 'complete'
+    }, 'the run to complete', 40000)
     assert.deepEqual([run.status, run.provider, run.model, run.effort], ['complete', 'claude', 'opus', 'high'])
     // When the first model returns the chat offers it, without switching.
     await shows('Ask a question · Opus high')

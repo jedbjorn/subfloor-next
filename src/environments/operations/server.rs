@@ -40,7 +40,6 @@ pub(super) struct Addon {
     pub platform: String,
     pub name: String,
     pub newer: Option<String>,
-    pub revision: i64,
 }
 
 /// Everything else a model may name this step, beside dev targets and
@@ -472,7 +471,6 @@ pub(super) async fn outside(
                     platform: pin["platform"].as_str().unwrap_or_default().to_owned(),
                     name: pin["name"].as_str().unwrap_or_default().to_owned(),
                     newer: pin["newer"].as_str().map(str::to_owned),
-                    revision: pin["revision"].as_i64().unwrap_or_default(),
                 },
             ));
         }

@@ -5,7 +5,6 @@ import base64
 import json
 import os
 import subprocess
-import time
 import uuid
 
 import acceptance as dev
@@ -14,6 +13,7 @@ import event_intake as events
 import maintenance_pr_acceptance as handoff
 from git_handoff import git
 from github_pr import REPO, TESTS, LINT
+from waiting import until
 
 URL = "https://api.github.com/repos/" + REPO + "/"
 SANDBOX = """test "$npm_config_ignore_scripts" = true
@@ -158,14 +158,10 @@ class Pull:
         self.h.request(self.endpoint+"/notify", {"revision": self.board()["notify"]["revision"], "enabled": True})
 
     def notice(self, run, kind):
-        for _ in range(120):
-            row = self.h.sql(f"SELECT kind FROM maintenance_notifications WHERE run_id='{run['id']}' AND accepted")
-            if row:
-                assert row == kind, row
-                assert self.h.notify.requests[-1]["click"] == f"https://{self.h.HOST}/?review={run['id']}"
-                return
-            time.sleep(.05)
-        raise AssertionError(self.board()["notify"])
+        told = until(lambda: self.h.sql(f"SELECT kind FROM maintenance_notifications WHERE run_id='{run['id']}' AND accepted"),
+                     lambda: self.board()["notify"])
+        assert told == kind, told
+        assert self.h.notify.requests[-1]["click"] == f"https://{self.h.HOST}/?review={run['id']}"
 
 
 def guards(h, p, fresh):
@@ -393,10 +389,7 @@ def drift(h, p):
         (home/"wait-review").touch()
         p.call("verify_pr", item=p.item()["id"])
         try:
-            for _ in range(250):
-                if (home/"reviewing").exists():
-                    break
-                time.sleep(.04)
+            until(lambda: (home/"reviewing").exists())
             assert (home/"reviewing").exists(), p.item()
             # Replacing a decision must not suppress the notice of a real problem.
             decision = h.request(decisions, {"body": f"Check the {changed}.", "supersedes": decision})["id"]

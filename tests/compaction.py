@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import time
+from waiting import until
 
 CLAUDE = {"provider": "claude", "workload": "question", "model": "sonnet", "effort": "medium"}
 OPUS = {"provider": "claude", "workload": "question", "model": "opus", "effort": "medium"}
@@ -41,13 +42,10 @@ class Suite:
 
     def settled(self, cid, count, timeout=30):
         """Wait until the chat has `count` compactions and none pending."""
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
+        def over():
             rows = self.rows(cid)
-            if len(rows) >= count and not any(r["status"] in ("queued", "running") for r in rows):
-                return rows
-            time.sleep(.2)
-        raise AssertionError(f"compactions of {cid}: {self.rows(cid)}")
+            return len(rows) >= count and not any(r["status"] in ("queued", "running") for r in rows) and rows
+        return until(over, lambda: f"compactions of {cid}: {self.rows(cid)}", timeout)
 
     def quiet(self, cid, seconds=7):
         """Two scheduler sweeps pass without a compaction for this chat."""
@@ -63,7 +61,7 @@ class Suite:
         return path.read_text().splitlines() if path.exists() else []
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     s = Suite(h, project)
 
     # 1. The launch carries the limit: Claude's 500k once a 1M window is
@@ -246,10 +244,7 @@ def check(h, project, fresh, root):
     rcid = restart["conversation_id"]
     (s.claude_home / "fixture-compact-hold").touch()
     s.compact(rcid)
-    until = time.monotonic() + 20
-    while s.sql(f"SELECT status FROM chat_compactions WHERE conversation_id='{rcid}'") != "running":
-        assert time.monotonic() < until
-        time.sleep(.2)
+    until(lambda: s.sql(f"SELECT status FROM chat_compactions WHERE conversation_id='{rcid}'") == "running", timeout=20)
     h.stop()
     (s.claude_home / "fixture-compact-hold").unlink()
     h.launch()

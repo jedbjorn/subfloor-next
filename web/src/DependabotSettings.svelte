@@ -25,7 +25,6 @@
   let selected = $derived(data?.projects.find(p => p.id === project))
   let targets = $derived(preview ? preview.item ? [preview.item] : affected(preview.data) : [])
   let effective = $derived(pick === 'inherit' ? preview?.item ? preview.data.mode ?? 'off' : 'off' : pick)
-  let stale = $derived(!!preview && preview.data.revision !== data?.revision)
   let missing = $derived(targets.some(p => p.mode !== effective && !!issue(p, effective, preview!.data.lead)))
   let disabled = $derived(saving || ws.stale || !data)
   let mode = $derived(data?.mode ?? 'off')
@@ -58,15 +57,15 @@
     preview = { data, item }
   }
   async function save() {
-    if (disabled || stale || missing || !preview) return
-    const { data: before, item } = preview
-    const count = targets.length
+    if (disabled || missing || !preview) return
+    const { item } = preview
+    const shown = targets.map(p => p.id)
     saving = true
     error = notice = ''
     try {
-      data = await api<Roster>(endpoint, { scope: item ? 'project' : 'global', project: item?.id,
-        revision: before.revision, mode: pick }, AbortSignal.timeout(15000))
-      notice = (item ? item.name : count + (count === 1 ? ' project' : ' projects')) + ' · ' + modes[effective] + ' saved.'
+      data = await api<Roster>(endpoint, { ...item ? { scope: 'project', project: item.id } : { scope: 'global', projects: shown },
+        mode: pick }, AbortSignal.timeout(15000))
+      notice = (item ? item.name : shown.length + (shown.length === 1 ? ' project' : ' projects')) + ' · ' + modes[effective] + ' saved.'
     } catch (e) {
       error = e instanceof ApiError && e.status < 500 ? message(e) : 'Couldn’t confirm the change. Review the current Dependabot modes before trying again.'
     } finally { preview = undefined; saving = false }
@@ -79,7 +78,7 @@
       if (!action) {
         lead = await api<Dashboard>('/maintenance')
       } else if (lead && 'lead' in action) {
-        await api('/maintenance', { revision: lead.revision, roster_revision: lead.roster_revision, ...action })
+        await api('/maintenance', action)
         notice = 'Your maintenance lead was saved.'
         lead = undefined
       }
@@ -197,7 +196,7 @@
   <Dialog title={preview.item ? 'Project mode' : 'Dependabot default'} close={() => { if (!saving) preview = undefined }}>
     <div class="fields">
       <Field label={preview.item ? preview.item.name : 'Default for your projects'} for="dependabot-mode">
-        <Picker id="dependabot-mode" data-focus bind:value={pick} disabled={saving || stale}>
+        <Picker id="dependabot-mode" data-focus bind:value={pick} disabled={saving}>
           <option value="inherit">Use {preview.item && preview.data.mode ? 'global default · ' + modes[preview.data.mode] : 'suggested · Off'}</option>
           {#each Object.entries(modes) as [key, label]}<option value={key}>{label}</option>{/each}
         </Picker>
@@ -228,20 +227,19 @@
       {#if !preview.item && targets.length < preview.data.projects.length}
         <p class="dim small">Unchanged · {preview.data.projects.filter(p => !targets.includes(p)).map(p => p.name).join(', ')}</p>
       {/if}
-      {#if missing && !stale}
+      {#if missing}
         <p>Cancel, then choose {preview.data.lead ? 'Dev checks for each affected project' : project ? 'Global settings → Set lead' : 'Set lead'}. Review the mode again after setup.</p>
       {/if}
-      {#if stale}<p class="warn" role="alert">Dependabot settings changed. Close this preview and review the current projects.</p>{/if}
     </div>
     {#snippet footer()}
       <div class="actions">
         <Button disabled={saving} onclick={() => preview = undefined}>Cancel</Button>
-        <Button variant="primary" disabled={disabled || stale || missing} onclick={save}>{saving ? 'Saving…' : preview?.item ? 'Save project mode' : 'Save default'}</Button>
+        <Button variant="primary" disabled={disabled || missing} onclick={save}>{saving ? 'Saving…' : preview?.item ? 'Save project mode' : 'Save default'}</Button>
       </div>
     {/snippet}
   </Dialog>
 {:else if lead}
-  <MaintenanceDialog choice={{ kind: 'lead' }} dashboard={lead} current={lead} {disabled} changedElsewhere={lead.roster_revision !== data?.revision} close={() => lead = undefined}
+  <MaintenanceDialog choice={{ kind: 'lead' }} dashboard={lead} current={{ ...lead, lead: data?.lead ?? lead.lead }} {disabled} close={() => lead = undefined}
     save={action => changeLead(action)}/>
 {/if}
 

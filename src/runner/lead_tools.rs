@@ -203,7 +203,7 @@ impl LeadTools {
         if self.helpers.is_some() {
             specs.push(Spec {
                 name: helpers::DELEGATE,
-                description: format!("{} Queue a scoped assignment. Pass only the id to wait for the result. Check it yourself. Keep the lead model unless directed otherwise.", helpers::DIRECTION),
+                description: "Queue a scoped assignment for a subagent, at the person’s direction only. Pass only the id to wait for the result. Check it yourself.".into(),
                 schema: helpers::Turn::assignment(),
             });
         }

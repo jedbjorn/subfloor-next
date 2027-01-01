@@ -3,10 +3,9 @@ import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { offerModels, pickModel, modelValue } from './model_field.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, repo, owner, repository, scenario, extra } = JSON.parse(payload)
 const fixture = JSON.parse(readFileSync(scenario, 'utf8'))
@@ -21,8 +20,7 @@ function upstream(alerts, pulls) {
 const origin = 'http://127.0.0.1:' + port
 const route = '/?project=' + project + '&tab=admin&admin=Maintenance'
 const endpoint = origin + '/api/projects/' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1380, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop })
@@ -151,34 +149,17 @@ async function defaults() {
   page.off('request', monitor)
   assert.deepEqual(writes, Array(4).fill('/api/maintenance/defaults'))
 
-  // A concurrent save invalidates the displayed preview, even when both
-  // projects remain Off. Closing a stale dialog must never resubmit it.
+  // Somebody else saved meanwhile: the last choice wins, and the same dialog saves it.
   await button('Set default').click()
   await edit.selectOption('track')
   const path = origin + '/api/maintenance/defaults'
-  const { revision } = await (await page.request.get(path)).json()
-  const changed = await post(path, { scope:'global', revision, mode:'off' })
-  await dialog.getByText(/Dependabot settings changed/).waitFor()
-  assert(await button('Save default', dialog).isDisabled())
-  await button('Cancel', dialog).click()
-  const previous = await post(path, { scope:'global', revision:changed.revision, mode:'inherit' })
+  await post(path, { scope:'global', mode:'off' })
+  await save('Save default')
+  await expect(invoices, 'Track only', 'Global')
+  const both = await (await page.request.get(path)).json()
+  assert.deepEqual([both.mode, ...both.projects.map(p => p.mode)], ['track', 'track', 'track'])
+  await post(path, { scope:'global', mode:'inherit' })
   await expect(invoices, 'Off', 'Suggested')
-  // During the POST, after the last client-side freshness check, let a
-  // second tab change the reviewed roster. The host must refuse the lead.
-  await button('Set lead').click()
-  await pickModel(dialog, 'maintenance')
-  await dialog.getByLabel('Reasoning effort').selectOption('high')
-  await page.route(origin + '/api/maintenance', async route => {
-    assert.equal(route.request().method(), 'POST')
-    assert.equal(route.request().postDataJSON().roster_revision, previous.revision)
-    await post(path, { scope:'global', revision:previous.revision, mode:'off' })
-    await route.fallback()
-  }, { times: 1 })
-  await act(button('Save lead', dialog), 'lead', 409)
-  await page.getByRole('alert').filter({ hasText:/Dependabot settings or project access changed/ }).waitFor()
-  const after = await (await page.request.get(path)).json()
-  assert.equal(after.lead, null)
-  await post(path, { scope:'global', revision:after.revision, mode:'inherit' })
   assert.equal(reads(), 0)
 }
 async function setup() {
@@ -251,9 +232,8 @@ async function settings() {
   await pickModel(dialog, 'sonnet', { fallback: true })
   await dialog.getByLabel('Fallback effort').selectOption('high')
   await shot('lead')
-  const { revision: roster_revision } = await (await page.request.get(origin + '/api/maintenance/defaults')).json()
   await act(save, 'lead')
-  assert.deepEqual(posts.at(-1), { revision: 0, roster_revision, lead: { provider:'codex', model:'maintenance', effort:'high',
+  assert.deepEqual(posts.at(-1), { lead: { provider:'codex', model:'maintenance', effort:'high',
     fallback: { provider:'claude', model:'sonnet', effort:'high', allow_unknown:true, more: [] } } })
   await page.reload()
   await page.getByText('Codex · maintenance · high effort').waitFor()
@@ -376,9 +356,9 @@ async function pickupOne() {
   await button('Change mode · Reviewed fixes', calc).click()
   const settings = await (await page.request.get(endpoint + '/github')).json()
   await post(endpoint + '/github', { repository:'', revision:settings.revision, ci:'off', required:[] })
-  await dialog.getByText(/Settings or items changed/).waitFor()
-  assert(await button('Save mode').isDisabled())
-  await button('Cancel', dialog).click()
+  await dialog.getByLabel('Maintenance mode').selectOption('track')
+  await button('Save mode').click()
+  await page.getByRole('alert').filter({ hasText:/Connect the GitHub repository/ }).waitFor()
   await calc.getByText('No GitHub repository connected').waitFor()
   assert.doesNotMatch(await calc.innerText(), /minimist|component/)
   await mode(invoices, 'off')

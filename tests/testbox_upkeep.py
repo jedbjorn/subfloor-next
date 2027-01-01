@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 import testbox
+from waiting import until
 
 
 def schedule(box, task, **options):
@@ -230,7 +231,7 @@ fi
         try:
             sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,
                      look='{{"reason":"setup"}}' WHERE machine_id='{box.machine}'""")
-            box.until(held.exists, "the host's own check")
+            until(held.exists, "the host's own check")
             seen = {"revision": box.owner()["box"]["revision"]}
             asked = pool.submit(box.h.request, endpoint, seen, timeout=60)
             assert not wait([asked], timeout=.5).done, asked.result()
@@ -406,7 +407,7 @@ fi
     turns = h.sql("SELECT count(*) FROM runs")
     schedule(fresh, "prepare", remote=h.USER, status=403)
     schedule(fresh, "prepare")
-    fresh.until(lambda: verified(fresh, "startup"), "unattended startup before the first loan")
+    until(lambda: verified(fresh, "startup"), "unattended startup before the first loan")
     assert units.read_text().count("tailscaled.service enabled") == 1
     assert fresh.owner()["box"]["state"] == "idle"
     assert not h.sql(f"SELECT 1 FROM box_events WHERE machine_id='{machine}' AND kind='taken'")
@@ -421,14 +422,14 @@ echo a3a3fb1f-6243-4186-8cd2-6d63de715b36 > "$SF_BOX_ROOT/proc/sys/kernel/random
 """)
     stub.chmod(0o755)
     schedule(fresh, "reboot")
-    fresh.until(lambda: verified(fresh, "reboot"), "a different boot ID, access and guest readiness")
+    until(lambda: verified(fresh, "reboot"), "a different boot ID, access and guest readiness")
     assert boot.read_text().startswith("a3a3fb1f")
     assert h.sql("SELECT count(*) FROM runs") == turns
     rolling_ubuntu_recheck(fresh, root)
     temp = status.with_suffix(".tmp")
     temp.write_text(initial)
     temp.replace(status)
-    fresh.until(lambda: not fresh.owner()["box"]["live"], "removed guest to leave the shared pool")
+    until(lambda: not fresh.owner()["box"]["live"], "removed guest to leave the shared pool")
     print("✓ Unassigned guest prepared before first use and verified after a guest reboot without a model turn", flush=True)
 
 
@@ -458,7 +459,7 @@ esac
 
 
 def after_return(box):
-    box.until(lambda: verified(box, "update"), "idle upkeep after the borrower left and the host restarted")
+    until(lambda: verified(box, "update"), "idle upkeep after the borrower left and the host restarted")
     assert not verified(box, "reboot")
     assert (box.root / "fake-state/update").read_text().splitlines() == ["updated", "proved"]
     assert "sample 2" in (box.root / "fake-state/packages").read_text()

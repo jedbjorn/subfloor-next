@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from waiting import until
 
 # Use a compiled stand-in so we exercise the production ELF / symlink checks
 # and Bubblewrap without relaxing either for testing. All mutations stay in
@@ -99,7 +100,7 @@ int main(int argc, char **argv) {
 """
 
 
-def install(h, ui):
+def install(h, ui=False):
     home = Path(h.tmp)
     if (home.resolve() != home or home != Path(h.env["HOME"]) or
             not home.name.startswith("subfloor-") or home.stat().st_mode & 0o077):
@@ -151,12 +152,8 @@ def exercise(h, project, fresh):
     def intent(action, provider="codex"):
         return dict(provider=provider,action=action,revision=row(provider)["revision"])
     def wait(state, provider="codex", n=None):
-        for _ in range(175):
-            record = row(provider)
-            if record["state"] == state and (n is None or count() == n):
-                return record
-            time.sleep(.08)
-        raise AssertionError((state, record, count()))
+        return until(lambda: (record := row(provider))["state"] == state and (n is None or count() == n) and record,
+                     lambda: (state, row(provider), count()))
     assert not row()["allowed"] and not row("claude")["allowed"] and count()==0
     disabled = intent("update")
     api(url, disabled, status=403)
@@ -178,10 +175,7 @@ def exercise(h, project, fresh):
     mode.write_text("probe")
     with ThreadPoolExecutor(max_workers=1) as pool:
         probe = pool.submit(api,"connections")
-        for _ in range(50):
-            if (home/"probe-started").exists():
-                break
-            time.sleep(.04)
+        until(lambda: (home/"probe-started").exists())
         assert (home/"probe-started").exists()
         api(url,intent("update"))
         time.sleep(.2)
@@ -192,10 +186,7 @@ def exercise(h, project, fresh):
 
     job = api(f"projects/{project['id']}/jobs", {
         "label":"Inert check","argv":["sleep","20"],"timeout":25,"request_key":str(uuid.uuid4())})
-    for _ in range(100):
-        if api(f"jobs/{job['id']}")["state"]=="running":
-            break
-        time.sleep(.05)
+    until(lambda: api(f"jobs/{job['id']}")["state"]=="running")
     assert api(f"jobs/{job['id']}")["state"]=="running"
     api(url,intent("update"))
     time.sleep(.2)

@@ -1,13 +1,11 @@
 // Driven by integration.py --packs-ui with a private runner and a synthetic Windows transport.
 import { strict as assert } from 'node:assert'
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, other, vm, win, local, guest, repo, fault } = JSON.parse(payload)
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const url = 'http://127.0.0.1:' + port
 const route = (id, machine) => '/?project=' + id + '&tab=admin&admin=Add-ons&target=' + machine
 const desktop = { width: 1340, height: 900 }

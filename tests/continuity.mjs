@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, runsOn, keepUsual, pickPreset } from './model_field.mjs'
+import { pickModel, runsOn, keepUsual, pickPreset } from './model_field.mjs'
 
 // Run only in browser.mjs against the disposable repository and both fixture CLIs.
 export async function continuity(page, shot) {

@@ -13,6 +13,7 @@
   import { listOf, type Question } from './questions'
   import { compact } from './viewport.svelte'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
+  import { merged, mergedBody } from './lastSave'
   import { Button, Dialog, Empty, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
 
   let { items, searching = false }: { items: Flag[]; searching?: boolean } = $props()
@@ -36,6 +37,7 @@
   let busy = $state(false)
   let error = $state('')
   let draft = $state.raw<Flag>()
+  let opened: ReturnType<typeof fields> | undefined
   let lists = $derived.by(() => {
     const lists: Record<Tab, Flag[]> = { you: [], agent: [], outside: [], resolved: [] }
     for (const flag of items) lists[tabOf(flag)].push(flag)
@@ -71,6 +73,7 @@
     const id = flagId
     untrack(() => {
       draft = ws.plan.flags.find(f => f.id === id)
+      opened = draft && fields(draft)
       title = draft?.title ?? ''
       body = draft?.body ?? ''
       priority = draft?.priority ?? 'medium'
@@ -83,18 +86,31 @@
       error = ''
     })
   })
+  /** A flag as the form shows it: in the stream of its card, which is not the flag's own. */
+  function fields(flag: Flag) {
+    const { title, body, priority, next_up, feature_id } = flag
+    return { title, body, priority, next_up, feature_id, stream_id: flagStream(flag) ?? null }
+  }
+  const written = () => ({ title: title.trim(), body, priority, next_up: next, feature_id: linked || null, stream_id: stream || null })
+  /** What is saved now, with what the person changed in the form. */
+  function edited(live: Flag) {
+    const save = merged(opened!, written(), fields(live))
+    save.body = mergedBody(opened!.body, body, live.body)
+    tab = live.resolved ? 'resolved' : save.next_up
+    return { ...save, resolved: live.resolved, stream_id: featureFor(save.feature_id)?.stream_id ? undefined : save.stream_id }
+  }
   async function save(flag?: Flag) {
     if (busy) return
     busy = true
     error = ''
     try {
-      const update = flag
-        ? { id: flag.id, revision: flag.revision, title: flag.title, body: flag.body, feature_id: flag.feature_id, resolved: !flag.resolved }
-        : { id: draft?.id, revision: draft?.revision, title: title.trim(), body, priority, next_up: next, feature_id: linked || null,
-          stream_id: inherited ? undefined : stream || null, resolved: draft?.resolved ?? false }
-      await ws.savePlan('flags', update)
+      if (flag) await ws.editPlan('flags', flag.id, ({ title, body, feature_id }) => ({ title, body, feature_id, resolved: !flag.resolved }))
+      else if (draft) await ws.editPlan('flags', draft.id, edited)
+      else {
+        await ws.savePlan('flags', { ...written(), ...inherited && { stream_id: undefined }, resolved: false })
+        tab = next
+      }
       if (!flag) {
-        tab = update.resolved ? 'resolved' : next
         close()
         const scope = scopeIds(ws.route.stream)
         if (scope && !scope.has((inherited ?? stream) || null)) ws.navigate({ stream: undefined })

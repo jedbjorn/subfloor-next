@@ -5,6 +5,7 @@
 //! is, or stop. No review round is counted, and nothing finished runs again.
 use super::*;
 use crate::marks::{Follow, Grant, Mark};
+use crate::resume::{Next, Way, next};
 use std::sync::Arc;
 
 /// The turn, and what it works on.
@@ -193,12 +194,18 @@ impl Sprint<'_> {
             .collect();
         let at = leads.iter().position(|l| **l == now).map_or(0, |n| n + 1);
         let (before, after) = leads.split_at(at);
-        for lead in after.iter().chain(before).filter(|l| ***l != now) {
-            if self.plan.limited(lead).is_none() && self.connected(job, lead).await {
-                return Ok((*lead).clone());
+        let mut behind = after.iter().chain(before).filter(|l| ***l != now);
+        let mut leads = Vec::new();
+        loop {
+            if let Next::Go(n) = next(Way::MoveOn, &leads, 0) {
+                return Ok(leads.swap_remove(n).0);
             }
+            let Some(lead) = behind.next() else {
+                return Ok(now);
+            };
+            let free = self.plan.limited(lead).is_none() && self.connected(job, lead).await;
+            leads.push(((*lead).clone(), self.plan.back(lead, free)));
         }
-        Ok(now)
     }
 }
 

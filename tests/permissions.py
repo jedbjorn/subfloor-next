@@ -7,14 +7,12 @@ proves the SSH part), a project follows or overrides the
 server default, a YOLO mini-sprint runs its DEV step with Full access, a
 chat keeps its native session across Ask and Build, and OpenCode in Full
 access reaches the web only through the egress proxy."""
-import atexit
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import tempfile
-import time
+from waiting import until
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
@@ -22,9 +20,10 @@ BESIDE = ["WebSearch", "WebFetch"]
 OPENCODE = {"provider": "opencode", "workload": "quick", "model": "demo/office-8107"}
 
 
-def ssh_setup(env, home):
+def install(h):
     """A throwaway key, SSH config and agent in the disposable test home,
     with the agent socket in the runtime folder: a signed-in owner."""
+    env, home = h.env, Path(h.tmp)
     assert home.parent == Path(tempfile.gettempdir()) and home.name.startswith("subfloor-"), home
     ssh = home / ".ssh"
     ssh.mkdir(mode=0o700)
@@ -37,10 +36,9 @@ def ssh_setup(env, home):
     runtime.mkdir(mode=0o700)
     (runtime / "other").write_text("runtime only")
     sock = runtime / "agent.sock"
-    out = subprocess.run(["ssh-agent", "-s", "-a", str(sock)], check=True, capture_output=True, text=True,
-                         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}).stdout
-    pid = int(out.split("SSH_AGENT_PID=", 1)[1].split(";", 1)[0])
-    atexit.register(lambda: os.kill(pid, signal.SIGTERM))
+    # scratch.folder ends it with everything else that runs from there.
+    subprocess.run(["ssh-agent", "-s", "-a", str(sock)], check=True, capture_output=True,
+                   env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
     subprocess.run(["ssh-add", "-q", str(key)], check=True, capture_output=True,
                    env={"HOME": str(home), "PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": str(sock)})
     env.update(SSH_AUTH_SOCK=str(sock), XDG_RUNTIME_DIR=str(runtime))
@@ -80,18 +78,14 @@ def check(h, project, fresh):
         return len(log.read_text().splitlines()) if log.exists() else 0
 
     def question(turn, text):
-        until = time.monotonic() + 20
-        while time.monotonic() < until:
-            for batch in api("held"):
-                if batch["run_id"] == turn["id"]:
-                    field, = batch["fields"]
-                    assert field["question"] == text, field
-                    assert [o["label"] for o in field["options"]] == ["Allow", "Deny", "Always allow in this project"][:len(field["options"])]
-                    assert field["custom"] is False and field["max"] == 1
-                    return batch
-            time.sleep(.1)
-        row = next(r for r in api("state?conversation=" + turn["conversation_id"])["runs"] if r["id"] == turn["id"])
-        raise AssertionError(f"no question for {turn}: {row['status']} {row['progress']} {row['answer']}")
+        def row():
+            return next(r for r in api("state?conversation=" + turn["conversation_id"])["runs"] if r["id"] == turn["id"])
+        batch = until(lambda: next((b for b in api("held") if b["run_id"] == turn["id"]), None), lambda: f"no question for {row()}")
+        field, = batch["fields"]
+        assert field["question"] == text, field
+        assert [o["label"] for o in field["options"]] == ["Allow", "Deny", "Always allow in this project"][:len(field["options"])]
+        assert field["custom"] is False and field["max"] == 1
+        return batch
 
     def answer(turn, batch, allow):
         # allow: yes, no, or "always" in this project.

@@ -10,7 +10,7 @@ import time
 import uuid
 
 import git_push
-from pr_watch import until
+from waiting import until
 
 REPO = git_push.REPO
 SCALE = 0.02
@@ -35,7 +35,7 @@ def exercise(h, project, fresh):
 
     def becomes(pid, what, **kwargs):
         try:
-            return until(lambda: (g := github(pid)) and all(g.get(k) == v for k, v in kwargs.items()) and g, what=what)
+            return until(lambda: (g := github(pid)) and all(g.get(k) == v for k, v in kwargs.items()) and g, what)
         except AssertionError as e:
             raise AssertionError(f"{e}: {github(pid)}") from e
 
@@ -123,8 +123,7 @@ def exercise(h, project, fresh):
     h.stop()
     subprocess.run(["true"], check=True)
     h.launch()
-    until(lambda: sql(f"SELECT repository FROM github_projects WHERE project_id='{old}'") == "example/ledger",
-          what="connected after a start")
+    until(lambda: sql(f"SELECT repository FROM github_projects WHERE project_id='{old}'") == "example/ledger", "connected after a start")
     assert sql(f"SELECT repository FROM github_projects WHERE project_id='{later}'") == ""
     print("✓ Later tries, a disconnect that stays, a kept connection, a shared project and a start after the update", flush=True)
 
@@ -175,13 +174,13 @@ def exercise(h, project, fresh):
                  "commit-tree", tree, "-p", before, "-m", "Merged by hand")
     git(h.repo, "update-ref", branch, merged)
     stands = lambda: chats()[listed[run["conversation_id"]]["title"]]["work"]["stands"]
-    until(lambda: stands() == "merged", what="merged outside")
+    until(lambda: stands() == "merged", "merged outside")
     # An older commit with those files is where the work went back to, not a merge.
     sql(f"UPDATE runs SET created_at=now()+interval '1 hour' WHERE id='{run['id']}'")
     assert stands() == "approved"
     sql(f"UPDATE runs SET created_at=now()-interval '1 hour' WHERE id='{run['id']}'")
     git(h.repo, "update-ref", branch, before)
-    until(lambda: stands() == "approved", what="not merged any more")
+    until(lambda: stands() == "approved", "not merged any more")
     assert not [c for c in asked()[count:] if "calculator" in c]
     api(f"projects/{pid}/github", {"revision": 0, "repository": REPO, "ci": "off", "required": []})
     assert stands() == "approved" and github(pid) == {
@@ -267,7 +266,7 @@ def exercise(h, project, fresh):
     there(rows[:4])
     time.sleep(SCALE * 60 + .2)
     assert {p["number"] for p in pulls("&project=" + pid)[pid]["pulls"]} == {101, 102, 103, 110}
-    until(lambda: sql("SELECT last_read_at IS NOT NULL FROM pull_requests WHERE number=107") == "t", what="read again")
+    until(lambda: sql("SELECT last_read_at IS NOT NULL FROM pull_requests WHERE number=107") == "t", "read again")
     # These rows are set by hand: the watcher leaves them alone from here.
     time.sleep(.5)
     sql("UPDATE pull_requests SET next_poll_at=now()+interval '1 day',failure_class=NULL,failure_since=NULL")

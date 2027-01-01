@@ -1,9 +1,9 @@
 // node tests/guide.mjs checks the offline file and all guide assets Vite emits.
 // No host is needed. The synthetic server intercepts every browser request.
 import { strict as assert } from 'node:assert'
-import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 import { buildGuide } from '../scripts/feature-guide.mjs'
+import { launch } from './page.mjs'
 
 const file = name => new URL('../' + name, import.meta.url)
 const read = name => readFileSync(file(name), 'utf8')
@@ -27,11 +27,7 @@ const expected = read('docs/requirements.md').split('\n')
   .filter(line => /^\| [A-Z]+\d+ \|/.test(line))
   // A reader sees bold and code, not their Markdown marks.
   .map(line => line.slice(1, -1).split('|').map(cell => cell.trim().replace(/\*\*|`/g, '')))
-const originalRows = read('docs/research/v1-feature-parity.md').split('\n').filter(line => line.startsWith('| '))
-const evidence = originalRows.length - 2 * originalRows.filter(line => /^\| ---/.test(line)).length
-const { chromium } = createRequire(file('web/package.json'))('playwright-core')
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({executablePath, args:['--disable-dev-shm-usage','--disable-gpu']})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({viewport: {width:1366, height:850}, colorScheme:'light'})
 page.setDefaultTimeout(4000)
@@ -101,7 +97,8 @@ async function lazyImages() {
   const target = at('#track-progress .shot:not([hidden]) img')
   await page.waitForFunction(() => document.querySelector('#track-progress .shot img').naturalWidth > 0)
   assert(requested.includes(await target.getAttribute('data-src')))
-  assert(!requested.includes(images[0]) && requested.length <= 3, 'A workflow link fetched unrelated images')
+  // The pictures in view and within 160px of it.
+  assert(!requested.includes(images[0]) && requested.length <= 4, 'A workflow link fetched unrelated images')
   await shot('served-progress')
   await at('.bar nav a[href="#checklist"]').click()
   const active = await at('.shot:not([hidden]) img').evaluateAll(imgs => imgs.map(img => img.dataset.src))
@@ -114,10 +111,6 @@ async function lazyImages() {
   await at('#print').click()
   await page.waitForFunction(() => window.ready)
   assert.deepEqual(new Set(requested), expected, 'Print should only fetch selected images')
-  await page.evaluate(() => dispatchEvent(new Event('beforeprint')))
-  assert(await at('#linux-checks').evaluate(item => item.open))
-  await page.evaluate(() => dispatchEvent(new Event('afterprint')))
-  assert(!await at('#linux-checks').evaluate(item => item.open))
 }
 const belowFilters = async selector => assert(await at(selector).evaluate(target => {
   const filters = target.closest('.page').querySelector('.filters')
@@ -179,7 +172,6 @@ try {
   assert.deepEqual(await at('article').evaluateAll(rows => rows.map(row => [
     row.id, row.dataset.status, ...Array.from(row.querySelectorAll('h3, p'), el => el.textContent)
   ])), expected)
-  assert.equal(await at('#v1 tbody tr').count(), evidence)
   // Every current capability must link back to its illustrated steps.
   assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('article'))
     .filter(row => ['Available', 'Partial'].includes(row.dataset.status))
@@ -198,20 +190,6 @@ try {
   }))
   assert(await at('figure img').evaluateAll(images => images.length > 0 && images.every(img => img.complete && img.naturalWidth >= 320)))
   await shot('workflows')
-  await at('#linux-checks summary').press('Enter')
-  await at('#linux-checks table').waitFor()
-  assert(await at('#linux-checks tr').count() >= 9)
-  assert.deepEqual(await at('a.ref').evaluateAll(links => links.filter(link => {
-    const target = document.getElementById(link.hash.slice(1))
-    const label = link.textContent + ' · ' + target.querySelector('h3').textContent
-    return link.title !== label || link.getAttribute('aria-label') !== label
-  }).map(link => link.hash)), [])
-  await at('#linux-checks .ref[href="#U04"]').click()
-  await at('#U04:target').waitFor()
-  await at('.bar nav a[href="#guide"]').click()
-  await at('#guide:target:not([hidden])').waitFor()
-  await at('#linux-checks[open] summary').press('Enter')
-  await at('#linux-checks:not([open]) summary').waitFor()
   await examples()
   await at('.bar nav a[href="#guide"]').click()
   await at('figure').first().getByRole('button', {name:'First chat'}).click()
@@ -244,19 +222,9 @@ try {
   await shot('checklist')
   await at('#theme').click()
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
-  await at('.bar nav a[href="#v1"]').click()
-  await at('#v1 input').fill('conformance')
-  assert((await at('#v1 tbody tr:visible').count()) > 0)
-  assert((await at('#v1 tbody tr:visible').count()) < evidence)
-  assert(await at('#v1 section:visible h2').first().isVisible())
-  await shot('original')
   await page.emulateMedia({media:'print'})
   assert.equal(await at('article:visible').count(), expected.length)
-  assert.equal(await at('#v1 tbody tr:visible').count(), evidence)
   await page.emulateMedia({media:'screen'})
-  await at('#v1 .reset').click()
-  await at('#v1 .ref').first().click()
-  await at('article:target').waitFor()
   await at('.bar nav a[href="#guide"]').click()
   await at('.contents a[href="#manage-models-and-usage"]').click()
   await shot('presets')
@@ -278,17 +246,7 @@ try {
   for (const width of [390,320,768,968]) {
     await page.setViewportSize({width,height:844})
     await fits()
-    await at('.bar nav a[href="#v1"]').click()
-    await at('#v1 input').fill('sc visual-qa')
-    assert((await at('#v1 tbody tr:visible').count()) > 0)
-    await fits()
-    if (width === 390) await shot('phone-original')
-    if (width === 390) assert.deepEqual(requested, [], 'Checklist and original comparison loaded screenshots')
-    if (width <= 390) {
-      await at('#v1 .jump').selectOption({index:2})
-      await at('#v1 section:target').waitFor()
-      await belowFilters('#v1 section:target')
-    }
+    if (width === 390) assert.deepEqual(requested, [], 'The checklist loaded screenshots')
     await at('.bar nav a[href="#guide"]').click()
     await fits()
     if (width === 390) {
@@ -315,11 +273,6 @@ try {
     await at('#W07:target').waitFor()
     await belowFilters('#W07')
   }
-  await page.setViewportSize({width:320,height:710})
-  await page.goto(server + 'index.html#linux-checks')
-  await at('#linux-checks[open] table').waitFor()
-  await fits()
-  await shot('phone-test-results')
   for (const width of [320, 1366]) {
     await page.setViewportSize({width,height:850})
     await page.goto(server + 'index.html#use-the-linux-tray')
@@ -342,7 +295,7 @@ try {
   }
   await lazyImages()
   assert.deepEqual(issues, [])
-  console.log(`✓ Guide · ${expected.length} requirements · ${evidence} original rows · offline and CSP · desktop, phone and print`)
+  console.log(`✓ Guide · ${expected.length} requirements · offline and CSP · desktop, phone and print`)
 } finally {
   await browser.close()
 }

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 import testbox
-from fleet import until
+from waiting import until
 
 
 def install(h):
@@ -271,7 +271,7 @@ def exercise(h, project, fresh):
     fault.write_text("wait")
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(test, vm, "postgres", remote=h.USER, status=409)
-        until(last.exists, bool)
+        until(last.exists)
         test(vm, "postgres", other, status=409)
         call(url + "/runs", {"kind": "build", "prompt": "Must wait"}, status=409)
         call(url + "/members", {"login": h.USER, "role": "user"})
@@ -340,12 +340,12 @@ def exercise(h, project, fresh):
     last.unlink()
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(test, win, "revit")
-        until(last.exists, bool)
+        until(last.exists)
         fault.unlink()
         assert future.result()["status"] == "passed"
     fault.write_text("wait")
     acceptance.start(h, run)
-    until(verify.exists, bool)
+    until(verify.exists)
     test(win, "revit", status=409)
     fault.unlink()
     current = acceptance.wait(h, run)
@@ -366,7 +366,7 @@ def exercise(h, project, fresh):
         verify.unlink(missing_ok=True)
         fault.write_text("wait")
         started = call(url + "/runs", {"kind":"build", "prompt":"Correct addition"})
-        until(verify.exists, bool)
+        until(verify.exists)
         test(win, "revit", status=409)
         fault.unlink()
         build = h.wait_for(started, "verified", pid)

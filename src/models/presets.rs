@@ -122,8 +122,9 @@ async fn global_slots(
         .await
 }
 
-// Lock the member even for an empty set. All writers take this lock before
-// comparing a preview, so a concurrent insert, reset or removal cannot slip in.
+// Lock the member even for an empty set, so that a concurrent insert, reset or
+// removal cannot slip in. The last save wins; a preview only says whose screen
+// it was.
 async fn begin(
     app: &App,
     project: Uuid,
@@ -205,17 +206,6 @@ pub(super) async fn save(
             "Choose a numbered Codex Astra, Sol or Luna release and an explicit effort to follow updates.",
         ));
     }
-    // Keep old clients working for static choices. An enrollment or change
-    // to a followed choice needs the concrete version the operator saw.
-    let stale = match preview {
-        Some(view) => stored != view.presets.iter().find(slot),
-        None => follow || stored.is_some_and(|p| p.follow_latest),
-    };
-    if stale {
-        return Err(conflict(
-            "This preset changed. Reopen the editor to review it.",
-        ));
-    }
     // Where the host default is every role's default, choosing it is a reset,
     // unless a global preset would take its place.
     let inherits_host = !app.cfg.role_defaults()
@@ -268,17 +258,7 @@ pub(super) async fn fill(
     Json(Fill { preview, additions }): Json<Fill>,
 ) -> Api {
     let mut tx = begin(&app, project, &login, Some(&preview)).await?;
-    // A slot with a global preset is not missing and is not filled.
-    let inherited = global_slots(&mut tx, &login).await?;
-    let taken = |p: &Preset| {
-        inherited
-            .iter()
-            .any(|(role, workload)| *role == p.role && *workload == p.workload)
-    };
-    let covered = preview.presets.iter().filter(|p| !taken(&p.preset)).count()
-        + additions.len()
-        + inherited.len();
-    if additions.is_empty() || covered != 16 || additions.iter().any(|p| taken(&p.preset)) {
+    if additions.is_empty() {
         return Err(bad("Include every missing preset."));
     }
     let mut slots = std::collections::HashSet::new();
@@ -299,29 +279,27 @@ pub(super) async fn fill(
             "Suggested presets need an explicit choice and known fallback usage.",
         ));
     }
+    // Only what is missing now is filled: a slot saved meanwhile, here or as
+    // a global preset, keeps what it has.
+    let inherited = global_slots(&mut tx, &login).await?;
     let stored = current(&mut tx, project, &login).await?;
-    if !preview.presets.iter().all(|p| stored.contains(p)) || stored.len() != preview.presets.len()
-    {
-        // A retry after a lost response can succeed only for the exact result.
-        if stored.len() == preview.presets.len() + additions.len()
-            && preview
-                .presets
-                .iter()
-                .chain(&additions)
-                .all(|p| stored.contains(p))
-        {
-            return Ok(Json(json!({"added":0})));
-        }
-        return Err(conflict(
-            "Your presets changed. Review the updated preview before saving.",
-        ));
+    let mut taken: std::collections::HashSet<_> = (inherited.iter())
+        .map(|(role, workload)| (role, workload))
+        .chain(stored.iter().map(|p| (&p.preset.role, &p.preset.workload)))
+        .collect();
+    let missing: Vec<_> = (additions.iter().map(|p| &p.preset))
+        .filter(|p| taken.insert((&p.role, &p.workload)))
+        .collect();
+    taken.extend(slots);
+    if taken.len() != 16 {
+        return Err(bad("Include every missing preset."));
     }
-    for p in &additions {
-        p.preset.insert(&mut tx, project, &login, false).await?;
+    for p in &missing {
+        p.insert(&mut tx, project, &login, false).await?;
     }
     tx.commit().await?;
     app.private_changed_in(&login, What::about(About::Settings));
-    Ok(Json(json!({"added":additions.len()})))
+    Ok(Json(json!({"added":missing.len()})))
 }
 
 #[derive(Deserialize)]

@@ -1,14 +1,11 @@
 // Run via integration.py --escalation while a sprint waits at a review check-in.
 // Waiting on the operator reads as needs-you everywhere, never as a failure.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch, settled } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, run] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
 const issues = []
 page.on('pageerror', e => issues.push(e.message))
@@ -60,7 +57,7 @@ try {
     assert.equal(await item.locator('[data-status="blocked"]').count(), 0)
     assert.equal(await item.getByRole('button', { name: /Reply in chat/ }).count(), 0)
     // Let the panel finish sliding in before the picture.
-    await page.waitForTimeout(1000)
+    await settled(page)
     await shot('escalation-checkin-' + lower)
   }
   assert.deepEqual(issues, [])

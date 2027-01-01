@@ -390,11 +390,7 @@ Tests DEV says it ran, passed unless it says otherwise (data; a test that is not
                 ""
             },
             linked = self.plan.linked_review(),
-            guidance = concat!(
-                include_str!("reviewer.md"),
-                "\n",
-                include_str!("../design.md")
-            ),
+            guidance = crate::roles::reviewer(),
             yolo = if self.plan.yolo {
                 super::yolo::REVIEW
             } else {

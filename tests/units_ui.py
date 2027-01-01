@@ -1,4 +1,4 @@
-"""Disposable projects and synthetic providers from integration.py --units-ui."""
+"""Disposable projects and synthetic providers from integration.py --units."""
 import json
 import subprocess
 

@@ -6,7 +6,7 @@ import subprocess
 from questions import Person, question
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     me = Person(h, project)
     period = [{"label": "Last week", "description": "Seven days up to yesterday."}, {"label": "Last month", "recommended": True}]
     ready = Path(h.env["CODEX_HOME"]) / "answered"

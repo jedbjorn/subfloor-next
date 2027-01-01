@@ -17,6 +17,7 @@ import urllib.request
 
 import launcher
 import scratch
+from waiting import ended
 
 SELECTION = {"provider": "codex", "workload": "question", "model": "first", "effort": "high"}
 RECORD = "# Money\n\nAmounts are stored in cents.\nNothing is rounded before the total."
@@ -75,13 +76,8 @@ def check(base_tree, base):
 
     def turn(project, **fields):
         run = call(f"projects/{project}/runs", {"kind": "ask", "selection": SELECTION, **fields})
-        for _ in range(600):
-            row = next(r for r in call("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == "complete", row
-                return row
-            time.sleep(.1)
-        raise AssertionError(run)
+        return ended(lambda: next(r for r in call("state?conversation=" + run["conversation_id"])["runs"]
+                                  if r["id"] == run["id"]), "complete")
 
     # The earlier build: a decision, a preference and a chat with a session.
     proc = start(base_tree)

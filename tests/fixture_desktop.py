@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 import time
 
+if Path(__file__).parent.name == "tests":
+    sys.exit("The --ssh-broker suite runs a copy of this in its temporary folder, where it writes.")
 if Path(".signed-out").exists():
     print("Connection details nobody should see", file=sys.stderr)
     sys.exit("Desktop startup failed on port 8765: no one is signed in to the desktop")

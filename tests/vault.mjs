@@ -1,11 +1,9 @@
 // Run only through integration.py --vault-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, socket, host, owner, member, secrets: fake, mode } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -13,10 +11,7 @@ const servers = []
 const { stash: STASH, stash_new: STASH_NEW, openai: OPENAI, openai_new: OPENAI_NEW } = fake
 const secrets = [STASH, STASH_NEW, OPENAI, OPENAI_NEW]
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const pages = []
 const pending = []

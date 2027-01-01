@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import time
 import uuid
+from waiting import until
 
 
 def record_wait(sql, run_id, offset, seconds):
@@ -19,12 +20,11 @@ def record_wait(sql, run_id, offset, seconds):
             JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login WHERE r.id='{run_id}'""")
 
 
-def check(request, sql, wait, during, root, user, cli):
-    state = request("state")
-    project = next(p for p in state["projects"] if p["path"] == str(root))
+def check(h, project, fresh):
+    request, sql, wait, during, root, user, cli = h.request, h.sql, h.wait_for, h.await_input, h.repo, h.USER, h.cli
     pid = project["id"]
     url = f"projects/{pid}"
-    second = next(p["id"] for p in state["projects"] if p["id"] != pid)
+    second = fresh["id"]
 
     def board():
         return request("state?project=" + pid)
@@ -50,10 +50,7 @@ def check(request, sql, wait, during, root, user, cli):
     other = launch("Cancel this")
     assert [r["id"] for r in board()["mini_sprints"]] == [other["id"], queued["id"]]
     # Solo runs one DEV turn at a time. Ahead counts earlier waiting turns; the reason says why.
-    for _ in range(50):
-        if detail(other)["timing"]["held"]:
-            break
-        time.sleep(.1)
+    until(lambda: detail(other)["timing"]["held"])
     assert [(detail(r)["timing"]["ahead"], detail(r)["timing"]["held"]) for r in (queued, other)] == \
         [(0, "Waiting for DEV's current turn"), (1, "Waiting for DEV's current turn")]
     request("runs/" + other["id"] + "/cancel", {})
@@ -192,11 +189,7 @@ def check(request, sql, wait, during, root, user, cli):
     assert phases(parent)[-2:] == ["jobs", "followup"]
     assert parent["timing"]["steps"][-2]["state"] == "active"
     assert parent["timing"]["steps"][-1]["state"] == "pending"
-    for _ in range(300):
-        parent = detail(follow)
-        if parent["job_followup"] and parent["job_followup"]["status"] == "verified":
-            break
-        time.sleep(.1)
+    parent = until(lambda: ((parent := detail(follow))["job_followup"] or {}).get("status") == "verified" and parent)
     child = parent["job_followup"]
     assert parent["timing"]["steps"][-1]["state"] == "done"
     assert child["timing"]["initial"] is None

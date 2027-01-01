@@ -20,7 +20,7 @@ pub(super) async fn fixture(test: &str) -> Option<(Cluster, App, Uuid)> {
             .args([
                 "-B",
                 "-c",
-                "import testbox, sys; testbox.make_box(testbox.Path(sys.argv[1]))",
+                "import testbox, sys; testbox.make_box(sys.argv[1])",
             ])
             .arg(tmp.path().join("boxes/box.example.ts.net"))
             .status()
@@ -1522,7 +1522,7 @@ async fn capability_wait(app: &App, machine: Uuid, a: Uuid, b: Uuid) {
             .args([
                 "-B",
                 "-c",
-                "import testbox, sys; testbox.make_box(testbox.Path(sys.argv[1]))",
+                "import testbox, sys; testbox.make_box(sys.argv[1])",
             ])
             .arg(&root)
             .status()

@@ -20,13 +20,13 @@
   import StreamHints from './StreamHints.svelte'
   import Evidence from './Evidence.svelte'
   import { decisionLabel, markNames, streamLists } from './entries'
+  import { merged } from './lastSave'
 
   let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))
   let addingDoc = $state(false)
   let busy = $state(false)
   let error = $state('')
-  let revision = $state<number>()
   let title = $state('')
   let summary = $state('')
   let criteria = $state('')
@@ -47,16 +47,17 @@
   let linked = $state('')
   let selected = $derived(unlinked.find(d => d.id === linked))
 
+  const fields = ({ title, summary, criteria, status, stream_id, blockers, decisions }: Feature) =>
+    ({ title, summary, criteria, status, stream_id, blockers, decisions })
+  let opened = $state.raw<ReturnType<typeof fields>>()
+
   function edit() {
     if (!feature) return
-    revision = feature.revision
-    title = feature.title
-    summary = feature.summary
-    criteria = feature.criteria
-    status = feature.status
-    stream = feature.stream_id ?? ''
-    blockers = [...feature.blockers]
-    decisions = [...feature.decisions]
+    opened = fields(feature)
+    ;({ title, summary, criteria, status } = opened)
+    stream = opened.stream_id ?? ''
+    blockers = [...opened.blockers]
+    decisions = [...opened.decisions]
     editing = true
   }
   async function submit(e: SubmitEvent) {
@@ -64,10 +65,10 @@
     if (busy) return
     busy = true
     try {
-      await ws.savePlan('features', {
-        id: feature?.id, revision, title: title.trim(), summary, criteria, status,
-        stream_id: stream || null, blockers, decisions,
-      })
+      const form = { title: title.trim(), summary, criteria, status, stream_id: stream || null, blockers, decisions }
+      const before = opened
+      if (feature && before) await ws.editPlan('features', feature.id, live => merged(before, form, fields(live)))
+      else await ws.savePlan('features', form)
       close()
       const scope = scopeIds(ws.route.stream)
       if (scope && !scope.has(stream || null)) ws.navigate({ stream: undefined })
@@ -80,8 +81,7 @@
     busy = true
     error = ''
     try {
-      const { id, revision, title, summary, criteria, blockers, decisions, stream_id } = feature
-      await ws.savePlan('features', { id, revision, title, summary, criteria, blockers, decisions, stream_id, status: 'shipped' })
+      await ws.editPlan('features', feature.id, live => ({ ...fields(live), status: 'shipped' }))
     } catch (e) { error = message(e) }
     finally { busy = false }
   }
@@ -93,7 +93,7 @@
       const doc = await ws.getDoc(linked)
       if (doc.feature_id) throw new Error('This document is already linked. Edit the document to move it.')
       await ws.savePlan('docs', {
-        id: doc.id, revision: doc.revision, kind: doc.kind, title: doc.title, body: doc.body,
+        id: doc.id, kind: doc.kind, title: doc.title, body: doc.body,
         feature_id: feature.id, retired: doc.retired,
       })
       linked = ''

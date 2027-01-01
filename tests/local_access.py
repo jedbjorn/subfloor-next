@@ -7,10 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import shutil
-import socket
 import subprocess
 import time
 

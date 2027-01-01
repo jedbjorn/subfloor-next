@@ -26,13 +26,19 @@ def unpack(archive, dest):
     return root
 
 
-def previous_tools(folder, _release=None):
+def previous_tools(folder):
     """The stand-ins for the previous host. check() puts those of its own version here: they know its
     commands. Without its source (two builds of one version, by hand) it gets this checkout's."""
     if not folder.exists():
         print("The previous version gets the stand-ins of this checkout: no --source was given.", flush=True)
         shutil.copytree(Path(__file__).resolve().parent, folder, ignore=shutil.ignore_patterns("__pycache__"))
     return {"SF_CODEX": str(folder / "fixture-codex"), "SF_CLAUDE": str(folder / "fixture-claude")}
+
+
+def install(h):
+    # The extracted package is under ~/.cache. A fresh harness /tmp
+    # would hide the Python modules next to the fixture executables.
+    h.env.update(previous_tools(h.ROOT / "previous-tools"))
 
 
 def leave_news(h, chat):

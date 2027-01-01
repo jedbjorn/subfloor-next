@@ -1,4 +1,4 @@
-"""Disposable browser test for integration.py --notify-ui, with the local TLS sink."""
+"""Disposable browser test for integration.py --notify, with the local TLS sink."""
 import json
 import subprocess
 import uuid

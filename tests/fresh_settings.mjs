@@ -1,12 +1,9 @@
 // integration.py --maintenance-ui, before any project or provider is configured.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const origin = 'http://127.0.0.1:' + process.argv[2]
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true })
 page.setDefaultTimeout(7500)
 const issues = []

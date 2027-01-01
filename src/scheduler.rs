@@ -38,11 +38,12 @@ pub(crate) mod memory;
 pub(crate) mod subagents;
 
 use crate::{
-    Api, App, Change,
+    Api, App,
     auth::{LOCAL, Operator},
     bad,
     changes::{About, What},
     denied,
+    loops::{AGAIN, On, run_loop},
 };
 use axum::{
     Json, Router,
@@ -57,7 +58,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{Notify, RwLock, broadcast::error::RecvError, watch},
+    sync::{Notify, RwLock, watch},
     task::JoinSet,
 };
 use uuid::Uuid;
@@ -77,6 +78,8 @@ const RESERVE_MB: u64 = 512;
 const JOB_RESERVE_MB: u64 = 2048;
 /// How long a new process takes to show in the readings.
 const SETTLING: Duration = Duration::from_secs(15);
+/// Until the next look while something waits for what no news tells of.
+pub(crate) const LOOK: Duration = Duration::from_secs(5);
 
 // ---------- Settings ----------
 
@@ -602,12 +605,13 @@ async fn owner_turns(app: &App) -> sqlx::Result<Option<i32>> {
         .await
 }
 
-/// Admit what may start, start it, and record why the rest waits.
+/// Admit what may start, start it, and record why the rest waits. Whether
+/// anything was queued.
 async fn pass(
     app: &App,
     tasks: &mut JoinSet<()>,
     shutdown: &watch::Receiver<bool>,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<bool> {
     // Conducted work moves on first: a finished step's successor, a resumed
     // or newly launched envelope, a step the server restarted during.
     if let Err(error) = crate::conductor::advance(app).await {
@@ -621,7 +625,7 @@ async fn pass(
     if !rows.iter().any(|r| r.status == "queued")
         && !compactions.iter().any(|c| c.status == "queued")
     {
-        return Ok(());
+        return Ok(false);
     }
     let projects: Vec<Uuid> = rows.iter().filter_map(|r| r.project_id).collect();
     let mut open: HashMap<(Uuid, String), Vec<i32>> = HashMap::new();
@@ -877,104 +881,122 @@ async fn pass(
     for id in moved {
         app.changed_in(What::of(id).on(About::Queue));
     }
-    Ok(())
-}
-
-/// Wait for a change worth another look: a shared or private change, a
-/// finished turn, or five seconds (memory moves on its own). A `wake` is for
-/// the turn queue: only its loop listens, so no other one takes it.
-async fn settle(
-    events: &mut tokio::sync::broadcast::Receiver<Change>,
-    shutdown: &mut watch::Receiver<bool>,
-    queue: bool,
-) -> bool {
-    let changed = async {
-        loop {
-            match events.recv().await {
-                Ok(Change::Activity(_)) => continue,
-                Err(RecvError::Closed) => std::future::pending::<()>().await,
-                _ => break,
-            }
-        }
-    };
-    tokio::select! {
-        _ = shutdown.changed() => false,
-        _ = changed => true,
-        _ = WAKE.notified(), if queue => true,
-        _ = tokio::time::sleep(Duration::from_secs(5)) => true,
-    }
+    Ok(true)
 }
 
 /// Admit queued turns until shutdown, then wait for the running ones to
 /// record how they ended.
 pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
-    let checks = tokio::spawn(checks(app.clone(), shutdown.clone()));
-    let updates = tokio::spawn(updates(app.clone(), shutdown.clone()));
-    let mut events = app.events.subscribe();
-    let mut stop = shutdown.clone();
-    let mut tasks = JoinSet::new();
+    use About::*;
     const LEFT: &str = "SELECT EXISTS(SELECT FROM runs WHERE status IN ('queued','running'))";
     crate::resume::reconnect(&app, LEFT).await;
-    while !*stop.borrow() {
-        // Paused steps whose usage limit has reset go back in the queue. This
-        // runs at least every 5 seconds, queue or not.
-        if let Err(error) = crate::delivery::limits::wake(&app).await {
-            eprintln!("Could not resume work after a usage limit reset: {error}");
-        }
-        // The hidden turns that write where a chat stopped, for the next one.
-        if let Err(error) = crate::position::pass(&app, &mut tasks, &shutdown).await {
-            eprintln!("Could not close out chats: {error}");
-        }
-        // Compactions the host makes on its own: the backstop and idle chats.
-        match crate::compaction::sweep(&app).await {
-            Ok(true) => app.changed(),
-            Ok(false) => {}
-            Err(error) => eprintln!("Could not check chats for compaction: {error}"),
-        }
-        if let Err(e) = pass(&app, &mut tasks, &shutdown).await {
-            eprintln!("Queue unavailable: {e}");
-        }
-        while tasks.try_join_next().is_some() {}
-        if !settle(&mut events, &mut stop, true).await {
-            break;
-        }
-    }
+    let hears = [Work, Queue, Settings, Machines, Releases, Research, Server];
+    let (mut tasks, _) = run_loop(
+        &app,
+        shutdown,
+        On {
+            name: "The queue of turns",
+            hears: &hears,
+            wake: Some(&WAKE),
+        },
+        (JoinSet::new(), None::<Instant>),
+        |app, stop, (tasks, minute)| {
+            Box::pin(async move {
+                // Paused steps whose usage limit has reset go back in the queue.
+                let mut wait = match crate::delivery::limits::wake(app).await {
+                    Ok(next) => next,
+                    Err(error) => {
+                        eprintln!("Could not resume work after a usage limit reset: {error}");
+                        LOOK
+                    }
+                };
+                // Chats that went quiet count minutes.
+                let a_minute = crate::loops::minute();
+                let quiet = minute.is_none_or(|at: Instant| at.elapsed() >= a_minute);
+                if quiet {
+                    *minute = Some(Instant::now());
+                }
+                wait = wait.min(a_minute);
+                // The hidden turns that write where a chat stopped, for the next one.
+                match crate::position::pass(app, tasks, stop, quiet).await {
+                    Ok(true) => wait = wait.min(LOOK),
+                    Ok(false) => {}
+                    Err(error) => eprintln!("Could not close out chats: {error}"),
+                }
+                // Compactions the host makes on its own: the backstop and idle chats.
+                match crate::compaction::sweep(app, quiet).await {
+                    Ok(true) => app.changed(),
+                    Ok(false) => {}
+                    Err(error) => eprintln!("Could not check chats for compaction: {error}"),
+                }
+                // Memory moves on its own, so what waits is looked at again.
+                if pass(app, tasks, stop).await? {
+                    wait = wait.min(LOOK);
+                }
+                while tasks.try_join_next().is_some() {}
+                Ok(wait)
+            })
+        },
+    )
+    .await;
     while tasks.join_next().await.is_some() {}
-    let _ = tokio::join!(checks, updates);
 }
 
 /// Integration checks, one at a time, beside the turns.
-async fn checks(app: App, shutdown: watch::Receiver<bool>) {
-    let mut events = app.events.subscribe();
-    let mut stop = shutdown.clone();
-    while !*stop.borrow() {
-        match crate::acceptance::next(&app, shutdown.clone()).await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(e) => eprintln!("Could not process the integration queue: {e}"),
-        }
-        if !settle(&mut events, &mut stop, false).await {
-            break;
-        }
-    }
+pub async fn checks(app: App, shutdown: watch::Receiver<bool>) {
+    let hears = [About::Work, About::Machines];
+    run_loop(
+        &app,
+        shutdown,
+        On {
+            name: "Integration checks",
+            hears: &hears,
+            wake: None,
+        },
+        (),
+        |app, stop, ()| Box::pin(async move { crate::acceptance::next(app, stop.clone()).await }),
+    )
+    .await;
 }
 
 /// CLI updates, each when no turn of that CLI is queued or running.
-async fn updates(app: App, shutdown: watch::Receiver<bool>) {
-    let mut events = app.events.subscribe();
-    let mut stop = shutdown.clone();
-    while !*stop.borrow() {
-        match crate::harness_updates::idle(&app, &mut stop).await {
-            Ok(true) => {
-                wake();
-                continue;
+pub async fn updates(app: App, shutdown: watch::Receiver<bool>) {
+    let hears = [About::Work, About::Queue, About::Server];
+    let replaced = Notify::const_new();
+    let work = run_loop(
+        &app,
+        shutdown,
+        On {
+            name: "CLI updates",
+            hears: &hears,
+            wake: Some(&replaced),
+        },
+        (),
+        |app, stop, ()| {
+            Box::pin(async move {
+                let wait = crate::harness_updates::idle(app, stop).await?;
+                if wait == AGAIN {
+                    wake();
+                }
+                Ok(wait)
+            })
+        },
+    );
+    // Claude Code replaces itself in the background.
+    let watch = async {
+        let mut known = None;
+        loop {
+            let now = crate::harness_updates::installed(&app, "claude");
+            if known.as_ref() != Some(&now) {
+                known = Some(now);
+                replaced.notify_one();
             }
-            Ok(false) => {}
-            Err(_) => eprintln!("Harness update queue unavailable"),
+            tokio::time::sleep(LOOK).await;
         }
-        if !settle(&mut events, &mut stop, false).await {
-            break;
-        }
+    };
+    tokio::select! {
+        () = work => {}
+        () = watch => {}
     }
 }
 

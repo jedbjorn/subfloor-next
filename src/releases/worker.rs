@@ -10,7 +10,9 @@ use crate::{
         broker::Failure,
         sync,
     },
+    loops::{self, AGAIN, REST, run_loop},
     runner::{follow, process, release},
+    scheduler::LOOK,
     vault,
 };
 use anyhow::Context;
@@ -162,13 +164,14 @@ pub async fn recover(app: &App) -> sqlx::Result<()> {
          FROM stopped s WHERE v.id=s.id"
     ).execute(&mut *tx).await?;
     sqlx::query(
-        "UPDATE releases SET crashes=next_crash(crashes,started_at),
-            status=CASE WHEN next_crash(crashes,started_at)>=$1 THEN 'failed' ELSE 'waiting' END,
-            problem=CASE WHEN next_crash(crashes,started_at)>=$1
-                THEN 'The server stopped several times during this step.' END
-         WHERE status='running'",
+        // A cancelled one goes on too: it cleans up after itself.
+        "UPDATE releases v SET crashes=n.crashes,
+            status=CASE n.verdict WHEN 'stopped' THEN 'failed' ELSE 'waiting' END,
+            problem=CASE n.verdict WHEN 'stopped' THEN 'The server stopped several times during this step.' END
+         FROM (SELECT x.id,a.* FROM releases x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
+            WHERE x.status='running') n
+         WHERE n.id=v.id",
     )
-    .bind(crate::resume::MOST)
     .execute(&mut *tx)
     .await?;
     tx.commit().await
@@ -202,37 +205,44 @@ pub async fn expire(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let mut updates = app.events.subscribe();
-    let mut jobs = JoinSet::new();
-    while !*stop.borrow() {
-        while jobs.try_join_next().is_some() {}
-        match next(&app, jobs.len()).await {
-            Ok(Some(id)) => {
-                let (app, stop) = (app.clone(), stop.clone());
-                jobs.spawn(async move {
-                    if let Err(e) = drive(&app, id, stop).await {
-                        eprintln!("Could not record a release: {e}");
+pub async fn worker(app: App, stop: watch::Receiver<bool>) {
+    use About::*;
+    let hears = [Work, Queue, Github, Machines, Releases];
+    let mut jobs = run_loop(
+        &app,
+        stop,
+        loops::On {
+            name: "Releases",
+            hears: &hears,
+            wake: Some(&WAKE),
+        },
+        JoinSet::new(),
+        |app, stop, jobs| {
+            Box::pin(async move {
+                while jobs.try_join_next().is_some() {}
+                match next(app, jobs.len()).await? {
+                    Ok(id) => {
+                        let (app, stop) = (app.clone(), stop.clone());
+                        jobs.spawn(async move {
+                            if let Err(e) = drive(&app, id, stop).await {
+                                eprintln!("Could not record a release: {e}");
+                            }
+                            poke();
+                        });
+                        Ok(AGAIN)
                     }
-                });
-                continue;
-            }
-            Ok(None) => {}
-            Err(e) => eprintln!("Releases unavailable: {e}"),
-        }
-        tokio::select! {
-            _ = stop.changed() => break,
-            Some(_) = jobs.join_next() => {},
-            _ = updates.recv() => {},
-            _ = WAKE.notified() => {},
-            _ = sleep(Duration::from_secs(5)) => {},
-        }
-    }
+                    Err(wait) => Ok(wait),
+                }
+            })
+        },
+    )
+    .await;
     while jobs.join_next().await.is_some() {}
 }
 
 /// Clean up what was stopped, then claim one that can go on.
-async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
+/// The release that goes on now, or how long until the next look.
+async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>> {
     let stopped = sqlx::query_scalar::<_, Uuid>(
         "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
             OR (status<>'failed' AND NOT EXISTS(
@@ -279,10 +289,15 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Option<Uuid>> {
                 crate::scheduler::job_starting();
             }
             app.changed();
-            return Ok(Some(id));
+            return Ok(Ok(id));
         }
     }
-    Ok(None)
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM releases WHERE status='waiting' OR cancel_requested AND status IN ('held','failed'))",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Err(if open { LOOK } else { REST }))
 }
 
 /// Whether the sprint this release waits for is merged. Its merge commit is

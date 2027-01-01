@@ -1,5 +1,6 @@
 // The offer to take work to its role, and planning first on the Roadmap. Run by integration.py --plan-first.
 import { strict as assert } from 'node:assert'
+import { settled } from './page.mjs'
 
 export async function planFirst(page, url, data, shot) {
   const { say, chats } = data
@@ -21,7 +22,7 @@ export async function planFirst(page, url, data, shot) {
       assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), name + suffix + ' scrolls sideways')
       for (const value of ['Light', 'Dark']) {
         await theme(value)
-        await page.waitForTimeout(300)
+        await settled(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
     }

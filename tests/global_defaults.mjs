@@ -1,9 +1,10 @@
 // Global settings → Defaults, and what a project shows of it
-// (integration.py --global-defaults-ui).
+// (integration.py --global-defaults).
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { dirname } from 'node:path'
 import { pickModel } from './model_field.mjs'
+import { settled, until } from './page.mjs'
 
 export async function globalDefaults(page, browser, url, { project, other }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -26,7 +27,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
         await open()
         await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme)
         await page.evaluate(() => document.fonts.ready)
-        await page.waitForTimeout(400)  // A dialog and a chosen switch fade in.
+        await settled(page)  // A dialog and a chosen switch fade in.
         const overflow = await page.locator('body, main, dialog, dialog .body, .fields, .panel, .roles')
           .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
         assert.deepEqual(overflow, [], name + ' ' + theme + ' ' + width)
@@ -74,8 +75,17 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await rounds.selectOption('3')
   await controls(page)
   assert.equal(await button('Use suggested', dialog).count(), 2)
+  // Saved elsewhere while the dialog is open: what the person leaves alone stays as it is now.
+  const global = async () => (await state()).global_delivery
+  const { user } = await state()
+  const seen = page.waitForResponse(r => r.url().includes('/api/state'))
+  await post('defaults/delivery', { user, defaults: { big: { ...(await global()).big, review: true, repairs: 1, live_drive: false } } })
+  await seen
+  await page.waitForLoadState('networkidle')
   await button('Save defaults', dialog).click()
   await closed()
+  assert.deepEqual([(await global()).quick.review, (await global()).big.review, (await global()).review_rounds], [true, true, 3])
+  await post('defaults/delivery', { user, defaults: { quick: (await global()).quick, review_rounds: 3 } })
 
   // ---- The server owner's own.
   await server.getByRole('checkbox', { name: 'Open a draft PR before review' }).uncheck()
@@ -180,12 +190,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   // ---- Command access of the project, and a new project's form.
   await at('&tab=settings')
   const form = page.locator('.field').filter({ has: page.getByRole('group', { name: 'Commands', exact: true }) })
-  const commandsAre = async mode => {
-    for (let i = 0; (await state()).projects.find(p => p.id === project).commands !== mode; i++) {
-      assert.ok(i < 60, 'The project never stored ' + mode)
-      await page.waitForTimeout(250)
-    }
-  }
+  const commandsAre = mode => until(async () => (await state()).projects.find(p => p.id === project).commands === mode, 'the project to store ' + mode)
   await text('Suggested', form).waitFor()
   await button('Full access', form).click()
   await text('Project', form).waitFor()

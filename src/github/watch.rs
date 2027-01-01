@@ -13,6 +13,7 @@ use crate::{
     Api, App,
     auth::Operator,
     changes::{About, What},
+    loops::{On, backoff, run_loop},
     missing,
 };
 use axum::{
@@ -27,7 +28,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 // Seconds, before the scratch-server time scale.
@@ -69,8 +70,6 @@ pub(crate) fn secs(base: f64) -> f64 {
 }
 
 static WAKE: Notify = Notify::const_new();
-static CHANGES: LazyLock<broadcast::Sender<Transition>> =
-    LazyLock::new(|| broadcast::channel(256).0);
 /// One read of a pull request at a time, whoever asks.
 static READING: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
@@ -97,12 +96,6 @@ pub(crate) struct Transition {
     #[sqlx(json)]
     pub failing: Vec<String>,
     pub at_ms: i64,
-}
-
-/// Every transition as it is recorded. A receiver that lags or starts late
-/// reads the rest from `since`, which is the durable record.
-pub(crate) fn subscribe() -> broadcast::Receiver<Transition> {
-    CHANGES.subscribe()
 }
 
 /// What changed for this pull request after transition `after`, oldest first.
@@ -182,25 +175,24 @@ pub(crate) fn wake() {
     WAKE.notify_one();
 }
 
-pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    loop {
-        let wait = match tick(&app, &stop).await {
-            Ok(wait) => wait,
-            Err(e) => {
-                eprintln!("GitHub watch paused: {e}");
-                secs(TICK)
-            }
-        };
-        let wait = Duration::from_secs_f64(wait.clamp(0.02, secs(TICK).max(0.02)));
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            _ = WAKE.notified() => {}
-            _ = stop.changed() => return,
-        }
-        if *stop.borrow() {
-            return;
-        }
-    }
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "GitHub watch",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, stop, ()| Box::pin(async move { Ok(due_in(tick(app, stop).await?, TICK)) }),
+    )
+    .await;
+}
+
+/// The wait until what is due in so many seconds, at most `longest`.
+pub(super) fn due_in(seconds: f64, longest: f64) -> Duration {
+    Duration::from_secs_f64(seconds.clamp(0.02, secs(longest).max(0.02)))
 }
 
 /// Adopt new rows, unpark rows whose GitHub connection changed, read what is
@@ -478,7 +470,6 @@ fn cadence(age: f64, moved: bool, settling: bool) -> f64 {
 
 #[derive(sqlx::FromRow)]
 struct Current {
-    run_id: Uuid,
     state: String,
     draft: bool,
     head: String,
@@ -491,7 +482,7 @@ struct Current {
 
 async fn current(db: &mut PgConnection, id: Uuid) -> sqlx::Result<Current> {
     sqlx::query_as(
-        "SELECT run_id,state,draft,coalesce(observed_head,head_sha) AS head,ci_state,ci_head,
+        "SELECT state,draft,coalesce(observed_head,head_sha) AS head,ci_state,ci_head,
             mergeable_state,failure_class,
             extract(epoch FROM now()-coalesce(head_seen_at,created_at))::float8 AS head_age
          FROM pull_requests WHERE id=$1 FOR UPDATE",
@@ -541,22 +532,20 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
             reading.settling,
         )
     });
-    let mut recorded = Vec::new();
-    for (kind, value, failing) in changes(&now, &reading) {
-        let t: Transition = sqlx::query_as(
+    let news = changes(&now, &reading);
+    let told = !news.is_empty();
+    for (kind, value, failing) in news {
+        sqlx::query(
             "INSERT INTO pr_transitions(pull_request,kind,value,head_sha,failing)
-             VALUES ($1,$2,$3,$4,$5)
-             RETURNING id,pull_request,$6::uuid AS run_id,kind,value,head_sha,failing,run_ms(at) AS at_ms",
+             VALUES ($1,$2,$3,$4,$5)",
         )
         .bind(row.id)
         .bind(kind)
         .bind(value)
         .bind(&reading.head)
         .bind(json!(failing))
-        .bind(now.run_id)
-        .fetch_one(&mut *tx)
+        .execute(&mut *tx)
         .await?;
-        recorded.push(t);
     }
     // Merged on GitHub, or by the host just now. Only the change counts, so a
     // pull request recorded as merged earlier is never followed again.
@@ -591,7 +580,9 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
                 WHERE NOT EXISTS(SELECT FROM jsonb_array_elements($10) n WHERE n->'source'=k->'source')),'[]'),
             failure_class=NULL,failure_since=NULL,failures=0,parked_revision=NULL,
             last_ok_at=now(),last_read_at=now(),
-            next_poll_at=now()+$9*interval '1 second',updated_at=now()
+            next_poll_at=now()+$9*interval '1 second',updated_at=now(),
+            -- Whatever changed, its merge is looked at again.
+            merge_next_at=CASE WHEN $11 THEN now() ELSE merge_next_at END
          WHERE id=$1",
     )
     .bind(row.id)
@@ -604,23 +595,22 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
     .bind(verdict.map(|v| json!({"total": v.total, "done": v.done, "failing": v.failing})))
     .bind(next)
     .bind(json!(reading.seen))
+    .bind(told)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     if red.is_some() {
         super::draft::wake();
     }
-    if merged {
+    if told || merged {
         super::merge::wake();
+        crate::conductor::parallel::wake();
     }
     if now.failure_class.is_some() {
         eprintln!(
             "GitHub watch: {}#{} reads again",
             row.repository, row.number
         );
-    }
-    for t in recorded {
-        let _ = CHANGES.send(t);
     }
     let what = What::project(row.project_id).on(About::Github);
     if open {
@@ -643,12 +633,10 @@ fn class(failure: Failure) -> &'static str {
 /// Seconds until the next read after `failures` failures in a row of one
 /// class, or None to park. `now` is Unix seconds; GitHub's reset is not scaled.
 fn retry(failure: Failure, failures: i32, now: i64) -> Option<f64> {
-    let backoff = || {
-        let doubled = BACKOFF.0 * 2f64.powi(failures.clamp(1, 8) - 1);
-        secs(doubled.min(BACKOFF.1))
-    };
     match failure {
-        Failure::Unreachable | Failure::RateLimited(None) => Some(backoff()),
+        Failure::Unreachable | Failure::RateLimited(None) => {
+            backoff(failures, BACKOFF.0, BACKOFF.1, None).map(secs)
+        }
         Failure::RateLimited(Some(reset)) => Some((reset - now).clamp(1, 3600) as f64),
         Failure::AccessLost => None,
     }
@@ -951,7 +939,6 @@ mod tests {
 
     fn current(state: &str, head: &str, ci: &str, ci_head: Option<&str>) -> Current {
         Current {
-            run_id: Uuid::nil(),
             state: state.into(),
             draft: true,
             head: head.into(),

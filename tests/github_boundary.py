@@ -3,17 +3,16 @@
 git_push.py's file:// repository and gh fixture stand in for GitHub. Every
 secret-shaped sample is assembled at run time and is made up."""
 import json
-import os
 import secrets
 import shutil
 import string
 import subprocess
-import time
 import zlib
 from pathlib import Path
 
 import git_push
 import github_pr
+from waiting import until
 
 REPO = github_pr.REPO
 ALNUM = string.digits + string.ascii_uppercase + string.ascii_lowercase
@@ -157,10 +156,8 @@ def exercise(h, project, fresh):
     browser("refused", run)
     allowed.add(key)
     browser("allow", run)
-    for _ in range(100):  # The page may close before the send ends.
-        if pull := api(opening(run))["pull_request"]:
-            break
-        time.sleep(.1)
+    # The page may close before the send ends.
+    pull = until(lambda: api(opening(run))["pull_request"])
     assert pull["number"] and "refusals" not in api("check-in") and key in on_github()
     assert h.sql("SELECT repository,kind,allowed_by,length(digest) FROM github_allowed") == f"{REPO}|GitHub token|local|64"
     # The same value in the same repository is not asked about again.

@@ -5,19 +5,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
 import uuid
 import testbox
-
-
-def until(read, test, timeout=15):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        value = read()
-        if test(value):
-            return value
-        time.sleep(.06)
-    raise AssertionError(value)
+from waiting import until
 
 
 def counts(row):
@@ -83,15 +73,16 @@ def exercise(h, project, fresh):
     rejected("machine", "pause", remote, "--revision", "1", "--pause-revision", "1")
     assert cli("env", "check", pid, remote)["observation"] == missing
     check = h.CHECK + "\necho private-command"
-    cli("env", "configure", pid, remote, "--revision", "1", "--verify", check, "--live-drive",
+    cli("env", "configure", pid, remote, "--revision", "1", "--verify", "echo earlier", "--live-drive",
         "echo private-drive", "--pack", "postgres", "--pack", "linux")
-    rejected("env", "configure", pid, remote, "--revision", "1", "--verify", "lost")
+    # The last save wins, also from a page that was read before the one above.
+    cli("env", "configure", pid, remote, "--revision", "1", "--verify", check)
     cli("env", "configure", pid, remote, "--revision", "2", "--pack", "linux")
     use(pid, remote)
     active = env(pid, remote)
     assert active["active"] and active["packs"] == ["linux"]
     assert active["live_drive"] == "echo private-drive" and active["verify"] == check
-    assert active["settings_revision"] == 3
+    assert active["settings_revision"] == 4
     cli("env", "configure", other, remote, "--revision", "1", "--verify", "echo other-only",
         "--pack", "linux", "--activate")
     cli("env", "configure", other, remote, "--revision", "2", "--clear-packs")
@@ -116,7 +107,7 @@ def exercise(h, project, fresh):
     # runs one turn at a time here.
     request("server/turns", {"turns": 1})
     held = request(url + "/runs", {"kind": "build", "prompt": "Long running private-title"}, remote=h.USER)
-    until(conversation, lambda row: row["input_open"])
+    until(lambda: conversation()["input_open"])
     private = request(url + "/runs", {"kind": "build", "prompt": "private-queued"}, remote=h.USER)
     payload = {"kind": "sprint", "prompt": "Review this private-sprint", "request_id": str(uuid.uuid4()),
                "reviewer": {"workload": "medium"}}
@@ -126,7 +117,7 @@ def exercise(h, project, fresh):
     assert not any(word in json.dumps(fleet) for word in
                    (h.USER, "private-", "other-only", "calculator.py", held["id"], private["conversation_id"],
                     "model", "worktree", "prompt", project["path"]))
-    until(lambda: sql(f"SELECT held FROM runs WHERE id='{waiting['id']}'"), lambda held: held == "Waiting for a free turn")
+    until(lambda: sql(f"SELECT held FROM runs WHERE id='{waiting['id']}'") == "Waiting for a free turn")
     before = machine(remote)
     assert counts(before) == (1, 3, 0)
     assert {row["id"]: counts(row) for row in before["projects"]} == {pid: (1, 2, 0), other: (0, 1, 0)}
@@ -196,7 +187,8 @@ def exercise(h, project, fresh):
     # The pause stops fresh loans and assignments. It must still let both
     # previously accepted checks finish on their original shared target.
     request(f"runs/{held['id']}/steer", h.update("finish now"), remote=h.USER)
-    assert until(conversation, lambda row: row["status"] != "running")["status"] == "verified"
+    until(lambda: conversation()["status"] != "running")
+    assert conversation()["status"] == "verified"
     request("server/turns", {"turns": None})
     assert h.wait_for(accepted, "verified")["delivery"]["stage"] == "approved"
     assert h.wait_for(adm, "complete")["kind"] == "ask"
@@ -256,7 +248,7 @@ def simultaneous_pause(h, url, local, machine, chat):
 
     def blocked_on(fragment):
         until(lambda: h.sql(f"""SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'
-                            AND query LIKE '%{fragment}%'"""), lambda count: count == "1", timeout=2)
+                            AND query LIKE '%{fragment}%'""") == "1", fragment, timeout=5)
 
     with ThreadPoolExecutor(2) as pool, subprocess.Popen(
             ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1"], env=env, text=True,
@@ -312,15 +304,13 @@ def follow_ups(h, url, local, machine):
     assert h.await_input(first)["lane"] == original["lane"]
     assert counts(machine(local)) == (0, 0, 1)
     request(f"jobs/{task['id']}/kill", {})
-    until(lambda: progress(parent)[0]["jobs"], lambda jobs: all(
-        j["state"] in ("failed", "succeeded") for j in jobs))
+    until(lambda: all(j["state"] in ("failed", "succeeded") for j in progress(parent)[0]["jobs"]))
     # The continuation belongs to the original developer. Each Ask holds
     # DEV 1 in turn, even though DEV 2 is available.
-    child = until(lambda: progress(parent)[-1], lambda row: row.get("job_parent") == parent["id"])
+    child = until(lambda: (row := progress(parent)[-1]).get("job_parent") == parent["id"] and row)
 
     def waiting_behind(ask):
-        until(lambda: h.sql(f"SELECT held FROM runs WHERE id='{child['id']}'"),
-              lambda held: held == "Waiting for DEV 1")
+        until(lambda: h.sql(f"SELECT held FROM runs WHERE id='{child['id']}'") == "Waiting for DEV 1")
         assert counts(machine(local)) == (0, 1, 0)
         state = request("state?conversation=" + parent["conversation_id"])
         _, queued = state["runs"]
@@ -344,7 +334,7 @@ def follow_ups(h, url, local, machine):
     assert counts(machine(local)) == (0, 0, 1)
     request(f"jobs/{report['jobs'][0]['id']}/kill", {})
     assert counts(machine(local)) == (0, 0, 0)
-    until(lambda: progress(stopped)[0]["job_wake"], lambda value: value == "skipped")
+    until(lambda: progress(stopped)[0]["job_wake"] == "skipped")
     assert len(progress(stopped)) == 1
     request("server/turns", {"turns": None})
     print("✓ Local pause, automatic job follow-up through the queue, cancelled and unrelated jobs excluded", flush=True)

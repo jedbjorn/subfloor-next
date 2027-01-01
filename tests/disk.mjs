@@ -1,18 +1,15 @@
 // Driven by integration.py --disk-ui on a loopback host and private proxy socket.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, main, repo, owner, allocated, private: secrets } = JSON.parse(payload)
 const url = 'http://127.0.0.1:' + port
 const admin = '/?tab=admin&admin=Server&project=' + project
 const path = '**/api/outputs/disk'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop, locale: 'en-US', colorScheme: 'dark', timezoneId: 'Pacific/Auckland' })

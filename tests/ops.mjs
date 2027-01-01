@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert'
 import { renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { openHelp, helpUrl } from './help.mjs'
-import { offerModels, pickModel, modelValue, runsOn } from './model_field.mjs'
+import { offerModels, pickModel, runsOn } from './model_field.mjs'
+import { until } from './page.mjs'
 
 export async function operations(page, browser, url, { repo, guest, head, offline, trust, config, tailnet }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -125,12 +126,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await ops.fill('')
   // The host discovers a tagged guest without an owner assigning it to a project.
   renameSync(tailnet + '.new', tailnet)
-  let pooled
-  for (let i = 0; !pooled && i < 100; ++i) {
-    pooled = (await api('machines')).machines.find(m => m.name === 'guest' && m.box?.live)
-    if (!pooled) await page.waitForTimeout(200)
-  }
-  assert(pooled && !pooled.runner && !pooled.projects.length)
+  const pooled = await until(async () => (await api('machines')).machines.find(m => m.name === 'guest' && m.box?.live), 'the guest in the pool', 20000)
+  assert(!pooled.runner && !pooled.projects.length)
   await click('Refresh DevOps')
   const discovered = machines.locator('[data-machine=guest]')
   await discovered.getByText('Test box').waitFor()
@@ -495,8 +492,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     await click('Check in')
     await button('Open chat', dialog.getByRole('region', { name: 'Recent issues' })).click()
     // A chat an answer woke can say the same: wait for this one.
-    for (let n = 0; n < 50 && await selectedChat() !== issue.conversation_id; n++) await page.waitForTimeout(100)
-    assert.equal(await selectedChat(), issue.conversation_id)
+    await until(async () => await selectedChat() === issue.conversation_id, 'the chat of the issue')
     await received(/No operation ran/)
     unlinkSync(offline)
     assert.equal(await member.locator('.shell > header [data-count=you]').count(), 0)

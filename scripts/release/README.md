@@ -47,4 +47,4 @@ The guest needs the [source install dependencies](../../INSTALL.md), [desktop bu
 
 On Ubuntu 24.04, install both `at-spi2-core` (the AT-SPI registry) and `gir1.2-atspi-2.0` (introspection data for PyGObject). The desktop checks also use `python3-gi`, `python3-dbus`, `python3-xlib`, `dbus-daemon`, `xauth`, `xdotool`, `libgtk-3-bin` and `imagemagick`. Tray screenshots additionally need `gir1.2-gtk-3.0` and `gir1.2-dbusmenu-gtk3-0.4`.
 
-Each script also runs by hand from a checkout. `scripts/release/test-all vault "report --report-ui"` runs only those suites. `scripts/release/test-all --list` shows exact names. A new suite gets a line in `tests/suites.txt`; `[focused]` entries are available by name but already covered by other release suites.
+Each script also runs by hand from a checkout. `scripts/release/test-all vault report` runs only those suites. `scripts/release/test-all --list` shows exact names. A new suite gets a line in `tests/scenes.py` (what it runs and needs) and one in `tests/suites.txt`; `[focused]` entries are available by name but already covered by other release suites.

@@ -1,4 +1,4 @@
-"""How a shell works (src/posture.md, the Ask host in src/runner/confine.rs) on the three fixture harnesses: an Ask runs commands and
+"""How a shell works (src/roles/posture.md, the Ask host in src/runner/confine.rs) on the three fixture harnesses: an Ask runs commands and
 cannot write the checkout in either access mode, ADM carries out a setup
 operation from an ordinary turn and only for an admin, the repository's
 instruction files reach no turn, and every role works from the one shared
@@ -6,12 +6,12 @@ posture text."""
 import json
 from pathlib import Path
 import re
-import time
 import uuid
 
 import opencode
 import ops_admin
 import steps
+from waiting import ended, until
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
@@ -39,7 +39,7 @@ def exercise(h, project, fresh):
     logs = [Path(h.env["CODEX_HOME"]) / "posture.log", Path(h.env["CLAUDE_CONFIG_DIR"]) / "posture.log"]
     for log in logs:
         log.write_text("")
-    posture = (h.ROOT / "src/posture.md").read_text().strip()
+    posture = (h.ROOT / "src/roles/posture.md").read_text().strip()
 
     def prompts():
         found = [json.loads(line)["prompt"] for log in logs for line in log.read_text().splitlines()]
@@ -52,14 +52,8 @@ def exercise(h, project, fresh):
 
     def settled(turn):
         """A member's own turn, once it has ended."""
-        until = time.monotonic() + 30
-        while time.monotonic() < until:
-            rows = api("state?conversation=" + turn["conversation_id"], remote=h.USER)["runs"]
-            row = next(r for r in rows if r["id"] == turn["id"])
-            if row["status"] not in ("queued", "running"):
-                return row
-            time.sleep(.1)
-        raise AssertionError(row)
+        return ended(lambda: next(r for r in api("state?conversation=" + turn["conversation_id"], remote=h.USER)["runs"]
+                                  if r["id"] == turn["id"]))
 
     def ask(prompt, selection=CODEX, status="complete", project=pid, **options):
         return wait(launch(prompt, selection, project=project, **options), status, project)
@@ -89,10 +83,7 @@ def exercise(h, project, fresh):
     for selection in (CODEX, CLAUDE, OPENCODE):
         turn = ask("Look around ASK_JOB", selection)
         number, = re.findall(r"Job (\d+) started\.", turn["answer"])
-        until = time.monotonic() + 60
-        while len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) < 2 or rows[-1]["status"] in ("queued", "running"):
-            assert time.monotonic() < until, rows
-            time.sleep(.1)
+        rows = until(lambda: len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) == 2 and rows[-1]["status"] not in ("queued", "running") and rows, timeout=60)
         assert len(rows) == 2 and rows[-1]["job_parent"] == turn["id"], (number, rows)
         assert "Job said changed." in rows[-1]["answer"], (number, rows[-1])
     # A job the answer left running wakes the chat, though the host check outlasts it.
@@ -100,10 +91,7 @@ def exercise(h, project, fresh):
     turn = ask("queue background while the check runs", status="verified", kind="build")
     job = api(f"jobs/{turn['jobs'][0]['id']}")
     assert job["state"] == "succeeded" and job["finished_at"] < turn["finished_at"], turn
-    until = time.monotonic() + 60
-    while len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) < 2 or rows[-1]["status"] in ("queued", "running"):
-        assert time.monotonic() < until, rows
-        time.sleep(.1)
+    rows = until(lambda: len(rows := api("state?conversation=" + turn["conversation_id"])["runs"]) == 2 and rows[-1]["status"] not in ("queued", "running") and rows, timeout=60)
     assert len(rows) == 2 and rows[0]["job_wake"] == "queued" and rows[1]["job_parent"] == turn["id"], rows
     assert rows[1]["status"] == "verified" and rows[1]["job_wake"] == "off", rows
     api(url, project)
@@ -137,7 +125,7 @@ def exercise(h, project, fresh):
     # An edit that says nothing about roles keeps them.
     api(url + "/skills", {**skill, "id": sid, "revision": 1})
     assert saved_roles()["roles"] == ["REV"]
-    depth, design = ((h.ROOT / f"src/{name}.md").read_text().strip() for name in ("depth", "design"))
+    depth, design = ((h.ROOT / f"src/roles/{name}.md").read_text().strip() for name in ("depth", "design"))
     own = {"DEV": "delegate-work", "PLN": "plan-feature", "REV": "review-change", "ADM": "write-project-doc"}
     for role in ("DEV", "PLN", "REV", "ADM"):
         turn = ask("What is here?", CODEX, role=role)

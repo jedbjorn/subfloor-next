@@ -15,24 +15,9 @@ import git_push
 import github_boundary
 import merge
 import pr_watch
+from waiting import until
 
 REPO = git_push.REPO
-LOG = []
-
-
-def until(check, timeout=60, step=0.05, what="condition"):
-    try:
-        return pr_watch.until(check, timeout, step, what)
-    except AssertionError:
-        # The server's own words and records, to say why it did not happen.
-        for path, sql in LOG:
-            print("\n".join(path.read_text(errors="replace").splitlines()[-25:]))
-            print(sql("SELECT run_id,number,state,draft,head_sha,observed_head,approved_tree,ci_state,ci_head,mergeable_state,"
-                      "merge_wait,merge_reason,described FROM pull_requests ORDER BY number"))
-            print(sql("SELECT run_id,next_at,turn,failures,note FROM draft_pulls"), flush=True)
-        raise
-
-
 NOT_YET = "**Not reviewed yet.**"
 # This suite adds the PR's text and the failing checks' output to the list.
 ALLOWED = git_push.ALLOWED + [git_push.re.compile(rule) for rule in (
@@ -57,7 +42,6 @@ def exercise(h, project, fresh):
     path = "projects/" + project["id"]
     codex_holds, claude_holds = Path(h.env["CODEX_HOME"]) / "holds", Path(h.env["CLAUDE_CONFIG_DIR"]) / "holds"
     git_push.expect(h, (root / "gh-login-token").read_text())
-    LOG.append((root / "daemon.log", sql))
     seen = []
 
     def api(*args, **kwargs):
@@ -128,7 +112,7 @@ def exercise(h, project, fresh):
         def check():
             w = watch(run)
             return w and w["reviewed"] and "Approved tree" in pull_of(run)["body"] and pull_of(run)
-        pull = until(check, what="the reviewed mark")
+        pull = until(check, "the reviewed mark")
         assert NOT_YET not in pull["body"] and pull["draft"] is draft, pull
         return pull
 
@@ -186,7 +170,7 @@ def exercise(h, project, fresh):
             return sum(line == f"GET /repos/{REPO}/pulls/{number}" for line in logged())
         start = count()
         # On a slow machine the PR is older here, and an older one is read less often.
-        until(lambda: count() >= start + reads, timeout=60, what="more reads")
+        until(lambda: count() >= start + reads, "more reads", timeout=60)
         time.sleep(0.3)
 
     def browser(name, text, run=None):
@@ -211,7 +195,7 @@ def exercise(h, project, fresh):
     # ---- Green and approved: the draft is there while REV reviews
     ci({"1": [job("Tests")]})
     run = work(hold("green"))
-    watched = until(lambda: (w := watch(run)) and w["checks"]["state"] == "green" and w, what="green before REV")
+    watched = until(lambda: (w := watch(run)) and w["checks"]["state"] == "green" and w, "green before REV")
     row = current(run)
     assert row["status"] == "running" and row["delivery"]["stage"] == "review" and not row["git_handoff"]
     assert watched["reviewed"] is False and watched["draft"] is True and not watched["head_moved"], watched
@@ -222,7 +206,7 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT approved_tree IS NULL FROM pull_requests WHERE run_id='{run['id']}'") == "t"
     # The person's word given early waits for REV, however green it is.
     api(f"{path}/pull-requests/{pull['number']}/merge", {"via": "button", "request_id": str(uuid.uuid4())})
-    until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
+    until(lambda: watch(run)["merge"]["wait"] == "review", "the merge waits for REV")
     settle(run)
     assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base
     api(f"{path}/pull-requests/{pull['number']}/merge/revoke", {})
@@ -245,7 +229,7 @@ def exercise(h, project, fresh):
     ci({"0": [job("Tests")], "1": [job("Lint"), job("Tests", "failure")], "2": [job("Tests")]},
        log.replace("##[error]", f"\x1b[31mtoken {value}\x1b[0m\n##[error]"))
     run = work(hold("red"))
-    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", what="red before REV")
+    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", "red before REV")
     release("red")
     run = h.wait_for(run, "verified")
     first, second = rounds(run)
@@ -275,7 +259,7 @@ def exercise(h, project, fresh):
     # ---- A branch from before the update: its commit stays, the next one is signed
     ci({"1": [job("Tests")], "2": [job("Tests")]})
     run = work("REV_REPAIR " + hold("before"))
-    until(lambda: watch(run), what="the draft before REV")
+    until(lambda: watch(run), "the draft before REV")
     pull = pull_of(run)
     old = as_before(run, pull)
     release("before")
@@ -287,7 +271,7 @@ def exercise(h, project, fresh):
     # ---- Both at once: one round repairs both
     ci({"1": [job("Tests", "failure", app="checks-app")], "2": [job("Tests")]}, "Two problems")
     run = work("REV_REPAIR " + hold("both"))
-    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", what="red before REV")
+    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", "red before REV")
     release("both")
     run = h.wait_for(run, "verified")
     assert len(rounds(run)) == 2 and rounds(run)[0]["ci"] == {"failing": ["Tests"]}
@@ -299,7 +283,7 @@ def exercise(h, project, fresh):
     # ---- Red on the base already: judged by the models, once
     ci({str(n): [job("Tests", "failure")] for n in range(3)})
     run = work("CI_LEAVE " + hold("base"))
-    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", what="red before REV")
+    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", "red before REV")
     release("base")
     run = h.wait_for(run, "verified")
     known = rounds(run)
@@ -323,7 +307,7 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{run['id']}'") == "t"
     decision = request(path + "/decisions", {"body": "Show whole totals.", "supersedes": decision})["id"]
     report(head_of(pull), [job("Tests", "failure")])
-    until(lambda: len(rounds(run)) == 2, what="the repair round")
+    until(lambda: len(rounds(run)) == 2, "the repair round")
     run = h.wait_for(run, "verified")
     assert rounds(run)[0]["ci"] == {"failing": ["Tests"]} and "DEV repaired the checks" in run["answer"]
     assert len(commits(reviewed(run))) == 2 and len(pulls()) == 7
@@ -335,10 +319,10 @@ def exercise(h, project, fresh):
     ci({"1": [job("Tests", "failure")]})
     run = work(hold("stop"))
     h.ask_after(project["id"], 5)
-    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", what="red before REV")
+    until(lambda: (w := watch(run)) and w["checks"]["state"] == "red", "red before REV")
     release("stop")
-    asked = until(lambda: (r := current(run))["status"] == "blocked" and r, timeout=60, what="the check-in") \
-        if "ci" in until(lambda: rounds(run)[0].get("verdict") and rounds(run)[0], timeout=60, what="a verdict") \
+    asked = until(lambda: (r := current(run))["status"] == "blocked" and r, "the check-in", timeout=60) \
+        if "ci" in until(lambda: rounds(run)[0].get("verdict") and rounds(run)[0], "a verdict", timeout=60) \
         and not rounds(run)[0]["ci"].get("judged") else None
     if asked:
         assert "Round 1 was approved, but checks are still failing on GitHub: Tests" in asked["question"], asked["question"]
@@ -361,17 +345,17 @@ def exercise(h, project, fresh):
     # PLN runs on Codex, so only REV holds.
     run = work(hold("sprint"), kind="sprint", planner={"provider": "codex", "workload": "medium"},
                feature_id=feature, live_drive=True, merge_approved=None)
-    until(lambda: (w := watch(run)) and w["checks"]["total"], timeout=60, what="the sprint's draft")
+    until(lambda: (w := watch(run)) and w["checks"]["total"], "the sprint's draft", timeout=60)
     browser("board", r"PR #\d+ · Not reviewed · CI 0/1$")
     release("sprint")
-    until(lambda: current(run)["delivery"]["stage"] == "merging", timeout=60, what="the wait for its merge")
+    until(lambda: current(run)["delivery"]["stage"] == "merging", "the wait for its merge", timeout=60)
     # CI is Off here: it still waits for the running check.
-    until(lambda: watch(run)["merge"]["wait"] == "checks_running", what="the merge waits for the running check")
+    until(lambda: watch(run)["merge"]["wait"] == "checks_running", "the merge waits for the running check")
     assert current(run)["status"] == "running" and not current(run)["delivery"]["conclusion"] and card() == "in_progress"
     request("runs/" + run["id"] + "/merges", {"allow": False})
     report(head_of(pull_of(run)), [job("Tests", "timed_out")])
-    until(lambda: len(rounds(run)) == 2, timeout=60, what="the sprint's repair round")
-    until(lambda: current(run)["delivery"]["stage"] == "merging", timeout=60, what="the wait after the repair")
+    until(lambda: len(rounds(run)) == 2, "the sprint's repair round", timeout=60)
+    until(lambda: current(run)["delivery"]["stage"] == "merging", "the wait after the repair", timeout=60)
     assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base and card() == "in_progress"
     assert len(commits(pull_of(run))) == 2 and rounds(run)[1]["verified"]
     # sprint_branch.py merges and concludes one. Here the default branch stays as it is.
@@ -388,7 +372,7 @@ def exercise(h, project, fresh):
         "told": {"answer": "The sample is not a real key."}}))
     before = (branches(), len(pulls()))
     run = h.wait_for(work("GITHUB_BOUNDARY"), "verified")
-    note = until(lambda: shown()["notes"].get(run["id"]), what="the note")
+    note = until(lambda: shown()["notes"].get(run["id"]), "the note")
     assert note == "Draft PR held · possible secret found", note
     assert (branches(), len(pulls())) == before and watch(run) is None
     refused, = [r for r in api("check-in").get("refusals", []) if r["run_id"] == run["id"]]
@@ -407,7 +391,7 @@ def exercise(h, project, fresh):
     before = len(pulls())
     (root / "github-down").touch()
     run = h.wait_for(work(""), "verified")
-    note = until(lambda: shown()["notes"].get(run["id"]), what="the note")
+    note = until(lambda: shown()["notes"].get(run["id"]), "the note")
     assert note == "Draft PR waiting · GitHub didn't answer" and len(pulls()) == before, note
     (root / "github-down").unlink()
     # Again asks at once, as the person's own button does.
@@ -420,13 +404,13 @@ def exercise(h, project, fresh):
     ci({"1": [job("Tests")]})
     (git_push.remote_root(h) / "refuse").touch()
     run = work(hold("refused"))
-    note = until(lambda: shown()["notes"].get(run["id"]), what="the note")
+    note = until(lambda: shown()["notes"].get(run["id"]), "the note")
     assert note == "Draft PR waiting · GitHub refused the branch" and current(run)["status"] == "running", note
     browser("note", "Draft PR waiting · GitHub refused the branch$", run)
     (git_push.remote_root(h) / "refuse").unlink()
-    until(lambda: watch(run), what="the retry")
+    until(lambda: watch(run), "the retry")
     # The note goes right after the PR is saved.
-    until(lambda: run["id"] not in shown()["notes"], timeout=5, what="the note to go")
+    until(lambda: run["id"] not in shown()["notes"], "the note to go", timeout=5)
     release("refused")
     reviewed(h.wait_for(run, "verified"))
     print("✓ A refused push is one line and is tried again while REV reviews.", flush=True)
@@ -438,14 +422,14 @@ def exercise(h, project, fresh):
         (root / "pull-held").unlink(missing_ok=True)
         (root / ("pull-hold-" + when)).touch()
         run = work(hold("restart-" + when))
-        until(lambda: (root / "pull-held").exists(), what="the PR call")
+        until(lambda: (root / "pull-held").exists(), "the PR call")
         branch = sql(f"SELECT branch FROM branch_commits WHERE run_id='{run['id']}'")
         head = git("rev-parse", "refs/heads/" + branch)
         assert sql(f"SELECT count(*) FROM pull_requests WHERE run_id='{run['id']}'") == "0"
         h.stop()
         (root / ("pull-hold-" + when)).unlink()
         h.launch()
-        until(lambda: watch(run), what="the PR after the restart")
+        until(lambda: watch(run), "the PR after the restart")
         assert len(pulls()) == before + 1, pulls()
         assert sum(line.startswith("POST") for line in logged()) == opened + (2 if when == "before" else 1)
         assert head_of(pull_of(run)) == head and sql(
@@ -490,10 +474,10 @@ def exercise(h, project, fresh):
         {"resource": "PullRequest", "field": "base", "code": "invalid"}]}))
     ci({"1": [job("Tests")]})
     run = work(hold("invalid"))
-    note = until(lambda: shown()["notes"].get(run["id"]), what="the note")
+    note = until(lambda: shown()["notes"].get(run["id"]), "the note")
     assert note == "Draft PR waiting · GitHub didn't open the PR" and watch(run) is None, note
     refusal.unlink()
-    until(lambda: watch(run), what="the retry")
+    until(lambda: watch(run), "the retry")
     assert watch(run)["draft"] and set(tries(run)) == {True}, tries(run)
     assert sql("SELECT count(*) FROM github_projects WHERE no_drafts_revision IS NOT NULL") == "0"
     release("invalid")
@@ -503,14 +487,14 @@ def exercise(h, project, fresh):
     refusal.write_text(json.dumps({"message": "Draft pull requests are not supported in this repository."}))
     ci({"1": [job("Tests")], "2": [job("Tests")]})
     run = work("REV_REPAIR " + hold("ordinary"))
-    watched = until(lambda: (w := watch(run)) and w["checks"]["state"] == "green" and w, what="green before REV")
+    watched = until(lambda: (w := watch(run)) and w["checks"]["state"] == "green" and w, "green before REV")
     assert watched["draft"] is False and watched["reviewed"] is False and tries(run) == [True, False], (watched, tries(run))
     assert pull_of(run)["body"].count(NOT_YET) == 1 and shown()["notes"] == {}
     browser("ordinary", r"PR #\d+ · Not reviewed · CI passed$", run)
     # Green, not a draft and with the person's word: it still waits for REV.
     asked = len(logged())
     api(f"{path}/pull-requests/{watched['number']}/merge", {})
-    until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
+    until(lambda: watch(run)["merge"]["wait"] == "review", "the merge waits for REV")
     settle(run)
     assert not any(line.endswith("graphql") or line.endswith("/merge") for line in logged()[asked:]), logged()[asked:]
     assert not (root / "merge-calls.log").exists() and git("rev-parse", "main") == base
@@ -534,16 +518,16 @@ def exercise(h, project, fresh):
     # ---- A granted merge: only once REV approved exactly the head
     ci({"1": [job("Tests")], "2": [job("Tests")]})
     run = work("REV_REPAIR " + hold("merge"))
-    until(lambda: (w := watch(run)) and w["checks"]["state"] == "green", what="green before REV")
+    until(lambda: (w := watch(run)) and w["checks"]["state"] == "green", "green before REV")
     number = watch(run)["number"]
     assert watch(run)["draft"] and tries(run) == [True]
     api(f"{path}/pull-requests/{number}/merge", {})
-    until(lambda: watch(run)["merge"]["wait"] == "review", what="the merge waits for REV")
+    until(lambda: watch(run)["merge"]["wait"] == "review", "the merge waits for REV")
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{run['id']}'") == "t"
     request(path + "/decisions", {"body": "Show exact totals.", "supersedes": decision})
     release("merge")
     run = h.wait_for(run, "verified", timeout=60)
-    until(lambda: watch(run)["state"] == "merged", what="the merge")
+    until(lambda: watch(run)["state"] == "merged", "the merge")
     merged, = [json.loads(line) for line in (root / "merge-calls.log").read_text().splitlines()]
     assert merged["number"] == number and len(rounds(run)) == 2
     assert rounds(run)[-1]["check"] == "passed" and rounds(run)[-1]["verdict"] == "approved"

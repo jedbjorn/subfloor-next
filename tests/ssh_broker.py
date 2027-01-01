@@ -13,6 +13,7 @@ import time
 
 import permissions
 import testbox
+from waiting import ended, until
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
@@ -30,10 +31,10 @@ MACHINES = {"Builder": ("builder.example.ts.net", "builder-ssh"),
 SHARED = ("Builder", "Silent", "Studio")
 
 
-def install(h, home):
+def install(h):
     """Before the daemon starts: a signed-in owner's SSH and Git leftovers,
     the fake tailnet, and the machines."""
-    permissions.ssh_setup(h.env, home)
+    permissions.install(h)
     testbox.install(h)
     folder = h.state.parent / "testbox"
     status = json.loads((folder / "status.json").read_text())
@@ -100,15 +101,9 @@ def check(h, project, fresh):
 
     def go(steps, selection=CLAUDE, **person):
         turn = start(steps, selection, **person)
-        until = time.monotonic() + 90
-        while time.monotonic() < until:
-            row = json.loads(sql("SELECT json_build_object('status',status,'progress',progress,'answer',answer) "
-                                 f"FROM runs WHERE id='{turn['id']}'"))
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == "verified", row
-                return turn, results(row)
-            time.sleep(.1)
-        raise AssertionError("run did not finish")
+        return turn, results(ended(lambda: json.loads(sql(
+            "SELECT json_build_object('status',status,'progress',progress,'answer',answer) "
+            f"FROM runs WHERE id='{turn['id']}'")), "verified", timeout=90))
 
     def borrowed(name, steps, selection=CLAUDE):
         turn, answers = go([take(name), *steps], selection)
@@ -116,16 +111,14 @@ def check(h, project, fresh):
         return turn, answers[1:]
 
     def seen(count, timeout=20):
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
+        steps = out / "steps.json"
+
+        def there():
             try:
-                found = json.loads((out / "steps.json").read_text())
-                if len(found) >= count:
-                    return found
+                return len(found := json.loads(steps.read_text())) >= count and found
             except (OSError, ValueError):
-                pass
-            time.sleep(.05)
-        raise AssertionError((count, (out / "steps.json").read_text() if (out / "steps.json").exists() else "nothing"))
+                return None
+        return until(there, lambda: (count, steps.read_text() if steps.exists() else "nothing"), timeout)
 
     def rows(turn):
         return [r.split("|") for r in sql(
@@ -134,13 +127,11 @@ def check(h, project, fresh):
 
     def quiet(path):
         """Nothing writes this file any more."""
-        until = time.monotonic() + 10
-        while time.monotonic() < until:
+        def still():
             before = path.read_text()
             time.sleep(.5)
-            if path.read_text() == before:
-                return True
-        return False
+            return path.read_text() == before
+        return until(still, timeout=10)
 
     run = lambda machine, command, pause=0, **extra: {"tool": "run_on_machine",
                                              "args": {"machine": machine, "command": command,
@@ -170,7 +161,7 @@ def check(h, project, fresh):
         # Stopped or disconnected commands deliberately withhold the guest.
         machine = testbox.discovered(h, MACHINES[name][0])
         guest = testbox.Box(h, machine, pid, other)
-        guest.until(lambda: not guest.lease(), "the interrupted loan to end")
+        until(lambda: not guest.lease(), "the interrupted loan to end")
         if guest.view()["state"] == "needs_look":
             api(f"machines/{machine}/test-box/accept", {"revision": guest.handed()["revision"]})
 
@@ -255,13 +246,9 @@ def check(h, project, fresh):
     # Stopped by the person.
     (builder / "loud").unlink()
     turn = start([take("Builder"), run("Builder", beat.format("loud"))])
-    until = time.monotonic() + 30
-    while not (builder / "loud").exists() and time.monotonic() < until:
-        time.sleep(.05)
-    until = time.monotonic() + 10
+    until(lambda: (builder / "loud").exists())
     progress = lambda: sql(f"SELECT progress FROM runs WHERE id='{turn['id']}'")
-    while progress() != "Running a command on Builder" and time.monotonic() < until:
-        time.sleep(.1)
+    until(lambda: progress() == "Running a command on Builder", progress)
     assert progress() == "Running a command on Builder", progress()
     api(f"runs/{turn['id']}/cancel", {})
     wait(turn, "cancelled", timeout=30)
@@ -274,9 +261,7 @@ def check(h, project, fresh):
     # ---- Losing the machine ends a running command.
     (builder / "loud").unlink()
     turn = start([take("Builder"), run("Builder", beat.format("loud"))])
-    until = time.monotonic() + 30
-    while not (builder / "loud").exists() and time.monotonic() < until:
-        time.sleep(.05)
+    until(lambda: (builder / "loud").exists())
     tag("Builder", False)
     ok, text = seen(2)[1]
     assert not ok and "was stopped: this run may no longer use Builder." in text, text
@@ -301,13 +286,9 @@ def check(h, project, fresh):
     assert "[redacted secret]" in answers[0][1] and "[redacted secret]" in answers[1][1], answers[0]
     assert not any(value[i:i + 12] in text for i in range(len(value) - 12)), "a piece of the value came through"
     assert value not in sql("SELECT string_agg(command,' ') FROM machine_commands")
-    until = time.monotonic() + 15
-    while time.monotonic() < until:
-        found = [f for f in api("exposure")["findings"]
-                 if any(p["surface"] == "machine output" and p["run"] == turn["id"] for p in f["places"])]
-        if len(found) >= 2:
-            break
-        time.sleep(.1)
+    found = until(lambda: len(found := [f for f in api("exposure")["findings"]
+                                        if any(p["surface"] == "machine output" and p["run"] == turn["id"] for p in f["places"])]) >= 2
+                  and found)
     assert {f["kind"] for f in found} == {"vault", "shape"}, found
     assert all(p["direction"] == "command" for f in found for p in f["places"] if p["surface"] == "machine output")
     print("✓ A vault value in output is removed even where a page cuts it, is not kept with the command, and "
@@ -334,11 +315,8 @@ def check(h, project, fresh):
         assert [(r[0], r[3], r[4]) for r in rows(turn)] == [
             ("Studio", 'windows_desktop act {"action":"type","text":"Ada"}', "exited"),
             ("Studio", 'windows_desktop act {"action":"fly"}', "exited")], rows(turn)
-        until = time.monotonic() + 10
         pids = (studio / "attached").read_text().split()
-        while any(Path(f"/proc/{p}").exists() for p in pids) and time.monotonic() < until:
-            time.sleep(.1)
-        assert not any(Path(f"/proc/{p}").exists() for p in pids)
+        until(lambda: not any(Path(f"/proc/{p}").exists() for p in pids), "the desktop client to go")
     print("✓ On all three harnesses a build sees a leased Windows desktop and types into it", flush=True)
 
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
@@ -350,9 +328,7 @@ def check(h, project, fresh):
     assert [r[4] for r in rows(turn)] == ["lost", "exited"] and value not in json.dumps(rows(turn)), rows(turn)
     returned("Studio")
     turn = start([take("Studio"), desktop("wait", until="settled")])
-    until = time.monotonic() + 30
-    while not (studio / "waiting").exists() and time.monotonic() < until:
-        time.sleep(.05)
+    until(lambda: (studio / "waiting").exists())
     tag("Studio", False)
     assert seen(2)[1] == [False, "Stopped: this run may no longer use Studio."], seen(2)
     wait(turn, "verified", timeout=60)
@@ -377,19 +353,14 @@ def check(h, project, fresh):
         assert answers[0][0] and "\n\nfai_browser_open: " in answers[0][1], answers[0]
         assert answers[1] == [False, "Open a tab first"] and answers[3] == [True, "Clicked"], answers
         assert answers[2] == [True, "Orders [redacted secret] [picture of 5004 bytes]"], answers[2]
-        until = time.monotonic() + 10
-        while time.monotonic() < until and (not (fai / "src/released").exists() or
-                                            len((fai / "src/released").read_text().split()) < number):
-            time.sleep(.1)
+        until(lambda: (fai / "src/released").exists() and len((fai / "src/released").read_text().split()) >= number, timeout=10)
         assert len((fai / "src/started").read_text().split()) == number, "one connection serves a turn"
         assert len((fai / "src/released").read_text().split()) == number, "the tab was not given back"
     print("✓ On all three harnesses the owner's agent opens a page in their browser through FAI, sees it, and "
           "gives the tab back when its turn ends", flush=True)
     before = (fai / "src/started").read_text()
     turn = start([browser("fai_browser_open")], CODEX, remote=h.USER)
-    until = time.monotonic() + 60
-    while sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") in ("queued", "running") and time.monotonic() < until:
-        time.sleep(.1)
+    until(lambda: sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") not in ("queued", "running"), timeout=60)
     assert (fai / "src/started").read_text() == before, "a member's run used the owner's browser"
     (fai / "native-host").unlink()
     print("✓ A member's agent is never offered the owner's browser", flush=True)
@@ -417,13 +388,10 @@ def check(h, project, fresh):
     turn = start([{"tool": "test_box", "args": {"action": "take", "machine": "box1", "platform": "linux", "why": "try it"}}, {"mark": "held"},
                   {"await": "broken"}, run("box1", "touch ~/reached"), {"mark": "tried"}, {"await": "mended"},
                   {"tool": "test_box", "args": {"action": "release"}}])
-    until = time.monotonic() + 30
-    while not (out / "held").exists() and time.monotonic() < until:
-        time.sleep(.05)
+    until(lambda: (out / "held").exists())
     with testbox.broken_client(h):
         (out / "broken").touch()
-        while not (out / "tried").exists() and time.monotonic() < until:
-            time.sleep(.05)
+        until(lambda: (out / "tried").exists())
     (out / "mended").touch()
     answers = seen(3)
     assert answers[1] == [False, "The server could not start its connection to box1. The command did not run."], answers
@@ -456,15 +424,11 @@ def check(h, project, fresh):
     assert answers == [[False, "No such machine here. " + available], [True, available]], answers
     # The agent is at work with its tools: before that, they are not even offered.
     turn = start([{"mark": "there"}, {"await": "go"}, {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
-    until = time.monotonic() + 30
-    while not (out / "there").exists() and time.monotonic() < until:
-        time.sleep(.05)
+    until(lambda: (out / "there").exists())
     sql(f"DELETE FROM members WHERE project_id='{pid}' AND login='{h.USER}'")
     (out / "go").touch()
     assert seen(1) == [[False, "This turn has ended, or access to the project was removed."]], seen(1)
-    until = time.monotonic() + 60
-    while sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") == "running" and time.monotonic() < until:
-        time.sleep(.1)
+    until(lambda: sql(f"SELECT status FROM runs WHERE id='{turn['id']}'") != "running", timeout=60)
     sql(f"INSERT INTO members(project_id,login,role) VALUES ('{pid}','{h.USER}','user')")
     print("✓ A member is refused a machine that is not the project's current one, and everything once access is "
           "removed mid-turn", flush=True)

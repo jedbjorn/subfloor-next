@@ -1,10 +1,8 @@
 // Run only through integration.py --compaction-ui on the disposable local host.
 import { keepUsual } from './model_field.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, chats } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -17,10 +15,7 @@ async function api(path, body) {
   return data
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.setDefaultTimeout(7500)

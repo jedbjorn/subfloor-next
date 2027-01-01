@@ -3,8 +3,8 @@ saved before any agent hears of the answer, never lost. Disposable provider
 fixtures, a private host and PostgreSQL."""
 import json
 from pathlib import Path
-import time
 import uuid
+from waiting import until
 
 OPTIONS = [{"label": "Summary first", "description": "Lead with the key findings.", "recommended": True},
            {"label": "Full details", "description": "Start with the individual results."}]
@@ -53,19 +53,17 @@ class Person:
 
     def after(self, turn, count=1):
         """The turn that the answer woke, once it is done."""
-        until = time.monotonic() + 20
-        while time.monotonic() < until:
+        def done():
             rows = self.turns(turn["conversation_id"])
             own, = [r["created_at"] for r in rows if r["id"] == turn["id"]]
             later = [r for r in rows if r["created_at"] > own]
-            if len(later) >= count and all(r["status"] not in ("queued", "running") for r in later):
-                assert len(later) == count, later
-                return max(later, key=lambda r: r["created_at"])
-            time.sleep(.1)
-        raise AssertionError(rows)
+            return len(later) >= count and all(r["status"] not in ("queued", "running") for r in later) and later
+        later = until(done, lambda: self.turns(turn["conversation_id"]))
+        assert len(later) == count, later
+        return max(later, key=lambda r: r["created_at"])
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     api, wait, sql = h.request, h.wait_for, h.sql
     me = Person(h, project)
     codex = {"provider": "codex", "workload": "big", "model": "standard"}
@@ -261,9 +259,7 @@ def check(h, project, fresh, root):
             INSERT INTO question_answers(submission,owner_login,project_id,role,asked_run,conversation_id,title,body,items,questions)
             SELECT submission,owner_login,project_id,role,run_id,conversation_id,'Export','Saved before the crash','[]',ARRAY[id] FROM q""")
     h.launch()
-    until = time.monotonic() + 20
-    while time.monotonic() < until and sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") != "0":
-        time.sleep(.1)
+    until(lambda: sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0", timeout=20)
     assert sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0"
     latest = max(me.turns(turn["conversation_id"]), key=lambda r: r["created_at"])
     wait(latest, "complete")
@@ -278,9 +274,7 @@ def check(h, project, fresh, root):
     sql(f"DELETE FROM runs WHERE id='{turn['id']}'; DELETE FROM conversations WHERE id='{turn['conversation_id']}'")
     assert "conversation_id" not in me.open()[0]
     me.send(answer(archive, comment="Vault 7"), conversation=viewed)
-    until = time.monotonic() + 20
-    while time.monotonic() < until and not any("Vault 7" in p for p in told()):
-        time.sleep(.1)
+    until(lambda: any("Vault 7" in p for p in told()), timeout=20)
     assert "in a chat that is gone" in told()[-1] and "Role REV" in told()[-1]
     print("✓ A question outlives its chat", flush=True)
 

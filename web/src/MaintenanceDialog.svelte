@@ -7,16 +7,18 @@
   import { modes as ciModes } from './github'
   import Fallbacks from './Fallbacks.svelte'
   import { asFallback, asLead, chosen, type ChosenLead } from './leadChoices'
-  import { behind, describeLead, models, type Provider } from './models.svelte'
-  import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
+  import { behind, describeLead, models, type Lead as ModelLead, type Provider } from './models.svelte'
+  import { chosenOver } from './lastSave'
+  import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Lead, type Mode } from './maintenance'
   import { Button, Checkbox, Dialog, Field, Picker } from './lib/ui'
 
-  let { choice, dashboard, current, save, close, disabled, changedElsewhere = false }: {
-    changedElsewhere?: boolean
+  let { choice, dashboard, current, save, close, disabled }: {
     choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
   } = $props()
-  // Keep the exact project, lead and revisions the owner opened. Another
-  // window can change the dashboard while this dialog is on screen.
+  // Keep the exact project and lead the owner opened. Another window can
+  // change the dashboard while this dialog is on screen. The last lead and
+  // the last mode win; what starts work, and taking over from another admin,
+  // needs the records as they were looked at.
   const { lead, revision } = untrack(() => dashboard)
   const project = untrack(() => 'project' in choice ? choice.project : undefined)
   const item = untrack(() => choice.kind === 'work' ? choice.item : undefined)
@@ -38,9 +40,8 @@
   let next = $derived({ ...asLead({ provider, model, effort }), fallback: asFallback(fallbacks, unknown) })
   let latest = $derived(current.projects.find(p => p.id === project?.id))
   let stale = $derived.by(() => {
-    if (changedElsewhere || current.revision !== revision) return true
-    if (!project) return current.roster_revision !== dashboard.roster_revision
-    if (latest?.revision !== project.revision || latest.github_revision !== project.github_revision ||
+    if (!project || (choice.kind === 'mode' && !latest?.run_by)) return false
+    if (current.revision !== revision || latest?.revision !== project.revision || latest.github_revision !== project.github_revision ||
         latest.environment_revision !== project.environment_revision || latest.paused !== project.paused) return true
     if (choice.kind !== 'work') return false
     if (latest.items.some(active) || current.projects.flatMap(p => p.items).filter(active).length >= 3) return true
@@ -71,7 +72,14 @@
 
   function submit() {
     if (invalid) return
-    if (choice.kind === 'lead') save({ lead: next })
+    if (choice.kind === 'lead') {
+      // The lead and what stands behind it are two choices: one of them leaves the other as it is now.
+      const opened = JSON.parse(kept) as Lead | null, live = current.lead
+      const { fallback, ...first } = next
+      save({ lead: !opened || !live ? next : {
+        ...asLead(chosen(chosenOver<ModelLead>(asLead(chosen(opened)), first, live))),
+        fallback: chosenOver(opened.fallback, fallback, live.fallback) } })
+    }
     else if (choice.kind === 'mode') save({ operation: 'set', mode })
     else if (item) save({ operation: pr ? 'verify_pr' : 'prepare', item: item.id })
     else save({ operation: 'pickup' })

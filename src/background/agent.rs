@@ -47,7 +47,7 @@ enum Request {
     Programs {
         port: Option<u16>,
     },
-    /// `sf-question`: the tool for whatever runs in the shell.
+    /// `sc question`: `sf_question` for a shell without the tool.
     Question {
         args: Value,
     },
@@ -137,6 +137,7 @@ impl<'a> Mailbox<'a> {
             .mode(0o700)
             .open(dir.join("sc"))?;
         client.write_all(include_bytes!("../../scripts/sc"))?;
+        // Running chats know `sc question` by its former name.
         fs::OpenOptions::new()
             .create_new(true)
             .write(true)

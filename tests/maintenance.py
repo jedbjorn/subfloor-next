@@ -2,10 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
-import time
 import uuid
 
 import dependabot as bot
+from waiting import until
 
 
 def exercise(h, project, fresh):
@@ -59,7 +59,7 @@ def exercise(h, project, fresh):
     bind(repo)
     bind(second, other)
 
-    # Global edits are guarded by what the admin reviewed. Source-only
+    # The last choice wins, for the projects the admin was shown. Source-only
     # changes keep the current event and alert permissions untouched.
     defaults = "maintenance/defaults"
 
@@ -78,9 +78,12 @@ def exercise(h, project, fresh):
     change_default("track", pid, status=403, remote=h.USER)
     change_default("prepare", status=400)
     assert ask(defaults) == original
-    tracking = change_default("track")
+    # A project that joined after the preview keeps its mode until somebody looked at it.
+    partly = ask(defaults, {"scope": "global", "mode": "track", "projects": [pid]})
+    assert {p["id"]: (p["mode"], p["fresh"]) for p in partly["projects"]} == {pid: ("track", False), other: ("off", True)}
+    change_default("off")
+    tracking = change_default("track", saved=original)
     assert all(p["mode"] == "track" and not p["pinned"] for p in tracking["projects"])
-    change_default("off", status=409, saved=original)
     receipt = policy()
     override = change_default("track", pid)
     assert [p["id"] for p in override["projects"] if p["pinned"]] == [pid]
@@ -99,7 +102,7 @@ def exercise(h, project, fresh):
         ask("maintenance", {"revision": 0, "lead": lead | change}, status=400)
     assert ask("maintenance", {"revision": 0, "lead": lead}, remote=h.USER)["lead"] == lead and board()["lead"] is None
     assert ask("maintenance", {"revision": 0, "lead": lead})["lead"] == lead
-    ask("maintenance", {"revision": 0, "lead": lead}, status=409)
+    ask("maintenance", {"lead": lead})
     mode("drive", status=400)
     mode("prepare", other, status=400)
     mode("track")
@@ -261,10 +264,7 @@ def exercise(h, project, fresh):
     print("✓ Queue rejects changed upstream data, disabled policy, moved bindings and superseded leads", flush=True)
 
     def await_read():
-        deadline = time.monotonic() + 3
-        while not (h.state.parent/"waiting").exists():
-            assert time.monotonic()<deadline
-            time.sleep(.02)
+        until(lambda: (h.state.parent/"waiting").exists(), timeout=3)
 
     # Revoke while an otherwise successful dispatch recheck is waiting on
     # GitHub. None of the freshly prepared provider work can start.

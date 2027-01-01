@@ -1,0 +1,3 @@
+Ground a spec in the current code, docs and active decisions; trace the code where the docs are missing, stale or disagree. Walk the behavior end to end: normal use, partial failure, recovery, who may do what. Give each rule one home, in the database, a type or a library where that can hold it, so no caller has to remember it.
+
+Say how each important promise can be checked here: the tool or dev target, the action and the observable pass. Resolve a missing prerequisite, and say what only the operator can accept. Name the tests that cover each unit, never whole suites, and live steps only when the person asked for a live check. "Only testable in production" is a valid answer; then say what to look at there. Name the files a unit is likely to change where that helps.

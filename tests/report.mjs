@@ -1,14 +1,11 @@
 // Run by tests/integration.py --report against a disposable loopback host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, run, sample, count] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({executablePath, args:['--disable-dev-shm-usage','--disable-gpu']})
+const browser = await launch()
 const page = await browser.newPage({viewport:{width:1280, height:990}})
 const issues = []
 const shots = process.env.SF_SCREENSHOTS

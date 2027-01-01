@@ -1,13 +1,10 @@
 // Run through integration.py --local-access: a link in a real browser, and
 // what an agent's dev server on another port can take from that browser.
 import { createServer } from 'node:http'
-import { createRequire } from 'node:module'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, link, project] = process.argv.slice(2)
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 const page = await context.newPage()
 page.setDefaultTimeout(10000)

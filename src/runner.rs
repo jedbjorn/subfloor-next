@@ -136,6 +136,58 @@ pub struct Job {
 }
 
 impl Job {
+    /// A model run with a prompt and nothing else: no checkout, no tools, no
+    /// session. Whoever builds one names what it has (`..Job::bare(…)`), so a
+    /// new field is off everywhere until somebody turns it on. `cli`: where
+    /// Codex and Claude Code are.
+    pub(crate) fn bare(
+        cli: (&Path, &Path),
+        kind: &str,
+        lead: &crate::models::Lead,
+        prompt: String,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            prompt,
+            provider: lead.provider.clone(),
+            model: lead.model.clone(),
+            effort: lead.effort.clone(),
+            codex: cli.0.into(),
+            claude: cli.1.into(),
+            closing: false,
+            bot_pr: false,
+            mixed: None,
+            inbox: None,
+            background: None,
+            marks: None,
+            profile: None,
+            repo: Default::default(),
+            worktree: Default::default(),
+            verify: None,
+            named_checks: None,
+            remote: None,
+            packs: Vec::new(),
+            session: None,
+            opencode: None,
+            timeout: None,
+            research: None,
+            lead_research: None,
+            records: None,
+            machines: None,
+            verifying: false,
+            browser: None,
+            questions: None,
+            commands: Default::default(),
+            scope: Vec::new(),
+            full: None,
+            pictures: Vec::new(),
+            rules: None,
+            author: None,
+            test_files: None,
+            schema: None,
+        }
+    }
+
     /// The first message of this turn. A session that goes on and knows
     /// other project rules reads the current ones ahead of it.
     pub(crate) fn opening(&self) -> String {

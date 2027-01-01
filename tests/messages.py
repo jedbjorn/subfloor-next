@@ -6,6 +6,7 @@ recorded and what each turn's prompt actually said."""
 import json
 from pathlib import Path
 import time
+from waiting import ended, until
 
 WOKEN = "Current role message (from a role, not the operator):"
 
@@ -26,15 +27,8 @@ def exercise(h, project, fresh):
     def chat(cid, project_id=pid, remote=None):
         return api(f"state?conversation={cid}&project={project_id}", remote=remote)["runs"]
 
-    def finished(run, project_id=pid, remote=None, expect="complete", timeout=40):
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            for row in chat(run["conversation_id"], project_id, remote):
-                if row["id"] == run["id"] and row["status"] not in ("queued", "running"):
-                    assert row["status"] == expect, row
-                    return row
-            time.sleep(.1)
-        raise AssertionError(f"{run} did not finish")
+    def finished(run, project_id=pid, remote=None, expect="complete", timeout=60):
+        return ended(lambda: next(r for r in chat(run["conversation_id"], project_id, remote) if r["id"] == run["id"]), expect, timeout)
 
     def turn(role, prompt, project_id=pid, cid=None, remote=None, expect="complete"):
         body = {"kind": "ask", "prompt": prompt}
@@ -44,26 +38,14 @@ def exercise(h, project, fresh):
     def ops(prompt, cid=None):
         run = api("ops/runs", {"prompt": prompt, "request_id": str(__import__("uuid").uuid4()),
                                **({"conversation_id": cid} if cid else {})})
-        for _ in range(400):
-            page = api("ops?conversation_id=" + run["conversation_id"])
-            row = next(t for t in page["turns"] if t["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                return row
-            time.sleep(.05)
-        raise AssertionError("DevOps fixture timed out")
+        return ended(lambda: next(t for t in api("ops?conversation_id=" + run["conversation_id"])["turns"] if t["id"] == run["id"]))
 
     def settle(timeout=60):
         """Until nothing is queued or running and no wake is due."""
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            # One statement, so a wake landing between two counts is not missed.
-            busy = sql("""SELECT (SELECT count(*) FROM runs WHERE status IN ('queued','running'))
-                + (SELECT count(*) FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL
-                    AND delivered_run IS NULL)""")
-            if busy == "0":
-                return
-            time.sleep(.1)
-        raise AssertionError("Role messages did not settle")
+        # One statement, so a wake landing between two counts is not missed.
+        until(lambda: sql("""SELECT (SELECT count(*) FROM runs WHERE status IN ('queued','running'))
+            + (SELECT count(*) FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL
+                AND delivered_run IS NULL)""") == "0", "role messages to settle", timeout)
 
     def rows(where):
         return json.loads(sql(f"""SELECT coalesce(json_agg(m ORDER BY m.created_at),'[]') FROM (
@@ -121,10 +103,7 @@ def exercise(h, project, fresh):
     # ---- The person writes to a woken turn as it ends: who asked gets both answers.
     home = Path(h.env["CODEX_HOME"])
     late = turn("DEV", send({"to": "ADM", "kind": "request", "body": "Which image now?\nROLE_MSG late"}))
-    until = time.monotonic() + 30
-    while not (home / "msg-late.started").exists():
-        assert time.monotonic() < until, "ADM was not woken"
-        time.sleep(.1)
+    until(lambda: (home / "msg-late.started").exists(), "ADM was not woken")
     asked, = rows(f"from_run='{late['id']}'")
     woken = {"id": asked["woke_run"], "conversation_id": asked["to_conversation"]}
     api(f"runs/{woken['id']}/steer", h.update("ROLE_MSG say Keep the old one too."))
@@ -371,20 +350,11 @@ def exercise(h, project, fresh):
         first = api(f"projects/{pid}/runs", {"kind": "ask", "conversation_id": dev["conversation_id"],
                     "prompt": "HOLD:prio-a " + send({"to": "ADM", "kind": "escalation",
                                                      "body": "Is the cache shared?\nROLE_MSG answer"})})
-        until = time.monotonic() + 20
-        while not (holds / "prio-a.started").exists():
-            assert time.monotonic() < until, "the held turn never started"
-            time.sleep(.05)
+        until(lambda: (holds / "prio-a.started").exists(), "the held turn never started", timeout=20)
         memory.write_text("512")
         (holds / "prio-a").touch()
         finished(first)
-        until = time.monotonic() + 20
-        while True:
-            woke = rows(f"from_run='{first['id']}'")[0]["woke_run"]
-            if woke:
-                break
-            assert time.monotonic() < until, "the escalation never queued a turn"
-            time.sleep(.05)
+        woke = until(lambda: rows(f"from_run='{first['id']}'")[0]["woke_run"], "the escalation to queue a turn")
         person = api(f"projects/{pid}/runs", {"kind": "ask", "conversation_id": pln["conversation_id"],
                                              "prompt": "ROLE_MSG check"})
         time.sleep(.5)

@@ -203,8 +203,12 @@ async fn configure(
     if !old.can_edit || (rebind && !old.can_bind) {
         return Err(denied());
     }
-    if old.revision != input.revision {
-        return Err(conflict("GitHub settings changed. Reload before saving."));
+    // The last choice of checks wins. Another repository is authority: it
+    // replaces only the one the person saw.
+    if rebind && old.revision != input.revision {
+        return Err(conflict(
+            "The connected repository changed. Look at it before you change it.",
+        ));
     }
     input.validate()?;
     if rebind {

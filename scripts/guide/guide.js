@@ -4,7 +4,6 @@ const root = document.documentElement
 const dialog = $('dialog')
 const search = $('.filters input')
 const statusFilter = $('.filters select')
-const reference = $('#v1 input')
 const groups = all('.group')
 const articles = all('article')
 const pages = all('.page')
@@ -34,42 +33,10 @@ function reset(status = '') {
   filter()
 }
 
-function filterOriginal() {
-  const words = reference.value.toLowerCase().trim().split(/\s+/)
-  let count = 0
-  for (const section of all('#v1 section')) {
-    const title = section.querySelector('h2').textContent
-    let subtitle
-    section.hidden = true
-    for (const block of section.children) {
-      if (block.matches('h2')) continue
-      if (block.matches('h3')) {
-        subtitle = block
-        subtitle.hidden = true
-        continue
-      }
-      const lines = block.matches('table') ? block.querySelectorAll('tbody tr') : [block]
-      block.hidden = true
-      for (const line of lines) {
-        const text = [title, subtitle?.textContent, line.textContent].join(' ').toLowerCase()
-        line.hidden = !words.every(term => text.includes(term))
-        if (line.hidden) continue
-        count++
-        block.hidden = false
-        section.hidden = false
-        if (subtitle) subtitle.hidden = false
-      }
-    }
-  }
-  $('#v1 output').textContent = reference.value ? count + (count === 1 ? ' match' : ' matches') : ''
-  $('#v1 .empty').hidden = count !== 0
-}
-
 function updateResults() {
   const hash = '#' + current.id
   if (location.hash !== hash) history.replaceState(null, '', hash)
-  if (current.id === 'v1') filterOriginal()
-  else filter()
+  filter()
   // Use the ordinary flow position above the sticky toolbar. Its own
   // bounding box moves as the operator reads through a long result set.
   const filters = current.querySelector('.filters')
@@ -113,22 +80,15 @@ function navigate() {
   if (!target?.closest('.page')) target = current
   headings = Array.from(current.querySelectorAll('section'))
   for (const page of pages) page.hidden = page !== current
-  if (target.id === 'linux-checks') target.open = true
   for (const link of all('.bar nav a')) {
     if (link.hash === '#' + current.id) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-  const label = current.id === 'v1' ? 'Search original Subfloor' : 'Search requirements'
-  $('#find').setAttribute('aria-label', label)
-  $('#find').title = label + ' (/)'
   if (target.closest('.statuses')) {
     reset(target.id.slice(7))
     target = $('#checklist')
   } else if (target.matches('.group, article') && target.hidden) {
     reset()
-  } else if (current.id === 'v1' && target.closest('[hidden]')) {
-    reference.value = ''
-    filterOriginal()
   }
   if (target === current) scrollTo(0, 0)
   else target.scrollIntoView()
@@ -233,17 +193,7 @@ function printImages() {
   }
   return images
 }
-const checks = $('#linux-checks')
-let checksOpen
-window.addEventListener('beforeprint', () => {
-  checksOpen ??= checks.open
-  checks.open = true
-  printImages()
-})
-window.addEventListener('afterprint', () => {
-  if (checksOpen !== undefined) checks.open = checksOpen
-  checksOpen = undefined
-})
+window.addEventListener('beforeprint', printImages)
 $('#print').onclick = async function () {
   this.disabled = true
   await Promise.allSettled(printImages().map(image => image.decode()))

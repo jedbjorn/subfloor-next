@@ -4,6 +4,7 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
+  import { merged } from './lastSave'
   import { Button, Field, Segmented } from './lib/ui'
 
   let { settings, saved }: {
@@ -46,9 +47,12 @@
     busy = true
     error = ''
     try {
-      const { revision, repository } = original
-      saved(await api<GitHubSettings>('/projects/' + ws.project!.id + '/github', {
-        revision, repository, ci, required: ci === 'required' ? required : [],
+      const path = '/projects/' + ws.project!.id + '/github'
+      const fields = ({ ci, required }: Pick<GitHubSettings, 'ci' | 'required'>) => ({ ci, required })
+      const live = await api<GitHubSettings>(path)
+      const save = merged(fields(original), { ci, required }, fields(live))
+      saved(await api<GitHubSettings>(path, {
+        revision: original.revision, repository: original.repository, ci: save.ci, required: save.ci === 'required' ? save.required : [],
       }))
     } catch (e) { error = message(e) }
     finally { busy = false }

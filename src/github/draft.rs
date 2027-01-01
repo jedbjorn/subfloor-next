@@ -16,6 +16,7 @@ use super::{
 use crate::{
     App,
     changes::{About, What},
+    loops::{On, backoff, run_loop},
     vault::{detect, scrub},
 };
 use serde_json::{Value, json};
@@ -27,7 +28,7 @@ use uuid::Uuid;
 /// Seconds before a failed push or call is tried again, doubling to an hour.
 const RETRY: (f64, f64) = (60.0, 3600.0);
 /// Tries for one round before the note stays until something changes.
-const TRIES: i32 = 8;
+const TRIES: i32 = 7;
 /// The longest the loop sleeps without looking at the table.
 const TICK: f64 = 30.0;
 /// The end of the failing checks' output one prompt gets, all together.
@@ -76,7 +77,7 @@ async fn keep<'e>(db: impl PgExecutor<'e>, run: Uuid, due: bool) -> sqlx::Result
     Ok(())
 }
 
-pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
     // What was due or under way when the server stopped is due now.
     if let Err(e) = sqlx::query("UPDATE draft_pulls SET next_at=now() WHERE next_at IS NOT NULL")
         .execute(&app.db)
@@ -84,24 +85,18 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
     {
         eprintln!("Draft pull requests: could not resume: {e}");
     }
-    loop {
-        let wait = match tick(&app).await {
-            Ok(wait) => wait,
-            Err(e) => {
-                eprintln!("Draft pull requests paused: {e}");
-                watch::secs(TICK)
-            }
-        };
-        let wait = Duration::from_secs_f64(wait.clamp(0.02, watch::secs(TICK).max(0.02)));
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            _ = WAKE.notified() => {}
-            _ = stop.changed() => return,
-        }
-        if *stop.borrow() {
-            return;
-        }
-    }
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Draft pull requests",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, _, ()| Box::pin(async move { Ok(watch::due_in(tick(app).await?, TICK)) }),
+    )
+    .await;
 }
 
 /// Start what is due, each beside the others. Returns seconds until the next.
@@ -168,10 +163,8 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
             .fetch_one(&app.db)
             .await?;
             // Finished work waits for this pull request: it never gives up.
-            let next = (merging || failures < TRIES).then(|| {
-                let doubled = RETRY.0 * 2f64.powi(failures.clamp(1, 8) - 1);
-                watch::secs(doubled.min(RETRY.1))
-            });
+            let tries = (!merging).then_some(TRIES);
+            let next = backoff(failures, RETRY.0, RETRY.1, tries).map(watch::secs);
             let note = format!("Draft PR waiting · {note}");
             ended(app, run, turn, Some(&note), next).await?;
         }

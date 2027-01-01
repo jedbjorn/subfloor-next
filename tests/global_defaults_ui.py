@@ -1,4 +1,4 @@
-"""The Defaults tab and the project screens: integration.py --global-defaults-ui.
+"""The Defaults tab and the project screens: integration.py --global-defaults.
 SF_SCREENSHOTS keeps its pictures, 1920 and 640 px wide, light and dark."""
 import json
 import subprocess

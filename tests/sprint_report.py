@@ -6,7 +6,6 @@ import html
 import json
 import os
 import subprocess
-import sys
 import report_case as case
 
 
@@ -227,9 +226,8 @@ def exercise(h, project):
     assert planner["at_ms"] > history["at_ms"]
     assert 0 < planner["actual_seconds"] < history["actual_seconds"] == measured["seconds"]
     print("✓ Private HTTP interaction and arithmetic check failed on €360, then passed on €600", flush=True)
-    if "--report-ui" in sys.argv:
-        subprocess.run(["node", "tests/browser.mjs", str(h.port), "--report-ui",
-                        json.dumps({"project": pid, "run": rid})], check=True)
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--report-ui",
+                    json.dumps({"project": pid, "run": rid})], check=True)
     headers, online = request(path, raw=True)
     assert headers["content-type"].startswith("text/html")
     assert headers["cache-control"] == "no-store" and headers["referrer-policy"] == "no-referrer"

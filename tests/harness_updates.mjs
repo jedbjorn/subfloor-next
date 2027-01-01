@@ -1,12 +1,11 @@
 // Run with python3 -B tests/integration.py --harness-updates-ui
 import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync, renameSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { collaborator } from './sharing.mjs'
 import { openHelp } from './help.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, other, revision, pause, repo, users } = JSON.parse(payload)
 const home = dirname(repo)
@@ -20,8 +19,7 @@ const mode = value => {
 const origin = 'http://127.0.0.1:' + port
 const url = id => '/?tab=settings&settings=connections&project=' + id
 const endpoint = origin + '/api/harness-updates'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: {width:1366, height:850} })
 const phone = await browser.newPage({ viewport: {width:320, height:760} })
 const issues = []

@@ -65,7 +65,6 @@ struct Row {
     pinned_by: String,
     /// Epoch seconds.
     pinned_at: i64,
-    revision: i64,
 }
 
 pub struct Pin {
@@ -76,12 +75,11 @@ pub struct Pin {
     pub source: String,
     pub pinned_by: String,
     pub pinned_at: i64,
-    pub revision: i64,
 }
 
 pub async fn current(db: &sqlx::PgPool, c: &Component) -> sqlx::Result<Pin> {
     let row: Row = sqlx::query_as(
-        "SELECT version,sha256,size,signer,source,pinned_by,extract(epoch FROM pinned_at)::bigint AS pinned_at,revision
+        "SELECT version,sha256,size,signer,source,pinned_by,extract(epoch FROM pinned_at)::bigint AS pinned_at
          FROM component_pins WHERE component=$1 AND platform=$2 AND state='current'",
     )
     .bind(&c.id)
@@ -96,7 +94,6 @@ pub async fn current(db: &sqlx::PgPool, c: &Component) -> sqlx::Result<Pin> {
         source: row.source,
         pinned_by: row.pinned_by,
         pinned_at: row.pinned_at,
-        revision: row.revision,
     })
 }
 
@@ -311,7 +308,6 @@ async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<
 }
 
 pub enum AdoptError {
-    Stale,
     NotListed,
     Fetch(Problem),
     Db(sqlx::Error),
@@ -324,17 +320,11 @@ impl From<sqlx::Error> for AdoptError {
 }
 
 /// The owner's Use of a newer release from the live list.
-pub async fn adopt(
-    app: &App,
-    c: &Component,
-    version: Version,
-    revision: i64,
-    by: &str,
-) -> Result<(), AdoptError> {
+pub async fn adopt(app: &App, c: &Component, version: Version, by: &str) -> Result<(), AdoptError> {
     let _one = FETCH.lock().await;
     let pin = current(&app.db, c).await?;
-    if pin.revision != revision {
-        return Err(AdoptError::Stale);
+    if version == pin.version {
+        return Ok(());
     }
     let upstream = Upstream::new().map_err(|_| AdoptError::Fetch(Problem::Unreachable))?;
     let listed = match upstream.releases(c).await {

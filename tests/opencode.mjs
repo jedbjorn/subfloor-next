@@ -1,17 +1,15 @@
-// Driven by integration.py --opencode-ui with fixture executables and a private database.
+// Driven by integration.py --opencode with fixture executables and a private database.
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { pickModel, runsOn, pickPreset } from './model_field.mjs'
+import { launch } from './page.mjs'
 const [port, payload, mode] = process.argv.slice(2)
 const { project, other, repo, guest } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const url = origin + '/?project=' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop })

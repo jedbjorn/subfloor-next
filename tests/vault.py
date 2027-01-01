@@ -176,7 +176,9 @@ def check(h, project, fresh):
     error(f"vault/entries/{stash['id']}", {"name": "Deploy runbook"}, 400)
     assert api(f"vault/entries/{stash['id']}", {"revision": rev, "name": "Deploy runbook", "note": "",
                                                 "expires_at": soon}, remote=h.OWNER) == {"revision": rev + 1}
-    error(f"vault/entries/{stash['id']}", {"revision": rev, "note": "stale"}, 409)
+    # The last edit wins, whatever revision it was read at.
+    assert api(f"vault/entries/{stash['id']}", {"revision": rev, "note": ""}) == {"revision": rev + 2}
+    rev += 1
     row = entry("Deploy runbook")
     assert row["expires_at"].startswith(soon) and row["note"] == "" and row["version"] == 1
     assert row["revision"] == rev + 1
@@ -221,7 +223,7 @@ def check(h, project, fresh):
     edit(openai, {"models": ["gpt-5"]}, remote=h.OWNER)
     assert entry("OpenAI")["models"] == ["gpt-5"]
     assert sql("SELECT string_agg(remote::text, ',' ORDER BY id) FROM vault_events WHERE action='edit'") == \
-        "true,false,false,true,true,true,true,false,true"
+        "true,false,false,false,true,true,true,true,false,true"
     error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.OWNER)
     error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 404, remote=h.USER)
     error(f"vault/entries/{compat['id']}/delete", {"version": 4}, 409)
@@ -492,7 +494,7 @@ def research(h, get, entry, error, pid):
         assert put({"revision": start["revision"], "backend": "brave"}, 400) == NEEDS_KEY
         assert put({"revision": start["revision"], "backend": "searxng"}, 400)
         assert put({"revision": start["revision"], "backend": "brave", "extra": 1}, 400)
-        assert put({"revision": start["revision"] + 5, "backend": "native"}, 409)
+        assert put({"backend": "native"})["backend"] == "native"
         assert research_items() == []
 
         # Global only, one per scope, integrated with a last-4 hint.
@@ -533,7 +535,6 @@ def research(h, get, entry, error, pid):
         rev = settings()["revision"]
         chosen = put({"revision": rev, "backend": "brave"}, remote=h.OWNER)
         assert chosen["backend"] == "brave" and chosen["ready"] and chosen["revision"] == rev + 1
-        assert put({"revision": rev, "backend": "tavily"}, 409)
         assert sql("SELECT backend FROM research_settings") == "brave"
         assert sf("research", "web").stdout.strip() == "Brave"
         assert sf("research", "web", "tavily").stdout.strip() == "Tavily"

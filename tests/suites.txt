@@ -1,11 +1,11 @@
 # Every suite of tests/integration.py that uses no paid model, longest first.
-# One line is one run: a suite's flag without --, and further flags after it.
+# A suite is a line of tests/scenes.py, run with tests/integration.py --NAME.
 # "default" is the run without a flag, "pilot" is tests/pilot.py.
 # scripts/release/test-all runs them side by side. A new suite gets a line here.
-# Not here: browser-only combines workspace and history, reviewed-upgrade runs from tests/upgrade_review.py.
+# Not here: live uses a paid model, reviewed-upgrade runs from tests/upgrade_review.py.
 update
 browser
-context --browser
+context
 permissions
 desktop
 native-opencode
@@ -23,6 +23,7 @@ review-advice
 merge
 compaction
 testbox
+testbox-ui
 test-files
 test-files-ui
 pr-watch
@@ -30,7 +31,6 @@ checks
 plan-first
 role-starters
 messages
-testbox-ui
 units
 pilot
 conductor
@@ -38,30 +38,24 @@ progress
 handoff
 ssh-broker
 acceptance
-launch-form-ui
 maintenance-pr
 notify
 research
 vault
-acceptance-ui
 ops-ui
 ops-limits
-ops-limits-ui
 helpers
 ops-admin
-progress-ui
 limits-policy
 delivery-card
 job-wait
 default-leads
-default-leads-ui
 leftovers
 flags
 project-rules
 project-stars
 native-clean-start
 attach
-attach-ui
 position
 position-ui
 redline
@@ -70,34 +64,25 @@ stopped-unit
 worktrees
 private-details
 launch-form
-native-steering --native-helpers --native-units
+native-steering
 cleanup
 check-in-ui
 opencode
 components
-maintenance-pr-ui
 defaults
-defaults-ui
 global-defaults
-global-defaults-ui
 token-analytics
 docs
 native-oc-questions
 browser-pack
-families-ui
-helpers-ui
 questions
 thinking
 posture
 events
 github
-opencode-ui
-units-ui
 yolo
-checks-ui
 jobs
 packs
-questions-ui
 check-in
 escalation
 sprint-go-ui
@@ -108,12 +93,11 @@ event-intake
 harness-updates
 setup
 streams-ui
-report --report-ui
-teammates-ui
+report
 github-ui
 github-boundary
 git-status
-converter-ui --converter-desktop
+converter-desktop
 fleet
 role-handoff-ui
 specs-ui
@@ -124,15 +108,13 @@ evidence-ui
 outputs
 local-access
 converter-ui
-event-intake-ui
 exposure
 git-handoff
 research-views
 git-handoff-ui
 maintenance-ui
-notify-ui
 streams
-planner-records --planner-browser
+planner-records
 teammates
 member-keys
 native-claude-questions
@@ -148,7 +130,7 @@ communication-ui
 environments
 questions-cli
 references
-retries --browser
+retries
 routing
 sprint-go
 fleet-ui
@@ -187,10 +169,6 @@ disk
 disk-ui
 scheduler
 
-# Available by name. The combined UI runs and default cover these.
+# Available by name. default covers these.
 [focused]
-context
-report
-planner-records
-retries
 revoke

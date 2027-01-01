@@ -9,6 +9,7 @@
   import Users from '@lucide/svelte/icons/users'
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { filled, merged } from './lastSave'
   import InstructionText from './InstructionText.svelte'
 
   let { sections }: { sections: Snippet } = $props()
@@ -30,10 +31,9 @@
     everyone: boolean
     users: string[]
     enabled: boolean
-    revision: number
   }
   interface Catalog { members: string[]; skills: Skill[] }
-  type Draft = Omit<Skill, 'id' | 'revision' | 'roles'> & { id?: string; revision?: number; roles: string[] }
+  type Draft = Omit<Skill, 'id' | 'roles'> & { id?: string; roles: string[] }
 
   const bytes = (value: string) => new TextEncoder().encode(value).length
   const person = (login: string) => login === 'local' ? 'Host operator' : login
@@ -50,6 +50,7 @@
   let admin = $derived(ws.project!.role === 'admin')
   let data = $state.raw<Catalog>()
   let draft = $state<Draft>()
+  let opened: Skill | undefined
   let query = $state('')
   let scope = $state('all')
   let selected = $state(false)
@@ -85,11 +86,22 @@
   function edit(skill?: Skill) {
     if (!admin || skill?.builtin) return
     selected = !!skill && !skill.everyone
+    opened = skill
     draft = skill ? { ...skill, users: [...skill.users], roles: skill.roles?.length ? [...skill.roles] : [...ROLES] } : {
       name: '', description: '', body: '', users: [], everyone: true, roles: [...ROLES],
       trigger: 'manual', builtin: false, enabled: true,
     }
     editError = ''
+  }
+
+  /** What a save sends. No roles are every role, no people with `everyone` are all of them. */
+  const fields = ({ name, description, body, trigger, enabled, everyone, users, roles }: Omit<Skill, 'id' | 'builtin'>) =>
+    ({ name, description, body, trigger, enabled, everyone, users: everyone ? [] : users, roles: roles?.length ? roles : ROLES })
+  /** The list is read once: what a save leaves alone is read right before it. */
+  async function live(id: string) {
+    const skill = (await api<Catalog>(endpoint)).skills.find(s => s.id === id)
+    if (!skill) throw new Error('This skill is no longer there.')
+    return skill
   }
 
   async function save(e: SubmitEvent) {
@@ -98,7 +110,11 @@
     busy = true
     editError = ''
     try {
-      await api(endpoint, { ...draft, everyone: !selected, users: selected ? draft.users : [] })
+      const form = fields({ ...$state.snapshot(draft), everyone: !selected })
+      const save = opened ? merged(fields(opened), form, fields(await live(opened.id))) : form
+      // No one or no role left after two changes at once: then as this form has it.
+      await api(endpoint, { id: opened?.id, ...save, roles: filled(save.roles, form.roles),
+        users: save.everyone ? [] : filled(save.users, form.users) })
       draft = undefined
       query = ''
       scope = 'all'
@@ -111,7 +127,7 @@
     if (busy || !admin || skill.builtin) return
     busy = true
     try {
-      await api(endpoint, { ...skill, enabled: !skill.enabled })
+      await api(endpoint, { id: skill.id, ...fields(await live(skill.id)), enabled: !skill.enabled })
       await load()
     } catch (e) { error = message(e) }
     finally { busy = false }

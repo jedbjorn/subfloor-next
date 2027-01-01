@@ -1,4 +1,4 @@
-"""Offline adapters for --native-steering [--native-helpers] [--native-units] or --native-mixed.
+"""Offline adapters for --native-steering or --native-mixed.
 
 The real CLIs run with empty test profiles in a private loopback-only network.
 The application sees the same stdin/stdout pipes as it would in normal use.
@@ -65,7 +65,21 @@ def setup(env, root, providers=("codex","claude")):
         env[name] = str(wrapper)
 
 
-def exercise(root, request, wait_for, await_input, update, sql):
+def both(h,providers=("codex","claude")):
+    h.env["CODEX_HOME"]=str(Path(h.tmp)/"no-codex-home")  # Its setup replaces this.
+    setup(h.env,Path(h.tmp),providers)
+
+
+def codex(h):
+    both(h,("codex",))
+
+
+def claude(h):
+    both(h,("claude",))
+
+
+def exercise(h):
+    root, request, wait_for, await_input, update, sql = h.repo, h.request, h.wait_for, h.await_input, h.update, h.sql
     project=request("projects",{"name":"Calculator","path":str(root),
         "verify":"python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"})
     url="projects/"+project["id"]
@@ -135,12 +149,10 @@ def exercise(root, request, wait_for, await_input, update, sql):
     print("✓ Installed Codex started a job from an Ask, which could not write the project",flush=True)
     delivery["exercise"](root,project,request,wait_for,await_input,update,sql)
     roles["exercise"](root,project,request,update,sql)
-    if "--native-helpers" in sys.argv:
-        helpers["exercise"](root,project,request,wait_for)
-    if "--native-units" in sys.argv:
-        # One unit after another: a sprint from before the sprint branch.
-        sys.modules["__main__"].earlier_flow()
-        units["exercise"](root,project,request,wait_for,await_input,update,sql)
+    helpers["exercise"](root,project,request,wait_for)
+    # One unit after another: a sprint from before the sprint branch.
+    h.earlier_flow()
+    units["exercise"](root,project,request,wait_for,await_input,update,sql)
 
 
 def command_response(body, cmd):

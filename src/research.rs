@@ -36,7 +36,9 @@ use crate::{
     auth::Operator,
     bad,
     changes::{About, What},
-    conflict, missing,
+    conflict,
+    loops::{On, run_loop, until},
+    missing,
     vault::scrub,
 };
 use axum::{
@@ -502,14 +504,15 @@ pub(crate) async fn wait(app: &App, login: &str, id: Uuid, limit: Duration) -> A
 /// a row. What was queued stays queued.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE research_runs SET
-            status=CASE WHEN cancel_requested THEN 'cancelled' WHEN next_crash(crashes,started_at)>=$1 THEN 'failed' ELSE 'queued' END,
-            failure=CASE WHEN NOT cancel_requested AND next_crash(crashes,started_at)>=$1 THEN 'interrupted' END,
-            finished_at=CASE WHEN cancel_requested OR next_crash(crashes,started_at)>=$1 THEN now() END,
-            crashes=next_crash(crashes,started_at),restarts=restarts+1,searches=0,fetches=0
-         WHERE status='running'",
+        "UPDATE research_runs r SET
+            status=CASE n.verdict WHEN 'cancelled' THEN 'cancelled' WHEN 'stopped' THEN 'failed' ELSE 'queued' END,
+            failure=CASE n.verdict WHEN 'stopped' THEN 'interrupted' END,
+            finished_at=CASE WHEN n.verdict<>'again' THEN now() END,
+            crashes=n.crashes,restarts=restarts+1,searches=0,fetches=0
+         FROM (SELECT x.id,a.* FROM research_runs x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
+            WHERE x.status='running') n
+         WHERE n.id=r.id",
     )
-    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     Ok(())
@@ -570,20 +573,33 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
 }
 
 /// Admit queued runs as room frees up, until shutdown.
-pub(crate) async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
     const LEFT: &str =
         "SELECT EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))";
     crate::resume::reconnect(&app, LEFT).await;
-    while !*shutdown.borrow() {
-        if let Err(e) = admit_now(&app).await {
-            eprintln!("Could not start queued research: {e}");
-        }
-        tokio::select! {
-            _ = WAKE.notified() => {}
-            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-            _ = shutdown.changed() => {}
-        }
-    }
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Queued research",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
+                admit_now(app).await?;
+                let next: Option<f64> = sqlx::query_scalar(
+                    "SELECT extract(epoch FROM min(coalesce(wait_until,now()))-now())::float8
+             FROM research_runs WHERE status='queued'",
+                )
+                .fetch_one(&app.db)
+                .await?;
+                Ok(until(next, crate::scheduler::LOOK))
+            })
+        },
+    )
+    .await;
 }
 
 // ---- views ----

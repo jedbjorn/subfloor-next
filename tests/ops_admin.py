@@ -3,12 +3,12 @@ import json
 import re
 from pathlib import Path
 import subprocess
-import time
 import uuid
 
 from fixture_marks import halted
 import opencode
 import testbox
+from waiting import ended, until
 
 
 # Retain the normal fixture checks on harness permissions and handshakes.
@@ -232,9 +232,7 @@ def post_export(h, project, machine):
             trace.write_text("")
             arm.touch()
             turn = submit("Check once more", conversation_id=checked["conversation_id"])
-            until = time.monotonic() + 10
-            while not gate.exists() and time.monotonic() < until:
-                time.sleep(.02)
+            until(lambda: gate.exists(), timeout=10)
             assert gate.exists(), trace.read_text()
             assert h.sql("SELECT count(*) FROM box_leases WHERE holder_kind='upkeep' "
                          f"AND project_id='{project}' AND phase='releasing' AND why='Dev check'") == "1"
@@ -253,10 +251,11 @@ def post_export(h, project, machine):
             offline.unlink(missing_ok=True)
             # If the grant disappears, the turn can end while the host is
             # still returning the guest. Only cleanup may outlive that turn.
-            until = time.monotonic() + 15
-            while phase := h.sql(f"SELECT phase FROM box_leases WHERE machine_id='{machine}'"):
-                assert phase == "releasing" and time.monotonic() < until, phase
-                time.sleep(.05)
+            def returned():
+                phase = h.sql(f"SELECT phase FROM box_leases WHERE machine_id='{machine}'")
+                assert phase in ("", "releasing"), phase
+                return not phase
+            until(returned, "the return of the guest")
             assert h.sql(f"SELECT live AND state='idle' FROM test_boxes WHERE machine_id='{machine}'") == "t"
             assert trace.read_text().split() == ["status", "status"], trace.read_text()
         assert "private-check-output" not in (h.fixture_home / "ops-inputs.jsonl").read_text()
@@ -266,7 +265,8 @@ def post_export(h, project, machine):
     print("✓ Post-export device offline and grant rotation prevented all project transfers", flush=True)
 
 
-def exercise(h, project, fresh, root):
+def exercise(h, project, fresh):
+    root = h.repo
     api, cli, sql, wait = h.request, h.cli, h.sql, h.wait_for
     pid, other, local = project["id"], fresh["id"], project["machine_id"]
     url = f"projects/{pid}"
@@ -322,20 +322,14 @@ def exercise(h, project, fresh, root):
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
     assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["can"]
     job, = first["jobs"]
-    until = time.monotonic() + 15
-    while (receipt := api(f"jobs/{job['id']}"))["state"] in ("queued", "running"):
-        assert time.monotonic() < until, receipt
-        time.sleep(.1)
+    receipt = until(lambda: ((receipt := api(f"jobs/{job['id']}"))["state"] not in ("queued", "running")) and receipt, timeout=15)
     assert receipt["state"] == "succeeded" and receipt["wake"] == "off" and not receipt["follow_up"], receipt
     # An unkeyed ADM Ask can follow up, but remains advisory throughout.
     before = len(log())
     advise = wait(api(runs, {"role":"ADM", "kind":"ask", "prompt":"What is Local?",
                              "selection":{"provider":"codex","workload":"question"}}), "complete")
     cid = advise["conversation_id"]
-    until = time.monotonic() + 15
-    while len(history := api("state?conversation=" + cid)["runs"]) == 1:
-        assert time.monotonic() < until, history
-        time.sleep(.1)
+    history = until(lambda: (len(history := api("state?conversation=" + cid)["runs"]) != 1) and history, timeout=15)
     parent, child = history
     assert parent["job_wake"] == "queued" and child["job_parent"] == advise["id"]
     checked = wait(child, "complete")
@@ -472,14 +466,8 @@ def exercise(h, project, fresh, root):
         return run
 
     def guest_wait(run, status):
-        for _ in range(120):
-            turns = api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"]
-            item = next(t for t in turns if t["id"] == run["id"])
-            if item["status"] == status or item["status"] not in ("queued", "running"):
-                assert item["status"] == status, item
-                return item
-            time.sleep(.075)
-        raise AssertionError("Guest turn did not finish")
+        return ended(lambda: next(t for t in api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"]
+                                  if t["id"] == run["id"]), status)
 
     trust()
     role("admin")
@@ -505,10 +493,7 @@ def exercise(h, project, fresh, root):
     # identical rights cannot revive the old operation or its native chat.
     old = submit(reply("Hold admin request", request), conversation_id=asked["conversation_id"])
     held = api(runs, old, remote=h.USER)
-    for _ in range(120):
-        if log()[-1]["prompt"].endswith(old["prompt"]):
-            break
-        time.sleep(.05)
+    until(lambda: log()[-1]["prompt"].endswith(old["prompt"]))
     assert log()[-1]["prompt"].endswith(old["prompt"])
     role("user")
     role("admin")

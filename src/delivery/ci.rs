@@ -8,7 +8,6 @@
 //! approved, and only the merge waits. A check that goes red after that
 //! reopens the same work for a repair round, on the same branch.
 use super::*;
-use crate::changes::What;
 
 /// The failing checks of a round.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -205,55 +204,30 @@ pub(super) const OPEN: &str = "FROM runs r
            AND p.environment_revision=r.environment_revision AND e.named_checks=r.named_checks
            AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)";
 
-/// Checks went red on an approved run's pull request: queue the same work
-/// again for a repair round. Only while its approval still stands, nothing
-/// merged, the chat has not moved on, and the worktree and dev settings are
-/// the ones REV approved. Otherwise the run stays approved and shows them.
+/// Checks went red on an approved run's pull request: take the same work up
+/// again for a repair round. Where that cannot be it stays approved and shows
+/// them.
 pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
-    let open = format!("SELECT r.delivery,r.worktree {OPEN}");
-    let found = sqlx::query_as::<_, (Json<Plan>, String)>(&open)
+    let found = sqlx::query_scalar::<_, Json<Plan>>(&format!("SELECT r.delivery {OPEN}"))
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-    let Some((Json(plan), worktree)) = found else {
+    let Some(Json(plan)) = found.filter(|plan| plan.repairs > 0) else {
         return Ok(());
     };
     let Some(round) = plan.rounds.last() else {
         return Ok(());
     };
-    let Some(failing) = crate::github::draft::red(app, id, &round.tree, false).await else {
+    let red = crate::github::draft::red(app, id, &round.tree, false).await;
+    let Some(failing) = red.filter(|failing| !round.judged(failing)) else {
         return Ok(());
     };
-    if plan.repairs == 0 || round.judged(&failing) {
-        return Ok(());
-    }
-    crate::worktrees::open_for(app, id).await?;
-    if !runner::worktree_is(std::path::Path::new(&worktree), &round.tree).await {
-        return Ok(());
-    }
-    let mut tx = app.db.begin().await?;
-    let still = sqlx::query_as::<_, (Json<Plan>, String)>(&format!(
-        "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
-    ))
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((Json(mut plan), _)) = still else {
-        return Ok(());
+    let line = "Checks failed on GitHub. Queued to repair them.";
+    let change = |plan: &mut Plan| {
+        plan.turn_back(failing);
+        plan.stage = "resuming".into();
     };
-    plan.turn_back(failing);
-    plan.stage = "resuming".into();
-    sqlx::query(
-        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,
-            progress='Checks failed on GitHub. Queued to repair them.' WHERE id=$1",
-    )
-    .bind(id)
-    .bind(Json(&plan))
-    .execute(&mut *tx)
-    .await?;
-    card::take_back(&mut tx, id, &plan).await?;
-    tx.commit().await?;
-    app.changed_in(What::around(id));
-    crate::scheduler::wake();
-    Ok(())
+    sync::take_up(app, id, &round.tree, line, change)
+        .await
+        .map(drop)
 }

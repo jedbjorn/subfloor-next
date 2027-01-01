@@ -5,7 +5,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 
-def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
+def exercise(h, project, fresh):
+    continuity(h, project)
+    request, wait_for, sql, user = h.request, h.wait_for, h.sql, h.USER
+    pid, other = project["id"], fresh["id"]
     url = f"projects/{pid}"
     selection = {"provider": "codex", "workload": "question", "model": "first"}
 
@@ -35,7 +38,7 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
         assert after["revision"] == before["revision"] + 1 and plan_revision() == revision + 1
         assert after["decisions"] == [current]
         assert next(f for f in request(url + "/plan")["features"] if f["id"] == second)["decisions"] == [current]
-        request(url + "/features", before, status=409)
+        assert before["decisions"] == [prior]
         request(url + "/features", {**after, "decisions": [prior]}, status=400)
         states = {d["id"]: d["status"] for d in request("state?project=" + pid)["decisions"]}
         assert prior not in states and states[unrelated] == "active"
@@ -60,6 +63,21 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     with ThreadPoolExecutor(2) as pool:
         winners = list(filter(None, pool.map(replace, ("A", "B"))))
     assert len(winners) == 1 and feature()["decisions"] == winners
+    # Retiring takes a decision off its cards. Where an earlier version left the link, a save
+    # that leaves it alone goes through. Taken off, it cannot be linked again.
+    gone = publish("Out of force while the card is open")
+    card = next(f for f in request(url + "/plan")["features"] if f["id"] == second)
+    both = card["decisions"] + [gone]
+    linked = f"SELECT count(*) FROM feature_decisions WHERE feature_id='{second}'"
+    request(url + "/features", {**card, "decisions": both})
+    request(f"entries/{gone}/retire", {})
+    assert sql(linked) == "1"
+    sql(f"INSERT INTO feature_decisions VALUES('{second}','{gone}')")
+    request(url + "/features", {**card, "title": "Unicode display, reworded", "decisions": both})
+    assert sql(linked) == "2"
+    request(url + "/features", card)
+    assert sql(linked) == "1"
+    request(url + "/features", {**card, "decisions": both}, status=400)
     print("✓ Replacements preserve linked instructions under 21 newer rules, stale edits and competing writes", flush=True)
 
     # Real fixture output and patch, then enough completed turns to cross
@@ -117,18 +135,17 @@ def exercise(request, wait_for, sql, pid, other, user, browser_port=None):
     request(f"state?project={other}&conversation={archived}", status=404, remote=user)
     print("✓ Authorized historical links across 501 newer chats and 105 turns, expiry and private cross-project denial", flush=True)
 
-    if browser_port:
-        # A fresh workspace legitimately selects the most recent chat.
-        # Use a different valid chat for the mismatched output link.
-        wrong = next(c["id"] for c in recent["conversations"] if c["id"] != recent["conversation_id"])
-        fixture = {"project": pid, "conversation": cid, "review": rid, "outputs": outputs, "feature": fid,
-                   "replaced": winners[0], "wrong": wrong}
-        subprocess.run(["node", "tests/browser.mjs", str(browser_port), "--context", json.dumps(fixture)], check=True)
+    # A fresh workspace legitimately selects the most recent chat.
+    # Use a different valid chat for the mismatched output link.
+    wrong = next(c["id"] for c in recent["conversations"] if c["id"] != recent["conversation_id"])
+    fixture = {"project": pid, "conversation": cid, "review": rid, "outputs": outputs, "feature": fid,
+               "replaced": winners[0], "wrong": wrong}
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--context", json.dumps(fixture)], check=True)
 
 
-def stopped_delivery(h, pid):
+def stopped_delivery(h, project):
     """Stop during independent review: the only editing thread belongs to DEV."""
-    url = f"projects/{pid}/runs"
+    url = f"projects/{project['id']}/runs"
     lead = {"provider": "codex", "workload": "big", "model": "standard"}
     work = h.request(url, {"kind": "build", "prompt": "Fix arithmetic REV_WAIT", "selection": lead,
                            "reviewer": {"provider": "claude", "workload": "medium", "model": "sonnet"}})

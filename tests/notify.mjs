@@ -1,19 +1,15 @@
-// Driven by integration.py --notify-ui. All remote pages use the private fixture socket.
+// Driven by integration.py --notify. All remote pages use the private fixture socket.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { openHelp } from './help.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, phase, payload] = process.argv.slice(2)
-const { project, repo, owner, member, revision, click, run, conversation } = JSON.parse(payload)
+const { project, repo, owner, member, click, run, conversation } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const admin = '/?project=' + project + '&tab=admin&admin=Maintenance'
 const endpoint = origin + '/api/projects/' + project
 const setting = endpoint + '/maintenance/notify'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu',
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] })
+const browser = await launch('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop, serviceWorkers: 'block' })
@@ -87,7 +83,7 @@ async function optIn() {
   await summary.getByText('On').waitFor()
   await page.reload()
   await summary.getByText('On').waitFor()
-  assert.deepEqual(posts, [{enabled:true, revision}])
+  assert.deepEqual(posts, [{enabled:true}])
   await page.setViewportSize(desktop)
   await pickup('Accepted by ntfy')
   await summary.click()

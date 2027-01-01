@@ -11,9 +11,9 @@ import time
 import uuid
 
 
-def projects(ctx, root):
+def projects(ctx):
     """Two directories and memberships for the host and browser fixtures."""
-    fresh = root.parent / "fresh"
+    root, fresh = ctx.repo, ctx.repo.parent / "fresh"
     fresh.mkdir()
     ctx.sql(f"""
         INSERT INTO projects(name,path,mode,dev,verify)
@@ -57,7 +57,8 @@ def observe(*paths):
         os.close(fd)
 
 
-def exercise(ctx, project, fresh):
+def exercise(ctx):
+    project, fresh = projects(ctx)
     api, sql = ctx.request, ctx.sql
     path = "outputs/disk"
     pid = project["id"]

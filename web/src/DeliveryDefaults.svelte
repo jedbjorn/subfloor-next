@@ -3,11 +3,12 @@
   import DevSetup from './DevSetup.svelte'
   import SourceLine from './SourceLine.svelte'
   import { devSetup } from './devSetup.svelte'
-  import { direct, quality, suggested, unitChoices, type DeliveryDefaults, type Part, type Policy, type Slot } from './deliveryDefaults'
+  import { direct, quality, suggested, unitChoices, type DeliveryDefaults, type DeliveryPolicies, type Part, type Policy, type Slot } from './deliveryDefaults'
   import { helperChoices, helperLabel, fallbackLabel } from './mixed'
   import { workloads } from './models.svelte'
-  import { api, ApiError, message, type Source, type UnitLimit } from './api'
+  import { api, message, type Source, type UnitLimit } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { mergedPart } from './lastSave'
   import { Button, Checkbox, Dialog, Picker, Segmented } from './lib/ui'
 
   // A project's own delivery defaults, or with `global` the person's for every project without its own.
@@ -26,12 +27,9 @@
   const slots = ['quick', 'medium', 'big'] as const
   const parts: Part[] = [...slots, 'sprint', 'review_rounds']
   const presets = () => scope ? ws.data!.global_presets : undefined
-  const options = helperChoices(presets())
+  let options = $derived(helperChoices(presets()))
   let busy = $state(false)
   let error = $state('')
-  let selected = $derived(slots.some(slot => values[slot].helpers.length))
-  let stale = $derived(JSON.stringify(original) !== JSON.stringify(now()) ||
-    (selected && JSON.stringify(helperChoices(presets())) !== JSON.stringify(options)))
   let needsDrive = $derived(!scope && (!ws.project!.live_drive.trim() || !ws.project!.verify.trim()))
   let changed = $derived(JSON.stringify(values) !== JSON.stringify(original))
 
@@ -51,20 +49,21 @@
   }
 
   async function save() {
-    if (busy || ws.stale || stale || !changed) return
+    if (busy || ws.stale || !changed) return
     busy = true
     error = ''
     // Only what this scope sets. The rest follows.
-    const defaults = Object.fromEntries(parts.filter(part => values.sources[part] === mine).map(part => [part, values[part]]))
+    const form = $state.snapshot(values), live = now()
+    const set = (all: DeliveryPolicies, part: Part) => ({ value: all[part], source: all.sources[part] })
+    const defaults = Object.fromEntries(parts.map(part => [part, mergedPart(set(original, part), set(form, part), set(live, part))] as const)
+      .filter(([, { source }]) => source === mine).map(([part, { value }]) => [part, value]))
     try {
-      if (scope) await api('/defaults/delivery', { user, expected: original, defaults })
+      if (scope) await api('/defaults/delivery', { user, defaults })
       else await api('/projects/' + project + '/delivery-defaults', { project, user, expected: original, defaults })
       await ws.refresh()
       close(true)
-    } catch (e) {
-      error = message(e)
-      if (e instanceof ApiError && e.status === 409) await ws.refresh()
-    } finally { busy = false }
+    } catch (e) { error = message(e) }
+    finally { busy = false }
   }
 </script>
 
@@ -144,11 +143,10 @@
     {/if}
   </div>
   {#snippet footer()}
-    {#if stale}<p class="warn small">Settings changed. Reopen delivery defaults before saving.</p>{/if}
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     <div class="actions">
       <Button disabled={busy} onclick={() => close()}>Cancel</Button>
-      <Button variant="primary" disabled={busy || ws.stale || stale || !changed} onclick={save}>Save defaults</Button>
+      <Button variant="primary" disabled={busy || ws.stale || !changed} onclick={save}>Save defaults</Button>
     </div>
   {/snippet}
 </Dialog>
@@ -178,5 +176,4 @@
   summary { cursor: pointer; color: var(--accent) }
   label { min-height: 30px }
   label > :global(.picker) { flex: none; width: auto; margin-left: auto }
-  .warn.small { padding: 6px 18px }
 </style>

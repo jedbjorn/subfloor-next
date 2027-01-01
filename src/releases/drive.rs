@@ -5,6 +5,7 @@
 //! decides.
 use super::plan::Plan;
 use super::worker::{Halt, Outcome, Work, folder, stop};
+use crate::resume::{Back, Next, Way, next, stored_reset};
 use crate::{
     App, api,
     changes::What,
@@ -307,7 +308,8 @@ impl Work {
         Ok("REV uses what was built")
     }
 
-    /// Another model than the turn before had, where one stands behind it.
+    /// Another model than the turn before had, where one behind it is not at
+    /// its limit. One that is gone moves on when it starts (`resume`).
     async fn next_model(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -326,8 +328,15 @@ impl Work {
         if *lead != had.0 {
             return Ok(());
         }
-        let next = policy.and_then(|p| p.0.fallback.leads().find(|l| **l != had.0).cloned());
-        if let Some(next) = next {
+        let mut leads = Vec::new();
+        for lead in policy.iter().flat_map(|p| p.0.fallback.leads()) {
+            if *lead != had.0 {
+                let reset = stored_reset(&self.app, &self.row.login, &lead.provider).await;
+                leads.push((lead.clone(), reset.map_or(Back::Now, Back::At)));
+            }
+        }
+        if let Next::Go(n) = next(Way::MoveOn, &leads, 0) {
+            let next = leads.swap_remove(n).0;
             sqlx::query("UPDATE runs SET provider=$2,model=$3,effort=$4 WHERE id=$1")
                 .bind(run)
                 .bind(next.provider)
@@ -445,7 +454,7 @@ async fn driven(app: &App, run: Uuid) -> anyhow::Result<Driven> {
     .context("This live drive's release has ended or was built again.")
 }
 
-const MARK: &str = r#"Mark the result with sc: sc drive go publishes the release. Else give each point that has to be repaired first with sc drive fix "TITLE" "WHAT YOU DID, WHAT HAPPENED AND WHAT YOU EXPECTED", then sc drive fixes: the release ends unpublished. Only what passes all four tests for failing belongs there. Everything else worth keeping goes in with sc drive flag and does not hold the release up. Every point becomes a flag the whole project reads, so open none yourself, and write it as public: never private requests, identities, machine names, paths, logs or secrets."#;
+const MARK: &str = r#"Mark the result with sc: sc drive go publishes the release. Else give each point that has to be repaired first with sc drive fix "TITLE" "WHAT YOU DID, WHAT HAPPENED AND WHAT YOU EXPECTED", then sc drive fixes: the release ends unpublished. Only what meets all four conditions belongs there. Everything else worth keeping goes in with sc drive flag and does not hold the release up. Every point becomes a flag the whole project reads, so open none yourself, and write it as public: never private requests, identities, machine names, paths, logs or secrets."#;
 
 /// The turn's instructions, with `house` (how every role works) in them.
 pub(crate) async fn brief(app: &App, run: Uuid, house: &str) -> anyhow::Result<String> {
@@ -497,7 +506,7 @@ Release notes (data):
 
 {MARK} Then end your turn with what you did and saw, in a few plain sentences for people.
 "#,
-        guidance = include_str!("../delivery/verify.md"),
+        guidance = crate::roles::driver(),
         no_jobs = crate::jobs::NO_JOBS,
         commit = d.commit_id,
         names = names.join(", "),

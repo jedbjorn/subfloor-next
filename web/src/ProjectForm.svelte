@@ -15,6 +15,7 @@
   import { commandHints, commandModes } from './commands'
   import { drainNotice, modeNames, modeSeats } from './team'
   import { workspace as ws } from './workspace.svelte'
+  import { merged } from './lastSave'
   import MachineFields from './MachineFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { registration, kinds, platforms, type Fleet, type ServerMachine } from './environments'
@@ -25,9 +26,9 @@
   let create = $state(false)
   let path = $state(initial?.path ?? '')
   let name = $state(initial?.name ?? '')
-  let dev = $state(initial?.dev ?? 'Local')
-  let target = $state(initial?.machine_id ?? '')
-  let revision = $state(initial?.environment_revision)
+  // A saved project's dev target is chosen in Environments: this form follows it.
+  let dev = $derived(project?.dev ?? 'Local')
+  let target = $derived(project?.machine_id ?? '')
   let fleet = $state.raw<ServerMachine[]>([])
   let machine = $state(registration())
   let registering = $derived(target === 'tailscale')
@@ -58,11 +59,20 @@
   }))
   // Running work finishes on the seats a smaller team drains. Nothing is cancelled.
   let drain = $derived(project && mode !== project.mode ? drainNotice(project, mode) : '')
+  // The form follows what is saved, except for what the person is changing.
+  const fields = ({ name, verify, mode }: Project) => ({ name, verify, mode })
+  let opened = initial && fields(initial)
+  $effect(() => {
+    const live = project && fields(project)
+    untrack(() => {
+      if (opened && live) ({ name, verify, mode } = merged(opened, { name, verify, mode }, live))
+      opened = live
+    })
+  })
   let busy = $state(false)
   let error = $state('')
   let saved = $state(false)
-  let changed = $derived(!project || name !== project.name || dev !== project.dev ||
-    verify !== project.verify || mode !== project.mode)
+  let changed = $derived(!project || name !== project.name || verify !== project.verify || mode !== project.mode)
   let readonly = $derived(project && project.role !== 'admin')
   let needsCommand = $derived(!!project?.check_labels?.length && !verify.trim())
 
@@ -95,7 +105,7 @@
     error = ''
     try {
       const result = await api<Project>(project ? '/projects/' + project.id : '/projects', {
-        name: name.trim(), verify: verify.trim(), mode, environment_revision: revision,
+        name: name.trim(), verify: verify.trim(), mode, environment_revision: project?.environment_revision,
         ...(project && { commands }),
         ...(registering ? { registration: { ...machine, kind: target } } : { target_id: target || undefined }),
         ...(!project && { path: path.trim() }),
@@ -103,9 +113,6 @@
       })
       if (project) {
         name = result.name
-        dev = result.dev
-        target = result.machine_id
-        revision = result.environment_revision
         verify = result.verify
         await ws.refresh()
         saved = true
@@ -187,9 +194,7 @@
           <button type="button" class="link" onclick={() => ws.navigate({tab: 'Admin'})}>Manage environments</button>
         {/if}
       </div>
-      {#if revision !== project.environment_revision}
-        <p class="warn small">The target changed. Reopen Settings to load the latest check.</p>
-      {:else if project.dev_paused}
+      {#if project.dev_paused}
         <p class="warn small">New builds and sprints are paused for maintenance.</p>
       {/if}
     </div>

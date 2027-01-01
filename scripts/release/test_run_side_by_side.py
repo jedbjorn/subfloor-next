@@ -44,16 +44,25 @@ class SelectionTest(unittest.TestCase):
             else:
                 self.assertEqual(command[2], "tests/integration.py")
                 self.assertEqual(resolve(command[3:]), name)
-        for name in ("default", "report --report-ui", "planner-records --planner-browser",
-                     "converter-ui", "converter-ui --converter-desktop", "context --browser", "retries --browser"):
-            self.assertIn(name, together)
         self.assertEqual(resolve([]), "default")
-        for direct in ("live", "reviewed-upgrade", "browser-only", "native-steering --native-units"):
-            self.assertEqual(resolve(("--" + direct).split()), direct)
+        for direct in ("live", "reviewed-upgrade"):
+            self.assertNotIn(direct, names)
+            self.assertEqual(resolve(["--" + direct]), direct)
+
+    def test_every_scene_is_listed_and_its_functions_exist(self):
+        import ast
+        from scenes import SCENES
+        from suites import listed
+        self.assertEqual({name for part in listed() for name in part} - {"pilot"}, set(SCENES) - {"live", "reviewed-upgrade"})
+        for name, scene in SCENES.items():
+            for wanted, default in [(w, "exercise") for w in scene.runs] + [(w, "install") for w in scene.stand_ins]:
+                module, _, function = wanted.partition(".")
+                tree = ast.parse((ROOT / "tests" / (module + ".py")).read_text())
+                self.assertIn(function or default, {d.name for d in tree.body if isinstance(d, ast.FunctionDef)}, (name, wanted))
 
     def test_refused_before_build_or_setup(self):
         from suites import resolve
-        for bad in ("conversation", "report-ui", "planner-browser", "reprot", "report --planner-browser"):
+        for bad in ("conversation", "report-ui", "reprot", "report --planner-browser"):
             with self.assertRaises(SystemExit):
                 resolve(("--" + bad).split())
             with patch.object(sys, "argv", ["test-all", "default", bad]), redirect_stderr(StringIO()):
@@ -81,9 +90,9 @@ class SelectionTest(unittest.TestCase):
 
     def test_full_only_and_each_group_gates_release(self):
         units = {"host-unit", "desktop-unit", "web-unit", "runner-unit"}
-        code, _, calls = self.plan("report --report-ui", "retries")
+        code, _, calls = self.plan("report", "retries")
         self.assertEqual(code, 0)
-        self.assertCountEqual(calls, ["report+report-ui", "retries"])
+        self.assertCountEqual(calls, ["report", "retries"])
         for broken in units:
             code, summary, calls = self.plan(broken=broken)
             self.assertEqual(code, 1)
@@ -91,7 +100,7 @@ class SelectionTest(unittest.TestCase):
             self.assertEqual(set(calls[:4]), units, "unit tests go first")
             self.assertEqual([c for c in calls[4:] if c in units], [broken], "and once, but for the retry")
             self.assertEqual(calls.count("default"), 1)
-            self.assertTrue({"report", "planner-records", "retries", "revoke", "context"}.isdisjoint(calls))
+            self.assertTrue({"revoke", "live", "reviewed-upgrade"}.isdisjoint(calls))
 
 
 class WidthTest(unittest.TestCase):

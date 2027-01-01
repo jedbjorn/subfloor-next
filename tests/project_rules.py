@@ -11,11 +11,11 @@ import json
 from pathlib import Path
 import subprocess
 import threading
-import time
 import uuid
 
 import opencode
 import ops_admin
+from waiting import until
 
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -182,10 +182,7 @@ def exercise(h, project, fresh):
         api(url + "/rules", {"id": cents, "body": EUROS})
         closed.clear()
         api(url + "/new-chat", {"role": "DEV"})
-        until = time.monotonic() + 40
-        while sql(f"SELECT status FROM chat_closings WHERE conversation_id='{first['conversation_id']}'") != "done":
-            assert time.monotonic() < until
-            time.sleep(.05)
+        until(lambda: sql(f"SELECT status FROM chat_closings WHERE conversation_id='{first['conversation_id']}'") == "done", timeout=40)
         if selection is not OPENCODE:
             home = homes[selection is CLAUDE]
             closed.extend(json.loads(line) for line in (home / "fixture-closings").read_text().splitlines()[-1:])

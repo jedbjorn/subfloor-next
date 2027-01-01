@@ -150,7 +150,7 @@ impl Adviser {
         let mut advice = Advice {
             lines: format!(
                 "{}Jev's timing advice (mean across evidence groups):\nReview round {number}. Total {size}. Initial change and each update in order: {}.\n",
-                include_str!("timing.md"),
+                crate::roles::TIMING,
                 changes.join(" / ")
             ),
             findings: Vec::new(),

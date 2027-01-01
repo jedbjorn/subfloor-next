@@ -21,15 +21,12 @@ const publishedChapters = [
   ...chapters,
   { name: 'desktop', title: 'Desktop client', source: 'desktop/README.md' },
   { name: 'api', title: 'API reference', source: 'docs/API.md' },
-  { name: 'verification', title: 'Verification', source: 'docs/verification.md' },
   { name: 'interaction-posture', title: 'Interaction principles', source: 'docs/interaction-posture.md' },
-  { name: 'capabilities', title: 'Capability map', source: 'docs/capabilities.md' },
-  { name: 'role-posture', title: 'Role posture', source: 'docs/research/role-posture.md' },
 ]
 const publishedGroups = [
   ['Get started', ['start', 'install', 'desktop', 'tailscale']],
   ['Use Subfloor', ['workspace', 'models', 'delivery', 'jobs', 'admin']],
-  ['Reference', ['api', 'verification', 'interaction-posture', 'capabilities', 'role-posture']],
+  ['Reference', ['api', 'interaction-posture']],
 ]
 const extraPreviews = ['preview/checks-configure-phone.png', 'preview/revit-preview.png', 'preview/suggested-presets.png']
 const md = new MarkdownIt({ html: false })
@@ -102,7 +99,6 @@ function publishedResolver(docs, previews, guideHtml) {
     ['docs/workflows.md', 'guide/index.html'],
     ['docs/feature-guide.html', 'guide/index.html'],
     ['docs/requirements.md', 'guide/index.html#checklist'],
-    ['docs/research/v1-feature-parity.md', 'guide/index.html#v1'],
     ['docs/sprint-sample.html', 'examples/sprint-sample.html'],
     ['docs/thinking.html', 'examples/thinking.html'],
     ['web/public/mark.svg', 'mark.svg'],

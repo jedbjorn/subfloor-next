@@ -1,6 +1,6 @@
-// Run through integration.py --units-ui. Both browser contexts use the disposable host.
+// Run through integration.py --units. Both browser contexts use the disposable host.
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue } from './model_field.mjs'
+import { pickModel } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function units(page, browser, url, { project, title, question }, shot) {

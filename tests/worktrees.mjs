@@ -1,14 +1,11 @@
 // Driven by integration.py --worktrees: the line in Review about what was left
 // in a merged run's worktree, with its download, in both themes.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, run } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 try {
   const page = await browser.newPage({ viewport: { width: 1180, height: 860 } })
   page.setDefaultTimeout(7500)

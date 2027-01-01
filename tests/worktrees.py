@@ -15,9 +15,9 @@ import time
 import uuid
 from pathlib import Path
 
-import draft_pr
 import git_push
 import merge
+from waiting import until
 
 REPO = git_push.REPO
 WEEK = "interval '7 days'"
@@ -44,16 +44,6 @@ def exercise(h, project, fresh):
     git_push.expect(h, (root / "gh-login-token").read_text())
     codex = {"provider": "codex", "workload": "medium"}
     claude = {"provider": "claude", "model": "sonnet", "workload": "medium"}
-
-    def until(check, timeout=40, what="condition"):
-        try:
-            return merge.pr_watch.until(check, timeout, 0.05, what)
-        except AssertionError:
-            print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]))
-            print(sql("SELECT conversation_id,removed_at,restored_at,landed,tree,octet_length(patch) FROM worktree_states"))
-            print(sql("SELECT id,conversation_id,kind,status,progress,created_at FROM runs WHERE parent_run IS NULL ORDER BY created_at DESC LIMIT 12"))
-            print(sql("SELECT p.run_id,p.number,p.state,p.merge_wait,m.state,m.followed_at FROM pull_requests p LEFT JOIN merges m ON m.pull_request=p.id ORDER BY number"), flush=True)
-            raise
 
     def git(*args, at=repo):
         return merge.git(at, *args)
@@ -89,7 +79,7 @@ def exercise(h, project, fresh):
         return request(path + "/pull-requests")["pull_requests"].get(run["id"])
 
     def reviewed(run):
-        return until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], what="its pull request")
+        return until(lambda: (w := watch(run)) and w["reviewed"] and w["number"], "its pull request")
 
     def allow(run):
         number = reviewed(run)
@@ -98,10 +88,10 @@ def exercise(h, project, fresh):
     def land(run):
         allow(run)
         return until(lambda: sql(f"""SELECT m.merge_sha FROM merges m JOIN pull_requests p ON p.id=m.pull_request
-            WHERE p.run_id='{run['id']}' AND m.state='merged'"""), what="the merge")
+            WHERE p.run_id='{run['id']}' AND m.state='merged'"""), "the merge")
 
     def tidy(run, what="the worktree cleared away"):
-        until(lambda: gone(run), what=what)
+        until(lambda: gone(run), what)
 
     def looks(count=3):
         """The server looks every 0.3 seconds here."""
@@ -112,7 +102,7 @@ def exercise(h, project, fresh):
         hold_file.write_text(moment)
 
     def held(moment):
-        until(lambda: held_file.exists() and held_file.read_text() == moment, what="held at " + moment)
+        until(lambda: held_file.exists() and held_file.read_text() == moment, "held at " + moment)
 
     def go():
         hold_file.unlink()
@@ -257,7 +247,7 @@ def exercise(h, project, fresh):
     third = built({"third.txt": "third\n"})
     allow_first = threading.Thread(target=land, args=(third,))
     follow = work(None, "REV_HOLD_DEV", old=third)
-    until(lambda: current(follow)["status"] == "running", what="the follow-up at work")
+    until(lambda: current(follow)["status"] == "running", "the follow-up at work")
     allow_first.start()
     allow_first.join()
     looks(5)
@@ -297,7 +287,7 @@ def exercise(h, project, fresh):
 
     # ---- Merged on GitHub by someone, and nobody fetched it yet
     outside = built({"outside.txt": "outside\n"})
-    until(lambda: watch(outside) and watch(outside)["reviewed"], what="its pull request")
+    until(lambda: watch(outside) and watch(outside)["reviewed"], "its pull request")
     pulls = json.loads((root / "pulls.json").read_text())
     pull = next(p for p in pulls if p["number"] == watch(outside)["number"])
     bare = ["--git-dir", str(remote)]
@@ -309,7 +299,7 @@ def exercise(h, project, fresh):
     tidy(outside)
     followed = """SELECT m.by_host,m.grant_id IS NULL,m.merge_sha,m.integration IS NOT NULL FROM merges m
         JOIN pull_requests p ON p.id=m.pull_request WHERE m.followed_at IS NOT NULL AND p.run_id="""
-    assert until(lambda: sql(followed + f"'{outside['id']}'"), what="the follow-up") == f"f|t|{squash}|f"
+    assert until(lambda: sql(followed + f"'{outside['id']}'"), "the follow-up") == f"f|t|{squash}|f"
     ask(outside)
     assert git("rev-parse", "HEAD", at=folder(outside)) == later
     git("merge", "-q", "--ff-only", later)
@@ -317,14 +307,14 @@ def exercise(h, project, fresh):
 
     # ---- Merged there as the last commit: the check on it starts by itself
     direct = built({"direct.txt": "direct\n"})
-    until(lambda: watch(direct) and watch(direct)["reviewed"], what="its pull request")
+    until(lambda: watch(direct) and watch(direct)["reviewed"], "its pull request")
     pulls = json.loads((root / "pulls.json").read_text())
     pull = next(p for p in pulls if p["number"] == watch(direct)["number"])
     squash = merge.git(remote, "commit-tree", git_push.git(*bare, "rev-parse", pull["head"]["sha"] + "^{tree}"), "-p", "main", "-m", "On GitHub")
     git_push.git(*bare, "update-ref", "refs/heads/main", squash)
     pull.update(state="closed", merged=True, merge_commit_sha=squash, draft=False, merged_at="2026-12-22T10:00:00Z")
     (root / "pulls.json").write_text(json.dumps(pulls))
-    assert until(lambda: sql(followed + f"'{direct['id']}'"), timeout=60, what="its check") == f"f|t|{squash}|t"
+    assert until(lambda: sql(followed + f"'{direct['id']}'"), "its check", timeout=60) == f"f|t|{squash}|t"
     assert git("rev-parse", "HEAD") == squash
     tidy(direct)
     print("✓ One merged on GitHub without a word in the app is followed like the server's own: checkout, then the check.", flush=True)
@@ -334,7 +324,7 @@ def exercise(h, project, fresh):
     home.chmod(0o555)
     try:
         land(stuck)
-        until(lambda: state(stuck), what="the removal on record")
+        until(lambda: state(stuck), "the removal on record")
         looks()
         assert folder(stuck).is_dir() and current(stuck)["status"] == "verified"
     finally:
@@ -353,12 +343,12 @@ def exercise(h, project, fresh):
 
     # ---- 30 days later
     sql("UPDATE worktree_leftovers SET saved_at=saved_at-interval '31 days'")
-    until(lambda: sql("SELECT count(*) FROM worktree_leftovers WHERE patch IS NOT NULL") == "0", what="old leftovers gone")
+    until(lambda: sql("SELECT count(*) FROM worktree_leftovers WHERE patch IS NOT NULL") == "0", "old leftovers gone")
     assert "leftovers" in current(big), "the names stay"
     (repo / f"shared/deep/new-{tag}.md").write_text("now the person's\n")
     sql("UPDATE shared_files SET arrived_at=arrived_at-interval '31 days'")
-    until(lambda: not (repo / "shared/ignored.bin").exists(), what="brought files gone")
-    until(lambda: sql("SELECT count(*) FROM shared_files WHERE size IS NOT NULL") == "0", what="their records gone")
+    until(lambda: not (repo / "shared/ignored.bin").exists(), "brought files gone")
+    until(lambda: sql("SELECT count(*) FROM shared_files WHERE size IS NOT NULL") == "0", "their records gone")
     assert (repo / f"shared/deep/new-{tag}.md").exists() and (repo / "shared/deep/new.md").exists() and (repo / "shared/deep/same.md").exists()
     print("✓ After 30 days the saved leftover goes, and so do brought files nobody touched.", flush=True)
 
@@ -387,16 +377,16 @@ def exercise(h, project, fresh):
     assert len(chats) == 2
     for chat in [sprint["conversation_id"], *chats]:
         tidy({"conversation_id": chat})
-    until(lambda: not git("for-each-ref", "refs/subfloor/sprint"), what="the sprint's branch gone")
+    until(lambda: not git("for-each-ref", "refs/subfloor/sprint"), "the sprint's branch gone")
     assert b"Note two" in request(f"runs/{sprint['id']}/report", raw=True)[1]
     print("✓ A merged sprint leaves no worktree of its own or its units, and no private branch.", flush=True)
 
     unmerged(**{k: v for k, v in locals().items() if k in (
-        "h built work ask current folder gone tidy looks hold held go close older state chat_refs until git sql repo home root land reviewed request path icon connect remote").split()})
+        "h built work ask current folder gone tidy looks hold held go close older state chat_refs git sql repo home root land reviewed request path icon connect remote").split()})
 
     # ---- Nothing that is not the server's was touched
     assert (mine / "draft.txt").read_text() == "mine\n" and inside.is_dir() and {mine, inside} <= set(listed())
-    strays(**{k: v for k, v in locals().items() if k in "h git home repo until looks listed sql project".split()})
+    strays(**{k: v for k, v in locals().items() if k in "h git home repo looks listed sql project".split()})
     assert (mine / "draft.txt").read_text() == "mine\n" and inside.is_dir() and {mine, inside} <= set(listed())
     print("✓ Folders, list entries and refs of no chat are gone. A person's own worktrees are as they were.", flush=True)
 
@@ -415,7 +405,7 @@ def exercise(h, project, fresh):
 
 
 def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held, go, close, older, state, chat_refs,
-             until, git, sql, repo, home, root, land, reviewed, request, path, icon, connect, remote):
+             git, sql, repo, home, root, land, reviewed, request, path, icon, connect, remote):
     def expire(run):
         close(run)
         older(run, "interval '8 days'")
@@ -506,8 +496,8 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     save_approved(run)
     assert state(run)["tree"] == run["delivery"]["rounds"][-1]["tree"] and len(chat_refs(run)) == 2
     sha = land(run)
-    until(lambda: state(run)["landed"] == sha and state(run)["patch"] is None, what="the merge on record")
-    until(lambda: not chat_refs(run), what="its refs gone")
+    until(lambda: state(run)["landed"] == sha and state(run)["patch"] is None, "the merge on record")
+    until(lambda: not chat_refs(run), "its refs gone")
     ask(run)
     assert git("rev-parse", "HEAD", at=folder(run)) == git("rev-parse", "refs/worktree/subfloor-base", at=folder(run)) == sha
     print("✓ Work merged after its worktree was saved goes on from the merge.", flush=True)
@@ -532,9 +522,9 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     looks()
     git("update-ref", "refs/remotes/origin/main", commit)
     tidy(elsewhere)
-    until(lambda: state(saved)["landed"] and state(saved)["patch"] is None, what="the late merge on record")
+    until(lambda: state(saved)["landed"] and state(saved)["patch"] is None, "the late merge on record")
     for one in (elsewhere, saved):
-        until(lambda: icon(one) == ([], "merged"), what="purple without a folder")
+        until(lambda: icon(one) == ([], "merged"), "purple without a folder")
     # The other has no pull request yet. Opening one puts its files back first.
     assert icon(run) == ([], "approved") and gone(run)
     assert request(f"runs/{run['id']}/github/open")["blocked"] is None and gone(run), "looking restores nothing"
@@ -562,7 +552,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     same(run, was)
     waits = request(path + "/runs", {"prompt": "CHECK_IN_QUESTION", "kind": "ask", "selection": {"provider": "codex", "workload": "question"},
                                      "conversation_id": run["conversation_id"]})
-    until(lambda: current(waits)["status"] not in ("queued", "running"), what="the question")
+    until(lambda: current(waits)["status"] not in ("queued", "running"), "the question")
     assert current(waits)["asked"]["open"] == 1, current(waits)
     older(run, "interval '1 day'")
     close(run)
@@ -638,8 +628,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     (folder(run) / "work half done").write_text("x")
     go()
     h.launch()
-    until(lambda: sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND status IN ('queued','running')") == "0",
-          what="the turn after the restart")
+    until(lambda: sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND status IN ('queued','running')") == "0", "the turn after the restart")
     ask(run)
     same(run, was)
     print("✓ Killed in the middle of saving, removing or putting back, the server ends it after the restart.", flush=True)
@@ -653,7 +642,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     request(f"conversations/{cid}/reopen", {})
     failed = request(path + "/runs", {"prompt": "What is it?", "kind": "ask", "selection": {"provider": "codex", "workload": "question"},
                                       "conversation_id": cid})
-    until(lambda: current(failed)["status"] not in ("queued", "running"), what="the failed turn")
+    until(lambda: current(failed)["status"] not in ("queued", "running"), "the failed turn")
     assert "Could not put this chat's files back" in current(failed)["progress"], current(failed)
     sql(f"UPDATE worktree_states SET patch=(SELECT patch FROM saved_patch) WHERE conversation_id='{cid}'; DROP TABLE saved_patch")
     ask(run)
@@ -661,7 +650,7 @@ def unmerged(h, built, work, ask, current, folder, gone, tidy, looks, hold, held
     print("✓ Files that do not come back as they were saved are never worked on.", flush=True)
 
 
-def strays(h, git, home, repo, until, looks, listed, sql, project):
+def strays(h, git, home, repo, looks, listed, sql, project):
     def stray(age=7200):
         place = home / str(uuid.uuid4())
         git("worktree", "add", "-q", "--detach", str(place))
@@ -681,10 +670,10 @@ def strays(h, git, home, repo, until, looks, listed, sql, project):
     lost_refs = [f"refs/subfloor/chat/{uuid.uuid4()}/base", f"refs/subfloor/sprint/{uuid.uuid4()}"]
     for name in lost_refs:
         git("update-ref", name, head)
-    until(lambda: not old.exists() and not lost.exists(), what="strays gone")
-    until(lambda: not {old, missing} & set(listed()), what="their list entries gone")
-    until(lambda: not git("for-each-ref", *lost_refs), what="their refs gone")
+    until(lambda: not old.exists() and not lost.exists(), "strays gone")
+    until(lambda: not {old, missing} & set(listed()), "their list entries gone")
+    until(lambda: not git("for-each-ref", *lost_refs), "their refs gone")
     assert git("rev-parse", "refs/subfloor/base/main") and young.is_dir()
     assert (repo / "shared" / f"from-{old.name[:8]}").read_text() == "stray\n"
     os.utime(young / ".git", (1, 1))
-    until(lambda: not young.exists(), what="the young one, in time")
+    until(lambda: not young.exists(), "the young one, in time")

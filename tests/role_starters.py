@@ -7,10 +7,10 @@ a browser: the cards, and a mini-sprint from its card to confirmed work."""
 import json
 from pathlib import Path
 import subprocess
-import time
 import uuid
 
 import launch_form_ui
+from waiting import ended
 
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -170,14 +170,7 @@ def exercise(h, project, fresh):
     def member(role, key):
         turn = api(path + "/runs", {"kind": "ask", "role": role, "prompt": "Please repeat context", "selection": CODEX,
                                     "starter": key}, remote=h.USER)
-        until = time.monotonic() + 30
-        while time.monotonic() < until:
-            row = api("state?conversation=" + turn["conversation_id"], remote=h.USER)["runs"][0]
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == "complete", row
-                return row
-            time.sleep(.1)
-        raise AssertionError(row)
+        return ended(lambda: api("state?conversation=" + turn["conversation_id"], remote=h.USER)["runs"][0], "complete", timeout=30)
 
     answer = member("PLN", "start-spec")["answer"]
     assert procedure(h, "start-spec") in answer and "Line totals spec" in answer, answer[-900:]

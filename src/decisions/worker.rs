@@ -18,6 +18,7 @@ use super::{
 use crate::{
     App,
     changes::{About, What},
+    loops::{On, REST, SOON, run_loop},
 };
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
@@ -32,7 +33,6 @@ use uuid::Uuid;
 
 /// Five minutes after the last turn of a chat with none following.
 const QUIET_SECONDS: f64 = 300.0;
-const TICK: Duration = Duration::from_secs(3);
 /// The writer model's patience, as for any short text.
 const WRITER_WAIT: Duration = Duration::from_secs(60);
 /// One pass. Past it the pass ends with "timeout" and nothing is asked again.
@@ -115,21 +115,34 @@ impl Drop for Free {
     }
 }
 
-pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let busy = Busy::default();
-    let mut started = false;
-    while !*stop.borrow() {
-        match tick(&app, &busy, !started).await {
-            Ok(()) => started = true,
-            Err(e) => {
-                eprintln!("The pass on decisions and preferences waits for the next try: {e}")
-            }
-        }
-        tokio::select! {
-            _ = stop.changed() => break,
-            _ = tokio::time::sleep(TICK) => {}
-        }
-    }
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
+    use About::*;
+    let hears = [Decisions, Work, Queue, Settings];
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "The pass on decisions and preferences",
+            hears: &hears,
+            wake: None,
+        },
+        (false, Busy::default()),
+        |app, _, (started, busy)| {
+            Box::pin(async move {
+                tick(app, busy, !*started).await?;
+                *started = true;
+                // A wait for a quiet chat ends by the clock.
+                let open: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT FROM entry_jobs WHERE finished_at IS NULL)
+                         OR EXISTS(SELECT FROM entry_receipts WHERE shown_at='infinity')",
+                )
+                .fetch_one(&app.db)
+                .await?;
+                Ok(if open { SOON } else { REST })
+            })
+        },
+    )
+    .await;
 }
 
 async fn tick(app: &App, busy: &Busy, starting: bool) -> sqlx::Result<()> {

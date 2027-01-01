@@ -63,15 +63,10 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.deepEqual(posts, [])
 
-  // Race an independent edit of an existing alternate. Reload the preview
-  // without dropping the newly chosen model or the other tab's opt-in.
+  // An independent edit of an existing alternate meanwhile. The fill takes
+  // only what is missing and leaves the other tab's choice as it is.
   custom.fallback.effort = 'low'
   assert((await page.request.post(endpoint + '/presets', { data: custom })).ok())
-  await fill.click()
-  await button('Reload preview').waitFor()
-  assert.deepEqual((await state()).presets, [custom])
-  await button('Reload preview').click()
-  await fill.waitFor()
   assert.equal(await field('Fable').inputValue(), 'my-planner-id')
   await fill.click()
   await page.getByText('Saved 15 new presets · 1 kept').waitFor()
@@ -82,7 +77,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert.deepEqual(find('ADM', 'question'), custom)
   assert.deepEqual(find('REV').fallback, { provider: 'codex', model: 'gpt-6.10-astra', effort: 'medium', allow_unknown: false })
   assert.equal(saved.presets.filter(p => p.fallback?.allow_unknown === false).length, 15)
-  assert.deepEqual(posts, [endpoint + '/presets/fill', endpoint + '/presets/fill'])
+  assert.deepEqual(posts, [endpoint + '/presets/fill'])
   assert.equal(await setup.count(), 0)
   // The heading keeps one line on a phone.
   await page.setViewportSize({ width: 390, height: 844 })

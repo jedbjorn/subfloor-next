@@ -8,6 +8,8 @@ use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection},
     bad, conflict, denied,
+    loops::{AGAIN, REST},
+    scheduler::LOOK,
 };
 use axum::{
     Json, Router,
@@ -18,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
-use std::env;
+use std::{env, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -468,9 +470,15 @@ async fn recheck(app: &App) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<bool> {
+/// What tells one installation of this CLI from another, without running it.
+pub fn installed(app: &App, provider: &str) -> Option<String> {
+    Policy::new(app, provider).target
+}
+
+/// Run what is asked for. How long until the next look.
+pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<Duration> {
     if *stop.borrow() || !(allowed("codex") || allowed("claude")) {
-        return Ok(false);
+        return Ok(REST);
     }
     recheck(app).await?;
     let requested: Vec<String> = sqlx::query_scalar(
@@ -479,10 +487,10 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<b
     .fetch_all(&app.db)
     .await?;
     if requested.is_empty() {
-        return Ok(false);
+        return Ok(REST);
     }
     let Ok(_permit) = app.harness.try_write() else {
-        return Ok(false);
+        return Ok(LOOK);
     };
     // The first requested CLI with no call in flight and no turn queued or running.
     let mut claimed = None;
@@ -496,7 +504,7 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<b
         }
     }
     let Some((task, _cli)) = claimed else {
-        return Ok(false);
+        return Ok(LOOK);
     };
     app.private_changed(LOCAL);
     let outcome = tokio::select! {
@@ -522,5 +530,5 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<b
         .bind(outcome.observed.as_ref().map(|cli|&cli.fingerprint)).bind(outcome.blocked).execute(&mut *tx).await?;
     tx.commit().await?;
     app.private_changed(LOCAL);
-    Ok(true)
+    Ok(AGAIN)
 }

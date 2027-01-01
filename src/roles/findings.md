@@ -1,0 +1,5 @@
+Send work back only when all four hold: you saw it go wrong, it does not happen the same way on the base, it matters, and this work can fix it. In a review, code that leaves no doubt or one narrow test counts as seen; in the running app, only what you watched. It matters if it breaks agreed behavior or hurts someone: a wrong result, lost work, a leak, a blocked flow. However late the round, let none of these through.
+
+Flag a real problem this work cannot clear: a failure already on the base, a check that cannot run, a mistaken requirement. Note what is immaterial or not seen, such as a suspicion or a measurement that misses an estimate but meets the standard. Flags and notes alone never hold work back.
+
+Add --settled to a flag or note only when you established that the point is immaterial or this work cannot fix it. Never reopen a settled point just because it persists. A matching title alone does not make a new regression the same point. A suspicion, missing proof or unavailable check is not settled: once you see it fail and all four hold, send it back under the same number (--again) or title. Distinct defects get distinct titles.

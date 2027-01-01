@@ -9,7 +9,7 @@ app is the same and nothing the suite uses changed (earlier_results.py).
 The unit tests go first, one group at a time: they compile, which takes the memory
 of several suites. Suites run side by side; the timing-sensitive ones run one at a
 time at the end.
-Name suites to run only those, such as: scripts/release/test-all vault "report --report-ui"
+Name suites to run only those, such as: scripts/release/test-all vault report
 """
 import argparse
 import os
@@ -21,13 +21,13 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 from earlier_results import UNITS, Tries
 from run_side_by_side import ROOT, finish, run, suite_environment, width
-from suites import flags, listed  # run_side_by_side put tests/ on the path
+from suites import listed  # run_side_by_side put tests/ on the path
 
 
 def command(suite):
     if suite == "pilot":
         return [sys.executable, "-B", "tests/pilot.py"]
-    return [sys.executable, "-B", "tests/integration.py", *flags(suite)]
+    return [sys.executable, "-B", "tests/integration.py", *([] if suite == "default" else ["--" + suite])]
 
 
 def leave_workspace():
@@ -81,7 +81,7 @@ def main():
             parser.error(f"unknown or incomplete suite {name!r}; use --list for exact selections")
     if args.suites:
         together, alone = [s for s in args.suites if s not in alone], [s for s in args.suites if s in alone]
-    parts = [{s.replace(" --", "+"): command(s) for s in part} for part in (together, alone)]
+    parts = [{s: command(s) for s in part} for part in (together, alone)]
     logs = ROOT / "target/suites"
     tries = Tries(logs)
     kept = tries.still_passed({*parts[0], *parts[1], *([] if args.suites else UNITS)})

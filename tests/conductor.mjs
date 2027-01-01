@@ -2,20 +2,17 @@
 // its run page and its timeline, in light and dark, at one moment of the
 // work (before and after a restart, finished, or as a record without steps).
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch, settled } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, run, label] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
 const issues = []
 page.on('pageerror', e => issues.push(e.message))
 page.setDefaultTimeout(15000)
 const shot = async (name, view = page) => {
-  await page.waitForTimeout(400)
+  await settled(page)
   await view.screenshot({ path: process.env.SF_SCREENSHOTS + '/conductor-' + label + '-' + name + '.png', animations: 'disabled' })
 }
 const post = async (path, data) => {

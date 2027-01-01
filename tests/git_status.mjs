@@ -1,17 +1,15 @@
 // Driven by integration.py --git-status: the Git icon of a chat and its list,
 // the pull requests in Check in, and the connection in Settings.
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
 import { serve } from './serve.mjs'
+import { launch, settled } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { pid, adopted, off, shared, run, several, socket, host, login } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const github = 'https://github.com/example/calculator'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const issues = [], servers = []
 async function open(base, viewport) {
   const page = await browser.newPage({ viewport })
@@ -31,7 +29,7 @@ async function shot(name) {
   if (!shots) return
   for (const theme of ['Dark', 'Light']) {
     await page.evaluate(t => { document.documentElement.dataset.theme = t }, theme)
-    await page.waitForTimeout(250)
+    await settled(page)
     await page.screenshot({ path: `${shots}/${name}-${theme.toLowerCase()}.png` })
   }
 }

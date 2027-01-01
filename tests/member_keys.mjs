@@ -1,18 +1,13 @@
 // Run only through integration.py --member-keys: a member's own keys in the
 // same Vault, Tokens, Connections, Research and preset screens.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const { project, socket, host, member, other, name, value, rotated } = JSON.parse(process.argv[3])
 const servers = []
 const issues = []
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 async function open(login) {
   const origin = await serve(socket, host, login, servers)
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } })

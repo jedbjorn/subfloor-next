@@ -415,7 +415,8 @@ async fn create(
 
 #[derive(Deserialize)]
 struct EditRequest {
-    /// The entry's `revision` from the listing; a stale one returns 409.
+    /// The entry's `revision` from the listing. With another base URL a stale
+    /// one returns 409; anything else is saved as sent.
     revision: i32,
     name: Option<String>,
     note: Option<String>,

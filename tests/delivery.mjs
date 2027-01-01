@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, keepUsual, openModels, pickPreset } from './model_field.mjs'
+import { pickModel, keepUsual, openModels, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 // Runs after the linked calculator spec and the Small team project have been set up.

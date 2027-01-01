@@ -18,6 +18,6 @@ What comes back:
 
 Your open questions come with every message. Withdraw one that no longer matters and say why; replace one that changed (`replaces`). Never ask one twice.
 
-In a shell, `sf-question '{"questions":[…]}'` does the same; alone it lists what is open.
+Without the tool, `sc question '{"questions":[…]}'` in a shell does the same; alone it lists what is open.
 
 Never ask for a password, key or other credential.

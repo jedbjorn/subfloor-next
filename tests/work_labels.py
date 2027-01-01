@@ -4,11 +4,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
 import uuid
 
-from communication import install, seen  # Capture the synthetic providers' actual inputs.
+from communication import seen  # Capture the synthetic providers' actual inputs.
 from fixture_jobs import receipts
+from waiting import until
 
 
 def key():
@@ -153,14 +153,8 @@ def exercise(h, project, fresh):
     job = running["jobs"][0]["id"]
     h.sql(f"""UPDATE background_jobs SET label='$write-project-doc "untrusted"' WHERE id={job}""")
     newest = feature("Latest filters", original)
-    until = time.monotonic() + 20
-    while time.monotonic() < until:
-        history = state(parent)["runs"]
-        if len(history) == 2 and history[1]["status"] == "verified":
-            break
-        time.sleep(.1)
-    else:
-        raise AssertionError(history)
+    history = until(lambda: len(history := state(parent)["runs"]) == 2 and history[1]["status"] == "verified" and history,
+                    lambda: state(parent)["runs"])
     root, wake = history
     assert wake["job_parent"] == root["id"] and wake["context_stats"]["resumed"]
     assert wake["work_ref"] == root["work_ref"] == parent["work_ref"]

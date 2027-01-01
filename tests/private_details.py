@@ -4,12 +4,12 @@ github_boundary.py. Every name, address and word here is made up."""
 import json
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import git_push
 import merge
 from github_boundary import MARK, github_key
+from waiting import until
 
 REPO = git_push.REPO
 MAIL, HOST, WORD = "casey.quill@fernhill.internal", "marmot", "Project Heron"
@@ -134,11 +134,8 @@ def exercise(h, project, fresh):
     h.sql("UPDATE github_projects SET private=true,private_at=now()")
     h.sql(f"UPDATE pull_requests SET described='' WHERE number={old}")
     opened(state_run)
-    for _ in range(200):
-        body = next(p["body"] for p in json.loads((root / "pulls.json").read_text()) if p["number"] == old)
-        if MAIL not in body:
-            break
-        time.sleep(.1)
+    body = until(lambda: MAIL not in (body := next(p["body"] for p in json.loads((root / "pulls.json").read_text())
+                                                   if p["number"] == old)) and body)
     assert "Wrote to example@example.com" in body, body
     print("✓ Public between the check and the push: nothing is sent, the next try finds all of it, and the repair is pushed", flush=True)
 
@@ -162,10 +159,7 @@ def exercise(h, project, fresh):
     state = opened(run)
     head, (last,) = state["pull_request"]["head"], run["delivery"]["rounds"]
     assert git("rev-parse", head + "^{tree}") == last["tree"] and git("show", head + ":docs/notes.md") == want.strip()
-    for _ in range(300):  # It opened before review; the host brings its text up to date by itself.
-        if "reviewed by REV 1" in pulls()[-1]["body"]:
-            break
-        time.sleep(.1)
+    until(lambda: "reviewed by REV 1" in pulls()[-1]["body"])
     pull = pulls()[-1]
     assert pull["title"] == "Correct addition for the project GITHUB_BOUNDARY", pull["title"]
     for sent in (pull["body"], git("log", "-1", "--format=%B", head)):
@@ -283,15 +277,6 @@ def exercise(h, project, fresh):
     run = h.request(path + "/runs", {"kind": "sprint", "selection": codex, "planner": codex, "max_units": 5, "merge_approved": None,
                                      "reviewer": {"provider": "claude", "model": "sonnet", "workload": "medium"},
                                      "prompt": "Write two guides.\nPARALLEL " + json.dumps(plan)})
-
-    def until(check, what):
-        for _ in range(900):
-            if found := check():
-                return found
-            time.sleep(.1)
-        print(h.sql("SELECT id,kind,step,status,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 12"))
-        print((root / "daemon.log").read_text(errors="replace")[-3000:])
-        raise AssertionError(what)
 
     refused = until(lambda: next((r for r in h.request("check-in").get("refusals", []) if r["run_id"] == run["id"]), None), "the sprint is held")
     assert places(refused["findings"]) == [("src/s2.py", 2, "email address", "example@example.com")], refused

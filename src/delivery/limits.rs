@@ -5,11 +5,13 @@
 //! operator's pick, then the sprint planner's, then the preset with its
 //! automatic fallback, and the reason is recorded with the step.
 use super::*;
-use crate::resume;
-use crate::runner::limits::{Interruption, Limited, clock, interruption, now, provider_name};
+use crate::resume::{self, Back, Next, Way, next, pause_line};
+use crate::runner::limits::{Interruption, Limited, interruption, now, provider_name};
 use crate::{
     auth::Operator,
     changes::{About, What},
+    loops::until,
+    scheduler::LOOK,
 };
 use axum::extract::{Extension, Path, State};
 
@@ -71,6 +73,15 @@ impl Plan {
         self.marked(&lead.meter())
     }
 
+    /// When this model can work again. `free`: whether it can be reached.
+    pub(crate) fn back(&self, lead: &Lead, free: bool) -> Back {
+        match self.limited(lead) {
+            Some(mark) => Back::limited(mark.reset_at),
+            None if free => Back::Now,
+            None => Back::Gone,
+        }
+    }
+
     /// The limit still holding this allowance (`Lead::meter`).
     fn marked(&self, meter: &str) -> Option<&Mark> {
         let now = now();
@@ -85,22 +96,6 @@ fn seat_name(step: &Step) -> String {
     match step.unit {
         Some(unit) => format!("{} unit {unit}", step.seat),
         None => step.seat.clone(),
-    }
-}
-
-/// The one line the operator sees while a step waits on a limit.
-pub(crate) fn pause_line(step: &Step, provider: &str, reset_at: Option<i64>, again: i64) -> String {
-    let seat = seat_name(step);
-    let name = provider_name(provider);
-    match reset_at {
-        Some(at) => format!(
-            "{seat} paused: {name} usage limit until {}. Continue with another model, or wait and it resumes by itself.",
-            clock(at)
-        ),
-        None => format!(
-            "{seat} paused: {name} hit its usage limit and did not say when it resets. It tries again by itself at {}, or continue with another model.",
-            clock(again)
-        ),
     }
 }
 
@@ -218,28 +213,40 @@ impl Sprint<'_> {
         policy: Option<Policy>,
     ) -> Result<(Lead, Option<String>)> {
         let primary = policy.as_ref().map_or(primary, |p| &p.primary);
+        let mut by = Vec::new();
         if self.plan.maintenance_base.is_none() {
-            for (lead, by) in self.pinned(seat, unit).await? {
+            by = self.pinned(seat, unit).await?;
+        }
+        let own = by.len();
+        let mut leads: Vec<(Lead, Back)> = by
+            .iter()
+            .map(|(lead, _)| lead)
+            .chain([primary])
+            .map(|lead| (lead.clone(), self.plan.back(lead, true)))
+            .collect();
+        let mut behind = policy.iter().flat_map(|p| p.fallback.leads());
+        loop {
+            if let Next::Go(n) = next(Way::MoveOn, &leads, 0) {
+                // The preset alone keeps to the usage set aside, and may
+                // itself name the one behind it.
+                let preset = (n == own).then(|| policy.clone()).flatten();
+                let (lead, reason) = self.choose(job, &leads[n].0, preset).await?;
                 if self.plan.limited(&lead).is_none() {
-                    self.choose(job, &lead, None).await?;
-                    return Ok((lead, Some(by.into())));
+                    let why = match by.get(n) {
+                        Some((_, by)) => Some(*by),
+                        None => (n > own).then_some(AFTER_LIMIT),
+                    };
+                    return Ok((lead, why.map(str::to_owned).or(reason)));
                 }
+                leads[n].1 = Back::Gone;
+            } else if let Some(lead) = behind.next() {
+                let free = self.plan.limited(lead).is_none() && self.connected(job, lead).await;
+                leads.push((lead.clone(), self.plan.back(lead, free)));
+            } else {
+                let reset = self.plan.limited(primary).and_then(|m| m.reset_at);
+                return Err(Limited::error(&primary.provider, reset));
             }
         }
-        if self.plan.limited(primary).is_none() {
-            let (lead, reason) = self.choose(job, primary, policy.clone()).await?;
-            if self.plan.limited(&lead).is_none() {
-                return Ok((lead, reason));
-            }
-        }
-        for fallback in policy.iter().flat_map(|p| p.fallback.leads()) {
-            if self.plan.limited(fallback).is_none() && self.connected(job, fallback).await {
-                self.choose(job, fallback, None).await?;
-                return Ok((fallback.clone(), Some(AFTER_LIMIT.into())));
-            }
-        }
-        let reset = self.plan.limited(primary).and_then(|m| m.reset_at);
-        Err(Limited::error(&primary.provider, reset))
     }
 
     /// The preset lead and policy for a seat.
@@ -350,20 +357,11 @@ impl Sprint<'_> {
                 };
                 self.plan.paused = Some(pause);
                 self.plan.stage = "continuing".into();
-                sqlx::query(
-                    "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,question=NULL,
-                        switch_requested=NULL,progress=$3
-                     WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
-                )
-                .bind(self.id)
-                .bind(Json(&self.plan))
-                .bind(progress)
-                .fetch_one(&mut *tx)
-                .await?;
+                sync::requeue(&mut tx, self.id, &self.plan, &progress).await?;
             }
             (None, None, _) => return Err(error),
             (None, Some(wait), _) => {
-                let line = pause_line(&at, &wait.provider, wait.reset_at, wait.at);
+                let line = pause_line(&seat_name(&at), &wait.provider, wait.reset_at, wait.at);
                 self.plan.paused = Some(pause);
                 self.plan.stage = "limited".into();
                 sqlx::query(
@@ -425,16 +423,7 @@ impl Sprint<'_> {
             choice: Some(UNAVAILABLE.into()),
         });
         self.plan.stage = "continuing".into();
-        sqlx::query(
-            "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,question=NULL,
-                switch_requested=NULL,progress=$3
-             WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
-        )
-        .bind(self.id)
-        .bind(Json(&self.plan))
-        .bind(progress)
-        .fetch_one(&mut *tx)
-        .await?;
+        sync::requeue(&mut tx, self.id, &self.plan, &progress).await?;
         tx.commit().await?;
         self.app.private_changed_in(self.login, What::of(self.id));
         Ok(())
@@ -460,16 +449,19 @@ impl Sprint<'_> {
                 .map(|(lead, _)| lead),
         );
         let again = now() + resume::gap(tries);
-        let first = leads
+        let leads: Vec<_> = leads
             .into_iter()
-            .filter_map(|l| self.plan.limited(&l).map(|m| (m.reset_at, l.provider)))
-            .min_by_key(|(reset, _)| reset.unwrap_or(again))
-            .unwrap_or((None, at.lead.provider.clone()));
+            .map(|lead| (lead.clone(), self.plan.back(&lead, false)))
+            .collect();
+        let (on, at, reset_at) = match next(Way::MoveOn, &leads, again) {
+            Next::Wait { on, at, reset, .. } => (on, at, reset),
+            _ => (0, again, None),
+        };
         Ok(Wait {
-            at: first.0.unwrap_or(again),
-            tries: if first.0.is_some() { 0 } else { tries + 1 },
-            reset_at: first.0,
-            provider: first.1,
+            provider: leads[on].0.provider.clone(),
+            reset_at,
+            at,
+            tries: if reset_at.is_some() { 0 } else { tries + 1 },
         })
     }
 
@@ -543,7 +535,7 @@ pub(crate) async fn go_on(
 /// already ended a single turn's wait. Reviewed work goes on beside questions
 /// asked in its chat, only not past newer editing work. Without a known
 /// reset, a fresh reading below the limit is as good.
-pub(crate) async fn wake(app: &App) -> sqlx::Result<()> {
+pub(crate) async fn wake(app: &App) -> sqlx::Result<std::time::Duration> {
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let apart = LAST
         .lock()
@@ -580,13 +572,20 @@ pub(crate) async fn wake(app: &App) -> sqlx::Result<()> {
     .fetch_optional(&app.db)
     .await?;
     let Some((id, picked)) = woke else {
-        return Ok(());
+        // One that is due waits for other work in its chat, or its turn.
+        let next: Option<f64> = sqlx::query_scalar(
+            "SELECT extract(epoch FROM min(resume_at)-now())::float8 FROM runs
+             WHERE resume_at IS NOT NULL AND status='blocked' AND NOT cancel_requested",
+        )
+        .fetch_one(&app.db)
+        .await?;
+        return Ok(until(next, if apart { LOOK } else { resume::APART }));
     };
     if !picked {
         *LAST.lock().expect("last limit reset") = Some(std::time::Instant::now());
     }
     app.changed_in(What::of(id).on(About::Queue));
-    Ok(())
+    Ok(resume::APART)
 }
 
 #[derive(Deserialize)]
@@ -925,12 +924,11 @@ mod tests {
 
     #[test]
     fn a_pause_names_the_seat_the_provider_and_the_reset() {
-        let line = pause_line(&step(Some(2)), "claude", Some(now() + 600), 0);
+        assert_eq!(seat_name(&step(None)), "DEV");
+        let seat = seat_name(&step(Some(2)));
+        let line = pause_line(&seat, "claude", Some(now() + 600), 0);
         assert!(line.starts_with("DEV unit 2 paused: Claude Code usage limit until "));
         assert!(line.contains(" UTC. ") && !line.contains('\n'));
-        let unknown = pause_line(&step(None), "codex", None, now() + 900);
-        assert!(unknown.starts_with("DEV paused: Codex hit its usage limit"));
-        assert!(unknown.contains("tries again by itself at "));
     }
 
     #[test]

@@ -28,13 +28,9 @@ async fn now(g: &Grant, tx: &mut Tx, a: &Args) -> Result<(i32, Now), Stop> {
     .fetch_one(&mut **tx)
     .await
     .map_err(crate::ApiError::from)?;
-    let revision = match &a.revision {
-        Some(v) => revision_of(v)?,
-        None => revision,
-    };
+    unchanged(a, revision)?;
     let flag = Flag {
         id: Some(id),
-        revision: Some(revision),
         title,
         body,
         feature_id,

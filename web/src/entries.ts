@@ -118,15 +118,15 @@ export function entryForm(entry: Entry): EntryForm {
   }
 }
 
-/** What an edit sends: only what the person changed, with the revision they read. Nothing when nothing changed. */
-export function entryEdit(entry: Entry, form: EntryForm, project: string) {
+/** What an edit sends: only what the person changed. Nothing when nothing changed. */
+export function entryEdit(entry: Entry, form: EntryForm, project: string, now = entry) {
   const edit: Record<string, unknown> = {}
   const line = form.line.trim()
   if (line !== entry.body) edit.body = line
   const preference = form.place === 'preference' || form.place === 'global'
   const stream = form.place.startsWith('stream:') ? form.place.slice(7) : null
   if (form.place !== placeOf(entry)) {
-    if (preference !== (entry.kind === 'preference')) edit.kind = preference ? 'preference' : 'decision'
+    if (preference !== (now.kind === 'preference')) edit.kind = preference ? 'preference' : 'decision'
     edit.place = form.place === 'global' ? 'global' : stream ? 'stream' : 'project'
     if (stream) edit.stream = stream
     if (form.place !== 'global') edit.project = project
@@ -138,7 +138,7 @@ export function entryEdit(entry: Entry, form: EntryForm, project: string) {
     if (relate.length) edit.relate = relate
     if (unrelate.length) edit.unrelate = unrelate
   }
-  return Object.keys(edit).length ? { revision: entry.revision, ...edit } : null
+  return Object.keys(edit).length ? edit : null
 }
 
 // The lists of a card's stream.

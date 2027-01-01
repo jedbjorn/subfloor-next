@@ -4,7 +4,6 @@ SSH and boxes only. Access is tested with other people's own requests."""
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
@@ -14,6 +13,7 @@ from fixture_marks import halted
 import ops_admin
 import ops_fleet
 import testbox
+from waiting import ended, until
 
 BENCH = "bench.example.ts.net"
 APPROVED = 'I approved the connection to "bench". Enroll it, check it, and go on with what it was for.'
@@ -107,15 +107,11 @@ class Ops:
                               remote=remote, status=status)
 
     def wait(self, run, expected="complete", remote=None, project=None):
-        for _ in range(1500):
-            row = next(t for t in self.page(run["conversation_id"], remote, project)["turns"] if t["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                if expected == "refused":
-                    return halted(row)
-                assert row["status"] == expected, row
-                return row
-            time.sleep(.04)
-        raise AssertionError(row)
+        row = ended(lambda: next(t for t in self.page(run["conversation_id"], remote, project)["turns"] if t["id"] == run["id"]))
+        if expected == "refused":
+            return halted(row)
+        assert row["status"] == expected, row
+        return row
 
     def ask(self, prompt, *steps, expected="complete", remote=None, **more):
         self.plan(prompt, *steps)
@@ -123,22 +119,25 @@ class Ops:
 
     def woken(self, cause, count=1):
         """The latest turn something other than the owner started."""
-        for _ in range(1500):
-            rows = json.loads(self.h.sql(f"""SELECT coalesce(json_agg(x),'[]') FROM (
+        def rows():
+            return json.loads(self.h.sql(f"""SELECT coalesce(json_agg(x),'[]') FROM (
                 SELECT r.id,r.conversation_id,r.status,r.answer,r.prompt FROM ops_requests q JOIN runs r ON r.id=q.run_id
                 WHERE q.started_by='{cause}' ORDER BY r.created_at) x"""))
-            if len(rows) >= count and rows[-1]["status"] not in ("queued", "running"):
-                return rows[-1]
-            time.sleep(.04)
-        raise AssertionError((cause, rows, self.h.sql("SELECT string_agg(status||' '||progress||' '||coalesce(answer,''),' | ') FROM runs "
-                                                      "WHERE created_at>now()-interval '2 minutes'")))
+        return until(lambda: len(found := rows()) >= count and found[-1]["status"] not in ("queued", "running") and found[-1],
+                     lambda: (cause, rows()), 60)
+
+    def after(self, done):
+        """The turn that follows this one in its chat, once it has ended."""
+        return until(lambda: (turn := self.page(done["conversation_id"])["turns"][-1])["id"] != done["id"]
+                     and turn["status"] not in ("queued", "running") and turn, "the turn after " + done["id"], 60)
 
 
 def notes(h):
     return {(i["area"], i["source"]) for i in h.request("attention")["items"]}
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     api, sql = h.request, h.sql
     ops = Ops(h)
     fallback(h, ops)
@@ -246,11 +245,7 @@ def trust(h, ops):
     ops.plan(APPROVED, {"action": "enroll", "target": "@bench"},
              {"action": "check", "target": "@bench"}, "bench is ready.")
     api(one, approve)
-    for _ in range(1500):
-        turn = ops.page(done["conversation_id"])["turns"][-1]
-        if turn["id"] != done["id"] and turn["status"] not in ("queued", "running"):
-            break
-        time.sleep(.04)
+    turn = ops.after(done)
     assert turn["status"] == "complete" and turn["answer"].endswith("bench is ready."), turn
     machine = sql("SELECT id FROM dev_machines WHERE lower(address)='%s'" % BENCH)
     pairing = folder / "guest/.config/subfloor-next/dev-machine"
@@ -297,11 +292,7 @@ def trust(h, ops):
         proposed = ops.ask(again, propose, "Approve it.")
         ops.forget(APPROVED)
         api("trust/" + api("trust")["devices"][0]["id"], approve)
-        for _ in range(1500):
-            turn = ops.page(proposed["conversation_id"])["turns"][-1]
-            if turn["id"] != proposed["id"] and turn["status"] not in ("queued", "running"):
-                break
-            time.sleep(.04)
+        turn = ops.after(proposed)
         assert turn["status"] == "complete" and turn["answer"].endswith("bench is ready."), turn
         assert sql("SELECT string_agg(id::text,',') FROM dev_machines WHERE lower(address)='%s'" % BENCH) == machine
     print("✓ DevOps proposes a machine, only the owner's tap on the shown host key connects it, then it is set up by itself",
@@ -349,7 +340,7 @@ def boxes(h, ops, project, fresh):
     prompt = "Check /opt/left on Test box and remove the empty directory."
     ops.plan(prompt, wait, inspect, remove, recheck, "Test box is back in use.")
     run = ops.send(prompt)
-    box.until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"),
+    until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"),
               "the owner's cleanup to wait for setup")
     assert sql(f"SELECT started_by FROM ops_requests WHERE run_id='{run['id']}'") == "owner"
     api(accept, {"revision": revision}, status=409)
@@ -367,7 +358,7 @@ def boxes(h, ops, project, fresh):
     # A normal drain on a clean machine still waits for the sprint itself.
     ops.plan("Wait after cleanup", wait, "Free.")
     run = ops.send("Wait after cleanup")
-    box.until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"), "a normal drain")
+    until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"), "a normal drain")
     sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{sprint}'")
     assert "is free now" in ops.wait(run)["answer"]
     print("✓ Residue raised one private item and no turn. Owner-requested cleanup waited for setup and verified the result.", flush=True)
@@ -399,14 +390,14 @@ def boxes(h, ops, project, fresh):
     prompt = "Remove the verified empty directory on Test box and recheck."
     ops.plan(prompt, remove, recheck, "Back in use.", hold=True)
     run = ops.send(prompt)
-    box.until((h.fixture_home / "fleet-held").exists, "the owner-requested cleanup")
+    until((h.fixture_home / "fleet-held").exists, "the owner-requested cleanup")
     rows = (h.ROOT / "src/scheduler.rs").read_text().split('const SNAPSHOT: &str = "', 1)[1].split('";', 1)[0]
     assert sql(f"SELECT s.class FROM ({rows}) s WHERE s.id='{run['id']}'") == "0"
     gate = box.folder / "hold-status"
     gate.touch()
     (h.fixture_home / "fleet-release").touch()
     try:
-        box.until(gate.read_text, "the command preflight")
+        until(gate.read_text, "the command preflight")
         api(accept, {"revision": revision}, status=409)
         assert not box.lease() and (box.root / "opt/left").is_dir()
     finally:
@@ -489,7 +480,7 @@ def asked(h, ops, project, fresh, box):
             WHERE machine_id='{box.machine}'""")
     ops.plan("Wait for the box", {"action": "wait", "target": "@Test box"}, "It is free.")
     run = ops.send("Wait for the box")
-    box.until(lambda: "Waiting for" in ops.page(run["conversation_id"])["turns"][-1]["progress"], "the wait to show")
+    until(lambda: "Waiting for" in ops.page(run["conversation_id"])["turns"][-1]["progress"], "the wait to show")
     sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{holder}'")
     assert "is free now" in ops.wait(run)["answer"]
     # A Build that waits for a turn is not waited for: this wait may hold the last one.
@@ -587,13 +578,11 @@ def admins(h, ops, project, fresh, box):
     ops.plan("~Check our box please", {"action": "check", "target": "local"}, "Checked it.")
     send = "ROLE_MSG send " + json.dumps({"to": "DevOps", "kind": "request", "body": "Check our box please"})
     api(f"projects/{pid}/runs", {"kind": "ask", "role": "ADM", "prompt": send}, remote=h.USER)
-    for _ in range(1500):
-        rows = json.loads(sql("SELECT coalesce(json_agg(json_build_object('login',c.owner_login,'project',c.project_id,"
-                              "'status',r.status,'answer',r.answer)),'[]') FROM ops_requests q JOIN runs r ON r.id=q.run_id "
-                              "JOIN conversations c ON c.id=r.conversation_id WHERE r.prompt LIKE '%Check our box please%'"))
-        if rows and rows[0]["status"] not in ("queued", "running"):
-            break
-        time.sleep(.04)
+    rows = until(lambda: (rows := json.loads(sql(
+        "SELECT coalesce(json_agg(json_build_object('login',c.owner_login,'project',c.project_id,"
+        "'status',r.status,'answer',r.answer)),'[]') FROM ops_requests q JOIN runs r ON r.id=q.run_id "
+        "JOIN conversations c ON c.id=r.conversation_id WHERE r.prompt LIKE '%Check our box please%'")))
+        and rows[0]["status"] not in ("queued", "running") and rows, "the turn about our box", 60)
     assert rows and rows[0]["login"] == h.USER and rows[0]["project"] == pid and rows[0]["status"] == "complete", rows
     assert server_turns == sql("SELECT count(*) FROM ops_requests q JOIN runs r ON r.id=q.run_id JOIN conversations c "
                                "ON c.id=r.conversation_id WHERE c.project_id IS NULL")
@@ -601,14 +590,11 @@ def admins(h, ops, project, fresh, box):
     # The role ends while a turn runs: nothing more happens, and the chats are gone.
     ops.plan("Hold and restart", {"action": "check", "target": "local"}, "Done.", hold=True)
     held = ops.send("Hold and restart", remote=h.USER, **mine)
-    box.until(lambda: sql(f"SELECT status FROM runs WHERE id='{held['id']}'") == "running", "the held turn")
+    until(lambda: sql(f"SELECT status FROM runs WHERE id='{held['id']}'") == "running", "the held turn")
     api(f"projects/{pid}/members", {"login": h.USER, "role": "user"})
     (h.fixture_home / "fleet-release").touch()
-    for _ in range(1500):
-        status = sql(f"SELECT status||':'||setup_taken FROM runs WHERE id='{held['id']}'")
-        if status.split(":")[0] not in ("queued", "running"):
-            break
-        time.sleep(.04)
+    status = until(lambda: (status := sql(f"SELECT status||':'||setup_taken FROM runs WHERE id='{held['id']}'"))
+                   .split(":")[0] not in ("queued", "running") and status)
     # The command is refused in a turn that is already ending, so that turn can end by itself.
     assert status in ("blocked:false", "failed:false", "cancelled:false", "complete:false"), status
     ops.page(remote=h.USER, project=pid, status=403)
@@ -628,7 +614,7 @@ def admins(h, ops, project, fresh, box):
     ops.plan("~Our box is slow today", "I will look at it.")
     send = "ROLE_MSG send " + json.dumps({"to": "DevOps", "kind": "request", "body": "Our box is slow today"})
     api(f"projects/{pid}/runs", {"kind": "ask", "role": "ADM", "prompt": send}, remote=h.USER)
-    box.until(lambda: sql("SELECT c.owner_login||coalesce(c.project_id::text,'')||r.status FROM runs r JOIN conversations c "
+    until(lambda: sql("SELECT c.owner_login||coalesce(c.project_id::text,'')||r.status FROM runs r JOIN conversations c "
                           "ON c.id=r.conversation_id WHERE c.role='OPS' AND r.prompt LIKE '%Our box is slow today%'")
               == "localcomplete", "the server's DevOps to read a plain member's message")
     # An upgrade moves an admin's unread message to their own DevOps, and leaves this one there.

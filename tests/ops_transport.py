@@ -70,7 +70,9 @@ def libvirt(args):
             sys.exit(1)
 
         def save():
-            (LIBVIRT / "domains.json").write_text(json.dumps(domains, indent=1))
+            # In one step: the tests read it without the lock.
+            (LIBVIRT / "domains.new").write_text(json.dumps(domains, indent=1))
+            (LIBVIRT / "domains.new").replace(LIBVIRT / "domains.json")
 
         if verb == "list":
             assert flags == ["--all", "--name"] and not options

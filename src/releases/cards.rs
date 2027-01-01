@@ -467,15 +467,8 @@ mod tests {
                 .fetch_one(&mut *tx)
                 .await
                 .unwrap();
-            let revision: i32 = sqlx::query_scalar("SELECT revision FROM features WHERE id=$1")
-                .bind(card)
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
-            let feature = serde_json::from_value(
-                serde_json::json!({"id":card,"revision":revision,"title":title,
-                "summary":"","criteria":"","stream_id":null,"status":to,"blockers":[],"decisions":[]}),
-            );
+            let feature = serde_json::from_value(serde_json::json!({"id":card,"title":title,
+                "summary":"","criteria":"","stream_id":null,"status":to,"blockers":[],"decisions":[]}));
             let saved = planning::save_feature_in(&mut tx, self.project, feature.unwrap()).await;
             assert!(saved.is_ok());
             tx.commit().await.unwrap();

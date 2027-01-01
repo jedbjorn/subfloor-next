@@ -3,7 +3,10 @@
 use super::{
     Actor, Api, App, Extension, Operator, Path, Postgres, State, Transaction, Uuid, conflict,
 };
-use crate::Change;
+use crate::{
+    changes::About,
+    loops::{On, REST, run_loop},
+};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::watch;
 
@@ -171,32 +174,33 @@ async fn retry(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
 
 /// Run on state changes, coalescing bursts. The periodic retry covers
 /// missed notifications and filesystem failures. Chat age plays no part.
-pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let mut changes = app.events.subscribe();
-    while !*stop.borrow() {
-        let mut changed = BTreeSet::new();
-        if let Err(e) = retry(&app, &mut changed).await {
-            eprintln!("Could not remove deleted chat files: {e}");
-        }
-        if let Err(e) = settle(&app, &mut changed).await {
-            eprintln!("Could not check finished chats: {e}");
-        }
-        // One private refresh per owner for all committed changes in the
-        // batch, even when a later chat or file could not be processed.
-        for login in changed {
-            app.private_changed(&login);
-        }
-        let state_changed = async {
-            // Text fragments cannot change a chat's eligibility.
-            while matches!(changes.recv().await, Ok(Change::Activity(_))) {}
-        };
-        tokio::select! {
-            _ = stop.changed() => break,
-            _ = state_changed => {
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
+    use About::*;
+    let hears = [Work, Queue, Github, Machines, Releases];
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Finished chats",
+            hears: &hears,
+            wake: None,
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                changes = app.events.subscribe();
-            },
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
-        }
-    }
+                let mut changed = BTreeSet::new();
+                let retried = retry(app, &mut changed).await;
+                let settled = settle(app, &mut changed).await;
+                // One private refresh per owner for all committed changes in the
+                // batch, even when a later chat or file could not be processed.
+                for login in changed {
+                    app.private_changed(&login);
+                }
+                retried.and(settled)?;
+                Ok(REST)
+            })
+        },
+    )
+    .await;
 }

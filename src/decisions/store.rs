@@ -33,7 +33,6 @@ pub(crate) const MAX_LINES: usize = 8;
 /// one pass. A long record that was written or edited waits as long.
 pub(crate) const EDIT_WAIT_SECONDS: f64 = 300.0;
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
-const CHANGED: &str = "This entry changed. Read it again before you change it.";
 
 /// A reference to something the person said: the turn and the message in it.
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -1303,12 +1302,14 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
 
 // The person's own changes.
 
-/// What a person changes on their own entry. Each part is optional; the
-/// revision is the one they read.
+/// What a person changes on their own entry. Each part is optional, and the
+/// last edit wins.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Edit {
-    pub revision: i32,
+    /// Earlier clients send the revision they read.
+    #[serde(default, rename = "revision")]
+    pub _revision: serde::de::IgnoredAny,
     /// New wording. A decision gets a new number.
     pub body: Option<String>,
     /// "decision" or "preference".
@@ -1329,8 +1330,8 @@ pub(crate) struct Edit {
     pub unrelate: Vec<Uuid>,
 }
 
-/// This person's own entry, locked and still as they read it.
-async fn own(tx: &mut Tx<'_>, login: &str, id: Uuid, revision: i32) -> Api<Entry> {
+/// This person's own entry, locked.
+async fn own(tx: &mut Tx<'_>, login: &str, id: Uuid) -> Api<Entry> {
     let e = locked(tx, &[id]).await?.pop().ok_or_else(missing)?;
     let reads: bool = sqlx::query_scalar("SELECT entry_read_by($1,$2,$3,$4)")
         .bind(login)
@@ -1344,9 +1345,6 @@ async fn own(tx: &mut Tx<'_>, login: &str, id: Uuid, revision: i32) -> Api<Entry
     }
     if e.owner != login {
         return Err(denied());
-    }
-    if e.revision != revision {
-        return Err(conflict(CHANGED));
     }
     Ok(e)
 }
@@ -1387,7 +1385,7 @@ async fn streams_of(tx: &mut Tx<'_>, project: Uuid, ids: &[Uuid]) -> Api<()> {
 /// Returns the entry as it is now.
 pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uuid> {
     let mut tx = app.db.begin().await?;
-    let e = own(&mut tx, login, id, edit.revision).await?;
+    let e = own(&mut tx, login, id).await?;
     if !e.current {
         return Err(conflict("This entry is no longer in force."));
     }
@@ -1575,9 +1573,9 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
 }
 
 /// Retire: out of force at once. It stays readable.
-pub(crate) async fn retire_own(app: &App, login: &str, id: Uuid, revision: i32) -> Api<()> {
+pub(crate) async fn retire_own(app: &App, login: &str, id: Uuid) -> Api<()> {
     let mut tx = app.db.begin().await?;
-    let e = own(&mut tx, login, id, revision).await?;
+    let e = own(&mut tx, login, id).await?;
     if !e.current {
         return Err(conflict("This entry is no longer in force."));
     }
@@ -1592,9 +1590,9 @@ pub(crate) async fn retire_own(app: &App, login: &str, id: Uuid, revision: i32) 
 
 /// Try again: a long record that a pass left as it is, or whose distilling
 /// its owner undid, gets one more pass, at once.
-pub(crate) async fn again(app: &App, login: &str, id: Uuid, revision: i32) -> Api<()> {
+pub(crate) async fn again(app: &App, login: &str, id: Uuid) -> Api<()> {
     let mut tx = app.db.begin().await?;
-    let e = own(&mut tx, login, id, revision).await?;
+    let e = own(&mut tx, login, id).await?;
     if !e.current || e.distil.as_deref() != Some("rests") {
         return Err(conflict("This record is not left as it is."));
     }

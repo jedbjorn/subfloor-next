@@ -486,19 +486,12 @@ async fn edit(
     Ok(Json(store::one(&app, &login, now).await?))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Read {
-    revision: i32,
-}
-
 async fn retire(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
-    Json(read): Json<Read>,
 ) -> Api {
-    store::retire_own(&app, &login, id, read.revision).await?;
+    store::retire_own(&app, &login, id).await?;
     Ok(Json(store::one(&app, &login, id).await?))
 }
 
@@ -507,9 +500,8 @@ async fn again(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
-    Json(read): Json<Read>,
 ) -> Api {
-    store::again(&app, &login, id, read.revision).await?;
+    store::again(&app, &login, id).await?;
     Ok(Json(store::one(&app, &login, id).await?))
 }
 

@@ -2,6 +2,7 @@
 // Run by integration.py --project-rules.
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
+import { settled, until } from './page.mjs'
 
 export async function projectRules(page, browser, url, data, shot) {
   const at = '/?project=' + data.project
@@ -14,12 +15,7 @@ export async function projectRules(page, browser, url, data, shot) {
     await section(on).waitFor()
   }
   // The dialog closes on the answer; the list follows it.
-  const count = async wanted => {
-    for (let i = 0; await rows().count() !== wanted; i++) {
-      assert(i < 50, `${await rows().count()} rules, not ${wanted}`)
-      await page.waitForTimeout(100)
-    }
-  }
+  const count = wanted => until(async () => await rows().count() === wanted, async () => `${await rows().count()} rules, not ${wanted}`)
   const looks = async name => {
     for (const [width, height, suffix] of [[1366, 850, ''], [390, 844, '-phone']]) {
       await page.setViewportSize({ width, height })
@@ -27,7 +23,7 @@ export async function projectRules(page, browser, url, data, shot) {
       for (const value of ['Light', 'Dark']) {
         assert((await page.request.post(url + '/api/preferences', { data: { theme: value } })).ok())
         await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
-        await page.waitForTimeout(300)
+        await settled(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
     }
@@ -105,7 +101,7 @@ export async function projectRules(page, browser, url, data, shot) {
   await page.getByText('Agents no longer read AGENTS.md.').waitFor()
   // Writing hides it and moves nothing.
   const head = () => page.getByRole('heading', { name: 'What are we working on?' }).boundingBox()
-  await page.waitForTimeout(300)
+  await settled(page)
   const rest = await head()
   await composer.fill('H')
   assert.deepEqual(await head(), rest)

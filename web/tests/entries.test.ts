@@ -97,20 +97,25 @@ test('one control holds the four places, and an edit sends only what changed', (
   assert.deepEqual(form, { line: 'Prices in euros', place: 'stream:s1', related: ['s2'] })
   assert.equal(entryEdit(mine, form, 'p'), null)
   assert.equal(entryEdit(mine, { ...form, line: ' Prices in euros ' }, 'p'), null)
-  assert.deepEqual(entryEdit(mine, { ...form, line: 'Prices in euros, always' }, 'p'), { revision: 4, body: 'Prices in euros, always' })
+  assert.deepEqual(entryEdit(mine, { ...form, line: 'Prices in euros, always' }, 'p'), { body: 'Prices in euros, always' })
   // A decision to a global preference is one step.
-  assert.deepEqual(entryEdit(mine, { ...form, place: 'global' }, 'p'), { revision: 4, kind: 'preference', place: 'global' })
-  assert.deepEqual(entryEdit(mine, { ...form, place: 'preference' }, 'p'), { revision: 4, kind: 'preference', place: 'project', project: 'p' })
-  assert.deepEqual(entryEdit(mine, { ...form, place: 'project' }, 'p'), { revision: 4, place: 'project', project: 'p' })
+  assert.deepEqual(entryEdit(mine, { ...form, place: 'global' }, 'p'), { kind: 'preference', place: 'global' })
+  assert.deepEqual(entryEdit(mine, { ...form, place: 'preference' }, 'p'), { kind: 'preference', place: 'project', project: 'p' })
+  assert.deepEqual(entryEdit(mine, { ...form, place: 'project' }, 'p'), { place: 'project', project: 'p' })
   // To another stream: it is no longer related to its own, and what it had stays unless unticked.
-  assert.deepEqual(entryEdit(mine, { ...form, place: 'stream:s2' }, 'p'), { revision: 4, place: 'stream', stream: 's2', project: 'p' })
-  assert.deepEqual(entryEdit(mine, { ...form, related: ['s3'] }, 'p'), { revision: 4, relate: ['s3'], unrelate: ['s2'] })
+  assert.deepEqual(entryEdit(mine, { ...form, place: 'stream:s2' }, 'p'), { place: 'stream', stream: 's2', project: 'p' })
+  assert.deepEqual(entryEdit(mine, { ...form, related: ['s3'] }, 'p'), { relate: ['s3'], unrelate: ['s2'] })
   // A global preference back to a decision of this project, in a stream and related at once.
   const everywhere = preference('p', { global: true, project_id: null })
   assert.deepEqual(entryEdit(everywhere, { line: 'Answer briefly.', place: 'stream:s1', related: ['s2', 's1'] }, 'p'),
-    { revision: 1, kind: 'decision', place: 'stream', stream: 's1', project: 'p', relate: ['s2'] })
+    { kind: 'decision', place: 'stream', stream: 's1', project: 'p', relate: ['s2'] })
   assert.deepEqual(entryEdit(everywhere, { line: 'Answer briefly.', place: 'preference', related: [] }, 'p'),
-    { revision: 1, place: 'project', project: 'p' })
+    { place: 'project', project: 'p' })
+  // Moved elsewhere while it was being reworded: only the words go, and a later move is from where it is now.
+  const moved = decision('d', { stream: agents, related: [] })
+  assert.deepEqual(entryEdit(mine, { ...form, line: 'Prices in euros, always' }, 'p', moved), { body: 'Prices in euros, always' })
+  const preferred = preference('d', { global: false, project_id: 'p' })
+  assert.deepEqual(entryEdit(mine, { ...form, place: 'project' }, 'p', preferred), { kind: 'decision', place: 'project', project: 'p' })
   // This chat's stream first, the others by number.
   const streams = [{ ...billing, parent_id: null }, { ...agents, parent_id: null }, { id: 's3', number: 1, name: 'Billing', parent_id: null }]
   assert.deepEqual(placeStreams(streams, 's1').map(s => s.id), ['s1', 's3', 's2'])

@@ -12,11 +12,11 @@
   let error = $state('')
 
   async function use(line: ComponentLine) {
-    if (!line.newer || line.revision === undefined || using) return
+    if (!line.newer || using) return
     using = line.id
     error = ''
     try {
-      await api('/components/' + line.id + '/adopt', { platform: line.platform, version: line.newer, revision: line.revision },
+      await api('/components/' + line.id + '/adopt', { platform: line.platform, version: line.newer },
         AbortSignal.timeout(1_200_000))
       checked()
     } catch (e) { error = message(e) }

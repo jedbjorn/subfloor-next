@@ -6,8 +6,9 @@ export type Lead = ModelLead & { fallback?: Fallback | null }
 /** `owner`: the server owner looks, who alone connects events and alerts. */
 export type Dashboard = { revision: number; roster_revision: string; lead: Lead | null; owner: boolean; projects: Project[] }
 type Coverage = 'never' | 'incomplete' | 'complete'
-export type AlertSetting = { revision: string; enabled: boolean }
+export type AlertSetting = { enabled: boolean }
 type Notifications = AlertSetting & {
+  revision: string
   availability: 'unconfigured' | 'unpaired' | 'invalid' | 'changed' | 'ready'
   last: { kind: 'integration' | 'blocked' | 'deployment'; at_ms: number; status: 'accepted' | 'unconfirmed' } | null
 }

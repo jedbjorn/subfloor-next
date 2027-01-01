@@ -354,7 +354,7 @@ fn specs(windows: bool) -> Vec<Spec> {
         },
         Spec {
             name: BOX,
-            description: "Borrow a shared test box. take waits for the first compatible free box. Use run_on_machine there. send copies this checkout with uncommitted changes to ~/work. Finish the current batch and release before another when someone waits. On rolling boxes use scratch or $TMPDIR, preserve working shared dependencies and updates, and clean up only your run. Managed boxes reset automatically. Only use save for an intentional managed image change. Never request backup confirmation. Never store credentials there.",
+            description: "Borrow a shared test box, also when this project uses Local. It needs no assignment, approval or message to another role and changes no dev setting. take waits for the first compatible free box. Use run_on_machine there. send copies this checkout with uncommitted changes to ~/work. Finish the current batch and release before another when someone waits. On rolling boxes use scratch or $TMPDIR, preserve working shared dependencies and updates, and clean up only your run. Managed boxes reset automatically. Only use save for an intentional managed image change. Never request backup confirmation. Never store credentials there.",
             schema: json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["list","take","send","save","extend","release"]},
                 "machine":{"type":"string","description":"For take: the box's name. Default: the first one free."},

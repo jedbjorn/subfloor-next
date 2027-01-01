@@ -5,6 +5,7 @@ included. And what the owner reads under Settings → Server: turns that stalled
 what became of them, and turns that died. SF_TIMEOUT is two seconds here."""
 import time
 from pathlib import Path
+from waiting import until
 
 LEADS = {
     "codex": {"provider": "codex", "workload": "question", "model": "first"},
@@ -23,15 +24,6 @@ def sleepers(arg):
             except OSError:
                 pass
     return count
-
-
-def until(check, what, timeout=40):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if check():
-            return
-        time.sleep(.05)
-    raise AssertionError(what() if callable(what) else what)
 
 
 def exercise(h, project):

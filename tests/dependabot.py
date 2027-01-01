@@ -9,8 +9,9 @@ import time
 
 
 def install(h):
-    executable = Path(h.env["SF_GH"])
-    assert executable == h.state.parent / "fixture-dependabot" and not executable.is_symlink()
+    executable = h.state.parent / "fixture-dependabot"
+    assert not executable.is_symlink()
+    h.env.update(SF_GH=str(executable), GH_CONFIG_DIR=str(h.state.parent / "gh"))
     if not executable.exists():
         shutil.copyfile(__file__, executable)
         executable.chmod(0o700)

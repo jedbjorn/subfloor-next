@@ -39,6 +39,7 @@ mod labels;
 mod launch;
 mod limits;
 mod login;
+mod loops;
 mod made_up;
 mod maintenance;
 mod markdown;
@@ -62,6 +63,7 @@ mod releases;
 mod report;
 mod research;
 mod resume;
+mod roles;
 mod rules;
 mod runner;
 mod scheduler;
@@ -413,9 +415,30 @@ fn main() -> Result<()> {
         .block_on(daemon())
 }
 
-/// What has had its time. Each says itself what went wrong, and none keeps
-/// back the others or the server.
-async fn clean_up(app: &App) {
+/// What has had its time, once a minute.
+async fn clean_up(app: App, stop: watch::Receiver<bool>) {
+    loops::run_loop(
+        &app,
+        stop,
+        loops::On {
+            name: "Clearing what is old",
+            hears: &[],
+            wake: None,
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
+                clear(app).await;
+                Ok(loops::minute())
+            })
+        },
+    )
+    .await;
+}
+
+/// Each says itself what went wrong, and none keeps back the others or the
+/// server.
+async fn clear(app: &App) {
     fn said(what: &str, done: Result<(), impl std::fmt::Display>) {
         if let Err(e) = done {
             eprintln!("Could not clear old {what}: {e}");
@@ -590,30 +613,33 @@ async fn daemon() -> Result<()> {
     }
     // The first page and turn then know which models can run.
     models::defaults::refresh(&app, auth::LOCAL);
-    let worker = tokio::spawn(scheduler::worker(app.clone(), stop.clone()));
-    let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
-    let releases = tokio::spawn(releases::worker(app.clone(), stop.clone()));
-    tokio::spawn(research::worker(app.clone(), stop.clone()));
-    tokio::spawn(files::retention::worker(app.clone(), stop.clone()));
-    tokio::spawn(server_update::worker(app.clone(), stop.clone()));
-    tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
-    tokio::spawn(github::found::worker(app.clone(), stop.clone()));
-    tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
-    tokio::spawn(github::draft::worker(app.clone(), stop.clone()));
-    tokio::spawn(worktrees::worker(app.clone(), stop.clone()));
-    tokio::spawn(conductor::parallel::worker(app.clone(), stop.clone()));
-    tokio::spawn(inbox::worker(app.clone(), stop.clone()));
-    tokio::spawn(decisions::worker::worker(app.clone(), stop.clone()));
+    let mut loops = tokio::task::JoinSet::new();
+    loops.spawn(scheduler::worker(app.clone(), stop.clone()));
+    loops.spawn(scheduler::checks(app.clone(), stop.clone()));
+    loops.spawn(scheduler::updates(app.clone(), stop.clone()));
+    loops.spawn(background::worker(app.clone(), stop.clone()));
+    loops.spawn(releases::worker(app.clone(), stop.clone()));
+    loops.spawn(research::worker(app.clone(), stop.clone()));
+    loops.spawn(files::retention::worker(app.clone(), stop.clone()));
+    loops.spawn(server_update::worker(app.clone(), stop.clone()));
+    loops.spawn(github::watch::worker(app.clone(), stop.clone()));
+    loops.spawn(github::found::worker(app.clone(), stop.clone()));
+    loops.spawn(github::merge::worker(app.clone(), stop.clone()));
+    loops.spawn(github::draft::worker(app.clone(), stop.clone()));
+    loops.spawn(worktrees::worker(app.clone(), stop.clone()));
+    loops.spawn(conductor::parallel::worker(app.clone(), stop.clone()));
+    loops.spawn(inbox::worker(app.clone(), stop.clone()));
+    loops.spawn(decisions::worker::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
-    tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));
+    loops.spawn(environments::boxes::driver(app.clone(), stop.clone()));
+    loops.spawn(clean_up(app.clone(), stop.clone()));
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
             // The one thing that ends the server: without this session its lock
             // on the data is gone, and another server may be at work on it.
             resume::beat(&mut lock).await?;
-            clean_up(&app).await;
         }
         #[allow(unreachable_code)]
         Ok::<(), sqlx::Error>(())
@@ -650,7 +676,7 @@ async fn daemon() -> Result<()> {
     research::egress::shutdown();
     app.markdown.clear();
     let _ = tokio::time::timeout(Duration::from_secs(15), async {
-        tokio::join!(worker, checks, releases)
+        while loops.join_next().await.is_some() {}
     })
     .await;
     // Not a crash. After a lost database this cannot be said, nor is it so.

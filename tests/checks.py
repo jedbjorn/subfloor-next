@@ -6,7 +6,7 @@ import subprocess
 import threading
 import uuid
 from pathlib import Path
-from fleet import until
+from waiting import until
 
 
 def step(label, script="true"):
@@ -25,6 +25,10 @@ def receipts(record, labels, statuses):
             assert r["duration_ms"] is None
         else:
             assert r["duration_ms"] >= 0
+
+
+def prepare(repo):
+    (repo / ".gitignore").write_text("dist/\n")
 
 
 def exercise(h, project, fresh):
@@ -72,7 +76,10 @@ def exercise(h, project, fresh):
     api(path+"/members", {"login": h.USER, "role": "user"})
     drive = "echo drive-is-separate"
     configure([step("Extra A", " # HIDDEN_SCRIPT\ntrue\n ")], packs=["linux"], live_drive=drive)
-    api(env, old, status=409)
+    # The last save wins, whatever it was read at.
+    api(env, old)
+    assert saved()["named_checks"] == []
+    configure([step("Extra A", " # HIDDEN_SCRIPT\ntrue\n ")], packs=["linux"], live_drive=drive)
     legacy = settings()
     del legacy["named_checks"]
     api(env, legacy, status=409)
@@ -276,8 +283,8 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
         h.await_input(turn)
     packet = dict(body, request_id=str(uuid.uuid4()), reviewer=reviewer)
     queued = api(path+"/runs", packet)
-    until(lambda: sql(f"SELECT status||' '||coalesce(held,'') FROM runs WHERE id='{queued['id']}'"),
-          lambda state: state == "queued Waiting for a DEV seat")
+    until(lambda: sql(f"SELECT status||' '||coalesce(held,'') FROM runs WHERE id='{queued['id']}'")
+          == "queued Waiting for a DEV seat")
     configure([step("Different")])
     assert api(path+"/runs", packet) == queued
     configure(names)

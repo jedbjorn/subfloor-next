@@ -304,7 +304,7 @@ fn claude_effort(s: &str) -> bool {
     matches!(s, "low" | "medium" | "high" | "xhigh" | "max")
 }
 
-#[derive(sqlx::FromRow, Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(sqlx::FromRow, Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Lead {
     pub provider: String,
     pub model: Option<String>,
@@ -354,6 +354,11 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
+    /// All of them in order, the first one included.
+    pub(crate) fn leads(&self) -> impl Iterator<Item = &Lead> {
+        std::iter::once(&self.primary).chain(self.fallback.leads())
+    }
+
     /// Start with the chat's current model. All the others stay in preset
     /// order, including the first one if it is not the current one.
     pub(crate) fn prefer(mut self, current: Lead) -> Self {

@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { writeFileSync } from 'node:fs'
+import { settled, until } from './page.mjs'
 
 // The panel beside the chat: it opens by itself on a desktop and never on a
 // phone, sends a section, pages a long list, carries earlier questions over
@@ -22,13 +23,6 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   const { button, panel, widget, fold, message, card } = kit(page)
   const start = prompt => api('projects/' + project + '/runs', { kind: 'ask', prompt, selection: { provider: 'codex', workload: 'medium' } })
   const open = async () => (await api('questions?project=' + project)).questions.filter(q => q.status === 'open').length
-  const until = async (what, check) => {
-    for (let n = 0; n < 150; n++) {
-      if (await check()) return
-      await page.waitForTimeout(100)
-    }
-    assert.fail(what)
-  }
   const theme = async (name, where = page) => {
     await api('preferences', { theme: name })
     await where.waitForFunction(value => document.documentElement.dataset.theme === value, name)
@@ -40,7 +34,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
     assert.deepEqual(wide, [], 'overflow in ' + name)
   }
   // Let the panel's movement end before a picture.
-  const picture = async name => { await page.waitForTimeout(400); await shot(name) }
+  const picture = async name => { await settled(page); await shot(name) }
 
   await page.setViewportSize({ width: 1440, height: 900 })
   const first = await start('Draft the finance report.')
@@ -80,7 +74,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await panel.waitFor({ state: 'hidden' })
   await widget.waitFor()
   assert.equal(await widget.getAttribute('aria-label'), '3 questions open, 2 not sent. Show the questions')
-  await page.waitForTimeout(400)
+  await settled(page)
   const [mark, box] = [await widget.boundingBox(), await page.locator('.composer').first().boundingBox()]
   assert(mark.y + mark.height <= box.y + box.height && mark.x - box.x < 60, JSON.stringify([mark, box]))
   await picture('questions-folded')
@@ -112,8 +106,8 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await button('Send to DEV', flag).click()
   await flag.getByText('Sent to DEV').waitFor()
   await picture('questions-flag-sent')
-  await until('the flag is resolved', async () => (await api('projects/' + project + '/plan')).flags.every(f => f.resolved))
-  await until('the answer arrived', async () => (await api('questions?project=' + project)).questions.every(q => q.delivered !== false))
+  await until(async () => (await api('projects/' + project + '/plan')).flags.every(f => f.resolved), 'the flag is resolved')
+  await until(async () => (await api('questions?project=' + project)).questions.every(q => q.delivered !== false), 'the answer arrived')
   console.log('✓ A put-off question is answered from its flag, which resolves it')
 
   // A long list has pages. Next only moves; Submit sends the page.
@@ -134,7 +128,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   assert.equal(await submit.innerText(), 'Submit')
   await submit.click()
   await card('Question 11, Column 11').waitFor()
-  await until('two left', async () => await open() === 2)
+  await until(async () => await open() === 2, 'two left')
   console.log('✓ A long list goes page by page')
 
   // A new chat of the role carries them over; another role's does not.
@@ -191,7 +185,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   phone.setDefaultTimeout(7500)
   const small = kit(phone)
   const snap = async name => {
-    await phone.waitForTimeout(400)
+    await settled(phone)
     if (process.env.SF_SCREENSHOTS) await phone.screenshot({ path: process.env.SF_SCREENSHOTS + '/' + name + '.png' })
   }
   await phone.goto(url + '/?conversation=' + second.conversation_id)
@@ -212,7 +206,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await phone.setViewportSize({ width: 320, height: 640 })
   await fits(phone, '320')
   await small.panel.locator('.submit').click()
-  await until('none left', async () => await open() === 0)
+  await until(async () => await open() === 0, 'none left')
   await phone.getByRole('region', { name: 'Your answers' }).last().waitFor()
   assert.deepEqual(issues, [])
   await phone.close()
@@ -225,10 +219,10 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   const planner = (lane, prompt) => api(path + '/runs', { kind: 'ask', role: 'PLN', lane, prompt,
     selection: { provider: 'codex', workload: 'medium' } })
   const source = await planner(2, 'Settle the totals.')
-  await until('older question open', async () => await open() === 1)
+  await until(async () => await open() === 1, 'older question open')
   const viewed = await planner(1, 'Separate planner chat.')
   const read = turn => api('state?conversation=' + turn.conversation_id)
-  await until('ready to type', async () => (await read(viewed)).runs[0].status === 'complete')
+  await until(async () => (await read(viewed)).runs[0].status === 'complete', 'ready to type')
   await page.goto(url + '/?conversation=' + viewed.conversation_id)
   await message.fill('Draft in PLN 1')
   const earlier = page.getByRole('complementary', { name: /Questions from PLN/ })
@@ -236,7 +230,7 @@ export async function questions(page, browser, url, { project, ready }, shot) {
   await earlier.getByRole('button', { name: /What precision applies/ }).click()
   await earlier.getByRole('button', { name: /^1 of 2/ }).click()
   await earlier.locator('.submit').click()
-  await until('answer in the original chat', async () => (await read(source)).runs.some(r => r.answers?.length))
+  await until(async () => (await read(source)).runs.some(r => r.answers?.length), 'answer in the original chat')
   assert.equal((await read(viewed)).runs.length, 1)
   assert.equal(new URL(page.url()).searchParams.get('conversation'), viewed.conversation_id)
   assert.equal(await message.inputValue(), 'Draft in PLN 1')

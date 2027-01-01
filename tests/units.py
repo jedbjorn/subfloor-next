@@ -1,7 +1,7 @@
 """DEV sessions on joined work and sequential units in one disposable checkout."""
 from pathlib import Path
 import uuid
-import time
+from waiting import until
 
 
 def exercise(h, project):
@@ -293,20 +293,9 @@ def exercise(h, project):
     guest=request(runs,{**body,"prompt":"UNITS_TRAILING UNITS_SECOND_HOLD","selection":codex},remote=h.USER)
     review="state?review="+guest["id"]
     request(review,status=404)
-    for _ in range(150):
-        private=request(review,remote=h.USER)["runs"][-1]
-        if private["input_open"] and private["delivery"].get("active_unit")==2:
-            break
-        time.sleep(.05)
-    else:
-        raise AssertionError(private)
+    until(lambda: (private := request(review,remote=h.USER)["runs"][-1])["input_open"] and private["delivery"].get("active_unit")==2)
     request(url+"/members",{"login":h.USER,"role":"remove"})
-    for _ in range(120):
-        if sql(f"SELECT status FROM runs WHERE id='{guest['id']}'")=="cancelled":
-            break
-        time.sleep(.05)
-    else:
-        raise AssertionError(guest)
+    until(lambda: sql(f"SELECT status FROM runs WHERE id='{guest['id']}'")=="cancelled", lambda: guest)
     request(review,remote=h.USER,status=403)
     assert usage(guest)=="plan,unit1" and not count(guest,"delivery_documents")
     assert sql(f"SELECT delivery#>>'{{units,1,state}}' FROM runs WHERE id='{guest['id']}'")=="stopped"
@@ -330,7 +319,6 @@ def exercise(h, project):
     # counts resume requests in that session, including a rejected request.
     import opencode
     import ops_admin
-    from pr_watch import until
     h.crash()
     opencode.configure(h)
     fake=Path(h.env["SF_OPENCODE"])

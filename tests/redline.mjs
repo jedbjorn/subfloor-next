@@ -1,5 +1,6 @@
 // Marking up a picture an agent made, in a browser. Run by integration.py --redline.
 import { strict as assert } from 'node:assert'
+import { settled } from './page.mjs'
 
 export async function redline(page, url, data, shot) {
   const button = (name, on = page) => on.getByRole('button', { name, exact: true })
@@ -18,7 +19,7 @@ export async function redline(page, url, data, shot) {
   const both = async name => {
     for (const value of ['Dark', 'Light']) {
       await theme(value)
-      await page.waitForTimeout(300)
+      await settled(page)
       await shot(name + '-' + value.toLowerCase())
     }
     await theme('Dark')
@@ -49,7 +50,6 @@ export async function redline(page, url, data, shot) {
     return found
   }, [x, y])
   const focused = locator => locator.evaluate(el => el === document.activeElement)
-  const settled = () => page.waitForTimeout(150)
 
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -64,7 +64,7 @@ export async function redline(page, url, data, shot) {
   await both('redline-empty')
   // With nothing drawn the picture lies as for anyone: it fills the viewer, small or large, and zooms from there.
   const lies = async (zoom, ratio) => {
-    await settled()
+    await settled(page)
     const [view, image, drawn] = await dialog.evaluate(el => ['.markup > .view', '.sheet img', 'canvas'].map(s => {
       const e = el.querySelector(s), r = e.getBoundingClientRect()
       return s === '.markup > .view' ? [e.clientWidth, e.clientHeight] : [r.width, r.height]
@@ -94,7 +94,7 @@ export async function redline(page, url, data, shot) {
     await page.keyboard.press('Escape')
     await page.keyboard.type(text)
     await page.keyboard.press('Enter')
-    await settled()
+    await settled(page)
   }
   await shot('redline-shapes')
   await button('Add to chat').click()
@@ -122,7 +122,7 @@ export async function redline(page, url, data, shot) {
   assert.equal(await dialog.count(), 1, 'Escape in a comment leaves the viewer open')
   assert.equal(await comments.count(), 1)
   assert.equal(await comment(1).inputValue(), 'Move this up')
-  await settled()
+  await settled(page)
   assert(await red(.24, .42) > 0, 'the box is drawn')
 
   // A circle, gone again with Delete and back with Undo.
@@ -139,7 +139,7 @@ export async function redline(page, url, data, shot) {
   await shape('dropdown')
   await drag([.75, .14], [.95, .19])
   await comment(3).waitFor()
-  await settled()
+  await settled(page)
   await click(.86, .165)
   await page.keyboard.type('Sort by')
   assert.equal(await words.inputValue(), 'Sort by')
@@ -172,7 +172,7 @@ export async function redline(page, url, data, shot) {
   for (const name of ['Pen', 'Line', 'Arrow', 'Box', 'Circle', 'Text']) assert(await button(name).isDisabled(), name)
   assert(await page.getByRole('combobox', { name: 'Shapes' }).isDisabled())
   await page.getByText('6 marks is the most. Delete one to draw another.').waitFor()
-  await settled()
+  await settled(page)
   await drag([.3, .3], [.4, .4])
   assert.equal(await comments.count(), 6)
 
@@ -188,24 +188,24 @@ export async function redline(page, url, data, shot) {
   assert.equal(await dialog.count(), 1)
   assert.equal(await general.getAttribute('maxlength'), '200')
   await general.fill('ggg The spacing is off all the way down: line the cards up with the table below them, keep one gutter between columns, and let the header breathe a little more. Sorting belongs above the list, not beside.')
-  await settled()
+  await settled(page)
   await both('redline-marks')
 
   // Zoom and scroll: the marks stay on the picture, and are still where one presses.
   await button('Zoom in').click()
   await button('Zoom in').click()
-  await settled()
+  await settled(page)
   assert(await red(.24, .42) > 0, 'the box stays put under zoom')
   await page.locator('.markup > .view').evaluate(el => { el.scrollLeft = 100; el.scrollTop = 80 })
-  await settled()
+  await settled(page)
   await click(.24, .5)
   assert.equal(await page.locator('li.chosen input').getAttribute('aria-label'), 'Comment 1, Box')
   await shot('redline-zoomed')
   await button('Fit image').click()
-  await settled()
+  await settled(page)
   const before = await red(.24, .42)
   await drag([.24, .5], [.2, .5])
-  await settled()
+  await settled(page)
   assert(before > 0 && await red(.20, .42) > 0 && await red(.24, .42) === 0, 'it moves')
   await button('Undo').click()
 
@@ -220,7 +220,7 @@ export async function redline(page, url, data, shot) {
   await both('redline-box')
   await button('Open redline-proof.png large').click()
   await page.getByRole('dialog', { name: 'redline-proof.png' }).waitFor()
-  await page.waitForTimeout(450)
+  await settled(page)
   await shot('redline-export')
   await page.keyboard.press('Escape')
   await message.press('Enter')
@@ -242,13 +242,13 @@ export async function redline(page, url, data, shot) {
     await drag([.2, .3], [.6, .7])
     await comment(1).fill('A long one that runs to the very end of the line..')
     await general.fill('Line these up. '.repeat(13))
-    await settled()
+    await settled(page)
     await shot('redline-' + name)
     await button('Add to chat').click()
     await dialog.waitFor({ state: 'detached' })
     await page.waitForFunction(() => document.querySelector('.composer .tile.pic') && !document.querySelector('.tile.waiting'))
     await button('Open redline-' + name + '.png large').click()
-    await page.waitForTimeout(450)
+    await settled(page)
     await shot('redline-export-' + name)
     await page.keyboard.press('Escape')
     await button('Remove redline-' + name + '.png').click()
@@ -259,7 +259,7 @@ export async function redline(page, url, data, shot) {
   await drag([.2, .3], [.6, .7])
   await comment(1).waitFor()
   // The list has taken its place beside the picture.
-  await settled()
+  await settled(page)
   await click(.9, .9)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
@@ -275,7 +275,7 @@ export async function redline(page, url, data, shot) {
   // Every button in the title bar is where it looks, down to the narrowest screen with tools.
   for (const width of [861, 920, 975]) {
     await page.setViewportSize({ width, height: 700 })
-    await settled()
+    await settled(page)
     const covered = await dialog.evaluate(el => [...el.querySelectorAll('.bar button, .bar select, .bar a')].filter(b => {
       const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
       return (at !== b && !b.contains(at)) || r.right > el.getBoundingClientRect().right

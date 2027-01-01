@@ -1,7 +1,6 @@
 """Private Markdown fixtures for integration.py --converter-ui."""
 import json
 import subprocess
-import sys
 import time
 
 
@@ -72,11 +71,8 @@ https://telemetry.invalid/draft.mp4
 """
 
 
-def check(request, sql, wait, project, port, root):
-    directory = root.parent / "state" / "markdown-views"
-    if "--converter-desktop" in sys.argv:
-        check_desktop(request, sql, wait, project, port, directory)
-        return
+def check(h, project):
+    request, sql, wait, directory = h.request, h.sql, h.wait_for, h.state / "markdown-views"
     pid = project["id"]
     path = f"projects/{pid}"
     other = next(p["id"] for p in request("state")["projects"] if p["id"] != pid)
@@ -107,16 +103,17 @@ def check(request, sql, wait, project, port, root):
                "long_spec": request(path + "/docs", {"kind": "spec", "title": "Checkout spec", "feature_id": feature,
                                                      "body": NOTES + "\n## Appendix\n\n" + "Line items stay in order.\n\n" * 60})["id"],
                "directory": str(directory)}
-    subprocess.run(["node", "tests/browser.mjs", str(port), "--converter-ui", json.dumps(fixture)], check=True)
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--converter-ui", json.dumps(fixture)], check=True)
     assert request(f"{path}/docs/{doc}")["body"] == NOTES
     assert request(f"{path}/docs/{spec}")["frozen"]
 
 
-def check_desktop(request, sql, wait, project, port, directory):
+def desktop(h, project):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
-    import desktop
+    from desktop import display
 
+    request, sql, wait, directory = h.request, h.sql, h.wait_for, h.state / "markdown-views"
     requests = []
 
     class Tracker(BaseHTTPRequestHandler):
@@ -138,7 +135,7 @@ def check_desktop(request, sql, wait, project, port, directory):
                                {"kind": "build", "prompt": "Check the calculator totals."}), "verified")
             output = next(o["id"] for o in job["outputs"] if o["kind"] == "markdown")
             sql(f"UPDATE outputs SET bytes=convert_to($notes${body}$notes$,'UTF8') WHERE id='{output}'")
-            desktop.display(port, "--converter", str(directory))
+            display(h.port, "--converter", str(directory))
         finally:
             server.shutdown()
             worker.join(timeout=5)

@@ -404,14 +404,9 @@ impl Session<'_> {
         drop(self.begin(None).await?);
         self.progress(&format!("Fetching {}", json!(addon.name)))
             .await;
-        let pinned = crate::components::pin_listed(
-            self.app,
-            (&addon.id, &addon.platform),
-            newer,
-            addon.revision,
-            LOCAL,
-        )
-        .await?;
+        let pinned =
+            crate::components::pin_listed(self.app, (&addon.id, &addon.platform), newer, LOCAL)
+                .await?;
         self.note(&format!(
             "Pinned {} {pinned} for {} after its download checked out. Machines install it at their next check.",
             json!(addon.name),

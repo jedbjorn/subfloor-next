@@ -1,10 +1,9 @@
 // Driven by integration.py --github-ui. All GitHub reads use the local fixture CLI.
 import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { collaborator } from './sharing.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, phase, payload] = process.argv.slice(2)
 const { project, repo, owner, build, direct, run, head } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
@@ -14,8 +13,7 @@ const log = join(dirname(repo), 'github.log')
 // GitHub reads only. The drawer's GET /api/attention also runs `gh auth status`
 // (a local sign-in check, logged as "github.com") on its own schedule.
 const reads = () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(l => l && l !== 'github.com') : []
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop })
@@ -109,8 +107,25 @@ async function choose() {
   await shot('select')
   await page.setViewportSize({ width: 320, height: 720 })
   await shot()
+  // Another admin requires a check in the moment of saving: both are required.
+  const api = new URL(url).origin + '/api/projects/' + project + '/github'
+  let other = true
+  await page.route(api, async route => {
+    if (other && route.request().method() === 'GET') {
+      other = false
+      const { revision, repository } = await (await page.request.get(api)).json()
+      const saved = await page.request.post(api, { data: { revision, repository, ci: 'required',
+        required: [{ source: 'status', name: 'Lint', issuer: 24 }] } })
+      assert(saved.ok(), await saved.text())
+    }
+    await route.fallback()
+  })
   await button('Save project CI').click()
   await page.getByText('Project CI saved.').waitFor()
+  await page.unroute(api)
+  const { revision, repository: repo, required } = await (await page.request.get(api)).json()
+  assert.deepEqual(required.map(check => check.name).toSorted(), ['Lint', 'Tests'])
+  assert((await page.request.post(api, { data: { revision, repository: repo, ci: 'required', required: required.filter(c => c.name === 'Tests') } })).ok())
   assert.equal(reads().length, 0)
   console.log('✓ Required checks are chosen from those seen on GitHub')
 }

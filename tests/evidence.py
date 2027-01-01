@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 import before_update
 import test_files
+from waiting import ended, until
 
 DEV = {"provider": "codex", "workload": "big", "model": "standard"}
 REV = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -73,15 +74,9 @@ class World:
 
     def swept(self):
         """Wait for the server's own sweep to have taken everything overdue."""
-        self.until("SELECT (SELECT count(*) FROM outputs WHERE kept_at IS NULL AND expires_at<=now() "
+        until(lambda: self.sql("SELECT (SELECT count(*) FROM outputs WHERE kept_at IS NULL AND expires_at<=now() "
                    "AND bytes IS NOT NULL)+(SELECT count(*) FROM evidence_countdowns WHERE NOT swept "
-                   "AND started_at+interval '7 days'<=now())", "0")
-
-    def until(self, query, want):
-        end = self.h.time.monotonic() + 60
-        while (got := self.sql(query)) != want:
-            assert self.h.time.monotonic() < end, (query, got)
-            self.h.time.sleep(.3)
+                   "AND started_at+interval '7 days'<=now())") == "0", timeout=60)
 
     def number(self, title):
         return self.plan(title)["number"]
@@ -99,14 +94,8 @@ class World:
         return row, said
 
     def ended(self, run):
-        end = self.h.time.monotonic() + 90
-        while True:
-            row = next(r for r in self.api(f"state?conversation={run['conversation_id']}")["runs"]
-                       if r["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                return row
-            assert self.h.time.monotonic() < end, row
-            self.h.time.sleep(.2)
+        return ended(lambda: next(r for r in self.api(f"state?conversation={run['conversation_id']}")["runs"]
+                       if r["id"] == run["id"]), timeout=90)
 
     def benchmarks(self):
         """Every name with its current result and how many runs it has."""
@@ -420,7 +409,7 @@ def capture(w, h):
     order = {"save": [["stopped.md", "# Stopped\n"]]}
     run = w.api(w.url + "/runs", {"kind": "ask", "role": "DEV", "feature_id": w.cards["Totals"],
                                   "prompt": "Measure\nBENCH " + json.dumps(order) + "\nHOLD: stopped"})
-    w.until("SELECT count(*) FROM benchmarks WHERE name='stopped'", "1")
+    until(lambda: w.sql("SELECT count(*) FROM benchmarks WHERE name='stopped'") == "1", timeout=60)
     w.api(f"runs/{run['id']}/cancel", {})
     assert w.ended(run)["status"] == "cancelled" and "stopped" in w.benchmarks()
     print("✓ A build saves the same way, and what a turn saved stays when it fails or is stopped", flush=True)
@@ -499,12 +488,9 @@ def checks(w, h):
                                           "selection": {"provider": "claude", "workload": "medium", "model": "sonnet"},
                                           "reviewer": {"provider": "codex", "workload": "big", "model": "standard"}})
             body = f"# {name}\n\n12 ms"
-            end = h.time.monotonic() + 90
-            while not any(path.read_text().strip() == body for path in h.state.rglob(name + ".md")):
-                assert h.time.monotonic() < end, "It wrote nothing: " + name
-                h.time.sleep(.2)
+            until(lambda: any(path.read_text().strip() == body for path in h.state.rglob(name + ".md")), lambda: "It wrote nothing: " + name, timeout=90)
             w.api(f"runs/{run['id']}/cancel", {})
-            w.until(f"SELECT count(*) FROM benchmarks WHERE name='{name}'", "1")
+            until(lambda: w.sql(f"SELECT count(*) FROM benchmarks WHERE name='{name}'") == "1", timeout=60)
             assert h.sql(f"SELECT r.body FROM benchmarks b JOIN benchmark_runs r ON r.benchmark_id=b.id "
                          f"WHERE b.name='{name}' AND r.run_id='{run['id']}'") == body
             assert w.ended(run)["status"] == "cancelled"

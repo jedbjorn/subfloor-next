@@ -1,4 +1,4 @@
-"""Private catalogs and fixture turns for --families-ui."""
+"""Private catalogs and fixture turns for --families."""
 import json
 import subprocess
 from families import catalog, listing

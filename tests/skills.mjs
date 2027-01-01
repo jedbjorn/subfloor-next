@@ -45,8 +45,26 @@ export async function skills(page, shot) {
   await role('ADM').check()
   await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
   await item.getByText('Build', { exact: true }).waitFor()
+  // The list is read once. What changed elsewhere since stays, for the switch and for the dialog.
+  const project = new URL(page.url()).searchParams.get('project')
+  const endpoint = new URL(page.url()).origin + '/api/projects/' + project + '/skills'
+  const live = async () => (await (await page.request.get(endpoint)).json()).skills.find(s => s.name === 'check-addition')
+  const change = async fields => {
+    const { id, name, description, body, trigger, enabled, everyone, users, roles } = await live()
+    const response = await page.request.post(endpoint, { data: { id, name, description, body, trigger, enabled, everyone, users, roles, ...fields } })
+    assert(response.ok(), await response.text())
+  }
+  await change({ body: 'Verify 2 + 3.', roles: ['DEV'] })
   await button('Disable check-addition').click()
-  await button('Enable check-addition').click()
+  await button('Enable check-addition').waitFor()
+  assert.deepEqual([(await live()).enabled, (await live()).body, (await live()).roles], [false, 'Verify 2 + 3.', ['DEV']])
+  await button('Edit check-addition').click()
+  await field('Description').fill('Review the arithmetic')
+  await change({ body: 'Verify 2 + 3 twice.', enabled: true })
+  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await item.getByText('Review the arithmetic', { exact: true }).waitFor()
+  const both = await live()
+  assert.deepEqual([both.enabled, both.description, both.body, both.roles], [true, 'Review the arithmetic', 'Verify 2 + 3 twice.', ['DEV']])
   await button('Disable check-addition').click()
   await button('Enable check-addition').waitFor()
   await field('Skill source').selectOption('builtin')

@@ -325,7 +325,8 @@ pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyh
     .bind(run)
     .execute(&mut **tx)
     .await?;
-    sync::requeue(tx, run, &plan, "Queued to continue the stopped unit").await
+    sync::requeue(tx, run, &plan, "Queued to continue the stopped unit").await?;
+    Ok(())
 }
 
 /// A unit with every unit that builds on it, directly or not.

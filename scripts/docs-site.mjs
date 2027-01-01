@@ -48,7 +48,7 @@ try {
   emit('guide/index.html', html.replace('href="#guide" class="brand"', 'href="../index.html" class="brand"'))
   emit('guide/script.js', script)
   for (const file of ['sprint-sample.html', 'thinking.html']) emit('examples/' + file, read('docs/' + file))
-  // Also serve screenshots referenced from the operator manuals and verification report.
+  // Also serve screenshots referenced from the operator manuals.
   for (const entry of readdirSync(join(root, 'docs/preview'), { withFileTypes: true })) {
     if (entry.isFile() && /^[a-zA-Z0-9_-]+\.png$/.test(entry.name)) {
       const file = 'preview/' + entry.name

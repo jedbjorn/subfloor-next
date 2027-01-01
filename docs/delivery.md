@@ -63,6 +63,8 @@ A card grants nothing. The role reads its procedure once, with the records you c
 
 ## Start a mini-sprint from chat
 
+Tell DEV about something new and it says in a line that it needs a spec. **Take it to PLN** under that answer opens a planner chat with a draft of what you worked out; nothing leaves the DEV chat before you choose it. To stay with DEV, write **just do it here**. When REV found the cause of a bug and the fix is clear, its answer offers **Take it to DEV**.
+
 1. Settle the work with PLN, or tell DEV about a bug or some UI polish.
 2. Agree on the subagent models at the same time. You can name them, use your presets or leave the choice to the agent. Give your go in the same message that starts the work, for example **Go ahead, DEV on Opus high and REV on my usual model.** A model preference alone leaves the work unstarted.
 3. It starts at once. The reply shows what started, the model for each role, **View** and **Cancel**.
@@ -134,7 +136,7 @@ Use **History → My reviews** to inspect your last 50 requests for that documen
 
 For any editable document, open **History** to read earlier saves. The project keeps up to 20 previous revisions with at most 4 MiB of earlier bodies per document. A project upgraded from an earlier release starts capturing history at upgrade. A review keeps its own private copy even after ordinary history rolls off.
 
-To restore a revision, open that version, choose **Restore** and inspect the draft. Check title, type, feature, retirement and body before saving. A save against a newer edit is rejected. Unchanged saves create no extra revision. A frozen sprint spec stays immutable. Start a new draft for later changes.
+To restore a revision, open that version, choose **Restore** and inspect the draft. Check title, type, feature, retirement and body before saving. A save over a newer edit keeps that one in the history. Unchanged saves create no extra revision. A frozen sprint spec stays immutable. Start a new draft for later changes.
 
 ## Keep roadmap streams specific
 
@@ -179,7 +181,7 @@ Long text comes from a file (`--file PATH`) or standard input (`-`). The command
 
 If a turn ends without its mark, the app asks once in the same session. Then the next model of the role’s row takes the step once. If nothing is marked after that, the work waits in **Check in**: do the step again, accept it as it is where that is possible, or stop. None of this counts as a review round, and nothing finished runs again.
 
-The role instructions adapt the tuned original Subfloor posture, preserving the distinction between planning, implementation and independent judgment. See [the role posture](research/role-posture.md) for the reasoning and examples.
+What each role is told is in [`src/roles`](https://github.com/jedbjorn/subfloor-next/tree/main/src/roles). See [how Subfloor should feel](interaction-posture.md) for the reasoning.
 
 ### Split a larger build into work units
 

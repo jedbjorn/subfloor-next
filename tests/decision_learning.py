@@ -12,6 +12,7 @@ from pathlib import Path
 from attach import put
 from jev_upstream import Jev
 from vault_upstream import closed_origin, route
+from waiting import ended
 
 
 def check(h, project, fresh, *, review=False, advice=False, joined=False):
@@ -59,13 +60,8 @@ def submitter(h, pid):
         started = api(url + "/runs", {"kind": "ask", "prompt": message + "\n\nDECIDE_SUBMIT", "request_id": str(uuid.uuid4()),
                                       **({"conversation_id": chat[-1]} if chat and not new and not remote else {}), **request},
                       remote=remote)
-        until = time.monotonic() + 60
-        while time.monotonic() < until:
-            row = next(r for r in api("state?conversation=" + started["conversation_id"], remote=remote)["runs"]
-                       if r["id"] == started["id"])
-            if row["status"] not in ("queued", "running"):
-                break
-            time.sleep(.1)
+        row = ended(lambda: next(r for r in api("state?conversation=" + started["conversation_id"], remote=remote)["runs"]
+                       if r["id"] == started["id"]))
         assert row["status"] == "complete", row
         if not remote:
             chat.append(row["conversation_id"])
@@ -81,6 +77,18 @@ def member_home(h):
     profile = Path(h.request("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
     return profile / ".codex"
+
+
+def review(h, project, fresh):
+    check(h, project, fresh, review=True)
+
+
+def advice(h, project, fresh):
+    check(h, project, fresh, advice=True)
+
+
+def joined(h, project, fresh):
+    check(h, project, fresh, joined=True)
 
 
 def exercise(h, project, fresh, fake, key, submit):
@@ -102,14 +110,8 @@ def exercise(h, project, fresh, fake, key, submit):
         turn = api(f"projects/{project}/runs", {"kind": "ask", "prompt": "repeat context", **kw}, remote=remote)
         if remote is None:
             return h.wait_for(turn, "complete")["answer"]
-        until = time.monotonic() + 60
-        while time.monotonic() < until:
-            row = next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
-                       if r["id"] == turn["id"])
-            if row["status"] == "complete":
-                return row["answer"]
-            time.sleep(.1)
-        raise AssertionError(turn)
+        return ended(lambda: next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
+                                  if r["id"] == turn["id"]), "complete")["answer"]
 
     def file(said, *filings, **request):
         return submit(said, *filings, new=True, **request)
@@ -294,7 +296,6 @@ def exercise(h, project, fresh, fake, key, submit):
                    {"revision": now.get("now", now["entry"])["revision"], **fields})["entry"]
 
     api(f"entries/{moving['id']}", {"revision": 1, "place": "global"}, status=400)
-    api(f"entries/{moving['id']}", {"revision": 7, "place": "stream", "stream": stream["id"]}, status=409)
     placed = change(moving, place="stream", stream=stream["id"])
     assert (placed["id"], placed["stream"]["id"], placed["by_hand"]) == (moving["id"], stream["id"], True), placed
     # One stream to another, and a stream to the whole project.

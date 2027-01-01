@@ -7,9 +7,9 @@ import json
 import secrets
 import select
 import subprocess
-import time
 import uuid
 from pathlib import Path
+from waiting import until
 
 FIXED = "[redacted secret]"
 MEMBER = "member@example.test"
@@ -47,13 +47,8 @@ def check(h, project, fresh):
 
     def finding(test, count=None, timeout=15):
         """The scanner works beside the turn; wait for it to record."""
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            for f in findings():
-                if test(f) and (count is None or f["count"] == count):
-                    return f
-            time.sleep(.1)
-        raise AssertionError(("finding not recorded", findings()))
+        return until(lambda: next((f for f in findings() if test(f) and (count is None or f["count"] == count)), None),
+                     lambda: ("finding not recorded", findings()), timeout)
 
     def entry(name):
         return lambda f: f.get("entry_name") == name

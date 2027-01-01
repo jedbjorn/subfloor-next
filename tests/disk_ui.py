@@ -2,10 +2,11 @@
 import json
 import subprocess
 
-from disk import tree
+from disk import projects, tree
 
 
-def exercise(ctx, project, fresh):
+def exercise(ctx):
+    project, fresh = projects(ctx)
     small, run, first = tree(ctx, project, "Export invoice summaries", 4096)
     large, _, second = tree(ctx, project, "Repair rounding errors", 256 * 1024, prompt="Repair rounding errors")
     (small / ".codex").mkdir()  # A skipped directory makes this reading partial.

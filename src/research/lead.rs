@@ -82,6 +82,17 @@ pub(crate) struct Lead {
     pub effort: Option<String>,
 }
 
+impl Lead {
+    /// What a turn of any kind is started with.
+    pub(crate) fn run(&self) -> models::Lead {
+        models::Lead {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+}
+
 /// A login's own pick. Without `model` the lead follows the latest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

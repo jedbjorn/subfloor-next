@@ -2,9 +2,7 @@
 
 [Linux release](https://jedbjorn.github.io/subfloor-next/#download) · [Illustrated workflows](https://jedbjorn.github.io/subfloor-next/guide/index.html) · [Download the interactive guide](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html)
 
-## Recent changes through alpha.30
-
-**Before upgrading from an earlier release, [save any decisions you need](start.md#updating-an-existing-subfloor-next-installation).** The first upgrade clears existing decisions across all projects.
+## Often looked for
 
 | To do this | Open |
 | --- | --- |
@@ -38,18 +36,8 @@
 
 Ask an agent to [look up the manual](workspace.md#ask-an-agent-to-use-the-docs) or walk you through setup. From the extracted Linux package, use `./scripts/subfloor cli docs --list` for offline help. The public manuals also open in a browser directly from the app.
 
-## Checklist
-
-The [operator checklist](requirements.md) shows what works, where to find it and what remains open. See the [capability map](capabilities.md) for a shorter overview.
-
-## Linux checks
-
-Read the [verification results](verification.md#linux-test-results) or [open the sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) to see the evidence a completed sprint produces.
-
-## v1
-
-[Compare features](research/v1-feature-parity.md) · [Bring a v1 project in](admin.md#bring-a-v1-project-in)
-
 ## Reference
 
-[API](API.md) · [Agent roles](research/role-posture.md) · [Interaction principles](interaction-posture.md)
+- [Checklist](requirements.md): what works, where to find it and what remains open.
+- [API](API.md) for programs, and [how Subfloor should feel](interaction-posture.md) for whoever builds it.
+- [A sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) and the releases' [notes](https://github.com/jedbjorn/subfloor-next/releases).

@@ -16,7 +16,9 @@ use crate::{
     changes::{About, What},
     conflict,
     delivery::sync::Follow as Stands,
-    denied, missing,
+    denied,
+    loops::{On, run_loop},
+    missing,
     vault::scrub,
 };
 use axum::{
@@ -30,9 +32,8 @@ use std::{
     collections::HashMap,
     path::Path as FsPath,
     sync::{Arc, LazyLock, Mutex},
-    time::Duration,
 };
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 /// GitHub is computing mergeability, unreachable, or the outcome of a merge
@@ -1440,8 +1441,7 @@ async fn later(app: &App, f: &Follow, note: &str) -> anyhow::Result<()> {
 
 // ---------------------------------------------------------------- worker
 
-pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
-    let mut changes = watch::subscribe();
+pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
     // A restart picks up merges in flight, granted pull requests and
     // unfinished follow-ups at once.
     let resumed = async {
@@ -1462,38 +1462,18 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
     if let Err(e) = resumed.await {
         eprintln!("Merge: could not resume: {e}");
     }
-    loop {
-        let wait = match tick(&app, &stop).await {
-            Ok(wait) => wait,
-            Err(e) => {
-                eprintln!("Merge paused: {e}");
-                watch::secs(TICK)
-            }
-        };
-        let wait = Duration::from_secs_f64(wait.clamp(0.02, watch::secs(TICK).max(0.02)));
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            _ = WAKE.notified() => {}
-            change = changes.recv() => match change {
-                Ok(t) => attempt(&app, t.pull_request).await,
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let _ = sqlx::query(
-                        "UPDATE pull_requests SET merge_next_at=now() WHERE state='open'
-                           AND EXISTS(SELECT FROM merge_word(pull_requests))",
-                    )
-                    .execute(&app.db)
-                    .await;
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    changes = watch::subscribe();
-                }
-            },
-            _ = stop.changed() => return,
-        }
-        if *stop.borrow() {
-            return;
-        }
-    }
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Merge",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, stop, ()| Box::pin(async move { Ok(watch::due_in(tick(app, stop).await?, TICK)) }),
+    )
+    .await;
 }
 
 /// Passes and follow-ups that are due. Returns seconds until the next one.

@@ -12,6 +12,7 @@ import time
 import uuid
 
 from questions import Person, answer, question
+from waiting import until
 
 
 def exercise(h, project, fresh):
@@ -19,15 +20,6 @@ def exercise(h, project, fresh):
     pid = project["id"]
     url = "projects/" + pid
     api(url, {**project, "mode": "small"})
-
-    def until(check, what, timeout=60):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            found = check()
-            if found:
-                return found
-            time.sleep(.1)
-        raise AssertionError(what)
 
     def ask(prompt, **extra):
         return api(url + "/runs", {"kind": "ask", "prompt": prompt, **extra})

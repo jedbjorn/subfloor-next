@@ -7,6 +7,7 @@
   import { featureFor, openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
+  import { merged } from './lastSave'
   import { Button, Checkbox, Dialog, Picker, Segmented } from './lib/ui'
 
   let { doc, restore, source, feature, close, saved }: {
@@ -31,7 +32,8 @@
   let error = $state('')
   let confirm = $state(false)
   let current = $derived(existing && ws.plan.docs.find(d => d.id === existing.id))
-  let stale = $derived(existing && (existing.revision !== current?.revision || current.frozen))
+  // Another save meanwhile stays in the history. Only what can no longer be written stops this one.
+  let closed = $derived(existing && (!current || current.frozen))
   let missing = $derived(linked && !featureFor(linked))
 
   function cancel() {
@@ -43,14 +45,15 @@
   }
   async function save(e: SubmitEvent) {
     e.preventDefault()
-    if (busy || stale || missing) return
+    if (busy || closed || missing) return
     busy = true
     error = ''
     try {
-      const id = await ws.savePlan('docs', {
-        id: existing?.id, revision: existing?.revision, title: title.trim(), body, kind,
-        feature_id: linked || null, retired,
-      })
+      const fields = ({ title, body, kind, feature_id, retired }: SavedDoc) => ({ title, body, kind, feature_id, retired })
+      const form = { title: title.trim(), body, kind, feature_id: linked || null, retired }
+      // Restoring writes the whole version that is shown.
+      const id = await ws.savePlan('docs', { id: existing?.id,
+        ...existing && !restore ? merged(fields(existing), form, fields(await ws.getDoc(existing.id))) : form })
       saved?.()
       close()
       openDoc(id)
@@ -77,7 +80,7 @@
       {/if}
       {#if restore && existing}
         <div class="restore small">
-          <strong>Restoring v{restore.revision} over v{existing.revision}</strong>
+          <strong>Restoring v{restore.revision} over v{(current ?? existing).revision}</strong>
           <p>Current · {documentLabel(existing)}</p>
           {#if existing.feature_id !== (linked || null)}
             <p>{existing.feature_id ? featureLabel(featureFor(existing.feature_id)) : 'No feature'} → {linked ? featureLabel(featureFor(linked)) : 'No feature'}</p>
@@ -114,8 +117,8 @@
     {:else}
       <textarea class="mono" aria-label="Markdown" placeholder="Write in Markdown…" bind:value={body}></textarea>
     {/if}
-    {#if !busy && stale}
-      <p class="alert" role="alert">This document changed or is unavailable. Copy your edits before closing and reopening it.</p>
+    {#if !busy && closed}
+      <p class="alert" role="alert">This document is frozen or unavailable. Copy your edits before you close it.</p>
     {:else if missing}
       <p class="alert" role="alert">The linked feature is unavailable. Choose a different feature or remove the link.</p>
     {:else if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -125,7 +128,7 @@
         <Checkbox bind:checked={retired}>Retired</Checkbox>
       {/if}
       <Button type="button" onclick={cancel}>Cancel</Button>
-      <Button type="submit" variant="primary" disabled={!title.trim() || !body.trim() || busy || stale || !!missing}>
+      <Button type="submit" variant="primary" disabled={!title.trim() || !body.trim() || busy || closed || !!missing}>
         {existing ? 'Save changes' : 'Save document'}
       </Button>
     </footer>

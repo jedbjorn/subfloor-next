@@ -1,6 +1,5 @@
 """Desktop setup runs only against files, a fake sudo and local service stubs."""
 import configparser
-import os
 from pathlib import Path
 import subprocess
 import sys

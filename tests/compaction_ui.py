@@ -8,7 +8,7 @@ import subprocess
 from compaction import CLAUDE, Suite
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     s = Suite(h, project)
     pid = project["id"]
 

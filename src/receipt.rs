@@ -214,8 +214,8 @@ impl Answers {
 pub(crate) fn plain(request: &Value, reply: &Value) -> Option<(String, String)> {
     let action = request["action"].as_str()?;
     let command = match action {
+        "question" => "sc question".into(),
         "start" | "kill" => format!("sc job {action}"),
-        "question" => "sf-question".into(),
         "test_files_add" | "test_files_remove" => action.replace("test_files_", "sc test-files "),
         "box_put" | "box_save" | "box_release" | "box_extend" => action.replace("box_", "sc box "),
         "release_start" | "release_continue" | "release_stop" => {

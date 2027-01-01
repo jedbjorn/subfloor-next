@@ -9,6 +9,12 @@ import time
 import uuid
 
 import dependabot as bot
+from waiting import until
+
+
+def install(h):
+    h.notify = Sink(h)
+    h.closing.append(h.notify.close)
 
 
 class Sink:
@@ -135,13 +141,8 @@ def exercise(h, project):
         count = len(sink.requests)
         packet, turn = start(number, "REV_FAIL" if status == "failed" else "minimist")
         run = h.wait_for(turn, status, pid)
-        for _ in range(100):
-            last = settings()["last"]
-            if len(sink.requests) > count and last and (mode != "ok" or last["status"] == "accepted"):
-                break
-            time.sleep(.05)
-        else:
-            raise AssertionError((last, len(sink.requests)))
+        last = until(lambda: len(sink.requests) > count and (last := settings()["last"])
+                     and (mode != "ok" or last["status"] == "accepted") and last, lambda: (settings()["last"], len(sink.requests)))
         blocked = status in ("blocked", "failed")
         assert last["kind"] == ("blocked" if blocked else "integration")
         assert last["at_ms"] > 0 and last["status"] == ("accepted" if mode == "ok" else "unconfirmed")
@@ -185,11 +186,13 @@ def exercise(h, project):
     assert settings()["availability"] == "invalid"
     sink.profile.unlink()
     original.rename(sink.profile)
-    change(True, 409, before)
+    change(False)
     hold, earlier = queue(99)
-    before = settings()["revision"]
     change(True)
-    change(True, 409, before)
+    # The last choice wins. The same one again leaves what was launched under it alone.
+    consent = settings()["revision"]
+    change(True, revision=before)
+    assert settings()["enabled"] and settings()["revision"] == consent
     cancel(hold)
     h.wait_for(earlier, "verified", pid)
     assert not sink.requests and settings()["last"] is None
@@ -230,10 +233,7 @@ def exercise(h, project):
     asking = {"question": "Which computer should run the checks?", "options": [{"label": "The desk"}, {"label": "The shelf"}]}
     turn = ask("ops/runs", {"prompt": "Set up checks SF_ASK " + json.dumps({"steps": [{"questions": [asking]}]}) + " END",
                             "request_id": str(uuid.uuid4())})
-    for _ in range(100):
-        if len(sink.requests) > count:
-            break
-        time.sleep(.05)
+    until(lambda: len(sink.requests) > count)
     assert [r["message"] for r in sink.requests[count:]] == ["DevOps has a question"], (turn, sink.requests[count:])
     assert sink.requests[-1]["click"] == f"https://{h.HOST}/?ops=1" and "desk" not in json.dumps(sink.requests)
     assert any(i["source"] == "devops-question" for i in ask("attention")["items"])
@@ -255,6 +255,8 @@ def exercise(h, project):
     assert settings()["availability"] == "changed"
     sink.save()
     assert settings()["availability"] == "changed"
+    # Another destination is a new consent: off first, then on.
+    change(True, 409)
     off = settings()["revision"]
     sink.profile.unlink()
     assert settings()["availability"] == "invalid"
@@ -292,10 +294,7 @@ def exercise(h, project):
     h.stop()
     h.sql("DROP TRIGGER defer_claim ON maintenance_notifications")
     h.launch()
-    for _ in range(100):
-        if (settings()["last"] or {}).get("status") == "accepted":
-            break
-        time.sleep(.05)
+    until(lambda: (settings()["last"] or {}).get("status") == "accepted")
     assert len(sink.requests) == 11 and sink.requests[-1]["click"].endswith(turn["id"])
     restart()
     assert settings()["last"]["status"] == "accepted" and len(sink.requests) == 11

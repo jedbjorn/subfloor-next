@@ -11,7 +11,6 @@ from pathlib import Path
 import pwd
 import re
 import shutil
-import socket
 import subprocess
 import tempfile
 
@@ -860,6 +859,10 @@ cmd=(stop); sf'''
         ], (out.stdout, out.stderr)
     print("✓ The local port is 39170 when free; otherwise a free one is stored once and kept, "
           "SF_PORT still wins and `scripts/subfloor port N` moves it", flush=True)
+
+
+def prepare(_repo):
+    check()
 
 
 def live(it):

@@ -125,7 +125,8 @@ def respond(handler, body, api):
                            "phase": "final_answer", "content": [{"type": "output_text", "text": answer}]})
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     (root.parent / "native-docs").touch()
 
     def calls(model):

@@ -165,13 +165,17 @@ async fn quiet(app: &App) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Start the closing turns that can run now. Called by the scheduler loop.
+/// Start the closing turns that can run now, once a `minute` with those of
+/// quiet chats. Called by the scheduler loop. Whether one waits for room.
 pub(crate) async fn pass(
     app: &App,
     tasks: &mut JoinSet<()>,
     shutdown: &watch::Receiver<bool>,
-) -> sqlx::Result<()> {
-    quiet(app).await?;
+    minute: bool,
+) -> sqlx::Result<bool> {
+    if minute {
+        quiet(app).await?;
+    }
     let waiting = sqlx::query_as::<_, (Uuid, bool)>(&format!(
         "SELECT k.id,k.cause='idle' FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
          WHERE k.status='queued' AND NOT {BUSY}
@@ -182,7 +186,7 @@ pub(crate) async fn pass(
     .await?;
     for (id, idle) in waiting {
         if *shutdown.borrow() || !scheduler::closing_room(idle) {
-            break;
+            return Ok(true);
         }
         // Never beside a turn or a compaction of the same session.
         let claimed = sqlx::query(&format!(
@@ -205,20 +209,22 @@ pub(crate) async fn pass(
             scheduler::wake();
         });
     }
-    Ok(())
+    Ok(false)
 }
 
 /// After a restart a cut-off closing turn runs again. One that keeps taking
 /// the server down ends as one that failed does.
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
-    let cut = sqlx::query_as::<_, (Uuid, i32)>(
-        "UPDATE chat_closings SET crashes=next_crash(crashes,started_at),started_at=NULL,status='queued'
-         WHERE status='running' RETURNING id,crashes",
+    let cut = sqlx::query_as::<_, (Uuid, bool)>(
+        "UPDATE chat_closings k SET crashes=n.crashes,started_at=NULL,status='queued'
+         FROM (SELECT x.id,a.* FROM chat_closings x,after_restart(x.crashes,x.started_at,false) a
+            WHERE x.status='running') n
+         WHERE n.id=k.id RETURNING k.id,n.verdict='stopped'",
     )
     .fetch_all(&app.db)
     .await?;
-    for (id, crashes) in cut {
-        if crashes >= crate::resume::MOST {
+    for (id, stopped) in cut {
+        if stopped {
             let why = "The server went down three times in a row during this turn.";
             settle(app, id, "failed", why).await?;
         }
@@ -383,10 +389,13 @@ async fn job(app: &App, chat: &Chat, marks: Grant) -> Result<Job> {
         &chat.role,
         &chat.kind,
     );
+    let lead = crate::models::Lead {
+        provider: chat.provider.clone(),
+        model: chat.model.clone(),
+        effort: chat.effort.clone(),
+    };
     let mut job = Job {
         closing: true,
-        verifying: false,
-        bot_pr: false,
         mixed: Some(crate::helpers::Grant {
             app: app.clone(),
             login: login.clone(),
@@ -400,30 +409,15 @@ async fn job(app: &App, chat: &Chat, marks: Grant) -> Result<Job> {
                 .unwrap_or_default(),
             phase: "lead",
         }),
-        inbox: None,
-        background: None,
         marks: Some(marks),
         profile: crate::connections::profile(app, login)
             .await
             .context("Connections unavailable")?,
         repo: chat.path.clone().into(),
         worktree: tree,
-        kind: chat.kind.clone(),
-        prompt: TASK.into(),
-        verify: None,
-        named_checks: None,
-        remote: None,
-        packs: Vec::new(),
-        provider: chat.provider.clone(),
         session: Some(chat.session),
-        codex: app.cfg.codex.clone(),
-        claude: app.cfg.claude.clone(),
         opencode,
-        model: chat.model.clone(),
-        effort: chat.effort.clone(),
         timeout: Some(TIME_LIMIT),
-        author: None,
-        research: None,
         lead_research: research::tool::eligible(&chat.role, &chat.kind).then(|| {
             research::tool::Grant::new(
                 app,
@@ -461,12 +455,12 @@ async fn job(app: &App, chat: &Chat, marks: Grant) -> Result<Job> {
         commands: crate::commands::effective(&app.db, Some(chat.project_id), false)
             .await?
             .mode,
-        scope: Vec::new(),
-        full: None,
-        pictures: Vec::new(),
-        rules: None,
-        test_files: None,
-        schema: None,
+        ..Job::bare(
+            (&app.cfg.codex, &app.cfg.claude),
+            &chat.kind,
+            &lead,
+            TASK.into(),
+        )
     };
     // The same text in the system slot as every turn of the chat.
     job.hold(

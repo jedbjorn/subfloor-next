@@ -2,14 +2,11 @@
 // concluded: the launch toggle, the card's mark and the "Liberties taken"
 // section on the run page, in light and dark.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, run] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const issues = []
 const shot = async (page, name) => {
   await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/' + name + '.png' })

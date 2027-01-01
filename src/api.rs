@@ -780,19 +780,22 @@ pub async fn edit_project(
     access(&app, id, &login, true).await?;
     p.validate()?;
     let mut tx = app.db.begin().await?;
-    let rev = sqlx::query_scalar::<_, i64>(
-        "SELECT p.environment_revision FROM projects p JOIN members m ON m.project_id=p.id
+    let (rev, target) = sqlx::query_as::<_, (i64, Uuid)>(
+        "SELECT p.environment_revision,p.machine_id FROM projects p JOIN members m ON m.project_id=p.id
         WHERE p.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p, m",
     )
     .bind(id)
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    if p.environment_revision
-        .is_some_and(|expected| expected != rev)
+    // The last save wins, but a form that showed another dev target does not
+    // bring it back, nor give its check to this one.
+    if p.target_id.is_some_and(|id| id != target)
+        && p.environment_revision
+            .is_some_and(|expected| expected != rev)
     {
         return Err(conflict(
-            "The environment changed. Check the current target in Admin before editing.",
+            "The dev target changed. Check the current target in Admin before editing.",
         ));
     }
     crate::environments::project_target(

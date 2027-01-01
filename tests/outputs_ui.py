@@ -24,9 +24,9 @@ The calculator now adds the second line item to the running total. The example i
 """
 
 
-def run(h, url):
-    pid = url.split("/")[-1]
-    other = next(p["id"] for p in h.request("state")["projects"] if p["id"] != pid)
+def run(h, project, fresh):
+    url = "projects/" + project["id"]
+    pid, other = project["id"], fresh["id"]
     turn = h.wait_for(h.request(url + "/runs", {"kind": "build", "prompt": "Correct the invoice total."}), "verified")
     files = {f["kind"]: f["id"] for f in turn["outputs"]}
     h.sql(f"""UPDATE outputs SET bytes=convert_to($notes${NOTES}$notes$,'UTF8') WHERE id='{files["markdown"]}';

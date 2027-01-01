@@ -4,8 +4,9 @@
   import MachineWork from './MachineWork.svelte'
   import NamedChecks, { checkIssue } from './NamedChecks.svelte'
   import { registration, kinds, platforms, supportsTest, toolStatus, sharedRunner, needsSharedRunner, runnerSetup,
-    type ServerMachine, type Environment, type Pack, type Registration } from './environments'
+    type ServerMachine, type Environment, type Inventory, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
+  import { merged } from './lastSave'
   import { workspace as ws } from './workspace.svelte'
   import { Button, Dialog, Field, Picker } from './lib/ui'
 
@@ -102,11 +103,16 @@ grep -Fo 'Expected text' "$TMPDIR/page"
             packs.add(pack.id)
           }
         }
-        const update = { id: target.id, revision: target.settings_revision }
-        await api(endpoint, current.action === 'detach' ? { ...update, action: 'detach' } : {
-          ...update, action: 'configure', verify: verify.trim(), packs: [...packs], activate: current.action === 'activate',
-          named_checks: target.named_checks ? checks : undefined,
-          live_drive: pack ? undefined : drive.trim(),
+        const fields = ({ verify, packs, named_checks, live_drive }: Environment) => ({ verify, packs, named_checks, live_drive })
+        const configured = async () => {
+          const { environments } = await api<Inventory>(endpoint)
+          const live = environments.find(e => e.id === target.id)
+          if (!live) throw new Error('This machine is no longer attached to the project.')
+          return merged(fields(target), { verify: verify.trim(), packs: [...packs],
+            named_checks: target.named_checks && $state.snapshot(checks), live_drive: drive.trim() }, fields(live))
+        }
+        await api(endpoint, current.action === 'detach' ? { id: target.id, revision: target.settings_revision, action: 'detach' } : {
+          id: target.id, action: 'configure', ...await configured(), activate: current.action === 'activate',
           revit_year: selectYear ? year : undefined,
           update_pack: change === 'update' ? pack?.id : undefined,
         })

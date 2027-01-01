@@ -343,7 +343,7 @@ def release(args):
 def question(args):
     """The sf_question tool for a shell: the same arguments as JSON."""
     if not AGENT:
-        raise SystemExit("sf-question works inside an agent turn only. Use sf questions.")
+        raise SystemExit("sc question works inside an agent turn only. Use sf questions.")
     if args.withdraw:
         body = {"withdraw":[{"id":args.withdraw[0], "reason":" ".join(args.withdraw[1:])}]}
     elif args.json is None:
@@ -509,7 +509,7 @@ def main():
             p.add_argument("--for", type=int, default=30, dest="seconds", help="maximum wait in seconds")
         if action=="tail":
             p.add_argument("--lines", "-n", type=int, default=60)
-    boxes = tools.add_parser("box", help="use a shared test box (agent turns only)")
+    boxes = tools.add_parser("box", help="use a shared test box, when test_box is not among your tools (agent turns only)")
     verbs = boxes.add_subparsers(required=True, dest="action")
     for action, help_text in (("list", "show the shared test boxes and their tools"),
                               ("take", "wait for a test box and hold it"),
@@ -586,7 +586,7 @@ def main():
             p.add_argument("--for", type=int, default=1800, dest="seconds", help="maximum wait in seconds")
         if action == "log":
             p.add_argument("--lines", "-n", type=int, default=60)
-    ask = tools.add_parser("question", help="ask the person questions, as sf_question does (agent turns only)",
+    ask = tools.add_parser("question", help="ask the person, when sf_question is not among your tools (agent turns only)",
                            description='Ask with JSON such as {"questions":[{"topic":"Data","question":"Which database?",'
                                        '"options":[{"label":"SQLite","recommended":true},{"label":"Postgres"}]}]}. '
                                        'Without arguments it lists what is open.')

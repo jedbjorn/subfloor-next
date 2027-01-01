@@ -102,7 +102,7 @@ sc check drop "TITLE"                                  take one back
 The same title again replaces it. Give a finding a stable, specific title. Only flagged ones are shared as project flags: write them as public, never with private requests, identities, paths, logs, proofs or secrets.
 
 "#,
-        include_str!("verify.md")
+        include_str!("../roles/verify.md")
     );
     const BESIDE: bool = true;
 

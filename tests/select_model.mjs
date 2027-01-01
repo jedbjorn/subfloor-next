@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { chatMetadata } from './chat_marker.mjs'
 import { offerModels, pickModel, modelValue, runsOn, pickPreset, keepUsual, presetNames } from './model_field.mjs'
+import { settled } from './page.mjs'
 
 export async function selectModel(page, browser, url, { project, other, repo, guest }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -49,6 +50,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   async function size(width, height, screenshot) {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => document.fonts.ready)
+    await settled(page)  // The chat list comes and goes one frame after the styles do.
     const overflow = await page.locator('body, main, dialog, dialog .body, .composer, .picker, .fields, .matches button')
       .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
     assert.deepEqual(overflow, [])
@@ -63,7 +65,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
     }
     if (screenshot) {
       await page.mouse.move(0, 0)
-      await page.waitForTimeout(250)  // The dialog's fade.
+      await settled(page)  // The dialog's fade.
       await shot(screenshot)
     }
   }

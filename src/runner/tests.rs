@@ -71,45 +71,24 @@ impl Fixture {
 
     fn job(&self, kind: &str, task: &str, script: Option<&str>) -> Job {
         Job {
-            closing: false,
-            bot_pr: false,
-            mixed: None,
-            inbox: None,
-            background: None,
-            marks: None,
             profile: Some(self.0.path().join("home")),
             repo: self.0.path().join("test repo"),
             worktree: self.0.path().join("worktrees/chat"),
             provider: "codex".into(),
-            session: None,
-            codex: self.0.path().join("mock codex"),
-            claude: self.0.path().join("mock claude"),
-            opencode: None,
-            kind: kind.into(),
-            prompt: task.into(),
-            named_checks: None,
             verify: script.map(String::from),
-            remote: None,
-            packs: vec![],
-            research: None,
-            lead_research: None,
-            records: None,
-            machines: None,
-            verifying: false,
-            browser: None,
-            questions: None,
-            commands: Default::default(),
-            scope: Vec::new(),
-            full: None,
-            pictures: Vec::new(),
-            rules: None,
-            author: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
             // Far more than any test needs: a busy computer is no failure.
             timeout: Some(Duration::from_secs(60)),
-            test_files: None,
-            schema: None,
+            ..Job::bare(
+                (
+                    &self.0.path().join("mock codex"),
+                    &self.0.path().join("mock claude"),
+                ),
+                kind,
+                &Default::default(),
+                task.into(),
+            )
         }
     }
 }

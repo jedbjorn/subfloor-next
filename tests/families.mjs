@@ -285,9 +285,13 @@ export async function families(page, browser, url, { project, phase }, shot) {
     assert.deepEqual(await preset('REV'), fixed)
 
     await button('Save preset', editor).click()
-    await editor.getByRole('alert').getByText(/This preset changed/).waitFor()
-    assert.equal(await modelValue(editor), first.model)
-    assert.equal(await field('Reasoning effort', editor).inputValue(), 'medium')
+    // The last save wins: what the person wrote replaces the newer release.
+    await button('Edit DEV preset', editor).waitFor()
+    const written = await preset('DEV')
+    assert.equal(written.model, first.model)
+    assert.equal(written.effort, 'medium')
+    assert((await page.request.post(url + '/api/projects/' + project + '/presets',
+      { data: { ...promoted, role: 'DEV', workload: 'question' } })).ok())
     assert.deepEqual(await preset('DEV'), promoted)
     await button('Use current settings', pending).waitFor()
     assert(await button('Send message', pending).isDisabled())

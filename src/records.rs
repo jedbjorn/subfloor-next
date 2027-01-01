@@ -58,7 +58,7 @@ pub(crate) const GUIDANCE: &str = concat!(
     "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a card is shipped once its whole spec is built, never for a part of it. Where the project publishes releases here, the release ships it. ",
     flag_guidance!(),
     crate::decisions::decision_guidance!(),
-    " In an Ask, change existing records only as the person asked; raise flags as needed. In reviewed work the host records review findings and moves the card at the end.\n",
+    " In an Ask, keep the flags, decisions and preferences of your own work current; change other existing records only as the person asked. In reviewed work the host records review findings and moves the card at the end.\n",
     crate::markdown_guidance!()
 );
 /// Guidance for the independent delivery roles, which only read.

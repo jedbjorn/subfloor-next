@@ -7,11 +7,11 @@ import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { helpSections } from '../web/build-help.mjs'
+import { launch } from './page.mjs'
 
 const root = new URL('../', import.meta.url)
 const require = createRequire(new URL('web/package.json', root))
 const md = new (require('markdown-it'))({ html: true })
-const { chromium } = require('playwright-core')
 const read = path => readFileSync(new URL(path, root), 'utf8')
 const base = read('docs/site-url.txt').trim()
 const githubRepo = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9-]+)\/blob\/main\/$/.exec(base)?.[1]
@@ -25,8 +25,7 @@ const manuals = helpSections()
 const chapters = Object.keys(manuals)
 const sources = [
   'README.md', 'desktop/README.md', ...chapters.map(name => 'docs/' + name + '.md'),
-  ...['README', 'start', 'workflows', 'API', 'requirements', 'capabilities', 'interaction-posture', 'verification',
-    'research/v1-feature-parity', 'research/role-posture'].map(name => 'docs/' + name + '.md'),
+  ...['README', 'start', 'workflows', 'API', 'requirements', 'interaction-posture'].map(name => 'docs/' + name + '.md'),
 ]
 const links = []
 const publishedLinks = []
@@ -88,7 +87,7 @@ if (process.argv.includes('--github')) {
   const api = path => execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github.html+json',
     'repos/' + repo + '/contents/' + path + '?ref=main'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   // Browsers carry forward fragments when following the old guide redirects.
-  const expected = new Map([['README.md', new Set()], ['docs/README.md', new Set(['subfloor-next-documentation', 'guide', 'checklist', 'linux-checks', 'v1'])]])
+  const expected = new Map([['README.md', new Set()], ['docs/README.md', new Set(['subfloor-next-documentation', 'guide'])]])
   for (const [chapter, id] of allSections) {
     const path = 'docs/' + chapter + '.md'
     if (!expected.has(path)) expected.set(path, new Set())
@@ -112,7 +111,7 @@ if (process.argv.includes('--github')) {
 const entries = readdirSync(preview, { recursive: true, withFileTypes: true })
 const assets = new Set(entries.filter(item => item.isFile()).map(item =>
   relative(fileURLToPath(preview), join(item.parentPath, item.name))))
-const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture']
+const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'interaction-posture']
 assert.deepEqual(new Set([...assets].filter(name => name.startsWith('help/'))),
   new Set(['help/style.css', 'help/script.js', ...publishedChapters.map(name => 'help/' + name + '.html')]))
 const siteFiles = ['index.html', 'index.css', 'index.js', 'theme.js', 'mark3d.js', 'motion.js', 'stars.js', 'favicon.svg', 'mark.svg', 'share.png']
@@ -132,7 +131,7 @@ assert.deepEqual(built('mark.svg'), readFileSync(new URL('web/public/mark.svg', 
 for (const name of assets) {
   if (!/\.(?:html|css|js|svg)$/.test(name)) continue
   const text = built(name).toString()
-  assert(!/\bshared\/design\b|\/home\/(?!you\b)|file:\/\//.test(text), name + ' refers to a private or local path')
+  assert(!/\bshared\/design\b|\/home\/(?!(?:you|example)\b)|file:\/\//.test(text), name + ' refers to a private or local path')
 }
 // The page leads with the team's memory; the old line about a team of agents is gone everywhere.
 assert(!/team of coding agents/i.test(built('index.html').toString()))
@@ -140,10 +139,7 @@ const social = built('share.png')
 assert.equal(social.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
 assert.equal(social.readUInt32BE(16), 1200)
 assert.equal(social.readUInt32BE(20), 630)
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const errors = []
 const pages = new Map()
 try {

@@ -8,6 +8,7 @@ import time
 
 import testbox
 from testbox import DOMAIN, VMBOX
+from waiting import until
 
 NEEDS_LOOK = testbox.NEEDS_LOOK
 
@@ -39,7 +40,7 @@ class Snap(testbox.Box):
         assert not [c for c in self.calls("snapshot-delete") if "clean" in c], self.calls("snapshot-delete")
 
     def reset_items(self):
-        self.until(lambda: not self.owner()["box"].get("devops"), "DevOps's turn to end")
+        until(lambda: not self.owner()["box"].get("devops"), "DevOps's turn to end")
         return [i for i in self.h.request("attention")["items"] if i["source"] == "test-box-reset"]
 
 
@@ -56,6 +57,7 @@ def exercise(h, project, fresh):
     ready_not_built(box)
     exclusion(box)
     unknown_revert(box)
+    owner_reset(box)
     restart_mid_revert(box)
     images(box)
     restart_mid_save(box)
@@ -98,16 +100,14 @@ def first_free(box):
         sql("UPDATE machine_maintenance SET setup_until=now()+interval '1 hour' WHERE machine_id IN "
             "(SELECT machine_id FROM test_boxes)")
         run = box.start("pooled", box.other)
-        box.until(lambda: sql(f"SELECT count(*) FROM box_matches m JOIN box_queue q ON m.queue_id=q.id "
-                              f"WHERE q.run_id='{run['id']}' AND q.machine_id IS NULL") == "2",
-                  "one flexible request matching both boxes")
+        until(lambda: sql(f"SELECT count(*) FROM box_matches m JOIN box_queue q ON m.queue_id=q.id "
+                              f"WHERE q.run_id='{run['id']}' AND q.machine_id IS NULL") == "2", "one flexible request matching both boxes")
         return run
 
     cancelled = queued()
     h.request(f"runs/{cancelled['id']}/cancel", {})
     h.wait_for(cancelled, "cancelled")
-    box.until(lambda: sql(f"SELECT status FROM box_queue WHERE run_id='{cancelled['id']}'") == "cancelled",
-              "cancelled request to leave")
+    until(lambda: sql(f"SELECT status FROM box_queue WHERE run_id='{cancelled['id']}'") == "cancelled", "cancelled request to leave")
     for both in (False, True):
         run = queued()
         sql("UPDATE machine_maintenance SET setup_until='-infinity' WHERE machine_id IN "
@@ -132,7 +132,7 @@ def handoff(box):
             assert (box.home / "cancelled").exists()
             box.h.request(f"runs/{run['id']}/cancel", {})
             box.h.wait_for(run, "cancelled")
-            box.until(lambda: not box.lease(), "reset after cancellation")
+            until(lambda: not box.lease(), "reset after cancellation")
             assert box.owner()["box"]["cleanup"]["result"] == "reset"
         assert not (box.home / "cancelled").exists() and (box.root / "opt/system").read_text() == "updated 1\n"
         run = box.start("snapother", box.other)
@@ -193,7 +193,10 @@ def adopt(box):
         # Back on the page while it runs: say so, not that the VM should be shut down.
         assert api(url, {**base, "snapshot": "clean"}, status=409)["error"] == \
             "The host is already checking this box. It will be free when that finishes."
-        box.until(lambda: box.domain()["state"] == "shut off", "the VM to go off again")
+        # Off is not the end: the host then goes back to the snapshot, which replaces the home.
+        until(lambda: h.sql(f"SELECT operation IS NULL FROM test_boxes WHERE machine_id='{box.machine}'") == "t",
+              "the host to end its check")
+        assert box.domain()["state"] == "shut off"
     (box.home / "left-from-before").touch()
     api(url, {**base, "snapshot": "clean"})
     view = box.owner()["box"]
@@ -256,7 +259,7 @@ def dead_holder(box):
     assert box.record("snapdie", timeout=90)["made"]["state"] == "exited"
     assert (box.home / "dead-holder-file").exists()
     box.finished(run)
-    box.until(lambda: not box.lease(), "the host to reset a dead holder's box", 60)
+    until(lambda: not box.lease(), "the host to reset a dead holder's box", 60)
     assert box.events().endswith("released:reset:run_ended") or box.events().endswith("released:reset:heartbeat")
     assert box.domain()["state"] == "shut off" and not (box.home / "dead-holder-file").exists()
     print("✓ A holder that dies is reverted and powered off without anyone asking", flush=True)
@@ -285,10 +288,10 @@ def exclusion(box):
     assert not box.lease(), "granted while a setup proof holds the machine"
     assert box.domain()["state"] == "shut off"
     h.sql(f"UPDATE machine_maintenance SET setup_until='-infinity' WHERE machine_id='{box.machine}'")
-    box.until(lambda: box.lease() == "held", "the waiter to get the box once the check ends", 60)
+    until(lambda: box.lease() == "held", "the waiter to get the box once the check ends", 60)
     assert box.domain()["state"] == "running"
     h.sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{waiter}'")
-    box.until(lambda: not box.lease(), "release of the waiter", 60)
+    until(lambda: not box.lease(), "release of the waiter", 60)
     assert box.domain()["state"] == "shut off"
     print("✓ A box waits while a check uses its machine, then goes to the next waiter", flush=True)
 
@@ -315,11 +318,7 @@ def unknown_revert(box):
     assert box.record("snapblocked")["take"]["error"] == NEEDS_LOOK
     box.finished(blocked)
     assert len(box.calls("snapshot-revert")) == before + 1
-    if "--testbox-ui" in __import__("sys").argv:
-        return
-    owner_reset(box)
-    print("✓ An unknown revert blocks the box with one red item and is not retried; the owner resets it",
-          flush=True)
+    print("✓ An unknown revert blocks the box with one red item and is not retried", flush=True)
 
 
 def owner_reset(box):
@@ -339,17 +338,14 @@ def restart_mid_revert(box):
     h = box.h
     box.inject({"snapshot-revert": "hang"})
     run = box.start("snapdie")
-    box.until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "revert",
-              "the revert to start", 60)
+    until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "revert", "the revert to start", 60)
     # The marker is written just before virsh runs. Stopping in between would
     # leave the hang for the owner's reset.
-    box.until(lambda: "snapshot-revert" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"),
-              "virsh to hang", 10)
+    until(lambda: "snapshot-revert" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"), "virsh to hang", 10)
     hung = len(box.calls("snapshot-revert"))
     h.stop()
     h.launch()
-    box.until(lambda: box.owner()["box"]["state"] == "needs_look" and not box.lease(),
-              "the interrupted revert to release its lease")
+    until(lambda: box.owner()["box"]["state"] == "needs_look" and not box.lease(), "the interrupted revert to release its lease")
     view = box.owner()["box"]
     assert view["look"]["reason"] == "unknown" and view["look"]["operation"] == "revert", view
     assert len(box.reset_items()) == 1
@@ -439,15 +435,12 @@ def restart_mid_save(box):
     h = box.h
     box.inject({"snapshot-create-as": "hang"})
     run = box.start("snapsave")
-    box.until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "create",
-              "the image to be written", 60)
-    box.until(lambda: "snapshot-create-as" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"),
-              "virsh to hang", 10)
+    until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "create", "the image to be written", 60)
+    until(lambda: "snapshot-create-as" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"), "virsh to hang", 10)
     hung = len(box.calls("snapshot-create-as"))
     h.stop()
     h.launch()
-    box.until(lambda: box.owner()["box"]["state"] == "needs_look" and not box.lease(),
-              "the interrupted save to release its lease")
+    until(lambda: box.owner()["box"]["state"] == "needs_look" and not box.lease(), "the interrupted save to release its lease")
     view = box.owner()["box"]
     assert view["look"]["operation"] == "create" and view["images"][0]["gen"] == 3, view
     # This run had already received its grant. Stop the restarted fixture

@@ -1,12 +1,11 @@
 // Run with python3 -B tests/integration.py --streams-ui
 import { strict as assert } from 'node:assert'
-import { existsSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
-import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, runsOn, pickPreset } from './model_field.mjs'
 import { grouping } from './grouping.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { pid, solo, single, guest, repo, core, routing, docs, large, children, reply, ...lists } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
@@ -23,8 +22,7 @@ const answer = async (text, split) => {
   const proposal = split.map(child => ({ ...child, features: child.features.map(number) }))
   writeFileSync(reply, text + '\n\n```json\n' + JSON.stringify({children:proposal}) + '\n```')
 }
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
 await offerModels(page, { codex: ['split-test'], claude: ['split-test'] })
 const phone = await collaborator(browser, repo, guest)

@@ -6,6 +6,9 @@ import subprocess
 import os
 import uuid
 
+import context_integrity
+from waiting import until
+
 
 def exercise(h, project):
     request, wait, sql = h.request, h.wait_for, h.sql
@@ -365,11 +368,9 @@ def exercise(h, project):
     request(url,{**team,"verify":h.CHECK+"\nsleep 5"})
     silent = launch("REV_WAIT",selection=claude)
     during(silent,"review")
-    for _ in range(150):
-        row, = [r for r in request("state?conversation="+silent["conversation_id"])["runs"] if r["id"]==silent["id"]]
-        if "Nothing new for" in row["progress"]:
-            break
-        time.sleep(.1)
+    def read():
+        return next(r for r in request("state?conversation="+silent["conversation_id"])["runs"] if r["id"]==silent["id"])
+    row = until(lambda: "Nothing new for" in (row := read())["progress"] and row, read)
     assert row["status"]=="running" and row["progress"].endswith("Still running."), row
     first, = row["delivery"]["rounds"]
     assert first["check"]=="passed" and row["diff"] and first["tree"] in row["verification"]
@@ -387,12 +388,10 @@ def exercise(h, project):
 
     def guest_state(turn,stage):
         request("state?review="+turn["id"],status=404)
-        for _ in range(150):
+        def there():
             row = request("state?review="+turn["id"],remote=h.USER)["runs"][-1]
-            if row["status"]==stage or (row["delivery"]["stage"]==stage and row["delivery"]["rounds"][-1]["reviewer"]):
-                return row
-            time.sleep(.1)
-        raise AssertionError(row)
+            return (row["status"]==stage or (row["delivery"]["stage"]==stage and row["delivery"]["rounds"][-1]["reviewer"])) and row
+        return until(there, stage)
 
     def guest(prompt,stage,**extra):
         turn = request(runs,{**body,"selection":claude,"reviewer":codex,"prompt":prompt,**extra},remote=h.USER)
@@ -422,15 +421,11 @@ def exercise(h, project):
     patch(guest_review,1,status=404)
     active = guest("REV_GUEST REV_WAIT","review")
     request(url+"/members",{"login":h.USER,"role":"remove"})
-    for _ in range(120):
-        if sql(f"SELECT status FROM runs WHERE id='{active['id']}'")=="cancelled":
-            break
-        time.sleep(.05)
-    else:
-        raise AssertionError(active)
+    until(lambda: sql(f"SELECT status FROM runs WHERE id='{active['id']}'")=="cancelled", lambda: active)
     request("state?review="+active["id"],remote=h.USER,status=403)
     patch(guest_review,1,remote=h.USER,status=403)
     print("✓ Absent REV login, operator profile, private evidence and revocation",flush=True)
+    context_integrity.stopped_delivery(h, project)
 
 
 def exercise_roles(h, project):

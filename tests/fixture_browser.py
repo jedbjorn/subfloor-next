@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 import time
 
+if Path(__file__).parent.name == "tests":
+    sys.exit("The --ssh-broker suite runs a copy of this in its temporary folder, where it writes.")
 here = Path(__file__).parent
 (here / "started").open("a").write(f"{os.getpid()}\n")
 assert not [k for k in os.environ if k.startswith(("SF_", "PG"))], "the server's own environment came along"

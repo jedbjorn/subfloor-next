@@ -12,6 +12,7 @@ import uuid
 import zlib
 
 from attach import digest, png, put
+from waiting import ended, until
 
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -64,14 +65,7 @@ def exercise(h, project, fresh):
                                     "files": [f["id"] for f in files], **extra}, remote=remote)
         if not remote:
             return wait(turn, status, timeout=90)
-        until = time.monotonic() + 90
-        while True:
-            found = next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"] if r["id"] == turn["id"])
-            if found["status"] not in ("queued", "running"):
-                assert found["status"] == status, found
-                return found
-            assert time.monotonic() < until, found
-            time.sleep(.15)
+        return ended(lambda: next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"] if r["id"] == turn["id"]), status, timeout=90)
 
     def shown(**extra):
         return json.loads(ask(prompt=f"SHOW FILES {store}", **extra)["answer"])
@@ -82,10 +76,7 @@ def exercise(h, project, fresh):
 
     def shredded(file, seconds=8):
         """The row, its bytes and the file go at once: the file is new, so no hourly sweep would take it."""
-        until = time.monotonic() + seconds
-        while (store / file).exists() or row(file)[0] != "true" or row(file)[2] != "0":
-            assert time.monotonic() < until, (file, row(file), (store / file).exists())
-            time.sleep(.2)
+        until(lambda: not (store / file).exists() and row(file)[0] == "true" and row(file)[2] == "0", lambda: (file, row(file), (store / file).exists()), timeout=seconds)
 
     def attached(on, chat=None, name="mark.png"):
         """A redline sent in a chat and attached to a spec."""

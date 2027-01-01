@@ -1,13 +1,10 @@
 // Run via integration.py --thinking against its local fixture adapters.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const issues = []
 page.on('pageerror', e => issues.push(e.message))
@@ -18,7 +15,7 @@ const post = async (path, data) => {
   return response.json()
 }
 const lead = { provider: 'codex', workload: 'medium' }
-const launch = (prompt, extra) => post('projects/' + project + '/runs', { kind: 'ask', prompt, selection: lead, ...extra })
+const begin = (prompt, extra) => post('projects/' + project + '/runs', { kind: 'ask', prompt, selection: lead, ...extra })
 const chat = turn => page.goto(url + '/?project=' + project + '&conversation=' + turn.conversation_id)
 const log = page.getByRole('log', { name: 'Conversation' })
 const status = log.locator('.status.prominent')
@@ -52,7 +49,7 @@ async function shot(name) {
 }
 
 try {
-  const turn = await launch('Long running totals in the invoice preview drift by €0.01. Do we round each line or only the total?')
+  const turn = await begin('Long running totals in the invoice preview drift by €0.01. Do we round each line or only the total?')
   await chat(turn)
   await phase('DEV investigating', true)
   await log.getByText('I’m checking how the calculator handles rounding.').waitFor()
@@ -121,7 +118,7 @@ try {
   assert.equal(await message.inputValue(), 'What happens with zero fees?')
   console.log('✓ One moving mark, stable layout, live steering, reduced motion, hidden tab, offline recovery and phone')
 
-  const queued = await launch('Check the import format', { kind: 'build' })
+  const queued = await begin('Check the import format', { kind: 'build' })
   await chat(queued)
   await phase('queued', false)
   await cancel()
@@ -130,12 +127,12 @@ try {
   await log.locator('.status.complete').waitFor()
   assert.equal(await mark.count(), 0)
   const sprint = { kind: 'sprint', planner: lead, reviewer: lead, live_drive: true }
-  await chat(await launch('Inspect the calculator. PLN_WAIT', sprint))
+  await chat(await begin('Inspect the calculator. PLN_WAIT', sprint))
   await phase('PLN planning', true)
   assert(await steer.isDisabled())
   await cancel()
 
-  const active = await launch('Cover the estimate total. REV_HOLD_DEV REV_REPAIR_STEER REV_DELAY PLN_WAIT_DOCS', sprint)
+  const active = await begin('Cover the estimate total. REV_HOLD_DEV REV_REPAIR_STEER REV_DELAY PLN_WAIT_DOCS', sprint)
   await chat(active)
   await phase('DEV working', true)
   await update('Keep the signature and finish now')
@@ -160,7 +157,7 @@ try {
   await phase('PLN concluding', true)
   assert(await steer.isDisabled())
   await cancel()
-  await chat(await launch('Check totals, then queue background long command', { kind: 'build' }))
+  await chat(await begin('Check totals, then queue background long command', { kind: 'build' }))
   await phase('Checking candidate', false)
   await log.locator('.status.verified').waitFor()
   await page.goto(url + '/?tab=sprints&project=' + project)

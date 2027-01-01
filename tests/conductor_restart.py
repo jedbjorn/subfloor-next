@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from waiting import until
 
 
 def exercise(h, project):
@@ -43,15 +44,6 @@ def exercise(h, project):
 
     def open_steps(row):
         return sql(f"SELECT count(*) FROM runs WHERE parent_run='{row['id']}' AND status IN ('queued','running')")
-
-    def until(check, what, timeout=30):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            found = check()
-            if found:
-                return found
-            time.sleep(.05)
-        raise AssertionError(what)
 
     def started(label, n=1, where=None):
         dirs = [where] if where else holds
@@ -264,17 +256,18 @@ def exercise(h, project):
     release("da")
     release("db")
     most, waited = 0, False
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
+
+    def over():
+        nonlocal most, waited
         reviews = sql(f"""SELECT count(*) FILTER (WHERE s.status='running'),
                                  count(*) FILTER (WHERE s.status='queued' AND s.held='Waiting for a REV seat')
                           FROM runs s JOIN runs e ON e.id=s.parent_run JOIN conversations c ON c.id=e.conversation_id
                           WHERE c.project_id='{pid}' AND s.step='review'""").split("|")
         most = max(most, int(reviews[0]))
         waited = waited or int(reviews[1]) > 0
-        if all(current(t)["status"] not in ("queued", "running") for t in pair):
-            break
-        time.sleep(.05)
+        return all(current(t)["status"] not in ("queued", "running") for t in pair)
+
+    until(over, "the two sprints", timeout=90)
     assert most == 1 and waited, (most, waited)
     for t in pair:
         assert wait(t, "verified")["delivery"]["rounds"][0]["verdict"] == "approved"

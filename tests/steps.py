@@ -10,6 +10,7 @@ import threading
 import time
 
 import ops_admin
+from waiting import until
 
 FILES = {
     "python/total.py": "def add(a, b):\n    return a + b\n",
@@ -161,17 +162,11 @@ def exercise(h, project, leads):
         name = lead["provider"]
         row = api(url + "/runs", {"kind": "sprint", "prompt": f"Correct addition. {marker}", "selection": lead,
                                   "reviewer": lead, "planner": lead, "max_units": 4})
-        until = time.monotonic() + 90
-        while not running(f"left-over-{name}-planning"):
-            assert time.monotonic() < until, (name, "the step did not start")
-            time.sleep(.1)
+        until(lambda: running(f"left-over-{name}-planning"), lambda: (name, "the step did not start"), timeout=90)
         left = list(scratch.glob("work-*"))
         assert any((folder / "work/modules/example/go.mod").exists() for folder in left), left
         h.crash()
-        until = time.monotonic() + 10
-        while running(f"left-over-{name}-planning"):
-            assert time.monotonic() < until, (name, "a process outlived the server")
-            time.sleep(.1)
+        until(lambda: not (running(f"left-over-{name}-planning")), lambda: (name, "a process outlived the server"), timeout=10)
         h.launch()
         assert not [folder for folder in left if folder.exists()], name
         if h.sql(f"SELECT status FROM runs WHERE id='{row['id']}'") not in ("failed", "interrupted", "blocked"):

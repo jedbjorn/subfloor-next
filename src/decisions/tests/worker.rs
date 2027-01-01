@@ -228,7 +228,6 @@ async fn the_wait_is_worked_out_from_stored_times_and_turns() {
         OWNER,
         e2.id,
         store::Edit {
-            revision: e2.revision,
             body: Some("Prices carry no decimals.".into()),
             ..Default::default()
         },
@@ -701,9 +700,7 @@ async fn queues_neighbours_and_what_an_interruption_leaves() {
             .fetch_one(db)
             .await
             .unwrap();
-    store::again(&c.app, OWNER, rested.0, rested.1)
-        .await
-        .unwrap();
+    store::again(&c.app, OWNER, rested.0).await.unwrap();
     c.exec("UPDATE entry_jobs SET finished_at=finished_at-interval '1 hour' WHERE why='record'")
         .await;
     worker::round(&c.app).await.unwrap();
@@ -720,7 +717,7 @@ async fn queues_neighbours_and_what_an_interruption_leaves() {
             .fetch_one(db)
             .await
             .unwrap();
-    store::again(&c.app, OWNER, third.0, third.1).await.unwrap();
+    store::again(&c.app, OWNER, third.0).await.unwrap();
     let third = third.0;
     let before = c
         .text(&format!(

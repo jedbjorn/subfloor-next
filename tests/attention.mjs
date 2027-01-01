@@ -1,12 +1,10 @@
 // Run only through integration.py --attention-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
 import { pushes } from './pushes.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
 const { project, socket, host, member, fresh } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -14,10 +12,7 @@ const servers = []
 const labels = { red: 'Needs attention now', amber: 'Needs attention soon', blue: 'Work running',
   green: 'Work finished', none: 'Nothing to report' }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 async function open(origin, path, viewport = { width: 1280, height: 860 }) {
   const page = await browser.newPage({ viewport, reducedMotion: 'reduce' })

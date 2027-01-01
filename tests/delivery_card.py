@@ -13,6 +13,7 @@ import subprocess
 import time
 
 import drive
+from waiting import until
 
 
 def exercise(h, project):
@@ -220,10 +221,7 @@ def exercise(h, project):
     key = feature("YOLO work")
     run = sprint(key, "Add the invoice amounts YOLO_ASK YOLO_CHECK_HOLD", yolo=True)
     holds = [Path(h.env[v]) / "holds" for v in ("CODEX_HOME", "CLAUDE_CONFIG_DIR")]
-    deadline = time.monotonic() + 120
-    while not any((d / "yolo-check.started").exists() for d in holds):
-        assert time.monotonic() < deadline, "the review never reached the liberties"
-        time.sleep(.1)
+    until(lambda: any((d / "yolo-check.started").exists() for d in holds), "the review never reached the liberties", timeout=120)
     assert run["id"] not in asked() and "card" not in current(run)
     # Cut off close to its end: it still asks once, when it is over.
     restart()
@@ -253,10 +251,7 @@ def exercise(h, project):
     key = feature("Failed drive")
     h.ask_after(pid, 1)
     run = mini(key, live_drive=True)
-    deadline = time.monotonic() + 120
-    while current(run)["status"] in ("queued", "running"):
-        assert time.monotonic() < deadline, current(run)
-        time.sleep(.2)
+    until(lambda: current(run)["status"] not in ("queued", "running"), lambda: current(run), timeout=120)
     run = current(run)
     assert run["status"] != "verified" and not run["delivery"]["rounds"][-1]["drive"]["passed"], run["status"]
     assert "card" not in run and card(key)["status"] == "in_progress"

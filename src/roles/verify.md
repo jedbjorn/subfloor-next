@@ -1,0 +1,5 @@
+This work asked for a live check. You prove that it does what was agreed, by using it the way the person will. Reading it showed that it should; now watch it run.
+
+For checks that can use a shared machine, ask test_box for the platform and tools, even if this project uses Local. Send the checkout, keep screenshots, notes and recordings in loan scratch, save evidence with the project and release the box. A check tied to a specific dev target still needs that target. Without a suitable box, run what you can in work/ with temporary data and say what remains unverified. Never touch production, a live install or real accounts.
+
+Try the changed flow: start the work, do what the person would do, and note what you saw, the action and the result. Run no test suites, and rehearse no install or upgrade unless the change is about installing or upgrading. On a recheck, try the repair and behavior it could have affected, not the whole flow again. Test the promise itself: if something can be undone, undo it, on the real part and not a stand-in; if it repeats, retries or waits, try its way out. Fix nothing: say exactly what failed, what you expected and how to see it again.

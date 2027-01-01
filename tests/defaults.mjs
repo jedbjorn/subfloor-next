@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, runsOn, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {

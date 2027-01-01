@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import helpers
 from vault_upstream import Upstream, route
+from waiting import ended, until
 
 # Obviously fake.
 BRAVE = "BSA-test-research-brave-7d1f2a9c"
@@ -118,13 +119,7 @@ def check(h, project, fresh):
 
 
 def finish(api, run, status, remote=None, timeout=45):
-    until = time.monotonic() + timeout
-    while time.monotonic() < until:
-        current = api(f"research/{run['id']}?wait=3", remote=remote)
-        if current["status"] not in ("queued", "running"):
-            assert current["status"] == status, current
-            return current
-    raise AssertionError(f"research {run['number']} did not finish")
+    return ended(lambda: api(f"research/{run['id']}?wait=3", remote=remote), status, timeout=timeout)
 
 
 def statuses(api):
@@ -132,15 +127,6 @@ def statuses(api):
 
 
 statuses_of = statuses
-
-
-def until(condition, timeout=20, what=None):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if condition():
-            return
-        time.sleep(.1)
-    raise AssertionError(what() if what else "condition not reached")
 
 
 def start(api, question, status=200, remote=None, **body):
@@ -278,7 +264,7 @@ def exercise(h, api, home, fakes, project, fresh):
     until(lambda: statuses(api)[hold["id"]] == "running")
     h.stop()
     h.launch()
-    until(lambda: statuses(api)[hold["id"]] == "running", what=lambda: api("research/" + hold["id"]))
+    until(lambda: statuses(api)[hold["id"]] == "running", lambda: api("research/" + hold["id"]))
     assert api(f"research/{hold['id']}")["restarts"] == 1
     api(f"research/{hold['id']}/cancel", {})
     finish(api, hold, "cancelled")
@@ -423,7 +409,7 @@ def lead_tools(h, api, home, project):
 
     # Cancelling the conversation's turn cancels its research.
     started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD"})
-    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), timeout=30)
     api(f"runs/{started['id']}/cancel", {})
     h.wait_for(started, "cancelled", timeout=30)
     [run] = mine(started["id"])
@@ -506,7 +492,7 @@ def claude_lead_tools(h, api, home, project):
     print("✓ Research a Claude lead started keeps running after its turn ends", flush=True)
 
     started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD", "selection": chat})
-    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), timeout=30)
     api(f"runs/{started['id']}/cancel", {})
     h.wait_for(started, "cancelled", timeout=30)
     [run] = mine(started["id"])
@@ -583,7 +569,7 @@ def opencode_lead_tools(h, api, home, project):
     print("✓ Research an OpenCode lead started keeps running after its turn ends", flush=True)
 
     started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD", "selection": fixture.DEV})
-    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), timeout=30)
     api(f"runs/{started['id']}/cancel", {})
     h.wait_for(started, "cancelled", timeout=30)
     [run] = mine(started["id"])

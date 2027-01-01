@@ -127,7 +127,7 @@ The work is still being sent back after {seen} rounds. {returned} That many roun
 Review history: {history}
 Host dev evidence: {evidence}
 Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file is the whole corrected spec in Markdown. Both are shared with the project: only behavior, requirements and test guidance, no private requests, secrets, operator paths, chat or logs. Only when no spec can help, because a person has to decide or supply something, mark sc spec ask "WHAT IS NEEDED" instead."#,
-            guidance = include_str!("planner.md"),
+            guidance = crate::roles::planner(),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             bounds = bounds(job),

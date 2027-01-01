@@ -1,6 +1,6 @@
 // Run node scripts/feature-guide.mjs to update the standalone copy.
 // Vite serves the same guide with a separate script and on-demand images.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,45 +36,15 @@ function requirements(source) {
   return groups
 }
 
-// Only local fragment links can navigate. Repository references remain text.
+const site = readFileSync(new URL('docs/site-url.txt', root), 'utf8').trim()
+// A fragment stays in this guide and a manual opens on the site. Other references remain text.
 function inline(text) {
-  return escape(text).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) =>
-    /^#[a-zA-Z0-9-]+$/.test(url) ? `<a href="${url}">${label}</a>` : label)
-    .replace(/`([^`]+)`|\*\*(.+?)\*\*/g, (_, code, strong) =>
-      code ? `<code>${code}</code>` : statuses.includes(strong) ? badge(strong) : `<strong>${strong}</strong>`)
-}
-
-function renderText(lines, id) {
-  let html = ''
-  for (let i = 0; i < lines.length;) {
-    const line = lines[i++].trim()
-    if (!line) continue
-    if (line.startsWith('### ')) {
-      const title = line.slice(4)
-      const anchor = id + '-' + slug(title)
-      html += `<h3 id="${anchor}"><a href="#${anchor}">${inline(title)}</a></h3>`
-    } else if (line.startsWith('|')) {
-      const keys = cells(line)
-      if (!lines[i++]?.match(/^\|[ :|-]+\|$/)) throw new Error('Expected table header after ' + line)
-      html += `<table><thead><tr>${keys.map(s => `<th scope="col">${inline(s)}</th>`).join('')}</tr></thead><tbody>`
-      while (lines[i]?.startsWith('|')) {
-        const row = cells(lines[i++])
-        if (row.length !== keys.length) throw new Error('Data does not match columns in ' + lines[i - 1])
-        html += '<tr>' + row.map((s, j) => `<td data-label="${escape(keys[j])}">${inline(s)}</td>`).join('') + '</tr>\n'
-      }
-      html += '</tbody></table>'
-    } else if (/^(?:\d+\.|-) /.test(line)) {
-      const tag = line.startsWith('-') ? 'ul' : 'ol'
-      html += `<${tag}>`
-      const prefix = tag === 'ul' ? /^- / : /^\d+\. /
-      i--
-      while (prefix.test(lines[i])) html += '<li>' + inline(lines[i++].replace(prefix, '')) + '</li>\n'
-      html += `</${tag}>`
-    } else {
-      html += `<p>${inline(line)}</p>`
-    }
-  }
-  return html
+  return escape(text).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+    const manual = url.match(/^([a-z]+)\.md(#[a-z0-9-]+)?$/)
+    if (manual) return `<a href="${site}help/${manual[1]}.html${manual[2] ?? ''}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    return /^#[a-zA-Z0-9-]+$/.test(url) ? `<a href="${url}">${label}</a>` : label
+  }).replace(/`([^`]+)`|\*\*(.+?)\*\*/g, (_, code, strong) =>
+    code ? `<code>${code}</code>` : statuses.includes(strong) ? badge(strong) : `<strong>${strong}</strong>`)
 }
 
 const icons = {
@@ -128,7 +98,7 @@ function tour(source, preview, rows) {
   return chapters(source).map(({title, lines}, i) => {
     const id = slug(title)
     const images = lines.filter(s => s.startsWith('!')).map(s => s.match(/^!\[([^\]]+)\]\(preview\/([\w-]+\.png)\)$/))
-    const text = renderText(lines.filter(s => !/^(?:!|Checks |Example )/.test(s)), id)
+    const text = lines.filter(s => s && !/^(?:!|Checks |Example )/.test(s)).map(s => `<p>${inline(s)}</p>`).join('')
     const checks = lines.find(s => s.startsWith('Checks ')).split(' ').slice(1)
     const sample = lines.find(s => s.startsWith('Example '))?.slice(8)
     const links = checks.map(key => {
@@ -200,20 +170,11 @@ export function buildGuide({ standalone = false } = {}) {
   const {version} = JSON.parse(text('web/package.json'))
   const groups = requirements(text('docs/requirements.md'))
   const rows = groups.flatMap(group => group.rows)
-  const labels = new Map(rows.map(row => [row.id, escape(row.id + ' · ' + row.title)]))
   const totals = statuses.map(status => [status, rows.filter(row => row.status === status).length])
   const counts = `<div class="summary"><a href="#checklist">${rows.length} requirements ${icon('arrow')}</a>
     ${totals.map(([status, count]) => `<a href="#status-${status}">${badge(status)}<small>${count}</small></a>`).join('')}
     </div>`
   const workflows = tour(text('docs/workflows.md'), preview, rows)
-  const results = chapters(text('docs/verification.md')).find(({ title }) => title === 'Linux test results')
-  if (!results) throw new Error('Missing Linux test results in docs/verification.md')
-  const reference = 'docs/research/v1-feature-parity.md'
-  const original = existsSync(new URL(reference, root)) ? text(reference) : ''
-  const topics = chapters(original).map(({title, lines}) => ({title, lines, id: 'v1-' + slug(title)}))
-  const referenceText = topic => renderText(topic.lines, topic.id)
-    .replace(/<code>[^<]+<\/code>|<[^>]+>|\b[A-Z]+\d{2,}\b/g, match =>
-      labels.has(match) ? `<a class="ref" href="#${match}" title="${labels.get(match)}" aria-label="${labels.get(match)}">${match}</a>` : match)
   const script = text('scripts/guide/guide.js')
   const scriptHash = createHash('sha256').update(script).digest('base64')
   const mark = 'data:image/svg+xml;base64,' + read('web/public/mark.svg').toString('base64')
@@ -235,7 +196,6 @@ export function buildGuide({ standalone = false } = {}) {
     <nav aria-label="Guide sections">
       <a href="#guide">Workflows</a>
       <a href="#checklist">Checklist <small>${rows.length}</small></a>
-      ${original ? '<a href="#v1">Original Subfloor</a>' : ''}
     </nav>
     <div class="actions">
       <button id="find" aria-label="Search requirements" title="Search requirements (/)">${icon('search')}<span>Search</span><kbd>/</kbd></button>
@@ -250,15 +210,11 @@ export function buildGuide({ standalone = false } = {}) {
         <div class="intro">
           <div>
             <h1>Feature guide</h1>
-            <p>Try the Linux build on two small projects. Start with a quick change in chat, then run a planned sprint. Check the evidence and compare the results with original Subfloor.</p>
+            <p>Try the Linux build on two small projects. Start with a quick change in chat, then run a planned sprint. Check the evidence of both.</p>
             <a class="browse" href="#checklist">Browse all ${rows.length} requirements ${icon('arrow')}</a>
           </div>
           <div class="examples">${Object.keys(examples).map(key => exampleLinks(key, true)).join('')}</div>
         </div>
-        <details id="linux-checks">
-          <summary>${escape(results.title)}</summary>
-          ${referenceText({ ...results, id: 'linux-checks' })}
-        </details>
         ${workflows.map(item => item.body).join('')}
       </div>
     </div>
@@ -281,21 +237,6 @@ export function buildGuide({ standalone = false } = {}) {
         ${checklist(groups, workflows)}
       </div>
     </div>
-    ${original ? `<div class="page" id="v1">
-      ${contents('Original Subfloor', topics)}
-      <div>
-        <h1>Original Subfloor</h1>
-        <p>Compare the original workflows with Next ${version}. Status labels describe what Next supports. Follow a requirement ID to see the corresponding check.</p>
-        <div class="filters" role="search">
-          <label>${icon('search')}<input type="search" aria-label="Search original Subfloor" placeholder="Search workflows, commands or source files…" autocomplete="off"></label>
-          <button class="reset">Reset</button>
-          <output aria-live="polite"></output>
-        </div>
-        <p class="empty" hidden>No matches in original Subfloor. Try a different term.</p>
-        ${renderText(original.split(/^## /m)[0].split('\n').slice(1), 'v1')}
-        ${topics.map(topic => `<section id="${topic.id}">${heading(topic)}${referenceText(topic)}</section>`).join('')}
-      </div>
-    </div>` : ''}
   </main>
   <footer>Subfloor Next ${version}<a href="#guide">Back to workflows ${icon('arrow')}</a></footer>
   ${Object.keys(examples).map(key => `<template data-file="${key}">${read('docs/' + key + '.html').toString('base64')}</template>`).join('\n')}
