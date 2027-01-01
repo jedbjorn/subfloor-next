@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { Button, Card, Field, Status } from './lib/ui'
+  import { Button, Card, Dialog, Empty, Field, Picker, Status } from './lib/ui'
   import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
   import KeyRound from '@lucide/svelte/icons/key-round'
-  import Dialog from './Dialog.svelte'
   import KeyLink from './KeyLink.svelte'
   import { api, message, type KeyPage } from './api'
   import { attention } from './attention.svelte'
@@ -195,10 +194,10 @@
 
 {#snippet remind()}
   <Field label="Remind me to rotate it">
-    <select bind:value={form.remind}>
+    <Picker bind:value={form.remind}>
       {#each Object.entries(REMIND) as [days, text]}<option value={days}>{text}</option>{/each}
       {#if !(form.remind in REMIND)}<option value={form.remind}>Every {form.remind} days</option>{/if}
-    </select>
+    </Picker>
   </Field>
 {/snippet}
 
@@ -278,13 +277,15 @@
       {/each}
     </Card>
   {:else if data.state !== 'locked'}
-    <Card as="section" pad class="vault empty">
-      {#if owner}
-        <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
-        <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
-      {:else}
-        <p>{project ? 'Add a key here to use another one in this project.' : 'Add an AI provider key for OpenCode, or a search key for research.'}</p>
-      {/if}
+    <Card as="section" class="vault">
+      <Empty>
+        {#if owner}
+          <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
+          <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+        {:else}
+          <p>{project ? 'Add a key here to use another one in this project.' : 'Add an AI provider key for OpenCode, or a search key for research.'}</p>
+        {/if}
+      </Empty>
     </Card>
   {/if}
 {/if}
@@ -294,9 +295,9 @@
     <form class="fields" onsubmit={submit}>
       {#if dialog.mode === 'add'}
         <Field label="Kind">
-          <select bind:value={form.kind} data-focus>
+          <Picker bind:value={form.kind} data-focus>
             {#each kinds as kind}<option value={kind.kind}>{kind.label}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label="Name"><input bind:value={form.name} maxlength="80" placeholder={chosen?.label}/></Field>
         {#if form.kind === 'openai-compatible'}
@@ -351,11 +352,10 @@
   h2.row { flex-basis: max-content }
   p { font-size: 13px }
   h3 + p, small { display: block; color: var(--dim); margin-top: 4px }
-  :global(.vault.empty) p + p { margin-top: 6px; color: var(--dim) }
+  :global(.empty) p + p { margin-top: 6px }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
   .state { display: inline-flex }
   .key { display: grid; gap: 6px; justify-items: start }
   .key > :global(.field) { width: 100% }
-  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
+  @media (max-width: 630px) { article > .grow { flex-basis: max-content } }
 </style>

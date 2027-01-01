@@ -219,7 +219,7 @@ impl New {
                 .all(|o| safe(&o.label, 256) && safe(&o.description, 1024));
         if !fits {
             return Err(
-                "Shorten the question and its choices, and leave out anything that looks like a key or password."
+                "Shorten the question and its choices, and leave out anything that looks like a key or password. Write a made-up one as example0000."
                     .into(),
             );
         }

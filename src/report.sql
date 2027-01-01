@@ -1,4 +1,4 @@
--- Only a committed PLN close can produce a private report. A documentation
+-- Only a committed close can produce a private report. A documentation
 -- draft may have changed since that transaction. Never pass off edits as PLN.
 SELECT jsonb_build_object(
     'project',p.name,'pid',p.id,'title',spec.title,'spec',spec.body,'spec_revision',spec.revision,
@@ -26,7 +26,7 @@ SELECT jsonb_build_object(
     'timing',run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)),
     'delivery',jsonb_build_object(
         'stage','concluded','agreed',r.delivery->'agreed',
-        -- A mini-sprint's plan is JSON null: its planner only concludes.
+        -- A mini-sprint's plan is JSON null.
         'planner',CASE WHEN r.delivery->>'agreed'='true' THEN r.delivery->'planner' ELSE r.delivery#>'{plan,planner}' END,
         'plan',CASE WHEN jsonb_typeof(r.delivery->'plan')='object' THEN (r.delivery->'plan')-'spec'-'reason' END,
         'conclusion',r.delivery->'conclusion',
@@ -53,7 +53,7 @@ LEFT JOIN work_labels w ON w.project_id=p.id AND w.owner_login=c.owner_login
     AND w.conversation_id=c.id AND w.run_id=r.id
 JOIN delivery_documents d ON d.run_id=r.id
 JOIN documents spec ON spec.id=d.spec_id AND spec.project_id=p.id AND spec.frozen
-JOIN documents guide ON guide.id=d.doc_id AND guide.project_id=p.id
+LEFT JOIN documents guide ON guide.id=d.doc_id AND guide.project_id=p.id
 LEFT JOIN document_numbers sn ON sn.project_id=p.id AND sn.document_id=spec.id
 LEFT JOIN document_numbers gn ON gn.project_id=p.id AND gn.document_id=guide.id
 WHERE r.id=$1 AND c.owner_login=$2 AND r.status='verified'
@@ -70,4 +70,4 @@ WHERE r.id=$1 AND c.owner_login=$2 AND r.status='verified'
           AND spec.body=coalesce(r.delivery#>>'{respecs,-1,spec}',r.prompt)
   END
   AND r.delivery#>>'{conclusion,spec_id}'=d.spec_id::text
-  AND r.delivery#>>'{conclusion,doc_id}'=d.doc_id::text
+  AND r.delivery#>>'{conclusion,doc_id}' IS NOT DISTINCT FROM d.doc_id::text

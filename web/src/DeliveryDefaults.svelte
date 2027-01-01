@@ -1,15 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Dialog from './Dialog.svelte'
   import DevSetup from './DevSetup.svelte'
   import SourceLine from './SourceLine.svelte'
   import { devSetup } from './devSetup.svelte'
   import { direct, quality, suggested, unitChoices, type DeliveryDefaults, type Part, type Policy, type Slot } from './deliveryDefaults'
   import { helperChoices, helperLabel, fallbackLabel } from './mixed'
   import { workloads } from './models.svelte'
-  import { api, ApiError, message, type Source } from './api'
+  import { api, ApiError, message, type Source, type UnitLimit } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Checkbox, Segmented } from './lib/ui'
+  import { Button, Checkbox, Dialog, Picker, Segmented } from './lib/ui'
 
   // A project's own delivery defaults, or with `global` the person's for every project without its own.
   let { close, global = false }: { close: (saved?: boolean) => void; global?: boolean } = $props()
@@ -94,7 +93,7 @@
             <summary>Subagents · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
             <p class="dim">At your direction, DEV can ask these models for read-only advice.</p>
             {#each options as option}
-              <Checkbox value={option.workload} bind:group={values[slot].helpers} onchange={() => own(slot)}>
+              <Checkbox line value={option.workload} bind:group={values[slot].helpers} onchange={() => own(slot)}>
                 <span>{workloads[option.workload]} · {helperLabel(option.expected)}
                   {#if option.expected_fallback}<br/>{fallbackLabel(option.expected_fallback)}{/if}
                 </span>
@@ -118,10 +117,11 @@
       {@render source('sprint')}
       {#if values.sprint}
         <label class="row">DEV work units
-          <select bind:value={values.sprint.max_units} onchange={() => own('sprint')}>
-            <option value={1}>Single unit</option>
-            {#each unitChoices as n}<option value={n}>Up to {n} units</option>{/each}
-          </select>
+          <Picker size="sm" value={String(values.sprint.max_units)}
+            onchange={e => { values.sprint!.max_units = Number(e.currentTarget.value) as UnitLimit; own('sprint') }}>
+            <option value="1">Single unit</option>
+            {#each unitChoices as n}<option value={String(n)}>Up to {n} units</option>{/each}
+          </Picker>
         </label>
         {@render checks(values.sprint, 'Team sprint', 'sprint')}
       {:else}
@@ -131,10 +131,10 @@
     </section>
     <section>
       <label class="row">Ask me after review rounds without approval
-        <select aria-label="Review rounds before asking" value={values.review_rounds}
+        <Picker size="sm" label="Review rounds before asking" value={String(values.review_rounds)}
           onchange={e => { values.review_rounds = Number(e.currentTarget.value); own('review_rounds') }}>
-          {#each Array.from({ length: 20 }, (_, i) => i + 1) as n}<option value={n}>{n}</option>{/each}
-        </select>
+          {#each Array.from({ length: 20 }, (_, i) => i + 1) as n}<option value={String(n)}>{n}</option>{/each}
+        </Picker>
       </label>
       {@render source('review_rounds')}
       <span class="dim">Then every 3 more. Most work needs 3 or 4 rounds.</span>
@@ -159,25 +159,24 @@
 
 {#snippet checks(policy: Policy, name: string, part: Part)}
   <div class="row wrap">
-    <Checkbox checked={policy.live_drive} aria-label={name + ' Live drive'}
+    <Checkbox line checked={policy.live_drive} aria-label={name + ' Live drive'}
       title={needsDrive ? 'Set up dev environment for Live drive' : undefined}
       onchange={e => { policy.live_drive = e.currentTarget.checked; own(part) }}>Live drive</Checkbox>
-    <Checkbox checked={!!policy.repairs}
+    <Checkbox line checked={!!policy.repairs}
       aria-label={name + ' automatic repair'}
       onchange={e => { policy.repairs = e.currentTarget.checked ? 1 : 0; own(part) }}>Automatic repair</Checkbox>
   </div>
 {/snippet}
 
 <style>
-  .fields { font-size: 13px; gap: 12px; overflow-wrap: anywhere }
+  .fields { font-size: 13px; gap: 12px }
   .both { justify-self: start }
   section { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); padding-top: 12px; border-top: 1px solid var(--line) }
   section .link { justify-self: start }
   section, summary { font-size: 12px }
   details p { margin: 6px 0 }
   summary { cursor: pointer; color: var(--accent) }
-  label, .fields :global(.checkbox) { min-height: 30px }
-  select { width: auto; margin-left: auto; font-size: 12px; padding: 5px }
-  .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
+  label { min-height: 30px }
+  label > :global(.picker) { flex: none; width: auto; margin-left: auto }
   .warn.small { padding: 6px 18px }
 </style>

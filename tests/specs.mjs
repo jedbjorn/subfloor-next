@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
@@ -15,6 +15,7 @@ const endpoint = origin + '/api/projects/' + pid
 const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
 const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
 const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
+await offerModels(page, { codex: ['independent'], claude: ['independent'] })
 const phone = await collaborator(browser, repo, guest)
 const issues = []
 for (const tab of [page, phone]) {

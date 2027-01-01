@@ -307,7 +307,7 @@ pub(crate) async fn forecast_in(
                         FROM jsonb_array_elements(h.delivery->'units') AS units(item))),
                     (h.provider=r.provider AND h.model IS NOT DISTINCT FROM r.model
                       AND h.effort IS NOT DISTINCT FROM r.effort
-                      AND h.delivery#>'{conclusion,planner}' IS NOT DISTINCT FROM nullif(r.delivery->'planner','null'::jsonb)
+                      AND coalesce(h.delivery#>'{conclusion,planner}',h.delivery->'planner') IS NOT DISTINCT FROM nullif(r.delivery->'planner','null'::jsonb)
                       AND (h.delivery ? 'agreed' OR h.delivery#>'{plan,planner}' IS NOT DISTINCT FROM h.delivery#>'{conclusion,planner}')
                       AND h.delivery#>'{rounds,0,reviewer}' IS NOT DISTINCT FROM r.delivery->'reviewer'
                       AND NOT EXISTS (SELECT FROM jsonb_array_elements(h.delivery->'units') AS units(item)
@@ -456,9 +456,10 @@ pub(crate) async fn report(
 
 fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value>, Value) {
     let delivery = &run["delivery"];
-    let concluded = !delivery["planner"].is_null();
-    // A mini-sprint's spec was agreed before it started.
-    let planned = concluded && delivery["agreed"] != true;
+    // A mini-sprint's spec was agreed before it started, and since 0192 PLN
+    // does not conclude it.
+    let planned = !delivery["planner"].is_null() && delivery["agreed"] != true;
+    let concluded = planned || !delivery["conclusion"]["planner"].is_null();
     let rounds = delivery["rounds"]
         .as_array()
         .map(Vec::as_slice)
@@ -489,11 +490,8 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
             phases.push(("review", round));
         }
     }
-    // Where it was asked for, the finished work is used on a running copy.
-    let live = delivery["live_check"] == true
-        || !delivery["live_drive"].is_null()
-        || !delivery["rounds"][n - 1]["verified"].is_null();
-    if live && delivery["flow"] == 2 && delivery["part"].is_null() && !apart {
+    // Before 0192 REV tried the finished work in a step of its own.
+    if !marks[format!("verifying{n}")].is_null() {
         phases.push(("verifying", n));
     }
     if concluded {
@@ -944,7 +942,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mini_sprint_has_no_planning_and_ends_with_its_conclusion() {
+    fn a_mini_sprint_is_built_and_reviewed_without_pln() {
         let mut row = json!({"status":"running","job_wake":"off",
             "delivery":{"planner":{},"agreed":true,"stage":"development","rounds":[]},
             "timing":{"started_ms":1000,"milestones":{"development1":2000},"check":true}});
@@ -964,17 +962,15 @@ mod tests {
         };
         assert_eq!(
             stages(&row),
-            [
-                "development active",
-                "checking pending",
-                "review pending",
-                "concluding pending"
-            ]
+            ["development active", "checking pending", "review pending"]
         );
         row["status"] = json!("verified");
         row["delivery"]["stage"] = json!("concluded");
         row["delivery"]["conclusion"] = json!({"summary":"Done"});
         assert!(stages(&row).iter().all(|s| s.ends_with(" done")));
+        // One PLN concluded before 0192 still shows it.
+        row["delivery"]["conclusion"]["planner"] = json!({});
+        assert_eq!(stages(&row).last().unwrap(), "concluding done");
     }
 
     #[test]

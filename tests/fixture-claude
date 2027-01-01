@@ -697,7 +697,7 @@ daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 if daemon_tools[-1:] == ["delegate_subagent"]:
     daemon_tools = daemon_tools[:-1]
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == offered_here or not judging or prompt.startswith("Subfloor. Role REV. Verification.")
+assert daemon_tools == offered_here or not judging or "sc check help says how" in prompt
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.
@@ -753,6 +753,10 @@ if "PROBE_HARNESS" in request:
     import harness_probe
     harness_probe.record("claude")
 repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
+if not snapshot:
+    known = option("--resume") if "--resume" in args else str(uuid.uuid4())
+    import fixture_marks
+    prompt = fixture_marks.recall(_config, known, prompt)
 if reviewing or repairing:
     import fixture_delivery
     import fixture_marks
@@ -775,7 +779,7 @@ if "require resume" in request:
     assert resumed
 if "require fresh" in request:
     assert not resumed
-session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
+session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4() if snapshot else known)
 fault = fixture_compaction.start_failure(_config, session) if resumed else None
 if fault:
     message = "No conversation found with session ID: " + session if fault == "gone" else "could not read session"
@@ -1171,10 +1175,14 @@ def ended():
 
 
 ended()
-if reviewing and not assigned and fixture_marks.unmarked:
-    # The host asks once in the same session, and hears the same words.
+while reviewing and not assigned:
+    # The host may have more to say in the same session.
+    line = sys.stdin.readline()
+    if not line or json.loads(line)["type"] != "user":
+        break
+    pending.append(line)
     key, message = receive_user()
-    assert fixture_marks.ASKED in str(message), message
+    answer = fixture_delivery.more(message if isinstance(message, str) else message[0]["text"], answer)
     emit("system", subtype="init", user_message_uuids=[key], **permissions)
     ended()
 if "close badly" in request:

@@ -1,12 +1,13 @@
 """Put returned paths aside. No file contents or names go back over the wire."""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
 from pathlib import Path
 
-root, folder, loan, room = sys.argv[1:]
+root, folder, loan, room, final = sys.argv[1:]
 base = Path(root or "/")
 minimum = int(room)
 if not root and os.geteuid() != 0:
@@ -21,6 +22,20 @@ def directory(parent, name):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise PermissionError()
     return path
+
+
+def discard(source, parts):
+    # The next boot clears /tmp anyway. Never while someone may still use it,
+    # and never through a mount in there.
+    if final != "true" or sys.platform != "linux" or parts[1] != "tmp":
+        return
+    mounts = Path("/proc/self/mountinfo").read_text().splitlines()
+    if any(Path(m.split()[4].replace(r"\040", " ")).is_relative_to(source) for m in mounts):
+        return
+    if source.is_dir() and not source.is_symlink():
+        shutil.rmtree(source)
+    else:
+        source.unlink()
 
 
 def move(path):
@@ -53,6 +68,7 @@ def move(path):
         # after a successful copy on the destination disk.
         free -= 1024 * int(subprocess.check_output(["du", "-sk", source]).split()[0])
     if free < minimum:
+        discard(source, parts)
         return False
     if cross:
         subprocess.run(["mv", "-n", source, dest / name], check=True)

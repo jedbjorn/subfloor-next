@@ -438,7 +438,7 @@ impl Sprint<'_> {
         };
         if !delta && unit.builds() {
             let updates: Vec<_> = self
-                .updates()
+                .updates(None)
                 .await?
                 .into_iter()
                 .map(|(body, _)| body)

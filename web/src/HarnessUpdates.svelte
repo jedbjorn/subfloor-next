@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { Button, Card, Status as StatusMark } from './lib/ui'
+  import { Button, Card, Dialog, Status as StatusMark } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Terminal from '@lucide/svelte/icons/terminal'
-  import Dialog from './Dialog.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'

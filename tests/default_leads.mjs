@@ -181,7 +181,7 @@ try {
     assert.equal(await dialog.getByRole('button', { name: /^Remove fallback/ }).count(), 3)
     await dialog.getByRole('button', { name: /^Remove fallback/ }).first().click()
     await dialog.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('opencode')
-    await dialog.getByLabel('Model ID', { exact: true }).selectOption('ollama-cloud/kimi-k3.1-pro')
+    await dialog.getByRole('combobox', { name: 'Model', exact: true }).selectOption('ollama-cloud/kimi-k3.1-pro')
     await button('Save preset').click()
     await dialog.waitFor({ state: 'detached' })
     await role('PLN').getByText('ollama-cloud/kimi-k3.1-pro').waitFor()

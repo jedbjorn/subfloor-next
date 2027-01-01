@@ -75,10 +75,12 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def free_ports():
+    """Two: taken together, so that they differ."""
+    with socket.socket() as one, socket.socket() as two:
+        one.bind(("127.0.0.1", 0))
+        two.bind(("127.0.0.1", 0))
+        return one.getsockname()[1], two.getsockname()[1]
 
 
 def wait(predicate, what, timeout=60):
@@ -871,7 +873,7 @@ def check():
                                 "--", "src", "migrations", "scripts", "web/src"], text=True).strip():
         sys.exit("Commit first: the clone is made from this checkout's HEAD.")
     ports = os.environ.get("SF_UPDATE_TEST_PORTS")
-    server, releases = map(int, ports.split(",")) if ports else (free_port(), free_port())
+    server, releases = map(int, ports.split(",")) if ports else free_ports()
     # The scratch clone holds a copy of the build output: keep it on disk,
     # beside the checkout's filesystem, never in a memory-backed /tmp.
     parent = os.environ.get("SF_UPDATE_SCRATCH") or str(

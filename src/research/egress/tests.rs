@@ -1,19 +1,22 @@
 //! The egress proxy on a unix socket in a temp dir, against loopback fakes
 //! admitted by the test hook. Nothing here leaves 127.0.0.1.
 use super::*;
-use tokio::net::{TcpListener, UnixStream};
+use crate::research::net::loopback;
+use tokio::net::{TcpSocket, UnixStream};
 
 struct Setup {
     egress: Arc<Egress>,
     path: PathBuf,
     echo: u16,
+    /// Listed in the hook but the daemon's port, so it must be refused anyway.
+    daemon: u16,
+    _daemon: TcpSocket,
     _dir: tempfile::TempDir,
 }
 
 /// A TCP echo server: copies bytes back until EOF.
 async fn echo_server() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = l.local_addr().unwrap().port();
+    let (l, port) = loopback::listen().await;
     tokio::spawn(async move {
         loop {
             let Ok((s, _)) = l.accept().await else { return };
@@ -27,10 +30,9 @@ async fn echo_server() -> u16 {
     port
 }
 
-/// `daemon` is listed in the hook but is the daemon's port, so it must be
-/// refused anyway.
-async fn setup(limits: Limits, extra: &[u16], daemon: u16) -> Setup {
+async fn setup(limits: Limits, extra: &[u16]) -> Setup {
     let echo = echo_server().await;
+    let (held, daemon) = loopback::closed();
     let mut ports = vec![echo, daemon];
     ports.extend_from_slice(extra);
     let policy = Policy::with_loopback(&ports, &[daemon]).with_lookup(|name| match name {
@@ -50,6 +52,8 @@ async fn setup(limits: Limits, extra: &[u16], daemon: u16) -> Setup {
         egress,
         path,
         echo,
+        daemon,
+        _daemon: held,
         _dir: dir,
     }
 }
@@ -111,15 +115,9 @@ async fn closed(s: &mut UnixStream) -> bool {
     }
 }
 
-async fn spare_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
-}
-
 #[tokio::test]
 async fn tokens_are_required_and_checked() {
-    let daemon = spare_port().await;
-    let t = setup(Limits::default(), &[], daemon).await;
+    let t = setup(Limits::default(), &[]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let target = format!("127.0.0.1:{}", t.echo);
     let (other, _) = mint().unwrap();
@@ -165,13 +163,12 @@ async fn tokens_are_required_and_checked() {
 
 #[tokio::test]
 async fn private_destinations_and_other_ports_are_refused() {
-    let daemon = spare_port().await;
-    let t = setup(Limits::default(), &[], daemon).await;
+    let t = setup(Limits::default(), &[]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let auth = basic(lease.token());
     for target in [
         "127.0.0.1:443".to_owned(),
-        format!("127.0.0.1:{daemon}"),
+        format!("127.0.0.1:{}", t.daemon),
         "127.0.0.1:39170".to_owned(),
         "127.0.0.2:443".to_owned(),
         "10.0.0.1:443".to_owned(),
@@ -233,8 +230,8 @@ async fn private_destinations_and_other_ports_are_refused() {
     // Unresolvable names are unreachable, not refused.
     assert_eq!(connect(&t.path, "gone.example:443", &auth).await.1, 502);
     // A hooked port with nothing listening.
-    let dead = spare_port().await;
-    let t2 = setup(Limits::default(), &[dead], daemon).await;
+    let (_held, dead) = loopback::closed();
+    let t2 = setup(Limits::default(), &[dead]).await;
     let l2 = t2.egress.lease(Duration::from_secs(60)).unwrap();
     assert_eq!(
         connect(&t2.path, &format!("127.0.0.1:{dead}"), &basic(l2.token()))
@@ -259,8 +256,7 @@ async fn private_destinations_and_other_ports_are_refused() {
 
 #[tokio::test]
 async fn an_allowed_tunnel_carries_bytes_both_ways_and_is_audited() {
-    let daemon = spare_port().await;
-    let t = setup(Limits::default(), &[], daemon).await;
+    let t = setup(Limits::default(), &[]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let target = format!("127.0.0.1:{}", t.echo);
     // Bytes sent right behind the head are forwarded too.
@@ -293,9 +289,7 @@ async fn an_allowed_tunnel_carries_bytes_both_ways_and_is_audited() {
 
 #[tokio::test]
 async fn plain_http_get_is_forwarded_in_origin_form_without_proxy_headers() {
-    let daemon = spare_port().await;
-    let web = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let web_port = web.local_addr().unwrap().port();
+    let (web, web_port) = loopback::listen().await;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(1);
     tokio::spawn(async move {
         let (mut s, _) = web.accept().await.unwrap();
@@ -314,7 +308,7 @@ async fn plain_http_get_is_forwarded_in_origin_form_without_proxy_headers() {
             .await
             .unwrap();
     });
-    let t = setup(Limits::default(), &[web_port], daemon).await;
+    let t = setup(Limits::default(), &[web_port]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let (s, code, _) = ask(
         &t.path,
@@ -352,8 +346,7 @@ async fn plain_http_get_is_forwarded_in_origin_form_without_proxy_headers() {
 
 #[tokio::test]
 async fn at_most_eight_tunnels_per_lease() {
-    let daemon = spare_port().await;
-    let t = setup(Limits::default(), &[], daemon).await;
+    let t = setup(Limits::default(), &[]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let auth = basic(lease.token());
     let target = format!("127.0.0.1:{}", t.echo);
@@ -391,14 +384,12 @@ async fn at_most_eight_tunnels_per_lease() {
 
 #[tokio::test]
 async fn the_byte_cap_closes_tunnels_and_refuses_new_ones() {
-    let daemon = spare_port().await;
     let t = setup(
         Limits {
             bytes: 1000,
             ..Limits::default()
         },
         &[],
-        daemon,
     )
     .await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
@@ -421,8 +412,7 @@ async fn the_byte_cap_closes_tunnels_and_refuses_new_ones() {
 
 #[tokio::test]
 async fn dropping_the_lease_closes_its_tunnels() {
-    let daemon = spare_port().await;
-    let t = setup(Limits::default(), &[], daemon).await;
+    let t = setup(Limits::default(), &[]).await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let (mut s, code) = connect(
         &t.path,
@@ -440,7 +430,6 @@ async fn dropping_the_lease_closes_its_tunnels() {
 
 #[tokio::test]
 async fn idle_tunnels_and_silent_clients_are_closed() {
-    let daemon = spare_port().await;
     let t = setup(
         Limits {
             idle: Duration::from_millis(300),
@@ -448,7 +437,6 @@ async fn idle_tunnels_and_silent_clients_are_closed() {
             ..Limits::default()
         },
         &[],
-        daemon,
     )
     .await;
     let lease = t.egress.lease(Duration::from_secs(60)).unwrap();

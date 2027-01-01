@@ -52,7 +52,7 @@
   const permit = (id: string, key: string) => run(async () => { await allow(id, key); await ws.refresh() })
 </script>
 
-<div class="panels">
+<div class="panels page-columns" style:--columns="minmax(0, 2fr) minmax(0, 1fr)">
   <Card as="section" pad aria-label="Releases">
     <h2 class="row"><Package size={18} class="accent"/> Releases</h2>
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -115,7 +115,6 @@
 </div>
 
 <style>
-  .panels { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: var(--section-gap) }
   .panels > :global(.record) { font-size: 13px; color: var(--soft) }
   .panels > :global(.record + .record) { margin-top: 0 }
   h2, h3 { color: var(--ink) }
@@ -128,5 +127,4 @@
   pre { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink) }
   .log { max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--line) }
   .key { user-select: all }
-  @media (max-width: 800px) { .panels { grid-template-columns: minmax(0, 1fr) } }
 </style>

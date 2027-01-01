@@ -56,7 +56,7 @@ impl Plan {
 
     /// The role that judged the work whole, for the change it makes.
     fn judge(&self) -> &'static str {
-        if self.planner.is_some() { "PLN" } else { "REV" }
+        if self.concludes() { "PLN" } else { "REV" }
     }
 }
 
@@ -113,9 +113,9 @@ pub(super) async fn settle(
         return Ok(());
     };
     let said = match &plan.conclusion {
-        Some(conclusion) => conclusion.left.clone(),
+        Some(conclusion) if conclusion.planner.is_some() => conclusion.left.clone(),
         // Nobody said whether this was the whole spec: it changes nothing.
-        None => match plan.rounds.last().and_then(|r| r.assessment.as_ref()) {
+        _ => match plan.rounds.last().and_then(|r| r.assessment.as_ref()) {
             Some(review) if review.left.is_some() => review.left.as_deref().and_then(left),
             _ => return Ok(()),
         },

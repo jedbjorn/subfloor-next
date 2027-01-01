@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import Search from '@lucide/svelte/icons/search'
-  import X from '@lucide/svelte/icons/x'
+  import { Search } from './lib/ui'
 
   let {
     title, search, query = $bindable(''), onquery, filters, actions, info, tabs, children,
@@ -20,12 +19,6 @@
     detail?: boolean
     full?: boolean
   } = $props()
-  let input = $state<HTMLInputElement>()
-  function clearSearch() {
-    query = ''
-    onquery?.()
-    input?.focus()
-  }
 </script>
 
 <main class={['workspace-page', { panes }]} aria-label={title}>
@@ -35,14 +28,7 @@
       {#if actions}<div class="page-actions">{@render actions()}</div>{/if}
     </div>
     {#if search}
-      <div class="search">
-        <Search size={15}/>
-        <input class="control" type="search" aria-label={search} placeholder={search + '…'}
-          autocomplete="off" bind:this={input} bind:value={query} oninput={onquery}/>
-        {#if query}
-          <button type="button" class="icon" aria-label="Clear search" onclick={clearSearch}><X size={14}/></button>
-        {/if}
-      </div>
+      <Search class="control" aria-label={search} placeholder={search + '…'} bind:value={query} oninput={onquery}/>
     {/if}
     {#if filters || info}
       <div class="page-meta">
@@ -84,7 +70,7 @@
     grid-template-columns: minmax(0,1fr) min(var(--search-width), var(--search-space)) minmax(0,1fr);
   }
   /* The page starts beside the project rail. The search stays under the middle of the header's navigation. */
-  .searching .search { margin-inline: calc(var(--project-rail, 0px) / -2) calc(var(--project-rail, 0px) / 2) }
+  .searching > :global(.search) { margin-inline: calc(var(--project-rail, 0px) / -2) calc(var(--project-rail, 0px) / 2) }
   /* Only a page with a list under its title lines its actions up with that list.
      The others give the project rail's width back to their actions. */
   .workspace-page:not(.panes) { --title-give: var(--project-rail, 0px) }
@@ -100,16 +86,12 @@
     gap: var(--tool-gap);
     min-width: 0;
   }
-  .page-actions, .page-meta, .search { display: flex; min-width: 0; align-items: center; gap: var(--tool-gap) }
+  .page-actions, .page-meta { display: flex; min-width: 0; align-items: center; gap: var(--tool-gap) }
   .page-actions { flex-wrap: wrap }
   .page-meta { grid-column: 2 }
   .searching .page-meta { grid-column: 3 }
   .info { margin-left: auto; text-align: right }
-  .search { position: relative; color: var(--dim); grid-column: 2 }
-  .search :global(> svg) { position: absolute; left: 10px; pointer-events: none }
-  input { padding-inline: 32px; color: var(--ink) }
-  input::-webkit-search-cancel-button { display: none }
-  .search button { position: absolute; right: 2px; height: calc(100% - 4px); width: 28px }
+  .page-toolbar > :global(.search) { grid-column: 2 }
   .filters { width: min(var(--filter-width), 100%); min-width: 0 }
   @media (max-width: 860px) {
     .page-toolbar {
@@ -122,9 +104,9 @@
     .searching .page-heading { min-height: var(--control-height) }
     .page-actions { margin-left: auto; justify-content: flex-end; max-width: 100% }
     .page-meta, .searching .page-meta { display: contents }
-    .search { grid-column: 1 / -1; grid-row: 2 }
-    .searching .search { margin-inline: 0 }
-    .filtered .search { grid-column: 1 }
+    .page-toolbar > :global(.search) { grid-column: 1 / -1; grid-row: 2 }
+    .searching > :global(.search) { margin-inline: 0 }
+    .filtered > :global(.search) { grid-column: 1 }
     .filters { grid-column: 2; grid-row: 2; width: 100% }
     .info { display: none }
     .detail { display: none }

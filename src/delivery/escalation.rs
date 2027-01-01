@@ -26,7 +26,7 @@ pub(crate) struct Escalation {
     pub(crate) objections: String,
     /// Whether "Cancel and rewrite the spec" was offered.
     pub(crate) rewrite: bool,
-    /// The step nobody marked (`marked`): review, verify, plan or conclude.
+    /// The step nobody marked (`marked`): review, plan or conclude.
     /// None is a check-in after review rounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) step: Option<String>,
@@ -302,11 +302,6 @@ fn step_question(step: &str, accept: bool) -> String {
             "Review again",
             "accept the work as it is",
         ),
-        "verify" => (
-            "REV tried the work live twice and marked nothing it saw",
-            "Try again",
-            "go on without the live check",
-        ),
         "plan" => (
             "PLN planned twice and did not mark the plan as ready",
             "Ask again",
@@ -345,7 +340,6 @@ impl Sprint<'_> {
         });
         let line = match step.as_str() {
             "review" => "Waiting for you: REV did not mark its review.",
-            "verify" => "Waiting for you: REV did not mark the live check.",
             "plan" => "Waiting for you: PLN did not mark its plan.",
             _ => "Waiting for you: PLN did not mark its conclusion.",
         };
@@ -392,7 +386,13 @@ impl Plan {
         let (choice, stage, line) = match choice {
             // "Keep going", said to the planner.
             "go" | "again" if step == "review" => ("again", on, "Queued for another review"),
-            "go" | "again" if step == "verify" => ("again", on, "Queued for another live check"),
+            // Asked before 0192: its review tries the work now.
+            "go" | "again" if step == "verify" => {
+                if let Some(round) = self.rounds.last_mut() {
+                    round.assessment = None;
+                }
+                ("again", on, "Queued for another review")
+            }
             "go" | "again" => ("again", on, "Queued to ask PLN again"),
             "accept" if accept => ("accept", on, "You accepted it as it is"),
             "stop" => (
@@ -410,7 +410,7 @@ impl Plan {
     }
 }
 
-/// The liberties of work the person ends before they were checked.
+/// The liberties of work the person ends.
 async fn ended(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -419,11 +419,7 @@ async fn ended(
     if !plan.yolo {
         return super::yolo::decided(&mut **tx, id).await;
     }
-    if plan.liberties.is_some() {
-        return Ok(plan.liberties.clone());
-    }
-    let why = "The work ended before the check could run.";
-    super::yolo::unchecked(&mut **tx, id, plan, why)
+    super::yolo::listed(&mut **tx, id, plan, super::yolo::ENDED)
         .await
         .map(Some)
 }

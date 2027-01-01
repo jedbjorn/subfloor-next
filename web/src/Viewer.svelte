@@ -7,7 +7,6 @@
   import ZoomOut from '@lucide/svelte/icons/zoom-out'
   import Download from '@lucide/svelte/icons/download'
   import FileWarning from '@lucide/svelte/icons/file-warning'
-  import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import InstructionText from './InstructionText.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
@@ -22,7 +21,7 @@
   import MarkupTools from './MarkupTools.svelte'
   import MarkupStage from './MarkupStage.svelte'
   import { Markup } from './markup.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog, Empty } from './lib/ui'
 
   let { output }: { output?: Output } = $props()
   let error = $state('')
@@ -99,14 +98,14 @@
       {/if}
     {/snippet}
     {#if !output || expired || error}
-      <div class="empty">
+      <Empty>
         <FileWarning size={30}/>
         <h2>{output?.moved_to ? 'This file was moved to ' + output.moved_to : expired ? output?.evidence ? 'This file was deleted.' : 'This output has expired.' : ready ? 'Preview unavailable' : error || 'This output is unavailable.'}</h2>
         {#if ready && !expired}<p class="dim">Use Download above to save the file.</p>{/if}
         <Button onclick={close}>{ws.route.outputs ? 'Back to outputs' : 'Back to chat'}</Button>
-      </div>
+      </Empty>
     {:else if !ready}
-      <div class="empty">Loading {output.name}…</div>
+      <Empty>Loading {output.name}…</Empty>
     {:else if marking}
       <MarkupStage {markup} src={output.url} name={output.name} {zoom} onerror={failed} done={added}/>
     {:else if output.kind === 'image'}

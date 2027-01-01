@@ -185,10 +185,11 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  'delivery_documents',(
     SELECT jsonb_build_object(
         'spec',jsonb_build_object('id',s.id,'number',sn.number,'title',s.title,'revision',s.revision),
-        'doc',jsonb_build_object('id',gn.document_id,'number',gn.number,'title',gn.original_title))
+        -- A mini-sprint has none.
+        'doc',CASE WHEN d.doc_id IS NOT NULL THEN jsonb_build_object('id',gn.document_id,'number',gn.number,'title',gn.original_title) END)
     FROM delivery_documents d JOIN documents s ON s.id=d.spec_id AND s.project_id=$2 AND s.frozen
     JOIN document_numbers sn ON sn.document_id=s.id AND sn.project_id=$2
-    JOIN document_numbers gn ON gn.document_id=d.doc_id AND gn.project_id=$2
+    LEFT JOIN document_numbers gn ON gn.document_id=d.doc_id AND gn.project_id=$2
     WHERE d.run_id=page.id),
  'delivery_flags',ARRAY(
     SELECT jsonb_build_object('id',n.flag_id,'number',n.number,'title',n.original_title)

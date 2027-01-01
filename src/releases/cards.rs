@@ -49,7 +49,7 @@ const DELIVERIES: &str = "SELECT k.run_id,k.feature_id,o.run_id=k.run_id AS late
         o.run_id=k.run_id AND k.state IN ('asked','built') AS whole,k.release_id IS NOT NULL AS released,r.diff='' AS empty,
         delivery_over(k.run_id) AS over,
         r.delivery#>>'{rounds,-1,base}' AS base,r.delivery#>>'{rounds,-1,tree}' AS tree,
-        CASE WHEN r.delivery->>'planner' IS NULL THEN 'REV' ELSE 'PLN' END AS judge,
+        CASE WHEN r.delivery->>'planner' IS NULL OR r.delivery->>'agreed'='true' THEN 'REV' ELSE 'PLN' END AS judge,
         -- A closed one was given up.
         (SELECT coalesce(jsonb_agg(jsonb_build_object('number',p.number,'sha',m.merge_sha,
                 'merged',p.state='merged' OR m.id IS NOT NULL)),'[]')

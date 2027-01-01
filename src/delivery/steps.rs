@@ -25,15 +25,10 @@ pub(crate) enum Next {
     Repair(usize),
     /// PLN corrects the spec after round n (YOLO, `respec`).
     Respec(usize),
-    /// REV uses round n's approved candidate on a running copy, where the
-    /// request asked for it.
-    Verify(usize),
     /// The host brings approved work to a default branch that moved.
     Sync,
     /// PLN concludes the approved work.
     Conclude,
-    /// A cheap REV check of the liberties YOLO work took (`yolo`).
-    Liberties,
     /// The host records an ending the last step decided.
     Settle,
 }
@@ -49,21 +44,15 @@ impl Next {
             Self::Review(_) => "review",
             Self::Repair(_) => "repair",
             Self::Respec(_) => "respec",
-            Self::Verify(_) => "verify",
             Self::Sync => "sync",
             Self::Conclude => "conclude",
-            Self::Liberties => "liberties",
             Self::Settle => "settle",
         }
     }
 
     pub(crate) fn round(&self) -> Option<usize> {
         match self {
-            Self::Check(n)
-            | Self::Review(n)
-            | Self::Repair(n)
-            | Self::Respec(n)
-            | Self::Verify(n) => Some(*n),
+            Self::Check(n) | Self::Review(n) | Self::Repair(n) | Self::Respec(n) => Some(*n),
             _ => None,
         }
     }
@@ -80,7 +69,7 @@ impl Next {
     pub(crate) fn seat(&self) -> Option<&'static str> {
         match self {
             Self::Plan | Self::Respec(_) | Self::Conclude => Some("PLN"),
-            Self::Review(_) | Self::Verify(_) | Self::Liberties => Some("REV"),
+            Self::Review(_) => Some("REV"),
             Self::Check(_) | Self::Settle => None,
             _ => Some("DEV"),
         }
@@ -97,10 +86,8 @@ impl Next {
             Self::Review(n) => format!("Round {} review", n + 1),
             Self::Repair(n) => format!("Round {} repair", n + 1),
             Self::Respec(_) => "PLN spec correction".into(),
-            Self::Verify(_) => "Verification".into(),
             Self::Sync => "Sync with the default branch".into(),
             Self::Conclude => "PLN conclusion".into(),
-            Self::Liberties => "Liberty check".into(),
             Self::Settle => "Recording the outcome".into(),
         }
     }
@@ -113,14 +100,14 @@ impl Next {
             "develop" => Self::Develop,
             "unit" => Self::Unit(usize::try_from(unit?).ok()?),
             "check" => Self::Check(round()?),
-            "review" => Self::Review(round()?),
+            // Before 0192 REV had a step of its own to try approved work live.
+            "review" | "verify" => Self::Review(round()?),
             "repair" => Self::Repair(round()?),
             "respec" => Self::Respec(round()?),
-            "verify" => Self::Verify(round()?),
             "sync" => Self::Sync,
             "conclude" => Self::Conclude,
-            "liberties" => Self::Liberties,
-            "settle" => Self::Settle,
+            // And one for the liberties: what comes next is in the record.
+            "settle" | "liberties" => Self::Settle,
             _ => return None,
         })
     }
@@ -137,7 +124,6 @@ pub(crate) struct Ending {
 
 /// What a REV verdict leads to.
 enum After {
-    Verify,
     Conclude,
     Repair,
     Escalate,
@@ -155,9 +141,8 @@ impl Plan {
                 "unit" => pause.at.unit.map(Next::Unit),
                 "develop" => Some(Next::Develop),
                 "repair" => Some(Next::Repair(pause.at.round)),
-                "review" => Some(Next::Review(pause.at.round)),
+                "review" | "verify" => Some(Next::Review(pause.at.round)),
                 "respec" => Some(Next::Respec(pause.at.round)),
-                "verify" => Some(Next::Verify(pause.at.round)),
                 "conclude" => Some(Next::Conclude),
                 _ => None,
             };
@@ -173,12 +158,7 @@ impl Plan {
             return self.rounds.len().checked_sub(1).map(Next::Respec);
         }
         if self.ending.is_some() {
-            // YOLO work checks its liberties before the ending is written.
-            return Some(if self.liberty_due() {
-                Next::Liberties
-            } else {
-                Next::Settle
-            });
+            return Some(Next::Settle);
         }
         if self.planner.is_some() && !self.agreed && self.plan.is_none() {
             return Some(Next::Plan);
@@ -208,12 +188,12 @@ impl Plan {
             return Some(Next::Review(attempt));
         };
         match self.after(assessment.verdict, attempt, &round.tree) {
-            After::Verify => Some(Next::Verify(attempt)),
-            After::Conclude if self.liberty_due() => Some(Next::Liberties),
             After::Conclude if self.conclusion.is_none() && self.one_branch() => {
                 self.approved_next()
             }
-            After::Conclude if self.conclusion.is_none() => Some(Next::Conclude),
+            After::Conclude if self.conclusion.is_none() && self.concludes() => {
+                Some(Next::Conclude)
+            }
             After::Repair => Some(Next::Repair(attempt)),
             _ => Some(Next::Settle),
         }
@@ -256,7 +236,6 @@ impl Plan {
                     After::Repair
                 }
             }
-            Verdict::Approved if self.to_verify(attempt) => After::Verify,
             Verdict::Approved if self.fell_through(attempt) => {
                 if self.repairs == 0 {
                     After::End(
@@ -496,11 +475,6 @@ impl Sprint<'_> {
                 job.inbox = None;
                 self.respec_step(job, *attempt, stop).await
             }
-            Next::Verify(attempt) => {
-                job.session = None;
-                job.inbox = None;
-                self.verify_step(job, *attempt, stop).await
-            }
             Next::Sync => {
                 job.session = None;
                 job.inbox = None;
@@ -524,11 +498,6 @@ impl Sprint<'_> {
                     }
                 }
                 self.conclude(job, &saved, stop).await
-            }
-            Next::Liberties => {
-                job.session = None;
-                job.inbox = None;
-                self.liberty_step(job, stop).await
             }
             Next::Settle => {
                 job.session = None;
@@ -882,12 +851,14 @@ impl Sprint<'_> {
             // input (both inline and on disk) to paths and text changes.
             candidate.diff = runner::review_diff(job, &candidate.base, &candidate.tree).await?;
         }
-        let Some(assessment) = self.review(job, &candidate, attempt, stop).await? else {
+        let Some((assessment, verified)) = self.review(job, &candidate, attempt, stop).await?
+        else {
             return Ok(());
         };
         let verdict = assessment.verdict;
         self.weigh_checks(attempt, verdict).await;
-        self.assess(job, &candidate, attempt, assessment).await?;
+        self.assess(job, &candidate, attempt, assessment, verified)
+            .await?;
         candidate.verified = self.plan.rounds[attempt].sound();
         self.verdict(job, &candidate, attempt, verdict).await
     }
@@ -901,9 +872,6 @@ impl Sprint<'_> {
     ) -> Result<()> {
         match self.plan.after(verdict, attempt, &candidate.tree) {
             // A repair after the conclusion: what PLN published stays.
-            After::Conclude if self.plan.conclusion.is_some() && self.plan.liberty_due() => {
-                self.save("review", "REV approved the repair.", None).await
-            }
             After::Conclude if self.plan.conclusion.is_some() => {
                 self.finish(
                     job,
@@ -915,27 +883,14 @@ impl Sprint<'_> {
                 )
                 .await
             }
-            After::Conclude if self.plan.one_branch() => {
-                if self.plan.liberty_due() {
-                    return self.save("review", "REV approved.", None).await;
-                }
-                self.after_approval(job, candidate).await
-            }
+            After::Conclude if self.plan.ends_itself() => self.close(job, candidate).await,
+            After::Conclude if self.plan.one_branch() => self.after_approval(job, candidate).await,
             After::Conclude => {
                 self.save("concluding", "REV approved. Preparing PLN closeout.", None)
                     .await
             }
-            After::Repair | After::Verify => Ok(()),
+            After::Repair => Ok(()),
             After::Escalate => self.escalate(attempt).await,
-            // YOLO work records the ending and checks its liberties first.
-            After::End(stage, status, message) if self.plan.liberty_due() => {
-                self.plan.ending = Some(Ending {
-                    stage: stage.into(),
-                    status: status.into(),
-                    message: message.into(),
-                });
-                self.save(stage, message, None).await
-            }
             After::End(stage, status, message) => {
                 self.finish(job, candidate, stage, status, message, None)
                     .await
@@ -1059,7 +1014,7 @@ impl Sprint<'_> {
         // A new session after a wait has nothing the person said to the turn
         // before it, and the chat's history leaves this run out.
         if self.plan.part.is_some() || self.waited.is_some() {
-            let said = self.updates().await?;
+            let said = self.updates(None).await?;
             if !said.is_empty() {
                 let said: Vec<_> = said.into_iter().map(|(body, _)| body).collect();
                 let since = if self.plan.part.is_some() {
@@ -1137,11 +1092,9 @@ mod tests {
             Next::Unit(3),
             Next::Check(0),
             Next::Review(4),
-            Next::Verify(4),
             Next::Repair(2),
             Next::Sync,
             Next::Conclude,
-            Next::Liberties,
             Next::Settle,
         ] {
             let round = next.round().map(|r| r as i32);
@@ -1149,12 +1102,15 @@ mod tests {
             assert_eq!(Next::from_row(next.kind(), round, unit), Some(next.clone()));
         }
         assert_eq!(Next::Review(0).seat(), Some("REV"));
-        assert_eq!(Next::Verify(0).seat(), Some("REV"));
         assert_eq!(limits::stage_seat("verifying"), Some("REV"));
         assert_eq!(Next::Conclude.seat(), Some("PLN"));
         assert_eq!(Next::Check(0).seat(), None);
         assert_eq!(Next::Settle.seat(), None);
         assert_eq!(Next::from_row("review", None, None), None);
+        // A step from before 0192 that a restart takes up again.
+        let old = |step| Next::from_row(step, Some(1), None);
+        assert_eq!(old("verify"), Some(Next::Review(1)));
+        assert_eq!(old("liberties"), Some(Next::Settle));
     }
 
     #[test]
@@ -1176,12 +1132,12 @@ mod tests {
         let planner = json!({"provider":"claude","model":null,"effort":null});
         assert_eq!(plan(json!({"planner":planner})).next(), Some(Next::Plan));
         // A mini-sprint's spec was agreed before launch: it builds at once,
-        // and PLN has the last word.
+        // and ends without PLN.
         let mini = plan(json!({"planner":planner,"agreed":true}));
         assert_eq!(mini.next(), Some(Next::Develop));
         let mini = plan(json!({"planner":planner,"agreed":true,
             "rounds":[round("passed", Some("approved"))]}));
-        assert_eq!(mini.next(), Some(Next::Conclude));
+        assert_eq!(mini.next(), Some(Next::Settle));
         // The operator's go after a check-in repairs the round REV judged.
         let resumed = plan(json!({"stage":"resuming",
             "rounds":[round("passed", Some("changes_requested"))],
@@ -1199,15 +1155,6 @@ mod tests {
         let no_repair =
             plan(json!({"repairs":0,"rounds":[round("passed", Some("changes_requested"))]}));
         assert_eq!(no_repair.next(), Some(Next::Settle));
-        // YOLO work checks its liberties before it settles or concludes.
-        let ending = json!({"stage":"approved","status":"verified","message":"m"});
-        let yolo = plan(json!({"yolo":true,"ending":ending,
-            "rounds":[round("passed", Some("approved"))]}));
-        assert_eq!(yolo.next(), Some(Next::Liberties));
-        let checked = plan(json!({"yolo":true,"ending":ending,
-            "rounds":[round("passed", Some("approved"))],
-            "liberties":{"checked":true,"items":[]}}));
-        assert_eq!(checked.next(), Some(Next::Settle));
         // YOLO's auto go after a check-in repairs, as the operator's would.
         let auto = plan(json!({"yolo":true,"stage":"resuming",
             "rounds":[round("passed", Some("changes_requested"))],
@@ -1245,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_work_is_used_then_merged_then_concluded() {
+    fn what_failed_live_goes_back_and_the_rest_is_merged() {
         let planner = json!({"provider":"claude","model":null,"effort":null});
         let used = |results: &[&str]| {
             let mut round = round("passed", Some("approved"));
@@ -1264,10 +1211,11 @@ mod tests {
             )
         };
         let mut fresh = work("review", json!([round("passed", Some("approved"))]));
-        assert_eq!(fresh.next(), Some(Next::Verify(0)));
-        // Without a request for it there is no live check.
-        fresh.live_check = false;
         assert_eq!(fresh.next(), Some(Next::Settle));
+        assert!(fresh.may_try(0) && fresh.live_note(0).starts_with("The person wants"));
+        // Without a request for it REV says whether there is one.
+        fresh.live_check = false;
+        assert!(fresh.live_note(0).starts_with("If the person asked"));
         let mut mixed = used(&["failed", "flagged", "noted"]);
         mixed["findings"] = json!([
             {"severity":"note","title":"Wrap","body":"No loss.","settled":true},
@@ -1280,6 +1228,8 @@ mod tests {
         assert_eq!(result.next(), Some(Next::Repair(0)));
         assert_eq!(result.settled_titles(), ["flagged", "noted", "wrap"]);
         assert_eq!(result.not_working(0), "failed");
+        // A tree that was tried is not tried again.
+        assert!(!result.may_try(0) && result.live_note(0).is_empty());
         let only = work("verifying", json!([used(&["flagged", "noted"])]));
         assert_eq!(only.next(), Some(Next::Settle));
         assert!(only.settled_titles().is_empty());
@@ -1287,9 +1237,9 @@ mod tests {
         let fine = json!([used(&["seen", "production", "not_verified"])]);
         assert_eq!(work("verifying", fine.clone()).next(), Some(Next::Settle));
         assert!(!work("verifying", fine.clone()).seen_working());
-        // It waits for its merge outside of any step, then PLN concludes.
+        // It waits for its merge outside of any step, then the app ends it.
         assert_eq!(work("merging", fine.clone()).next(), None);
-        assert_eq!(work("concluding", fine).next(), Some(Next::Conclude));
+        assert_eq!(work("concluding", fine).next(), Some(Next::Settle));
         // A failure is DEV's, counts as a round, and "stop" never merges it.
         let failed = json!([used(&["seen", "failed"])]);
         let mut broken = work("verifying", failed.clone());
@@ -1330,11 +1280,7 @@ mod tests {
         same.rounds[0].sync = None;
         same.rounds[1].tree = "repaired".into();
         assert_eq!(same.checked_before(1), None);
-        assert_eq!(same.next(), Some(Next::Verify(1)));
-        // Earlier work, and a unit of a sprint, end as they did.
-        let mut before = work("review", json!([round("passed", Some("approved"))]));
-        before.flow = 0;
-        assert_eq!(before.next(), Some(Next::Conclude));
+        assert!(same.may_try(1) && same.live_note(1).contains("\"failed\""));
     }
 
     #[test]

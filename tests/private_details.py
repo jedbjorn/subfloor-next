@@ -122,11 +122,11 @@ def exercise(h, project, fresh):
     refused = opened(run_early)["refused"]
     assert {"docs/early.md", "early.py"} == {f["place"] for f in refused["findings"]}, refused
     assert git("for-each-ref") == before and not held(on_github())
-    (home / "boundary.json").write_text(json.dumps({"told": {"write": {"early.py": code.replace("/home/wrenlark", "/home/you")
-                                                                      .replace(MAIL, "you@example.com")}, "answer": "Out."}}))
+    (home / "boundary.json").write_text(json.dumps({"told": {"write": {"early.py": code.replace("/home/wrenlark", "/home/example")
+                                                                      .replace(MAIL, "example@example.com")}, "answer": "Out."}}))
     fixed = h.wait_for(api("runs/" + run_early["id"] + "/github/repair", {}), "verified", timeout=60)
     head = opened(fixed)["pull_request"]["head"]
-    assert "Ask you@example.com" in git("show", head + ":docs/early.md") and not held(on_github())
+    assert "Ask example@example.com" in git("show", head + ":docs/early.md") and not held(on_github())
     assert git("rev-parse", head + "^{tree}") == fixed["delivery"]["rounds"][-1]["tree"]
     api(path + "/merge-settings", {"draft_prs": True})
     # The words of a pull request from before, sent again on what was last known.
@@ -139,7 +139,7 @@ def exercise(h, project, fresh):
         if MAIL not in body:
             break
         time.sleep(.1)
-    assert "Wrote to you@example.com" in body, body
+    assert "Wrote to example@example.com" in body, body
     print("✓ Public between the check and the push: nothing is sent, the next try finds all of it, and the repair is pushed", flush=True)
 
     h.sql("UPDATE github_projects SET private_at=NULL")  # As ten minutes later.
@@ -154,11 +154,11 @@ def exercise(h, project, fresh):
                      "answer": f"Fixed for {MAIL}; tried on casey@{HOST} in /home/wrenlark/.cache.{signature}"},
                     prompt=f"Correct addition for {WORD} GITHUB_BOUNDARY")
     assert [entry["told"] for entry in log] == [False], log
-    want = ("# Notes\n\nAsk you@example.com, or run `ssh you2@my-server-2`.\n"
-            "Data is in /home/you/.config/calc on my-server.example.ts.net (192.0.2.10).\nthe project uses it.\n")
+    want = ("# Notes\n\nAsk example@example.com, or run `ssh example-2@server-2.example`.\n"
+            "Data is in /home/example/.config/calc on server.example.ts.net (192.0.2.10).\nthe project uses it.\n")
     sees = json.loads(reviewed.read_text())
     assert sees["files"]["docs/notes.md"] == want, sees
-    assert "+Ask you@example.com" in sees["patch"] and not held(sees["patch"])
+    assert "+Ask example@example.com" in sees["patch"] and not held(sees["patch"])
     state = opened(run)
     head, (last,) = state["pull_request"]["head"], run["delivery"]["rounds"]
     assert git("rev-parse", head + "^{tree}") == last["tree"] and git("show", head + ":docs/notes.md") == want.strip()
@@ -169,7 +169,7 @@ def exercise(h, project, fresh):
     pull = pulls()[-1]
     assert pull["title"] == "Correct addition for the project GITHUB_BOUNDARY", pull["title"]
     for sent in (pull["body"], git("log", "-1", "--format=%B", head)):
-        assert "Fixed for you@example.com; tried on you2@my-server in /home/you/.cache." in sent, sent
+        assert "Fixed for example@example.com; tried on example-2@server.example in /home/example/.cache." in sent, sent
         assert "Claude" not in sent and "Generated with" not in sent, sent
     dev = "DEV 1 <dev1-the-project-tools@subfloornext.local>"
     said = git("log", "-1", "--format=%an <%ae>%n%(trailers)", head).splitlines()
@@ -179,19 +179,19 @@ def exercise(h, project, fresh):
     assert not held(on_github()), held(on_github())
     found = state["replaced"]["findings"]
     assert {"docs/notes.md", "pull request title", "pull request text"} == {f["place"] for f in found}, found
-    assert ("docs/notes.md", 3, "email address", "you@example.com") in places(found), found
+    assert ("docs/notes.md", 3, "email address", "example@example.com") in places(found), found
     assert ("pull request title", None, "private word", "the project") in places(found), found
     browser("replaced", run)
     print("✓ Public: title, body, commit message and a Markdown file have stand-ins; REV reads the file that is pushed", flush=True)
 
     # ---- Code goes back to DEV in the same turn
-    repaired = "# settings\n\nDATA = '/home/you/.config/calc'\nMAIL = 'you@example.com'\n"
+    repaired = "# settings\n\nDATA = '/home/example/.config/calc'\nMAIL = 'example@example.com'\n"
     run, log = work({"write": {"src/config.py": code, "docs/two.md": text}, "answer": "Added settings."},
                     {"write": {"src/config.py": repaired}, "answer": "Uses examples now."})
     assert [(entry["told"], entry["resumed"]) for entry in log] == [(False, False), (True, True)], log
     receipt = log[1]["prompt"]
-    assert "- src/config.py:3: home folder, use /home/you\n" in receipt, receipt
-    assert "- src/config.py:4: email address, use you@example.com\n" in receipt, receipt
+    assert "- src/config.py:3: home folder, use /home/example\n" in receipt, receipt
+    assert "- src/config.py:4: email address, use example@example.com\n" in receipt, receipt
     assert "docs/two.md" not in receipt and not held(receipt), receipt
     assert json.loads(reviewed.read_text())["files"] == {"docs/two.md": want, "src/config.py": repaired}
     state = opened(run)
@@ -202,9 +202,9 @@ def exercise(h, project, fresh):
     # ---- What DEV leaves goes back to it once more
     code = f"MAIL = '{MAIL}'\n"
     run, log = work({"write": {"src/later.py": code}, "answer": "Added it."}, {"answer": "Looks fine."},
-                    {"write": {"src/later.py": "MAIL = 'you@example.com'\n"}, "answer": "Out now."})
+                    {"write": {"src/later.py": "MAIL = 'example@example.com'\n"}, "answer": "Out now."})
     assert [(entry["told"], entry["resumed"]) for entry in log] == [(False, False), (True, True), (True, True)], log
-    assert "- src/later.py:1: email address, use you@example.com\n" in log[2]["prompt"] and not held(log[2]["prompt"])
+    assert "- src/later.py:1: email address, use example@example.com\n" in log[2]["prompt"] and not held(log[2]["prompt"])
     assert "say why with sc work keep" in log[2]["prompt"], log[2]["prompt"]
     state = opened(run)
     assert state["pull_request"] and len(run["delivery"]["rounds"]) == 1 and not held(on_github())
@@ -217,9 +217,9 @@ def exercise(h, project, fresh):
     state = opened(run)
     refused = state["refused"]
     assert len(log) == 3 and state["pull_request"] is None and git("for-each-ref") == before
-    assert refused["reason"] == "People write to you@example.com, so it has to stay.", refused
+    assert refused["reason"] == "People write to example@example.com, so it has to stay.", refused
     assert api("check-in")["refusals"][0]["reason"] == refused["reason"]
-    assert places(refused["findings"]) == [("src/mail.py", 1, "email address", "you@example.com")], refused
+    assert places(refused["findings"]) == [("src/mail.py", 1, "email address", "example@example.com")], refused
     notes = h.request(path + "/pull-requests")["notes"]
     assert notes[run["id"]] == "Draft PR held · private details found", notes
     key = refused["findings"][0]["key"]
@@ -234,7 +234,7 @@ def exercise(h, project, fresh):
     run, log = work({"write": {"src/mail2.py": code, "docs/three.md": text}, "answer": f"For {MAIL} on {WORD}."})
     state = opened(run)
     head = state["pull_request"]["head"]
-    assert len(log) == 1 and git("show", head + ":docs/three.md") == want.replace("you@example.com", MAIL).strip()
+    assert len(log) == 1 and git("show", head + ":docs/three.md") == want.replace("example@example.com", MAIL).strip()
     assert f"For {MAIL} on the project." in pulls()[-1]["body"]
     assert held(on_github()) == [MAIL], held(on_github())
     print("✓ Public: what DEV leaves is refused and waits; one value a person allows passes from then on, the others do not", flush=True)
@@ -276,7 +276,7 @@ def exercise(h, project, fresh):
             {**unit, "title": f"Second guide for {WORD}", "task": "Write it. DO " + json.dumps(
                 {"write": {"docs/s2.md": f"On {TAILNET}, for {MAIL}.\n", "src/s2.py": kept}})}]
     (home / "boundary.json").write_text(json.dumps({
-        "told": {"write": {"src/s2.py": f"HOME = '/home/you/.config'\nMAIL = '{MAIL}'\n"}, "answer": "The folder is out."},
+        "told": {"write": {"src/s2.py": f"HOME = '/home/example/.config'\nMAIL = '{MAIL}'\n"}, "answer": "The folder is out."},
         "again": {"keep": f"{MAIL} is where the program writes to."}}))
     (home / "boundary.log").unlink(missing_ok=True)
     codex = {"provider": "codex", "workload": "medium"}
@@ -294,16 +294,16 @@ def exercise(h, project, fresh):
         raise AssertionError(what)
 
     refused = until(lambda: next((r for r in h.request("check-in").get("refusals", []) if r["run_id"] == run["id"]), None), "the sprint is held")
-    assert places(refused["findings"]) == [("src/s2.py", 2, "email address", "you@example.com")], refused
-    assert refused["reason"] == "you@example.com is where the program writes to." and not held(json.dumps(refused)), refused
+    assert places(refused["findings"]) == [("src/s2.py", 2, "email address", "example@example.com")], refused
+    assert refused["reason"] == "example@example.com is where the program writes to." and not held(json.dumps(refused)), refused
     log = [json.loads(line)["prompt"] for line in (home / "boundary.log").read_text().splitlines()]
     assert len(log) == 2 and "src/s2.py:1" in log[0] and "src/s2.py:1" not in log[1] and "src/s2.py:2" in log[1], log
     assert h.sql(f"SELECT count(*) FROM runs WHERE sprint_run='{run['id']}'") == "2" and not held(on_github())
     api("runs/" + run["id"] + "/github/allow", {"key": refused["findings"][0]["key"]})
     pull = until(lambda: next(iter(pulls()), None), "the sprint's pull request")
     head = git("rev-parse", "refs/heads/" + pull["head"]["ref"])
-    assert git("show", head + ":docs/s1.md") == "Ask you@example.com."
-    assert git("show", head + ":docs/s2.md") == "On example.ts.net, for you@example.com.", git("show", head + ":docs/s2.md")
+    assert git("show", head + ":docs/s1.md") == "Ask example@example.com."
+    assert git("show", head + ":docs/s2.md") == "On example.ts.net, for example@example.com.", git("show", head + ":docs/s2.md")
     assert MAIL in git("show", head + ":src/s2.py") and held(on_github()) == [MAIL], held(on_github())
     tree = until(lambda: h.sql(f"SELECT delivery#>>'{{rounds,-1,tree}}' FROM runs WHERE id='{run['id']}' "
                                "AND delivery#>>'{rounds,-1,verdict}'='approved'"), "REV approves the whole")

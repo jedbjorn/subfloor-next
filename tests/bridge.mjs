@@ -1,4 +1,5 @@
 // Driven by integration.py --bridge-ui. Only loopback and the disposable fixture's private socket.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -105,6 +106,7 @@ try {
   assert.equal(await draft.getByLabel('PostgreSQL').count(), 0)
   await draft.getByLabel(/Setup note/).fill('Use a sandbox for the Revit add-in.')
   await draft.getByText(/project admins and server owner/).waitFor()
+  await controls(admin)
   await shot(admin, 'phone-request')
   await admin.setViewportSize(narrow)
   await shot(admin)

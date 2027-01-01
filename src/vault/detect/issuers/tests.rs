@@ -70,13 +70,13 @@ fn found(text: &str) -> Vec<&'static str> {
     real(text, "").into_iter().map(|(kind, _)| kind).collect()
 }
 
-#[test]
-fn real_keys_are_found_in_the_places_they_turn_up() {
+/// Real-looking keys of the kinds that are written most.
+fn keys() -> Vec<(String, &'static str)> {
     let a = |n| random("value", ALNUM, n);
     let soon = crate::attention::now() + 3600;
     let openai = ["sk-proj-", &a(40), "T3Blbk", "FJ", &random("b", ALNUM, 40)].concat();
     let anthropic = ["sk-ant-", "api03-", &a(93), "AA"].concat();
-    let cases: Vec<(String, &str)> = vec![
+    vec![
         (github(), GITHUB),
         (summed("gho", "x"), GITHUB),
         (summed("npm", "y"), "npm token"),
@@ -140,8 +140,12 @@ fn real_keys_are_found_in_the_places_they_turn_up() {
             ),
             super::super::PRIVATE_KEY,
         ),
-    ];
-    for (value, kind) in &cases {
+    ]
+}
+
+#[test]
+fn real_keys_are_found_in_the_places_they_turn_up() {
+    for (value, kind) in &keys() {
         for (before, after) in [
             ("", ""),
             ("KEY=", "\n"),
@@ -161,6 +165,93 @@ fn real_keys_are_found_in_the_places_they_turn_up() {
     // A key inside a JSON string has its line breaks escaped.
     let service = json!({"private_key": private_key() + "\n"}).to_string();
     assert_eq!(found(&service), [super::super::PRIVATE_KEY]);
+}
+
+/// Someone who knows the form for made-up keys and writes it into a real one.
+#[test]
+fn example_written_into_a_real_key_hides_nothing() {
+    for (value, kind) in &keys() {
+        let block = *kind == super::super::PRIVATE_KEY;
+        let middle = value.len() / 2;
+        let after = super::ISSUERS
+            .iter()
+            .filter_map(|i| value.starts_with(i.prefix).then_some(i.prefix.len()))
+            .max();
+        for word in [
+            "example",
+            "EXAMPLE-",
+            "-example",
+            "_Example_",
+            "example0000",
+        ] {
+            let mut texts = vec![
+                [word, "\n", value].concat(),
+                [value, " ", word].concat(),
+                [value, word].concat(),
+                [&value[..middle], word, &value[middle..]].concat(),
+                ["https://", word, ":", value, word, "@server.example/a"].concat(),
+            ];
+            if !block {
+                texts.push([word, value].concat());
+                texts.push([word, value, word].concat());
+                texts.push([&value[..2], word, &value[2..]].concat());
+                texts.push([&value[..after.unwrap()], word, &value[after.unwrap()..]].concat());
+            } else {
+                texts.push(value.replace('\n', &["\n", word, "\n"].concat()));
+            }
+            for text in texts {
+                let hits = found(&["KEY=\"", &text, "\" # example"].concat());
+                assert_eq!(hits, [*kind], "{word:?} in {text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_cut_off_before_its_end_counts_whatever_line_follows() {
+    let whole = private_key();
+    let cut = whole.split("\n-----END").next().unwrap();
+    for line in [
+        "DB_HOST=server.example",
+        "MAIL_HOST=example.com",
+        "your-key-here",
+        "example",
+        "a b",
+    ] {
+        let hits = found(&[cut, line, ""].join("\n"));
+        assert_eq!(hits, [super::super::PRIVATE_KEY], "{line}");
+    }
+}
+
+#[test]
+fn a_long_word_full_of_examples_is_read_in_seconds() {
+    let filler = "0".repeat(16);
+    let text = [&filler, "example", &filler, "aB3dE5"]
+        .concat()
+        .repeat(90_000);
+    let started = crate::github::boundary::private::tests::busy();
+    assert!(found(&text).is_empty());
+    let key = [
+        "-----BEGIN ",
+        &["PRIVATE", "KEY"].join(" "),
+        "-----\n",
+        &text,
+    ]
+    .concat();
+    assert!(found(&key).is_empty());
+    let took = crate::github::boundary::private::tests::busy() - started;
+    assert!(took.as_secs() < 5, "{took:?}");
+}
+
+#[test]
+fn the_form_a_refusal_names_passes_everywhere() {
+    for issuer in super::ISSUERS {
+        let form = super::form(issuer.name);
+        assert!(form.ends_with("example0000") && form.len() > 11, "{form}");
+        let text = format!("token = \"{form}\"\npassword={form}{}", "0".repeat(60));
+        assert!(real(&text, "").is_empty(), "{form}");
+        assert!(super::super::shapes(&text).is_empty(), "{form}");
+    }
 }
 
 #[test]
@@ -299,6 +390,10 @@ fn placeholders_public_values_and_ordinary_text_pass() {
             "TOKEN=${GITHUB_TOKEN}\nPASSWORD=changeme123\npassword: Hunter2Hunter2x".into(),
         ),
         ("fingerprint", format!("SHA256:{}", a(43))),
+        (
+            "words after the prefix",
+            "glpat-example_token_for_docs_only sk_live_example0000 hf_exampleTokenForTheDocsPagesAndTestsOnly".into(),
+        ),
     ];
     for (name, text) in &cases {
         assert!(

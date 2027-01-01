@@ -354,6 +354,9 @@ if (home_dir / "posture.log").is_file():
                               "rules": params.get("developerInstructions", "")}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 sys.dont_write_bytecode = True
+if not snapshot and not unit:
+    import fixture_marks
+    prompt = fixture_marks.recall(home_dir, session, prompt)
 try:
     import fixture_questions
 except ImportError:
@@ -383,7 +386,7 @@ if not resumed:
     if tools and tools[-1]["name"] == "delegate_subagent":
         tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not judging or prompt.startswith("Subfloor. Role REV. Verification.")
+    assert not machines or not judging or "sc check help says how" in prompt
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
@@ -753,9 +756,6 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             reply(msg,turnId=turn)
             if "finish now" in msg["params"]["input"][0]["text"]:
                 break
-    if reviewing and prompt.startswith("Subfloor. Role REV. Liberty check.") and "YOLO_CHECK_FAIL" in prompt:
-        emit("turn/completed",turn={"id":turn,"status":"failed","error":{"message":"The fixture check failed."}})
-        sys.exit(1)
     if reviewing and "LIMIT_REV_CODEX_MID" in prompt:
         emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
         if "LIMIT_MARKED" in prompt:
@@ -768,10 +768,13 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         answer = fixture_job_wait.start(prompt, answer)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
-    if reviewing and fixture_marks.unmarked:
-        # The host asks once in the same thread, and hears the same words.
-        frame = receive("turn/start")
-        assert fixture_marks.ASKED in frame["params"]["input"][0]["text"], frame
+    while reviewing:
+        # The host may have more to say in the same thread.
+        line = "" if early else sys.stdin.readline()
+        frame = early.pop(0) if early else json.loads(line or "{}")
+        if frame.get("method") != "turn/start":
+            break
+        answer = fixture_delivery.more(frame["params"]["input"][0]["text"], answer)
         turn = str(uuid.uuid4())
         reply(frame, turn={"id": turn})
         emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})

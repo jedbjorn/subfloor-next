@@ -95,7 +95,7 @@ def exercise(h, project, fresh):
     api(path + "/github", {"repository": REPO, "ci": "off", "required": [], "revision": 0})
     public = "\n".join([
         "GITHUB_TOKEN=" + "gh" + "p_" + "x" * 36, "OPENAI_API_KEY=" + "sk-" + "your-key-here",
-        "AWS=" + "AKIA" + "IOSFODNN7" + "EXAMPLE", "PASSWORD=changeme123",
+        "AWS=" + "AKIA" + "IOSFODNN7" + "EXAMPLE", "PASSWORD=changeme123", "GITLAB=glpat-example00000000000000",
         "STRIPE=" + "pk_" + "live_" + secrets.token_hex(12), "sha512-" + secrets.token_hex(64),
         "-----BEGIN PUBLIC " + "KEY-----\n" + secrets.token_hex(32) + "\n-----END PUBLIC " + "KEY-----", ""])
     leaked = secret(github_key)
@@ -112,7 +112,7 @@ def exercise(h, project, fresh):
     print("✓ Placeholders and public values pass; a vault value and a key leave the commit message and the PR body", flush=True)
 
     # ---- Told in the same turn: the agent repairs and carries on
-    for value, words in ((secret(github_key), "looks like a real GitHub token"), (deploy, 'the vault value "Deploy key"')):
+    for value, words in ((secret(github_key), "looks like a real GitHub token. For a made-up one write ghp_example0000"), (deploy, 'the vault value "Deploy key"')):
         run, log = work({"write": {"src/config.py": f"# settings\n\nTOKEN = '{value}'\n"}, "answer": "Added a token."},
                         {"write": {"src/config.py": "import os\n\nTOKEN = os.environ['TOKEN']\n"}, "answer": "It is read from the environment now."})
         assert [(entry["told"], entry["resumed"]) for entry in log] == [(False, False), (True, True)], log

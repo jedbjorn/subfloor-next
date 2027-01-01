@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { openHelp } from './help.mjs'
 
@@ -39,10 +40,12 @@ export async function admin(page, shot) {
     res.request().method() === 'GET' && res.url().endsWith('/admin/overview'))
   await button('Admin').click()
   await panel.getByText('Ready', {exact:true}).waitFor()
+  await controls(page)
   await shot('environments')
   await driveSettings(page, shot)
   await button('Add-ons').click()
   await panel.getByText('PostgreSQL', {exact:true}).waitFor()
+  await controls(page)
   await shot('add-ons')
   const dialog = page.getByRole('dialog')
   const confirm = async name => {
@@ -71,6 +74,7 @@ export async function admin(page, shot) {
   await button('Find tagged devices').click()
   const picker = dialog.getByLabel('Tagged devices')
   await picker.selectOption('devbox.example.ts.net')
+  await controls(page)
   // tag:sf-test devices are offered; production devices are listed but cannot be chosen.
   assert.equal(await picker.locator('option').count(),7)
   assert.deepEqual(await picker.locator('option:disabled').allTextContents(),
@@ -106,6 +110,7 @@ export async function admin(page, shot) {
   await button('Server').click()
   const machine = page.getByRole('article',{name:'Browser dev'})
   await machine.getByText('No projects attached').waitFor()
+  await controls(page)
   await machine.getByText('Edit machine').click()
   await button('Forget machine').click()
   await confirm('Forget machine')
@@ -118,12 +123,14 @@ export async function admin(page, shot) {
   assert(!('verify' in snapshot))
   await panel.getByText('Verification command saved').waitFor()
   await panel.getByText('Detached', { exact: true }).first().waitFor()
+  await controls(page)
   await shot('admin')
 
   await button('Dependencies').click()
   const filter = panel.getByRole('searchbox', { name: 'Search dependencies' })
   await filter.fill('vite')
   await panel.getByText('^8.0.0', { exact: true }).waitFor()
+  await controls(page)
   await filter.fill('missing-dependency')
   await panel.getByText('No matching dependencies.').waitFor()
   await button('Clear filters').click()
@@ -131,6 +138,7 @@ export async function admin(page, shot) {
   await button('Services').click()
   await panel.getByRole('region', {name:'Project inventory'}).getByText('npm script', { exact: true }).waitFor()
   await panel.getByText('dev', { exact: true }).waitFor()
+  await controls(page)
   const [refreshed] = await Promise.all([overview(), button('Refresh').click()])
   assert.equal(refreshed.status(), 200)
 

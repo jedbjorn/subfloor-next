@@ -11,7 +11,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
   import { active, complete, integrationReady, revisions, type Action, type AlertSetting, type Dashboard, type Edit, type EventSetting, type Project } from './maintenance'
-  import { Button, Status } from './lib/ui'
+  import { Button, Empty, Picker, Status } from './lib/ui'
 
   let data = $state.raw<Dashboard>()
   let edit = $state.raw<{ dashboard: Dashboard; choice: Edit }>()
@@ -120,7 +120,7 @@
 
 <WorkspacePage title="Maintenance" search="Search project, repo or package" bind:query>
   {#snippet filters()}
-    <select aria-label="Filter projects" bind:value={filter}>
+    <Picker label="Filter projects" bind:value={filter}>
       <option value="">All projects</option>
       <option value="enabled">Enabled</option>
       <option value="events">GitHub events</option>
@@ -129,7 +129,7 @@
       <option value="blocked">Needs attention</option>
       <option value="integration">Ready for integration</option>
       <option value="off">Off</option>
-    </select>
+    </Picker>
   {/snippet}
   {#snippet actions()}
     <Button title="Reload local records" disabled={reading || !!posting}
@@ -173,7 +173,7 @@
         configure={setting => submit(data!, setting, project)}
         sync={() => submit(data!, { operation: 'sync' }, project)}/>
     {:else}
-      <p class="empty">No projects match these filters.</p>
+      <Empty>No projects match these filters.</Empty>
     {/each}
   {:else if !error}
     <p role="status" class="dim">Reading maintenance records…</p>

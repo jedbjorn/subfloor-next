@@ -238,22 +238,20 @@ pub(crate) async fn conclude(tx: &mut Tx<'_>, run: Uuid, spec: &str, docs: &str)
     {
         return Ok(ids);
     }
-    ensure!(
-        !spec.trim().is_empty() && !docs.trim().is_empty(),
-        "Missing sprint documents."
-    );
+    ensure!(!spec.trim().is_empty(), "Missing the spec.");
     let (project, feature) = scope(tx, run, "PLN").await?;
     // Freeze the exact governing PLN text, never an operator's draft. Insert
-    // both records and the private links without touching roadmap status.
-    let (spec_id, doc_id): (Uuid, Uuid) = sqlx::query_as(
+    // both records and the private links without touching roadmap status. A
+    // mini-sprint has no guide.
+    let (spec_id, doc_id): (Uuid, Option<Uuid>) = sqlx::query_as(
         "WITH frozen AS (
             INSERT INTO documents(project_id,feature_id,title,body,kind,frozen)
             VALUES($1,$2,$3,$4,'spec',true) RETURNING id
         ), guide AS (
             INSERT INTO documents(project_id,feature_id,title,body,kind)
-            VALUES($1,$2,$5,$6,'doc') RETURNING id
+            SELECT $1,$2,$5,$6,'doc' WHERE btrim($6)<>'' RETURNING id
         ) INSERT INTO delivery_documents(run_id,spec_id,doc_id)
-        SELECT $7,frozen.id,guide.id FROM frozen,guide RETURNING spec_id,doc_id",
+        SELECT $7,frozen.id,guide.id FROM frozen LEFT JOIN guide ON true RETURNING spec_id,doc_id",
     )
     .bind(project)
     .bind(feature)

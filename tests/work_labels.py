@@ -209,7 +209,8 @@ def exercise(h, project, fresh):
     cycle = prompts()[before:]
     assert len(cycle) == 8
     for i, prompt in enumerate(cycle):
-        if i != 3:
+        # DEV goes on in its own chat there and knows the work.
+        if i not in (3, 5):
             assert "Sprint #9 · Private operator request" in prompt and "Feature #1 · Latest filters" in prompt
         assert "Private filters" not in prompt and "Guest assignment" not in prompt
     units = full["delivery"]["units"]
@@ -224,7 +225,7 @@ def exercise(h, project, fresh):
         assert (assigned["id"], assigned["title"]) == (number, unit["title"])
         assert assigned["prerequisites"] == [{"id": n, "title": units[n - 1]["title"]} for n in unit["requires"]]
         assert f"#{number} · {unit['title']}" in full["answer"]
-    assert "Subfloor. Role" not in cycle[3]
+    assert "Subfloor. Role" not in cycle[3] and cycle[5].startswith("Subfloor. Role DEV. One authorized repair.")
     assert "Private operator request" not in json.dumps(api(plan, remote=h.USER))
     assert "Private operator request" not in api("runs/" + sprint["id"] + "/report", raw=True)[1].decode()
     docs = full["delivery_documents"]

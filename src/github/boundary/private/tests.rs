@@ -53,52 +53,61 @@ fn stays(text: &str) {
 fn details_become_real_looking_examples() {
     becomes(
         &format!("Mail {MAIL}, please."),
-        "Mail you@example.com, please.",
+        "Mail example@example.com, please.",
     );
     becomes(
         "From Casey.Quill@Fernhill.internal.",
-        "From you@example.com.",
+        "From example@example.com.",
     );
     for (text, want) in [
-        ("cd /home/cquill", "cd /home/you"),
-        ("open('/home/cquill/x.py')", "open('/home/you/x.py')"),
-        ("/Users/cquill/x", "/Users/you/x"),
-        ("file:///home/cquill/a", "file:///home/you/a"),
-        ("C:\\Users\\cquill\\a.txt", "C:\\Users\\you\\a.txt"),
+        ("cd /home/cquill", "cd /home/example"),
+        ("open('/home/cquill/x.py')", "open('/home/example/x.py')"),
+        ("/Users/cquill/x", "/Users/example/x"),
+        ("file:///home/cquill/a", "file:///home/example/a"),
+        ("C:\\Users\\cquill\\a.txt", "C:\\Users\\example\\a.txt"),
         (
             "\"C:\\\\Users\\\\cquill\\\\a\"",
-            "\"C:\\\\Users\\\\you\\\\a\"",
+            "\"C:\\\\Users\\\\example\\\\a\"",
         ),
-        ("C:/Users/cquill/a", "C:/Users/you/a"),
-        ("/mnt/c/Users/wren/a", "/mnt/c/Users/you/a"),
+        ("C:/Users/cquill/a", "C:/Users/example/a"),
+        ("/mnt/c/Users/wren/a", "/mnt/c/Users/example/a"),
         (
             "~/.tool/-home-cquill-Repos-x/",
-            "~/.tool/-home-you-Repos-x/",
+            "~/.tool/-home-example-Repos-x/",
         ),
         // Accounts nobody told the server about, where it must be a folder.
-        ("/home/wren/.config/app", "/home/you/.config/app"),
-        ("/Users/wren/Library/Logs", "/Users/you/Library/Logs"),
-        ("C:\\Users\\Wren Lark\\Desktop", "C:\\Users\\you\\Desktop"),
+        ("/home/wren/.config/app", "/home/example/.config/app"),
+        ("/Users/wren/Library/Logs", "/Users/example/Library/Logs"),
+        (
+            "C:\\Users\\Wren Lark\\Desktop",
+            "C:\\Users\\example\\Desktop",
+        ),
         // An example name counts when this server has that account.
-        ("/home/alice/x", "/home/you/x"),
+        ("/home/alice/x", "/home/example/x"),
     ] {
         becomes(text, want);
     }
     for (text, want) in [
-        ("ssh cquill@marmot uptime", "ssh you@my-server uptime"),
-        ("git@marmot:app.git", "git@my-server:app.git"),
-        ("http://marmot:8080/x", "http://my-server:8080/x"),
-        ("ping marmot.local", "ping my-server.local"),
-        ("box.rowanberry.corp is up", "my-server.example.com is up"),
+        (
+            "ssh cquill@marmot uptime",
+            "ssh example@server.example uptime",
+        ),
+        ("git@marmot:app.git", "git@server.example:app.git"),
+        ("http://marmot:8080/x", "http://server.example:8080/x"),
+        ("ping marmot.local", "ping server.example.local"),
+        ("box.rowanberry.corp is up", "server.example is up"),
         (
             "https://kestrel.vole-fathom.ts.net:443/",
-            "https://my-server.example.ts.net:443/",
+            "https://server.example.ts.net:443/",
         ),
-        ("any.other-tail.ts.net", "my-server.example.ts.net"),
-        ("wren@any.other-tail.ts.net", "you@my-server.example.ts.net"),
-        ("on the tailnet vole-fathom", "on the tailnet my-tailnet"),
+        ("any.other-tail.ts.net", "server.example.ts.net"),
+        (
+            "wren@any.other-tail.ts.net",
+            "example@server.example.ts.net",
+        ),
+        ("on the tailnet vole-fathom", "on the tailnet example"),
         ("host 192.168.77.12:5432", "host 192.0.2.10:5432"),
-        ("cquill@192.168.77.12", "you@192.0.2.10"),
+        ("cquill@192.168.77.12", "example@192.0.2.10"),
         ("ip:100.72.31.9", "ip:192.0.2.10"),
         ("[fd7a:115c:a1e0::ab12:4843]:80", "[2001:db8::a]:80"),
     ] {
@@ -120,11 +129,11 @@ fn details_become_real_looking_examples() {
 fn one_value_gets_one_stand_in_and_two_get_two() {
     becomes(
         &format!("{MAIL} and rowan@fernhill.internal, then {MAIL}"),
-        "you@example.com and you2@example.com, then you@example.com",
+        "example@example.com and example-2@example.com, then example@example.com",
     );
     becomes(
         "/home/cquill /Users/cquill /home/alice cquill@marmot x@harbor",
-        "/home/you /Users/you /home/you2 you@my-server you3@my-server-2",
+        "/home/example /Users/example /home/example-2 example@server.example example-3@server-2.example",
     );
     becomes(
         "100.72.31.9 100.72.31.10 100.72.31.9",
@@ -144,7 +153,7 @@ fn ordinary_words_examples_and_public_names_stay() {
         "git@github.com:cquill-labs/calculator.git",
         "cquill-labs is the owner",
         // Homes nobody lives in, and pages of a web app.
-        "/home/you/x /home/user/.config /home/runner/work /Users/me/Library /home/you2/.ssh",
+        "/home/you/x /home/user/.config /home/runner/work /Users/me/Library /home/you2/.ssh /home/example-2/.ssh",
         "/home/$USER/.config /home/<name>/.ssh C:\\Users\\Public\\Desktop C:\\Users\\%USERNAME%\\x",
         "/home/bob/.config /home/dashboard /home/settings/profile /Users/42 /Users/Edit/5",
         "https://shop.example.com/home/wren/bin and src/home/index.ts",
@@ -157,6 +166,7 @@ fn ordinary_words_examples_and_public_names_stay() {
         "box.example.ts.net <name>.ts.net *.ts.net your-tailnet.ts.net box.tail0000.ts.net box.tail0.ts.net other.ts.net .ts.net",
         // Parts of longer words.
         "macmeal, acmes and PACMEN",
+        "ssh you@my-server, example-2@server-2.example, http://server.example:8080",
         "npm i left-pad@latest postgres://user:pass@localhost/db me@laptop",
     ] {
         stays(text);
@@ -167,7 +177,7 @@ fn ordinary_words_examples_and_public_names_stay() {
             &Known::default(),
             "wren@marmot /home/wren/.ssh at.vole-fathom.ts.net"
         ),
-        "wren@marmot /home/you/.ssh my-server.example.ts.net"
+        "wren@marmot /home/example/.ssh server.example.ts.net"
     );
 }
 
@@ -196,7 +206,7 @@ fn common_machine_names_and_tailnets_of_one_word_never_count() {
     }
     let text = "app@server left@next the harbor 192.168.1.1 127.0.0.1";
     assert_eq!(replaced_by(&known, text), text);
-    assert_eq!(replaced_by(&known, "me@desk"), "me@my-server");
+    assert_eq!(replaced_by(&known, "me@desk"), "me@server.example");
 }
 
 #[test]
@@ -220,11 +230,11 @@ fn the_public_owners_name_stays_where_it_is_the_owner() {
 fn emphasis_and_line_ends_hide_nothing() {
     becomes(
         &format!("ask _{MAIL}_ or \"Hi\\n{MAIL}\""),
-        "ask _you@example.com_ or \"Hi\\nyou@example.com\"",
+        "ask _example@example.com_ or \"Hi\\nexample@example.com\"",
     );
     becomes(
         "_kestrel.vole-fathom.ts.net_ _100.72.31.9_ _/home/cquill_",
-        "_my-server.example.ts.net_ _192.0.2.10_ _/home/you_",
+        "_server.example.ts.net_ _192.0.2.10_ _/home/example_",
     );
     becomes("The Project\nHeron ships", "The the project ships");
 }

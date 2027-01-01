@@ -7,6 +7,7 @@
   import { size } from './attach.svelte'
   import AttachSpec from './AttachSpec.svelte'
 
+  // Its own dialog and not the kit's: the whole window, always dark, with no title bar or edges.
   // A picture opened large: the chat dims, the picture takes the middle. Arrows go through the others of its message.
   let { items, start = 0, close }: {
     items: { name: string; bytes: number; src: string; redline?: { id: string; spec?: string } }[]; start?: number; close: () => void

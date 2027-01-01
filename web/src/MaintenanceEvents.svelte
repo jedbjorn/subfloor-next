@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, Status } from './lib/ui'
+  import { Button, Field, Picker, Status } from './lib/ui'
   import CheckSequence from './CheckSequence.svelte'
   import HelpLink from './HelpLink.svelte'
   import { describeLead } from './models.svelte'
@@ -69,14 +69,14 @@
           <input inputmode="numeric" autocomplete="off" bind:value={repository} placeholder="Numeric ID" aria-invalid={!!repository && !valid}/>
         </Field>
         <Field dense label="On import">
-          <select bind:value={action}>
+          <Picker bind:value={action}>
             <option value="sync">{actions.sync}</option>
             <option value="prepare" disabled={!canFix}>{actions.prepare}</option>
             {#if canVerify}
               <option value="verify_pr">{actions.verify_pr}</option>
               <option value="prepare_and_verify">{actions.prepare_and_verify}</option>
             {/if}
-          </select>
+          </Picker>
         </Field>
       </div>
       {#if repository && !valid}<p class="warn" role="alert">Enter the positive numeric ID without spaces or leading zeros.</p>{/if}

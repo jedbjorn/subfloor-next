@@ -4,14 +4,14 @@
 //! waits as one card for the person (`escalation`): again, accept it as it
 //! is, or stop. No review round is counted, and nothing finished runs again.
 use super::*;
-use crate::marks::{Grant, Mark};
+use crate::marks::{Follow, Grant, Mark};
+use std::sync::Arc;
 
 /// The turn, and what it works on.
 pub(super) struct Turn<'a, M> {
     pub(super) seat: &'static str,
-    /// Its name in the usage rows, and the first number of a turn there.
+    /// Its name in the usage rows.
     pub(super) usage: &'static str,
-    pub(super) again: usize,
     pub(super) candidate: &'a Outcome,
     pub(super) repair: Option<&'a str>,
     /// The round whose proofs it sees.
@@ -20,12 +20,31 @@ pub(super) struct Turn<'a, M> {
     /// Whether what is marked so far can be accepted as it is. Without this
     /// nobody is asked about it.
     pub(super) accept: Option<fn(&M) -> bool>,
+    pub(super) beside: Beside,
+}
+
+/// What REV marks beside its review.
+#[derive(Default)]
+pub(super) struct Beside {
+    pub(super) liberties: Option<yolo::Verdicts>,
+    /// It may try the work live.
+    pub(super) live: bool,
+    /// What the host says once everything is marked.
+    pub(super) then: Option<Arc<dyn Follow>>,
+}
+
+impl Beside {
+    fn words(&self) -> Vec<&'static str> {
+        let liberties = self.liberties.as_ref().map(|_| yolo::Verdicts::WORD);
+        let live = self.live.then_some(verify::Check::WORD);
+        liberties.into_iter().chain(live).collect()
+    }
 }
 
 impl Sprint<'_> {
     /// Run the turn in `job`. Returns its message, the mark as it is and the
-    /// model that gave it: unfinished only where the person accepted it so, or where nobody is
-    /// asked. None: it waits for the person.
+    /// model that gave it: unfinished only where the person accepted it so, or
+    /// where nobody is asked. None: it waits for the person.
     pub(super) async fn marked<M: Mark>(
         &mut self,
         job: &mut Job,
@@ -34,12 +53,20 @@ impl Sprint<'_> {
         stop: &mut watch::Receiver<bool>,
     ) -> Result<Option<(String, M, Lead)>> {
         let step = self.step.context("A step marks its own work.")?;
-        let first = turn.again == 0;
+        let tree = &turn.candidate.tree;
         let mut grant = Grant::new(self.app, step);
-        if first {
-            grant.take_over::<M>(&turn.candidate.tree).await?;
+        grant.take_over::<M>(tree).await?;
+        grant.renew::<M>(&turn.beside.words()).await?;
+        grant = grant.may(mark, tree).await?;
+        if let Some(liberties) = &turn.beside.liberties {
+            grant = grant.may(liberties.clone(), tree).await?;
         }
-        grant = grant.may(mark, &turn.candidate.tree).await?;
+        if turn.beside.live {
+            grant = grant.may(verify::Check::default(), tree).await?;
+        }
+        if let Some(then) = &turn.beside.then {
+            grant = grant.then(then.clone());
+        }
         if self.plan.yolo && turn.seat == "PLN" {
             grant = grant.may(yolo::Took::default(), "").await?;
         }
@@ -48,14 +75,14 @@ impl Sprint<'_> {
             grant = grant.saves(self.id, turn.seat);
         }
         let mut mark = grant.read::<M>().await?;
-        let accepted = first && self.plan.takes(self.at.as_ref());
+        let accepted = self.plan.takes(self.at.as_ref());
         let before = grant.before().await?;
-        if first && (accepted || (before.is_some() && mark.whole())) {
+        if accepted || (before.is_some() && mark.whole()) {
             // The person took it as it is, or an earlier turn marked it
             // whole and was cut off before the work used it.
-            let (by, said) = before.unwrap_or_else(|| (job.lead(), String::new()));
+            let (by, said, cut) = before.unwrap_or_else(|| (job.lead(), String::new(), true));
             self.keep_liberties(&grant).await?;
-            if said.is_empty() {
+            if cut {
                 // A turn that was cut off has no usage row yet.
                 let usage = models::Telemetry::of(&by);
                 let part = self.part(turn.usage, 0);
@@ -73,16 +100,17 @@ impl Sprint<'_> {
             return Ok(Some((said, mark, by)));
         }
         let prompt = job.prompt.clone();
-        let mut again = turn.again;
+        let mut again = 0;
         let mut reason = turn.reason.map(str::to_owned);
-        if first && let Some(so_far) = so_far(&mark) {
+        if let Some(so_far) = so_far(&mark) {
             job.prompt += &format!(
                 "\n\nAn earlier turn began this and did not finish marking it. Marked so far: {so_far}. Go on from there."
             );
         }
         loop {
             grant.open(&job.lead()).await?;
-            job.marks = Some(grant.fresh());
+            let live = grant.fresh();
+            job.marks = Some(live.clone());
             let shown = turn.round.map(|at| &self.plan.rounds[at]);
             let phase = Phase::Review {
                 candidate: turn.candidate,
@@ -97,14 +125,33 @@ impl Sprint<'_> {
                     }),
             };
             let done = jobs::dispatch(self.app, self.id, self.login, job, phase, stop);
-            let result = Box::pin(done).await?;
+            let ended = Box::pin(done).await;
             job.marks = None;
+            let result = match (ended, live.followed()) {
+                // It broke on what the host had to add: what it marked before
+                // is complete.
+                (Err(error), Some(said))
+                    if !*stop.borrow() && !error.is::<runner::limits::Switched>() =>
+                {
+                    current(self.app, self.id).await?;
+                    eprintln!("A follow-up broke off, the review stands: {error:#}");
+                    Outcome {
+                        answer: said,
+                        // Nobody goes on in this one.
+                        session: Some(Uuid::new_v4()),
+                        readings_saved: true,
+                        telemetry: models::Telemetry::of(&job.lead()),
+                        ..Outcome::default()
+                    }
+                }
+                (ended, _) => ended?,
+            };
             self.keep_liberties(&grant).await?;
             self.record_try(job, turn.usage, again, &result, reason.as_deref())
                 .await?;
             grant.end(&result.answer).await?;
             mark = grant.read().await?;
-            if mark.missing().is_none() || !first {
+            if mark.missing().is_none() {
                 return Ok(Some((result.answer, mark, job.lead())));
             }
             if again > 0 {
@@ -116,8 +163,7 @@ impl Sprint<'_> {
             }
             let lead = self.next_model(job, turn.seat).await?;
             select(self, job, "review", lead).await?;
-            // The follow-up on Jev's advice is number 1.
-            again = 2;
+            again = 1;
             reason = Some(NEXT.into());
             let at = self.at.clone().context("Missing the step that marks.")?;
             self.begin(job, turn.seat, None, &at.step, at.round, Some(NEXT))

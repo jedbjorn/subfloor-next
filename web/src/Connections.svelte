@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Button, Card, Status } from './lib/ui'
+  import { Button, Card, Dialog, Status } from './lib/ui'
   import { connectionStates, linkState } from './statusMap'
   import { onMount } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Network from '@lucide/svelte/icons/network'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import Deferred from './Deferred.svelte'
-  import Dialog from './Dialog.svelte'
   import HelpLink from './HelpLink.svelte'
   import KeyLink from './KeyLink.svelte'
   import { api, message, type KeyPage, type OpenCodeProfile } from './api'

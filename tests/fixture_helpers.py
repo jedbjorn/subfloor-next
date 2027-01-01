@@ -97,7 +97,7 @@ def batch(request, prompt, call):
 
     def delegate(args, key=None, ok=True):
         success, body = call("delegate_subagent", args, call_id=key)
-        assert success == ok and DIRECTION in body, body
+        assert success == ok and DIRECTION not in body, body
         return body
 
     args = {"assignment": "private-question", "access": "read"}
@@ -122,7 +122,7 @@ def batch(request, prompt, call):
         ids.append(int(started.split()[1]))
     if "plus advice" in request:
         ok, text = call("consult_helper", {"workload": "medium", "question": "private-question HOLD:advice"})
-        assert ok and DIRECTION in text and number(text) > len(ids), text
+        assert ok and DIRECTION not in text and number(text) > len(ids), text
     for ident in ids:
         result = delegate({"id": ident})
         assert "private-reply" in result and result == delegate({"id": ident})

@@ -2,7 +2,7 @@
   // Global settings → Token analytics: the v1 Manager's page, over every project.
   import { onMount } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
-  import { Button, Card, Field, Segmented } from './lib/ui'
+  import { Button, Card, Field, Picker, Segmented, Tag } from './lib/ui'
   import { api, message } from './api'
   import { providers } from './models.svelte'
   import AnalyticsChart from './AnalyticsChart.svelte'
@@ -139,24 +139,24 @@
       {#snippet projectLabel()}<span class="micro">Project</span>{/snippet}
       {#snippet harnessLabel()}<span class="micro">Harness</span>{/snippet}
       {#snippet modelLabel()}<span class="micro">Model</span>{/snippet}
-      <div class="filter-row">
+      <div class="filter-row page-tools">
         <Field label={projectLabel} dense class="filter">
-          <select aria-label="Project" bind:value={project} onchange={() => narrow('project')}>
+          <Picker aria-label="Project" bind:value={project} onchange={() => narrow('project')}>
             <option value="">All</option>
             {#each data.projects as p}<option value={p.id}>{p.name}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label={harnessLabel} dense class="filter">
-          <select aria-label="Harness" bind:value={harness} onchange={() => narrow('harness')}>
+          <Picker aria-label="Harness" bind:value={harness} onchange={() => narrow('harness')}>
             <option value="">All</option>
             {#each data.harnesses as h}<option value={h}>{harnessName(h)}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <Field label={modelLabel} dense class="filter">
-          <select aria-label="Model" bind:value={model} onchange={() => narrow('model')}>
+          <Picker aria-label="Model" bind:value={model} onchange={() => narrow('model')}>
             <option value="">All</option>
             {#each data.models as m}<option value={m}>{m}</option>{/each}
-          </select>
+          </Picker>
         </Field>
         <div class="switches">
           <Segmented label="Period" options={ranges.map(([label, value]) => ({ label, value: String(value) }))}
@@ -182,7 +182,7 @@
           {#if !data.favorites.length}<div class="big">—</div>{/if}
           {#each data.favorites as favorite}
             <div class="usage-row">
-              <span class="pill">{favorite.role === 'OPS' ? 'DevOps' : favorite.role}</span><span class="truncate">{favorite.model}</span>
+              <Tag>{favorite.role === 'OPS' ? 'DevOps' : favorite.role}</Tag><span class="truncate">{favorite.model}</span>
               <span class="dim">— {favorite.sessions} session(s)</span>
             </div>
           {/each}
@@ -210,9 +210,9 @@
               <details class="session" ontoggle={e => open[id(s)] = e.currentTarget.open}>
                 <summary>
                   <span class="time">{localTime(s.started)}–{localTime(s.ended)}</span>
-                  {#if !project}<span class="pill">{s.project_name}</span>{/if}
-                  <span class={['pill', !s.shell && 'unattributed']}>{s.shell ?? 'unattributed'}</span>
-                  <span class="pill">{harnessName(s.harness)}</span>
+                  {#if !project}<Tag>{s.project_name}</Tag>{/if}
+                  <Tag tone={s.shell ? undefined : 'warn'}>{s.shell ?? 'unattributed'}</Tag>
+                  <Tag>{harnessName(s.harness)}</Tag>
                   {#if s.models}<span class="model dim">{s.models}</span>{/if}
                   <span class="name truncate">{s.title && s.title.length > 100 ? s.title.slice(0, 100) + '…' : s.title ?? ''}</span>
                   <span class="count">{tokens(total(s) || null)}</span>
@@ -250,8 +250,8 @@
   .tools { display: flex; align-items: center; gap: 10px; margin-left: auto }
   .micro { margin: 0 0 4px; color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .15em }
   .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px }
-  .filter-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px }
-  .filter-row :global(.filter) { min-width: 130px; max-width: 260px }
+  .filter-row { align-items: flex-end; margin-bottom: 0 }
+  .filter-row :global(.filter) { flex: 0 1 auto; min-width: 160px }
   .switches { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-left: auto }
   .cards { display: flex; flex-wrap: wrap; gap: 6px }
   .stat-card {
@@ -270,8 +270,6 @@
   .big { margin: 2px 0 4px; font-size: 24px; font-weight: 600 }
   .usage-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 0; font-size: 12.8px; white-space: nowrap; overflow: hidden }
   .number { flex: none; color: var(--blue-text); font-variant-numeric: tabular-nums }
-  .pill { flex: none; padding: 1px 8px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--soft); font-size: 11.5px; white-space: nowrap }
-  .pill.unattributed { color: var(--amber); border-color: var(--amber) }
   .days { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
   .days :global(.day) { padding: 12px 16px 6px }
   .days h3 { margin: 0 0 4px }

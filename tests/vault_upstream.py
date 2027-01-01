@@ -42,12 +42,16 @@ class Upstream:
         self.server.server_close()
 
 
+HELD = []
+
+
 def closed_origin():
-    """A loopback origin nothing listens on."""
+    """A loopback origin nothing listens on. The port stays taken, or another suite's server gets it."""
     import socket
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return f"http://127.0.0.1:{s.getsockname()[1]}"
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    HELD.append(s)
+    return f"http://127.0.0.1:{s.getsockname()[1]}"
 
 
 def route(env, origin, closed=()):

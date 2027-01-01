@@ -1,4 +1,5 @@
 // Run only through integration.py --test-files-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -47,6 +48,7 @@ try {
   // Folders start closed. The tree with sizes, the total, who and when, and a
   // folder's note.
   await row('fams').waitFor()
+  await controls(page)
   assert.equal(await page.locator('li[aria-label]').count(), 2, 'only the folders at the top')
   await open('fams')
   await row('fams/Door.rfa').waitFor()

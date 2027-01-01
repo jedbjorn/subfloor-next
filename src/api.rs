@@ -821,7 +821,7 @@ pub(crate) struct Mini {
     pub criteria: String,
     pub dev: crate::models::Selection,
     pub reviewer: crate::models::Selection,
-    /// PLN's own mini-sprint, which it concludes with a spec and docs.
+    /// PLN's own mini-sprint: its spec is frozen with the work.
     pub planner: Option<crate::models::Selection>,
     pub repairs: bool,
     pub live_drive: bool,

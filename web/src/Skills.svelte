@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Checkbox, Field, Segmented, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Dialog, Empty, Field, Picker, Segmented, Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -10,7 +10,6 @@
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import InstructionText from './InstructionText.svelte'
-  import Dialog from './Dialog.svelte'
 
   let { sections }: { sections: Snippet } = $props()
   const triggers = {
@@ -121,11 +120,11 @@
 
 <WorkspacePage title="Settings" search="Search skills" bind:query tabs={sections}>
   {#snippet filters()}
-    <select aria-label="Skill source" bind:value={scope}>
+    <Picker label="Skill source" bind:value={scope}>
       <option value="all">All skills</option>
       <option value="project">Project</option>
       <option value="builtin">Built-in</option>
-    </select>
+    </Picker>
   {/snippet}
   {#snippet actions()}
     <button class="icon" aria-label="Refresh skills" title="Refresh skills" disabled={busy || loading} onclick={load}>
@@ -177,11 +176,11 @@
           {/if}
         </article>
       {:else}
-        <p class="empty">No skills match these filters.</p>
+        <Empty>No skills match these filters.</Empty>
       {/each}
     </Card>
   {:else if data}
-    <p class="empty">No skills available for this project yet.</p>
+    <Empty>No skills available for this project yet.</Empty>
   {/if}
 </WorkspacePage>
 
@@ -204,11 +203,11 @@
       </Field>
       <div class="row">
         <Field label="Apply automatically" class="grow">
-          <select aria-label="Apply automatically" bind:value={draft.trigger}>
+          <Picker label="Apply automatically" bind:value={draft.trigger}>
             {#each Object.entries(triggers) as [key, value]}
               <option value={key}>{key === 'manual' ? 'Never · manual only' : value}</option>
             {/each}
-          </select>
+          </Picker>
         </Field>
         <Checkbox bind:checked={draft.enabled} class="enabled">Enabled</Checkbox>
       </div>

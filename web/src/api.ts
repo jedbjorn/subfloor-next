@@ -515,7 +515,7 @@ export interface Delivery {
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
     'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
-    'correcting' | 'limited' | 'continuing' | 'liberties' | 'verifying' | 'merging'
+    'correcting' | 'limited' | 'continuing' | 'merging'
   /** YOLO: delivered without stopping to ask. */
   yolo?: boolean
   /** What the team decided alone: YOLO liberties, or choices after a missed question. */
@@ -543,14 +543,14 @@ export interface Delivery {
   legacy?: boolean
   planner?: Lead | null
   planner_fallback?: Fallback | null
-  /** A mini-sprint: agreed before launch, so PLN only concludes it. */
+  /** A mini-sprint: agreed before launch, so it is only built and reviewed. */
   agreed?: boolean
   plan?: {
     planner: Lead; route_reason?: string | null; tree: string; feasible: boolean
     spec?: string; reason: string; estimate_minutes?: [number, number]
   } | null
   conclusion?: {
-    planner: Lead; route_reason?: string | null; summary?: string; spec_id?: string; doc_id?: string
+    planner?: Lead | null; route_reason?: string | null; summary?: string; spec_id?: string; doc_id?: string
   } | null
   reviewer: Lead
   fallback: Fallback | null
@@ -602,7 +602,7 @@ export interface Run extends WorkRefs {
   /** Recorded on the turn itself. Never infer earlier turns from the current roster. */
   lane?: number | null
   assignments?: { role: SeatRole; lane: number; step: string; round?: number; unit?: number; status: Status }[]
-  delivery_documents?: { spec: PublishedRecord & { revision: number }; doc: PublishedRecord } | null
+  delivery_documents?: { spec: PublishedRecord & { revision: number }; doc: PublishedRecord | null } | null
   delivery_flags?: PublishedRecord[] | null
   setup?: boolean
   mixed_helpers?: HelperReceipt | null

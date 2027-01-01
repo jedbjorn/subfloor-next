@@ -1,4 +1,5 @@
 // Run only through integration.py --testbox-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -174,6 +175,7 @@ try {
     await form.getByLabel('Start from snapshot').locator('option[value="clean"]').waitFor({ state: 'attached' })
     assert.equal(await form.getByLabel('Start from snapshot').locator('option[value="live-state"]').count(), 0)
     await form.getByText('The VM is reset to this snapshot after every run. The snapshot itself is never changed.').waitFor()
+    await controls(page)
     await page.setViewportSize(phone)
     await noOverflow()
     if (process.env.SF_SCREENSHOTS) {

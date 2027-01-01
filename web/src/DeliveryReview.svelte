@@ -10,7 +10,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
   import RunStatus from './RunStatus.svelte'
-  import { Button, Card, Status } from './lib/ui'
+  import { Button, Card, Status, Tag } from './lib/ui'
   import { checkStates, unitStatus } from './statusMap'
   import Outputs from './Outputs.svelte'
   import Cancel from './Cancel.svelte'
@@ -39,7 +39,7 @@
 
 <Card as="section" class="delivery-review" aria-label={title}>
   <div class="row wrap">
-    <h3 class="grow">{title}{#if delivery.yolo} <span class="yolo mono" title="Delivered without stopping to ask">YOLO</span>{/if}</h3>
+    <h3 class="grow">{title}{#if delivery.yolo} <Tag tone="accent" title="Delivered without stopping to ask">YOLO</Tag>{/if}</h3>
     <RunStatus {run} {...outcome(run, outdated)} written/>
     {#if units.length && canSteer(run)}
       <button class="link" disabled={ws.stale} onclick={() => ws.openThread(run.conversation_id)}>Steer DEV</button>
@@ -86,20 +86,20 @@
   {#if delivery.conclusion && concluded(run)}
     {const close = $derived(delivery.conclusion)}
     <div>
-      <h4>PLN summary</h4>
+      <h4>{close.planner ? 'PLN summary' : 'Summary'}</h4>
       <p>{close.summary}</p>
-      <p class="dim small">{describeLead(close.planner)}{close.route_reason ? ' · ' + close.route_reason : ''}</p>
+      {#if close.planner}<p class="dim small">{describeLead(close.planner)}{close.route_reason ? ' · ' + close.route_reason : ''}</p>{/if}
     </div>
-    {#if close.doc_id && close.spec_id}
+    {#if close.spec_id}
     <div class="row wrap">
       <Button variant="primary" href={report} target="_blank" rel="noreferrer">Open report <ExternalLink size={14}/></Button>
       <Button href={report + '?download=true'} download><Download size={14}/> Save offline</Button>
     </div>
     <p class="small dim">Offline copies include private proof. You control release.</p>
     <div class="published">
-      {#each [close.doc_id, close.spec_id] as id}
+      {#each [close.doc_id, close.spec_id].filter(id => id !== undefined) as id}
         {const records = $derived(run.delivery_documents)}
-        {const label = $derived(records?.doc.id === id ? reference(records.doc, 'Doc') :
+        {const label = $derived(records?.doc && records.doc.id === id ? reference(records.doc, 'Doc') :
           records?.spec.id === id ? specLabel(records.spec) + ' · Frozen' : id === close.spec_id ? 'Frozen spec unavailable' : 'Doc unavailable')}
         {#if ws.plan.docs.some(d => d.id === id)}
           <button class="link" onclick={() => openDoc(id)}>{label}</button>
@@ -318,7 +318,6 @@
   :global(.delivery-review), article, .scope, .people { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
   :global(.delivery-review) { padding: 16px; margin-bottom: 14px; overflow-wrap: anywhere; color: var(--soft) }
   h3, h4 { color: var(--ink) }
-  .yolo { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; letter-spacing: .06em; color: var(--accent); vertical-align: 2px; font-weight: 600 }
   h3.grow, article .row > span.grow { flex-basis: max-content }
   p, code { white-space: pre-wrap }
   code { font-size: 12px }

@@ -129,7 +129,7 @@ const SWITCHES: &[Switch] = &[
 pub(crate) fn guidance(role: &str) -> String {
     let rule = match role {
         "PLN" => {
-            "You start new work once the person and you agree on its spec. Kinds: mini-sprint (one agreed change with two to four temporary subagents. DEV builds, an independent REV reviews, you conclude it and write its docs) and, in a Team project, sprint (planned again in detail, built in units). The request of either is the agreed spec, whole. It is saved with the project, so leave private talk out."
+            "You start new work once the person and you agree on its spec. Kinds: mini-sprint (one agreed change with two to four temporary subagents. DEV builds, an independent REV reviews, and the app saves its spec at the end) and, in a Team project, sprint (planned again in detail, built in units). The request of either is the agreed spec, whole. It is saved with the project, so leave private talk out."
         }
         "DEV" => {
             "Kinds: quick-fix (you build it, in one turn) and mini-sprint (temporary DEV and independent REV subagents build and review, without PLN or docs). A mini-sprint of yours is for UI polish or a bug the spec did not cover. Something new goes to PLN."

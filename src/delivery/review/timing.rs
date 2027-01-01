@@ -1,5 +1,4 @@
-//! Jev weighs timing after REV has found a problem. Only the second
-//! assessment, when there is one, goes back into the delivery loop.
+//! Jev weighs timing after REV has found a problem.
 use super::*;
 use crate::decisions::jev;
 use std::collections::BTreeMap;
@@ -25,7 +24,7 @@ impl Advice {
     }
 }
 
-impl Sprint<'_> {
+impl Adviser {
     /// Only accepted steers written by this person. Live question answers
     /// share the input queue but can contain text written by an agent.
     async fn earlier_steers(&self, bytes: usize) -> sqlx::Result<Vec<String>> {
@@ -44,8 +43,8 @@ impl Sprint<'_> {
              SELECT left(body,$4::integer) FROM sized WHERE bytes <= $4 OR n=1 ORDER BY n",
         )
         .bind(self.project)
-        .bind(self.login)
-        .bind(self.id)
+        .bind(&self.login)
+        .bind(self.run)
         .bind(bytes as i64)
         .fetch_all(&self.app.db)
         .await?;
@@ -63,20 +62,27 @@ impl Sprint<'_> {
 
     pub(super) async fn timing(
         &self,
-        job: &Job,
-        candidate: &Outcome,
         draft: &Assessment,
-        decisions: &[Value],
         until: tokio::time::Instant,
     ) -> Result<Advice> {
-        let number = self.plan.counted(self.plan.rounds.len() - 1);
-        if number < 3
-            || draft.verdict != Verdict::ChangesRequested
+        let Some(ground) = &self.ground else {
+            return Ok(Advice::default());
+        };
+        if draft.verdict != Verdict::ChangesRequested
             || !draft.findings.iter().any(Finding::blocking)
         {
             return Ok(Advice::default());
         }
-        let round = self.plan.rounds.last().context("Missing round")?;
+        let Ground {
+            number,
+            size,
+            changes,
+            scope,
+            touched,
+            paths,
+            ..
+        } = ground;
+        let decisions = &self.decisions;
         let findings: Vec<_> = draft.findings.iter().filter(|f| f.blocking()).collect();
         let overhead = findings
             .iter()
@@ -94,47 +100,16 @@ impl Sprint<'_> {
         let steers = self
             .earlier_steers(jev::MAX.saturating_sub(overhead))
             .await?;
-        let touched = runner::reuse::changed(job, &candidate.base, &candidate.tree, false).await?;
-        let paths = runner::reuse::paths(job, &candidate.tree).await?;
-        let mut history = Vec::new();
-        let mut changes = Vec::new();
-        for (i, r) in self.plan.rounds.iter().enumerate() {
-            let from = if i == 0 {
-                &r.base
-            } else {
-                &self.plan.rounds[i - 1].tree
-            };
-            let size = runner::change_size(job, from, &r.tree).await?;
-            let next = self
-                .plan
-                .rounds
-                .get(i + 1)
-                .and_then(|r| r.assessment.as_ref())
-                .unwrap_or(draft);
-            let earlier = r.assessment.iter().flat_map(|a| &a.findings);
-            let follow_up: Vec<_> = earlier.map(|f| {
-                let again = next.findings.iter().find(|other| f.id > 0 && other.id == f.id);
-                json!({"title":f.title,"flagged":f.severity==Severity::Low && !r.flags.is_empty(),
-                    "next_review_severity":again.map(|item|&item.severity)})
-            }).collect();
-            changes.push(size.clone());
-            history.push(json!({"round":self.plan.counted(i),"sync":r.sync,"change":size,"follow_up":follow_up,
-                "review":r.assessment,"check":r.check,"flags":r.flags.len(),"verification":r.verified,"ci":r.ci}));
+        let mut history = ground.history.clone();
+        if let [.., last, _] = history.as_mut_slice() {
+            last["follow_up"] = follow_up(last, draft);
         }
-        let size = runner::change_size(job, &candidate.base, &candidate.tree).await?;
-        let mut scope = self.requirements(None).await?;
-        scope["spec_files"] = job
-            .scope
-            .iter()
-            .filter(|(file, _)| file.starts_with("spec-"))
-            .map(|(name, text)| (name.clone(), json!(text)))
-            .collect();
-        let evidence = json!({"checks":self.evidence(job,round),"github":self.checks_for_review(),
-            "dev":candidate.answer,"review_evidence":draft.evidence});
+        let mut evidence = ground.evidence.clone();
+        evidence["review_evidence"] = json!(draft.evidence);
         let progress = json!({"round":number,"total":size,"changes_in_order":history,"current_findings":draft.findings});
         let decisions = json!(decisions);
         let mut sections = vec![
-            ("requirements and spec", scope),
+            ("requirements and spec", scope.clone()),
             ("checks, Live drive and DEV", evidence),
         ];
         if decisions != json!([]) {
@@ -145,7 +120,7 @@ impl Sprint<'_> {
         }
         let outside: Vec<_> = findings
             .iter()
-            .map(|f| untouched(f, &paths, &touched))
+            .map(|f| untouched(f, paths, touched))
             .collect();
         let mut requests = Vec::new();
         sections.push(("review history", progress));
@@ -192,6 +167,82 @@ impl Sprint<'_> {
             }
         }
         Ok(advice)
+    }
+}
+
+/// What a later review stands on, read before its turn: the turn itself has
+/// no hold on the work.
+pub(super) struct Ground {
+    number: usize,
+    size: String,
+    changes: Vec<String>,
+    /// How this review follows up the one before is not known yet.
+    history: Vec<Value>,
+    scope: Value,
+    evidence: Value,
+    touched: Vec<String>,
+    paths: Vec<String>,
+}
+
+/// What became of a round's findings in the review after it.
+fn follow_up(round: &Value, next: &Assessment) -> Value {
+    let earlier = round["review"]["findings"].as_array().into_iter().flatten();
+    json!(
+        earlier
+            .map(|f| {
+                let again = next
+                    .findings
+                    .iter()
+                    .find(|other| other.id > 0 && f["id"] == other.id);
+                json!({"title":f["title"],"flagged":f["severity"] == "low" && round["flags"] != 0,
+            "next_review_severity":again.map(|item|&item.severity)})
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
+impl Sprint<'_> {
+    /// None before the third review.
+    pub(super) async fn ground(&self, job: &Job, candidate: &Outcome) -> Result<Option<Ground>> {
+        let (round, before) = self.plan.rounds.split_last().context("Missing round")?;
+        let number = self.plan.counted(before.len());
+        if number < 3 {
+            return Ok(None);
+        }
+        let mut history = Vec::new();
+        let mut changes = Vec::new();
+        for (i, r) in self.plan.rounds.iter().enumerate() {
+            let from = i.checked_sub(1).map_or(&r.base, |i| &before[i].tree);
+            let size = runner::change_size(job, from, &r.tree).await?;
+            let next = self.plan.rounds.get(i + 1);
+            let next = next.and_then(|r| r.assessment.as_ref());
+            let mut entry = json!({"round":self.plan.counted(i),"sync":r.sync,"change":size,"follow_up":[],
+                "review":r.assessment,"check":r.check,"flags":r.flags.len(),"verification":r.verified,"ci":r.ci});
+            if let Some(next) = next {
+                entry["follow_up"] = follow_up(&entry, next);
+            }
+            changes.push(size);
+            history.push(entry);
+        }
+        let mut scope = self.requirements(None).await?;
+        let specs = job
+            .scope
+            .iter()
+            .filter(|(file, _)| file.starts_with("spec-"));
+        scope["spec_files"] = specs
+            .map(|(name, text)| (name.clone(), json!(text)))
+            .collect();
+        Ok(Some(Ground {
+            number,
+            size: runner::change_size(job, &candidate.base, &candidate.tree).await?,
+            changes,
+            history,
+            scope,
+            evidence: json!({"checks":self.evidence(job,round),"github":self.checks_for_review(),
+                "dev":candidate.answer}),
+            touched: runner::reuse::changed(job, &candidate.base, &candidate.tree, false).await?,
+            paths: runner::reuse::paths(job, &candidate.tree).await?,
+        }))
     }
 }
 

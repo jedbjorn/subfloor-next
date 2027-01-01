@@ -1,8 +1,11 @@
 //! What REV marks with `sc review` (`marks`).
 use super::*;
-use crate::marks::{Args, Mark};
+use crate::marks::{Args, Landing, Mark};
+use sqlx::PgConnection;
 
+/// A mark of an earlier version is read too: a new field has a default.
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 pub(in crate::delivery) struct Judgment {
     verdict: Option<Verdict>,
     /// Why there is none, or why the work stops here.
@@ -15,20 +18,20 @@ pub(in crate::delivery) struct Judgment {
     next: usize,
     /// The dev check failed, and REV judges whether this change did it.
     failed: bool,
-    /// Whether the person wanted a live check is still open.
+    /// REV may still say that the person wants a live check.
     live: bool,
     /// REV speaks for the Roadmap card.
     card: bool,
 }
 
 impl Judgment {
-    pub(super) fn new(plan: &Plan, failed: bool, live: bool, card: bool) -> Self {
+    pub(super) fn new(plan: &Plan, failed: bool, card: bool) -> Self {
         let earlier = plan.rounds.iter().flat_map(|r| &r.assessment);
         let last = earlier.flat_map(|a| &a.findings).map(|f| f.id).max();
         Self {
             next: last.unwrap_or_default() + 1,
             failed,
-            live,
+            live: plan.may_try(plan.rounds.len() - 1) && !plan.wants_live(),
             card,
             ..Self::default()
         }
@@ -169,7 +172,7 @@ impl Judgment {
 impl Mark for Judgment {
     const WORD: &'static str = "review";
     const HELP: &'static str = r#"sc review approve
-  --live-check                 the person asked to see it live before it is merged
+  --live-check                 the person asked to see it live before it is merged, and you tried it
   --built | --left "TEXT"      the card's whole spec is built now, or what is not
   --unrelated "TEST" --why "TEXT"   the dev check failed, but not from this change
 sc review finding high|medium|low|note "TITLE" "WHAT YOU SAW"
@@ -222,6 +225,26 @@ Marking again replaces what you marked before."#;
             }
             other => Err(format!("sc review has no “{other}”.")),
         }
+    }
+
+    /// Approval is one judgment of all of it: the liberties are marked, and
+    /// what the person wants to see live was tried.
+    fn land<'a>(&'a mut self, db: &'a mut PgConnection, run: Uuid) -> Landing<'a> {
+        Box::pin(async move {
+            if self.verdict != Some(Verdict::Approved) {
+                return Ok(Ok(String::new()));
+            }
+            let (marks, plan) = sqlx::query_as::<_, (Value, Json<Plan>)>(
+                "SELECT s.marks,r.delivery FROM runs s JOIN runs r ON r.id=s.parent_run WHERE s.id=$1",
+            )
+            .bind(run)
+            .fetch_one(db)
+            .await?;
+            let open = yolo::Verdicts::unmarked(&marks);
+            let live = self.live_check || plan.wants_live();
+            let open = open.or_else(|| verify::untried(&marks).filter(|_| live));
+            Ok(open.map_or_else(|| Ok(String::new()), Err))
+        })
     }
 
     fn missing(&self) -> Option<String> {
@@ -283,6 +306,17 @@ mod tests {
         assert_eq!(done.verdict, Verdict::Approved);
         assert_eq!(done.evidence, "I read it.");
         assert_eq!(done.flags(), [("Old failure".into(), "On base.".into())]);
+    }
+
+    #[test]
+    fn a_mark_of_alpha_37_is_read() {
+        let old = json!({"verdict":null,"reason":"","findings":[{"id":1,"severity":"low","title":"Old failure",
+            "body":"On base.","settled":true}],"unrelated":null,"live_check":false,"left":null,
+            "next":2,"failed":false,"live":true,"card":false});
+        let mut review: Judgment = serde_json::from_value(old).unwrap();
+        assert!(review.missing().is_some());
+        mark(&mut review, &["approve", "--live-check"]).unwrap();
+        assert_eq!(review.findings.len(), 1);
     }
 
     #[test]

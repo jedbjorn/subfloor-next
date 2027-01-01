@@ -1,9 +1,10 @@
 //! The merge comes before the ending. Approved work with a planner waits in
 //! the stage `merging`, its run open and holding no seat, while its pull
 //! request is merged by the host on the person's word (`crate::github::merge`).
-//! Then PLN concludes exactly that candidate. Without GitHub there is nothing
-//! to wait for. DEV's own mini-sprint has no conclusion: it ends approved, and
-//! its pull request merges after that as before.
+//! Then PLN concludes exactly that candidate, or the app does where a
+//! mini-sprint needs no more words. Without GitHub there is nothing to wait
+//! for. DEV's own mini-sprint ends approved, and its pull request merges after
+//! that as before.
 //!
 //! While it waits it can still turn back: a check that fails is repaired
 //! (`ci::reopen`), and a default branch that moved in the same files is
@@ -23,7 +24,7 @@ impl Plan {
     pub(super) fn approved_next(&self) -> Option<Next> {
         match self.stage.as_str() {
             MERGING => None,
-            "concluding" => Some(Next::Conclude),
+            "concluding" if self.concludes() => Some(Next::Conclude),
             // Decides between the two, and records it.
             _ => Some(Next::Settle),
         }
@@ -46,7 +47,47 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// Whether a turn of PLN ends this work: a sprint it planned.
+    pub(super) fn concludes(&self) -> bool {
+        self.planner.is_some() && !self.agreed
+    }
+
+    /// A mini-sprint of PLN's at its end, on the default branch or with
+    /// nothing to merge.
+    pub(super) fn ends_itself(&self) -> bool {
+        self.agreed && (self.stage == "concluding" || !self.one_branch())
+    }
+}
+
 impl Sprint<'_> {
+    /// End a mini-sprint of PLN's without a turn: DEV and REV marked what the
+    /// records need. The app freezes its spec.
+    pub(super) async fn close(&mut self, job: &Job, candidate: &Outcome) -> Result<()> {
+        if !self.plan.is_merged() && self.checks_first().await? {
+            return Ok(());
+        }
+        let last = self.plan.rounds.last().and_then(|r| r.assessment.as_ref());
+        let left = last.and_then(|a| a.left.clone());
+        // A flag is closed when its fix is merged, and the whole of it is.
+        let whole = left.as_deref().is_none_or(|left| left.trim().is_empty());
+        let flags = match self.plan.is_merged() && whole {
+            true => flags::fixed(self.app, self.id, self.merged_note().await?.trim()).await?,
+            false => Vec::new(),
+        };
+        let ending = planning::Publication::of_mini(candidate.answer.clone(), left, flags);
+        let message = format!("{}. The spec is saved.", self.plan.approval());
+        self.finish(
+            job,
+            candidate,
+            "concluded",
+            "verified",
+            &message,
+            Some(ending),
+        )
+        .await
+    }
+
     /// REV approved and nothing else is due: wait for the merge, or let PLN
     /// conclude where nothing goes to GitHub.
     pub(super) async fn after_approval(&mut self, job: &Job, candidate: &Outcome) -> Result<()> {
@@ -58,6 +99,10 @@ impl Sprint<'_> {
             .bind(self.id)
             .fetch_one(&self.app.db)
             .await?;
+        if !github && !self.plan.concludes() {
+            self.plan.stage = "concluding".into();
+            return self.close(job, candidate).await;
+        }
         if !github {
             return self
                 .save(

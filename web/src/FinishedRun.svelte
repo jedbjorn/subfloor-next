@@ -6,6 +6,7 @@
   import { recordedExecution } from './timing'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
+  import { Tag } from './lib/ui'
 
   let { item, state }: { item: Run; state: { status: Status; label?: string } } = $props()
   let latest = $derived(item.job_followup ?? item)
@@ -24,15 +25,15 @@
       <strong>{boardTitle(workLabel(item))}</strong>
       {#if time || stopped || successor || unverified || ready || item.delivery?.yolo || item.job_followup}
         <span class="facts row wrap">
-          {#if item.delivery?.yolo}<small class="badge yolo mono">YOLO</small>{/if}
+          {#if item.delivery?.yolo}<Tag>YOLO</Tag>{/if}
           {#if item.job_followup}<span>Job follow-up</span>{/if}
           {#if stopped}<span>{stopped}</span>{/if}
           {#if successor}<span>Replaced by Sprint #{successor.number}</span>{/if}
           {#if unverified}
-            <span class="badge warn">Unverified</span>
+            <Tag tone="warn">Unverified</Tag>
             {#if latest.status === 'verified'}<span>Dev changed</span>{/if}
           {/if}
-          {#if ready}<span class="badge accent">Ready to merge</span>{/if}
+          {#if ready}<Tag tone="accent">Ready to merge</Tag>{/if}
           {#if time}<span class="elapsed">{time}</span>{/if}
         </span>
       {/if}
@@ -48,7 +49,6 @@
   .card:hover, .card:focus-visible { background: var(--hover) }
   strong { display: block; font-size: 13px; font-weight: 560; line-height: 1.35 }
   .facts { margin-top: 3px; gap: 3px 7px; font-size: 11.5px; color: var(--soft); line-height: 1.35 }
-  .badge { padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb,currentColor 10%,transparent); font-weight: 550 }
   .elapsed { color: var(--dim); font-variant-numeric: tabular-nums }
   @media (max-width: 600px) { .card { min-height: 44px } }
 </style>

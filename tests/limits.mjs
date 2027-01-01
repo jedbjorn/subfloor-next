@@ -1,6 +1,7 @@
 // Run via integration.py --limits while a sprint's DEV step waits at a usage
 // limit, and after another sprint moved to its fallback. A pause reads as
 // needs-you everywhere; the switch control picks from the live lists.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -45,15 +46,15 @@ async function picker(pause, fresh = true) {
   // A pick made earlier on this page is kept.
   if (fresh) assert(await dialog.getByRole('button', { name: 'Continue with this model' }).isDisabled())
   const provider = dialog.getByRole('combobox', { name: 'Provider' })
-  assert.deepEqual(await provider.locator('option').allInnerTexts(), ['Claude Code', 'Codex', 'OpenCode'])
+  assert.deepEqual(await provider.locator('option').allInnerTexts(), ['Codex', 'Claude Code', 'OpenCode'])
   const models = dialog.getByRole('combobox', { name: 'Model' })
   await provider.selectOption('codex')
   assert((await models.locator('option').count()) > 1, 'listed models')
-  assert.equal(await dialog.getByRole('combobox', { name: 'Effort' }).count(), 1)
+  assert.equal(await dialog.getByRole('combobox', { name: 'Reasoning effort' }).count(), 1)
   // OpenCode's models are the vault's, as the preset editor lists them, each with OpenCode's own levels.
   await provider.selectOption('opencode')
   assert.deepEqual(await models.locator('option').allInnerTexts(), ['Choose a model', 'demo/office-8107', 'demo/office-8108'])
-  assert.equal(await dialog.getByRole('combobox', { name: 'Effort' }).count(), 0)
+  assert.equal(await dialog.getByRole('combobox', { name: 'Reasoning effort' }).count(), 0)
   await models.selectOption('demo/office-8108')
   assert(await dialog.getByRole('button', { name: 'Continue with this model' }).isEnabled())
   assert.equal(await dialog.locator('input[type="text"]').count(), 0, 'no typed model')
@@ -79,13 +80,14 @@ try {
     await card.getByRole('button', { name: 'Switch model' }).click()
     const change = page.getByRole('dialog', { name: 'Switch model' })
     await change.waitFor()
+    await controls(page)
     assert.equal((await card.boundingBox()).height, tall, 'nothing expands on the card')
     assert.deepEqual(await change.getByRole('combobox', { name: 'Seat' }).locator('option').allInnerTexts(), ['DEV', 'REV'])
     await change.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
     await change.getByRole('combobox', { name: 'Model' }).selectOption('haiku')
-    assert.deepEqual(await change.getByRole('combobox', { name: 'Effort' }).locator('option').allInnerTexts(), ['Default effort', 'low'])
+    assert.deepEqual(await change.getByRole('combobox', { name: 'Reasoning effort' }).locator('option').allInnerTexts(), ['Default effort', 'low'])
     await change.getByRole('combobox', { name: 'Seat' }).selectOption('REV')
-    assert.deepEqual(await change.getByRole('combobox', { name: 'Provider' }).locator('option').allInnerTexts(), ['Claude Code', 'Codex', 'OpenCode'])
+    assert.deepEqual(await change.getByRole('combobox', { name: 'Provider' }).locator('option').allInnerTexts(), ['Codex', 'Claude Code', 'OpenCode'])
     await shot('limit-switch-' + lower)
     await change.getByRole('button', { name: 'Cancel' }).click()
     await change.waitFor({ state: 'detached' })

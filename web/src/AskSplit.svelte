@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Send from '@lucide/svelte/icons/arrow-up'
-  import Dialog from './Dialog.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { initialSelection, models } from './models.svelte'
@@ -9,7 +8,7 @@
   import { streamLabel } from './references'
   import type { Stream } from './planning'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
 
   let { stream, close }: { stream: Stream; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'stream-split', stream.id].join('/'))
@@ -77,6 +76,5 @@
 </Dialog>
 
 <style>
-  .fields { overflow-wrap: anywhere }
   .dim { margin-top: 4px }
 </style>

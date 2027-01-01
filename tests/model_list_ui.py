@@ -46,7 +46,7 @@ def exercise(h, project, fresh):
     lead = lambda p: (p["provider"], p["model"], p["effort"])
     assert lead(presets["DEV"]) == ("claude", "sonnet", "medium"), presets["DEV"]
     assert lead(presets["REV"]) == ("claude", "retired-model", "high"), presets["REV"]
-    assert lead(presets["PLN"]) == ("claude", "typed-new-model", "low"), presets["PLN"]
+    assert lead(presets["PLN"]) == ("claude", "haiku", "low"), presets["PLN"]
     assert lead(presets["ADM"]) == ("codex", "owner-model", "high"), presets["ADM"]
 
     # Signing out empties the list with a fixed reason. A missing CLI is not an error either.

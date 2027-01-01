@@ -79,7 +79,7 @@
   }
 </script>
 
-<div class="panels">
+<div class="panels page-columns">
   <Card as="section" pad aria-label="GitHub repository">
     <div class="row wrap">
       <h2 class="row grow"><GitPullRequest size={18} class="accent"/> GitHub pull requests</h2>
@@ -168,11 +168,9 @@
 </div>
 
 <style>
-  .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--section-gap) }
   .panels > :global(.record) { font-size: 13px; color: var(--soft) }
   .panels > :global(.record + .record) { margin-top: 0 }
   .link { margin-right: auto; min-height: 32px }
   h2, h3 { color: var(--ink) }
   code { color: var(--accent); user-select: all }
-  @media (max-width: 800px) { .panels { grid-template-columns: minmax(0, 1fr) } }
 </style>

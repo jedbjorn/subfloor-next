@@ -16,10 +16,9 @@
   import ProjectForm from './ProjectForm.svelte'
   import Invitations from './Invitations.svelte'
   import Server from '@lucide/svelte/icons/server'
-  import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
   import Stack from './Stack.svelte'
-  import { Button, Card, HeaderCount, Lockup, NavItem, Working } from './lib/ui'
+  import { Button, Card, Dialog, Empty, HeaderCount, Lockup, NavItem, Tag, Working } from './lib/ui'
   import Chats from './Chats.svelte'
   import LaunchForm from './LaunchForm.svelte'
   import { devSetup } from './devSetup.svelte'
@@ -179,7 +178,7 @@
         <span class="slash" aria-hidden="true">/</span><span class="current-name truncate">{ws.project!.name}</span>
       {/if}
       {#if ws.data?.invitations.length}
-        <span class="count" aria-hidden="true">{ws.data.invitations.length}</span>
+        <Tag count aria-hidden="true">{ws.data.invitations.length}</Tag>
         <span id="navigation-invitations" hidden>{ws.data.invitations.length} pending invitations</span>
       {/if}
     </button>
@@ -192,7 +191,7 @@
             {#if compact.current}<Icon size={15}/>{/if}{tab}
             {#if tab === 'Settings' && projectSettings !== 'none'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}
             {#if tab === 'Sprints' && liveCount}
-              <span class="count" aria-hidden="true">{liveCount}</span>
+              <Tag count aria-hidden="true">{liveCount}</Tag>
             {/if}
           </NavItem>
         {/each}
@@ -241,7 +240,7 @@
 
   {#if ws.error && !ws.loading}
     <main class="center">
-      <div class="empty">
+      <Empty>
         <Unplug size={32} class="warn"/>
         <h2>Couldn’t load your workspace</h2>
         <p role="alert">{ws.error}</p>
@@ -249,7 +248,7 @@
         {#if ws.route.project || ws.route.conversation || ws.route.review || ws.route.output}
           <Button onclick={() => ws.switchProject()}>All projects</Button>
         {/if}
-      </div>
+      </Empty>
     </main>
   {:else if ws.loading || !ws.data}
     <main class="center"><span class="loading dim" role="status"><Working variant="line"/> Loading workspace…</span></main>
@@ -287,11 +286,11 @@
         </div>
       {:else}
         <div class="page-content">
-          <div class="empty">
+          <Empty>
             <Stack/>
             <h2>No projects available</h2>
             <p>Ask a project admin to invite <strong>{ws.data.user}</strong>.</p>
-          </div>
+          </Empty>
         </div>
       {/if}
     </main>
@@ -450,16 +449,6 @@
     content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--blue); border-radius: 2px 2px 0 0;
   }
   nav :global(.nav-item[aria-current] > svg) { color: var(--blue-text) }
-  .count {
-    flex: none;
-    min-width: 16px;
-    padding: 2px 4px;
-    color: var(--blue-text);
-    background: var(--selection);
-    border-radius: 6px;
-    font: 500 10px/1 var(--mono);
-    letter-spacing: 0;
-  }
   .tools { grid-column: 2; min-width: 0; gap: 10px; justify-content: flex-end }
   .workspace .tools { grid-column: 3 }
   .loading { display: inline-flex; align-items: center; gap: 10px; font-size: 13px }
@@ -492,7 +481,6 @@
   .intro p { color: var(--dim); max-width: 335px; margin: 12px auto 0; line-height: 1.55; font-size: 15px }
   .setup :global(.first-project) { padding: clamp(20px, 2.7vw, 32px) }
   .setup :global(.first-project > h2) { margin-bottom: 22px }
-  .empty :global(.btn + .btn) { margin-left: 8px }
   @media (min-width: 781px) and (max-height: 890px) {
     .setup :global(.first-project) { padding: 22px 26px }
     .setup :global(.first-project > h2) { margin-bottom: 15px }
@@ -519,7 +507,7 @@
     .tools, .workspace .tools { grid-area: 1 / 2; justify-self: end }
     nav { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; height: 39px; justify-content: space-between; gap: 20px }
     nav :global(.nav-item) { font-size: 10px; padding: 0; letter-spacing: .09em }
-    nav .count { display: none }
+    nav :global(.count) { display: none }
     .menu { top: calc(100% + 5px); z-index: 1 }
   }
   .condensed { overflow: visible; gap: 6px }

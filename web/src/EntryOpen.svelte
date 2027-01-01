@@ -1,11 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { api, message, type EntryView } from './api'
-  import { Button, Checkbox, Field, Picker, Status } from './lib/ui'
+  import { Button, Checkbox, Dialog, Field, Picker, Status } from './lib/ui'
   import { entriesMark, entryEdit, entryForm, entryName, markNames, markNotes, placeName, placeStreams, reasonName, type Entry } from './entries'
   import { featureLabel, streamLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
-  import Dialog from './Dialog.svelte'
 
   // A recorded decision or preference, opened in place: its current line, where it holds, how it
   // was read and what the person said. Its owner changes the line, the kind and place with one

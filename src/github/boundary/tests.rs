@@ -285,7 +285,7 @@ fn the_receipt_names_place_kind_and_repair() {
         found(12, None, Some("Stripe key"), None),
         found(3, Some("0123456789ab"), None, Some("Deploy key")),
     ]);
-    assert!(text.contains("- src/app.ts:12: looks like a real Stripe key\n"));
+    assert!(text.contains("- src/app.ts:12: looks like a real Stripe key. For a made-up one write sk_live_example0000\n"));
     assert!(text.contains(
         "- src/app.ts:3 in unsent commit 0123456789ab: the vault value \"Deploy key\"\n"
     ));
@@ -334,22 +334,17 @@ async fn details_are_found_in_what_is_added_with_one_stand_in_each() {
     assert_eq!(
         seen,
         [
-            (
-                "commit message",
-                1,
-                "machine name",
-                "my-server.example.ts.net"
-            ),
-            ("src/a.py", 2, "home folder", "/home/you"),
-            ("src/b.py", 2, "machine name", "you@my-server-2"),
-            ("commit author", 0, "email address", "you@example.com"),
+            ("commit message", 1, "machine name", "server.example.ts.net"),
+            ("src/a.py", 2, "home folder", "/home/example"),
+            ("src/b.py", 2, "machine name", "example@server-2.example"),
+            ("commit author", 0, "email address", "example@example.com"),
             ("a file name", 0, "private word", "example"),
         ]
     );
     let told = receipt(&found);
     assert!(told.starts_with("GitHub check: not sent, it holds private details.\n"));
     assert!(told.contains("- src/a.py:2 in unsent commit"));
-    assert!(told.contains("home folder, use /home/you\n") && told.contains("You cannot."));
+    assert!(told.contains("home folder, use /home/example\n") && told.contains("You cannot."));
     for text in [
         serde_json::to_string(&found).unwrap(),
         told,
@@ -375,7 +370,7 @@ fn texts_lose_details_and_secrets_and_keep_what_was_allowed_or_is_there() {
     let text = format!("cquill@marmot has {VAULT} in /home/cquill/x");
     assert_eq!(
         checker.redact(&text),
-        format!("you@my-server has {REDACTED} in /home/you/x")
+        format!("example@server.example has {REDACTED} in /home/example/x")
     );
     let found = checker.text("x", &text);
     assert_eq!(held(&found), "secrets and private details");
@@ -384,18 +379,18 @@ fn texts_lose_details_and_secrets_and_keep_what_was_allowed_or_is_there() {
     allowed.allowed.insert(found[2].digest.clone().unwrap());
     assert_eq!(
         allowed.redact("/home/cquill/x cquill@marmot"),
-        "/home/cquill/x you@my-server"
+        "/home/cquill/x example@server.example"
     );
     // On the page already: nothing is gained by changing it. A secret goes.
     let beside = checker.beside(&format!("my box is cquill@marmot {VAULT}"));
     assert_eq!(
         beside.redact(&text),
-        format!("cquill@marmot has {REDACTED} in /home/you/x")
+        format!("cquill@marmot has {REDACTED} in /home/example/x")
     );
     // The repository as GitHub describes it just before a push.
     let holds = |described| {
         let fitting = checker.fitting(&described).unwrap();
-        fitting.redact("/home/cquill/x") == "/home/you/x"
+        fitting.redact("/home/cquill/x") == "/home/example/x"
     };
     assert!(holds(json!({"private": false})) && holds(json!({})));
     assert!(!holds(json!({"private": true})));
@@ -463,7 +458,7 @@ async fn the_host_changes_added_lines_of_prose_and_nothing_else() {
     // The first line changed too, by its ending.
     assert_eq!(
         text,
-        "in /home/you/a\r\n\nRun it on marmot: `ssh you@my-server`, é, /home/you/b\nend\n"
+        "in /home/example/a\r\n\nRun it on marmot: `ssh example@server.example`, é, /home/example/b\nend\n"
     );
     assert_eq!(
         std::fs::read(dir.join("run.sh")).unwrap(),
@@ -505,8 +500,8 @@ async fn a_word_in_a_command_a_link_or_a_licence_is_devs_to_change() {
         std::fs::read_to_string(dir.join("docs/a.md")).unwrap(),
         body.replace("Acme uses", "example uses")
             .replace("Acme's", "example's")
-            .replace("casey.quill@fernhill.internal", "you@example.com")
-            .replace("/home/cquill", "/home/you")
+            .replace("casey.quill@fernhill.internal", "example@example.com")
+            .replace("/home/cquill", "/home/example")
             .replace("(acme)", "(example)")
     );
     assert_eq!(std::fs::read_to_string(dir.join("LICENSE")).unwrap(), mit);
@@ -518,7 +513,7 @@ fn a_reminder_names_no_value_and_asks_why() {
     assert_eq!(
         reminder(&found),
         "GitHub check: not sent, these private details are still there.\n\
-         - src/a.py:1: home folder, use /home/you\n\
+         - src/a.py:1: home folder, use /home/example\n\
          Put the stand-ins in. If one has to stay, leave it and say why with sc work keep \"WHY\", in a sentence or two: \
          a person reads that and decides. Never print the detail.\n"
     );

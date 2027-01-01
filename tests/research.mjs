@@ -1,4 +1,5 @@
 // Run only through integration.py --research-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -41,6 +42,7 @@ const segment = (page, name) => page.getByRole('group', { name: 'Global settings
 async function research(page) {
   await segment(page, 'Research').click()
   await page.getByRole('heading', { name: 'Research', exact: true }).waitFor()
+  await controls(page)
   return page.getByRole('region', { name: 'Research web' })
 }
 const chip = page => page.getByRole('status', { name: 'Research status' })

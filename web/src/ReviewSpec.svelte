@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Send from '@lucide/svelte/icons/arrow-up'
-  import Dialog from './Dialog.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { initialSelection, models } from './models.svelte'
@@ -10,7 +9,7 @@
   import { featureFor } from './planView'
   import type { SavedDoc } from './planning'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, SectionLabel } from './lib/ui'
+  import { Button, Dialog, SectionLabel } from './lib/ui'
 
   let { doc, reviews, close }: { doc: SavedDoc; reviews: () => void; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'spec-review', doc.id].join('/'))
@@ -73,7 +72,6 @@
 </Dialog>
 
 <style>
-  .fields { overflow-wrap: anywhere }
   h2 { margin-top: 5px }
   h3 { margin-bottom: 4px }
   .link { margin-right: auto }

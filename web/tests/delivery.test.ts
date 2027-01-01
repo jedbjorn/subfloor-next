@@ -97,15 +97,14 @@ test('PLN conclusion needs the saved spec, docs, review and requested drive on t
   ]) assert.equal(result('verified', delivery).status, 'blocked')
 })
 
-test('a mini-sprint ends with PLN\'s summary, and one from before with REV\'s approval', () => {
+test('a mini-sprint ends with DEV\'s summary, and one from before with REV\'s approval', () => {
   const mini: Delivery = { ...approved, planner: reviewer, agreed: true, stage: 'concluded',
-    conclusion: { planner: reviewer, summary: 'Totals round to cents.' } }
+    conclusion: { summary: 'Totals round to cents.' } }
   assert(concluded({ kind: 'build', status: 'verified', delivery: mini }))
   assert.equal(result('verified', mini, false, 'build').label, 'Mini-sprint concluded')
   assert.equal(result('verified', { ...mini, conclusion: null }, false, 'build').label, 'Conclusion incomplete')
   assert.equal(result('verified', approved, false, 'build').label, 'Review approved')
-  assert.equal(turnCount(1, plannerOf(mini)), 9)
-  assert.equal(turnText(0, 'concludes'), 'Up to 3 model turns')
+  assert.equal(turnCount(1, plannerOf(mini)), 8)
 })
 
 test('turn counts are exact without repair and typical with it, and each live DEV session is scoped to its exact candidate', () => {

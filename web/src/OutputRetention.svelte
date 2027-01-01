@@ -1,9 +1,8 @@
 <script lang="ts">
-  import Dialog from './Dialog.svelte'
   import { api, message, timestamp, type Output } from './api'
   import { fileDate, fileSize, retention } from './output'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
 
   let { file, viewer = false }: { file: Output; viewer?: boolean } = $props()
   let busy = $state(false)
@@ -94,7 +93,6 @@
   .retention :global(.keep), .actions :global(.btn) { min-width: 76px }
   .alert { flex-basis: 100% }
   .link { margin-right: auto }
-  .fields { overflow-wrap: anywhere }
   @media (max-width: 600px) {
     .viewer { padding: 8px 12px max(8px,env(safe-area-inset-bottom)) }
   }

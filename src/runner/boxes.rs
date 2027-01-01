@@ -794,16 +794,18 @@ pub async fn fingerprint(target: &Target) -> Result<Fingerprint, Fault> {
 /// Outside every watched root (including /var/lib and /var/local).
 pub const RETURN_FOLDER: &str = "subfloor-returns";
 
-/// Only indices into the original request are accepted as move receipts.
+/// Only indices into the original request are accepted as move receipts. With
+/// `discard`, what does not fit aside from /tmp is deleted, and not in them.
 pub async fn move_paths(
     target: &Target,
     loan: uuid::Uuid,
     paths: &[String],
     room: u64,
+    discard: bool,
 ) -> (Vec<String>, bool) {
     let script = quote(include_str!("boxes/move.py"));
     let cmd = format!(
-        r#"sudo -n /usr/bin/python3 -IS -c {script} "$SF_BOX_ROOT" {RETURN_FOLDER} {loan} {room}"#
+        r#"sudo -n /usr/bin/python3 -IS -c {script} "$SF_BOX_ROOT" {RETURN_FOLDER} {loan} {room} {discard}"#
     );
     let input = serde_json::to_vec(paths).unwrap();
     let Ok(ran) = exec(target, &cmd, input, 1024 * 1024, Duration::from_secs(180)).await else {
@@ -931,6 +933,11 @@ const HOME_CHURN: &[&str] = &[
     ".viminfo",
     ".wget-hsts",
     ".sudo_as_admin_successful",
+    // Each graphical login writes these.
+    ".Xauthority",
+    ".ICEauthority",
+    ".xsession-errors",
+    ".xsession-errors.old",
 ];
 
 fn churn(category: &str, key: &str, home: Option<&str>) -> bool {
@@ -1043,6 +1050,28 @@ pub fn diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
     comparison(before, after, |_, _| false)
 }
 
+/// A service the system starts on demand, all of it from packages that were
+/// there before.
+fn on_demand(item: &str, before: &Fingerprint, after: &Fingerprint) -> bool {
+    let known = |package| {
+        let packages = before.get("pkg");
+        packages.is_some_and(|all| all.iter().any(|p| key("pkg", p) == package))
+    };
+    after.get("demand").into_iter().flatten().any(|row| {
+        row.split_once(' ').is_some_and(|(unit, packages)| {
+            item.strip_suffix(" running") == Some(unit) && packages.split(' ').all(known)
+        })
+    })
+}
+
+/// The program and address of a listener on a port the system chose. After a
+/// boot it is another one.
+fn chosen(item: &str) -> Option<(&str, &str)> {
+    let (socket, program) = item.rsplit_once(' ')?;
+    let (address, port) = socket.rsplit_once(':')?;
+    (port.parse::<u16>().ok()? >= 32768).then_some((address, program))
+}
+
 fn comparison(
     before: &Fingerprint,
     after: &Fingerprint,
@@ -1067,8 +1096,17 @@ fn comparison(
         };
         let old = index(before.get(category).unwrap_or(&empty));
         let new = index(after.get(category).unwrap_or(&empty));
+        // Each port that is gone accounts for one new one.
+        let mut gone: Vec<_> = old.keys().filter(|k| !new.contains_key(*k)).collect();
+        let mut replaces = |item: &str| {
+            let same = |old: &&String| chosen(item).is_some() && chosen(old) == chosen(item);
+            let found = gone.iter().position(same);
+            found.map(|i| gone.swap_remove(i)).is_some()
+        };
         for (k, item) in &new {
             match old.get(k) {
+                None if category == "unit" && on_demand(item, before, after) => {}
+                None if category == "port" && replaces(item) => {}
                 None => lines.push(format!("{name} added: {}", shown(category, k, item))),
                 Some(previous) if previous != item => {
                     lines.push(match category.as_str() {
@@ -1136,6 +1174,56 @@ mod tests {
         }
         after.remove("os");
         assert!(!workspace_unchanged(&before, &after, true));
+    }
+
+    #[test]
+    fn what_the_system_starts_by_itself_is_no_change() {
+        let before = print(&[
+            "os\thome=/home/example",
+            "pkg\tsystemd 255",
+            "unit\tsshd.service running",
+            "port\ttcp 127.0.0.1:41235 containerd",
+            "port\ttcp 127.0.0.1:8080 example",
+        ]);
+        let boot = [
+            "os\thome=/home/example",
+            "uptime\t12",
+            "pkg\tsystemd 255",
+            "unit\tsshd.service running",
+            "unit\tsystemd-hostnamed.service running",
+            "demand\tsystemd-hostnamed.service systemd systemd",
+            "port\ttcp 127.0.0.1:38001 containerd",
+            "port\ttcp 127.0.0.1:8080 example",
+            "path\t/home/example/.Xauthority 1 50 5.0",
+        ];
+        assert_eq!(
+            diff(&before, &print(&boot)),
+            ["listening port removed: tcp 127.0.0.1:41235 containerd"]
+        );
+        // What a job installed or left running, and a second listener.
+        let mut job = boot.to_vec();
+        job.extend([
+            "pkg\texample-job 1",
+            "unit\texample-job.service running",
+            "demand\texample-job.service example-job",
+            "unit\texample-left.service running",
+            "unit\texample-drop.service running",
+            "demand\texample-drop.service systemd example-job",
+            "port\ttcp 127.0.0.1:38002 containerd",
+            "port\ttcp 127.0.0.1:8081 example",
+        ]);
+        assert_eq!(
+            diff(&before, &print(&job)),
+            [
+                "package added: example-job 1",
+                "listening port added: tcp 127.0.0.1:38002 containerd",
+                "listening port added: tcp 127.0.0.1:8081 example",
+                "listening port removed: tcp 127.0.0.1:41235 containerd",
+                "unit added: example-drop.service running",
+                "unit added: example-job.service running",
+                "unit added: example-left.service running",
+            ]
+        );
     }
 
     #[test]

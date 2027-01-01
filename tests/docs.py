@@ -184,6 +184,7 @@ def exercise(h, project, fresh):
         first_text = prompts(h)[-1]
         assert first_text.count(guidance) == first_text.count(MARKER) == 1
         assert LIVE in first_text and "SF_PROOF_DIR" in first_text
+        assert first_text.count("sc output publish FILE") == 1
         assert "This is an Ask." in first_text and "Use actual observation 207." in first_text
         assert "UNTRUSTED_COLLISION" not in first_text
         follow = turn("How do I enable mixed helpers in Subfloor?", conversation_id=first["conversation_id"])
@@ -193,9 +194,9 @@ def exercise(h, project, fresh):
         assert docs_url("help/models.html#consult-other-models-during-a-build") in delta and "Use actual observation" not in delta
         final = turn("How do I add a login to our app?", conversation_id=first["conversation_id"])
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
-        assert "sc output publish FILE" in prompts(h)[-1]
-        delta = "\n".join(line for line in prompts(h)[-1].split("\n")
-                          if "sc output publish FILE" not in line).strip()
+        # The conversation heard the standing instructions at its start.
+        delta = prompts(h)[-1].strip()
+        assert "sc output publish FILE" not in delta
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta

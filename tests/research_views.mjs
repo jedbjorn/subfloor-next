@@ -1,4 +1,5 @@
 // Run only through integration.py --research-views on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -78,6 +79,7 @@ try {
   await button(done, 'Open report').click()
   let view = report(TITLE)
   await view.getByText('Rust 1.100 is the latest stable release', { exact: false }).waitFor()
+  await controls(page)
   const sources = view.getByRole('region', { name: 'Sources' })
   const items = await sources.locator('li').evaluateAll(rows => rows.map(li => [li.value, li.innerText]))
   assert.equal(items.length, 3, JSON.stringify(items))
@@ -154,6 +156,7 @@ try {
   await button(held, 'Cancel').click()
   await held.getByLabel('Cancelled', { exact: true }).waitFor({ timeout: 15000 })
   await looks('page', () => list.getByRole('article', { name: TITLE }).waitFor())
+  await controls(page)
   await broken.getByRole('button', { name: /^Delete research #/ }).click()
   await broken.waitFor({ state: 'detached' })
   // Open and close from the list.
@@ -221,12 +224,12 @@ try {
   assert.deepEqual(await model.locator('option').evaluateAll(els => els.map(e => e.textContent.trim())),
     ['Latest', 'gpt-6.2-sol', 'gpt-6.1-sol'])
   await model.selectOption('gpt-6.1-sol')
-  await picker.getByLabel(/^Effort/).selectOption('high')
+  await picker.getByLabel('Reasoning effort').selectOption('high')
   await rows.getByText('Sol · gpt-6.1-sol · high', { exact: true }).waitFor()
   assert.deepEqual((await api('/research/leads')).choice, { lead: 'sol', model: 'gpt-6.1-sol', effort: 'high' })
   await page.reload()
   await page.getByRole('group', { name: 'Global settings sections' }).getByRole('button', { name: 'Research', exact: true }).click()
-  assert.equal(await picker.getByLabel(/^Effort/).inputValue(), 'high')
+  assert.equal(await picker.getByLabel('Reasoning effort').inputValue(), 'high')
   // The words change with the click; the choice is stored a moment later.
   const stored = page.waitForResponse(r => r.url().endsWith('/research/leads') && r.request().method() === 'PUT')
   await lead.selectOption('')

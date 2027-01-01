@@ -123,7 +123,7 @@ def exercise(h, project, fresh):
     assert count("handoff_offers") == offers + 5
     print("✓ Every project role can hand work to another; none to itself or outside the project", flush=True)
 
-    # ---- PLN's mini-sprint: no planning turn, then a conclusion with the spec and docs.
+    # ---- PLN's mini-sprint: neither a planning turn nor a closing one. The app saves the spec.
     def steps(run):
         return sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{run['id']}'")
 
@@ -135,13 +135,13 @@ def exercise(h, project, fresh):
     documents = count("documents")
     run = wait(mini(), "verified", timeout=90)
     assert run["delivery"]["agreed"] is True and run["delivery"]["stage"] == "concluded"
-    assert run["delivery"]["conclusion"]["summary"].startswith("The calculator now adds both inputs.")
-    assert steps(run) == "lead,review,conclusion", steps(run)
-    assert count("documents") == documents + 2 and count("delivery_documents", f"run_id='{run['id']}'") == 1
+    assert run["delivery"]["conclusion"] == {"route_reason": None, "summary": run["answer"],
+                                             "spec_id": run["delivery"]["conclusion"]["spec_id"]}, run["delivery"]["conclusion"]
+    assert steps(run) == "lead,review", steps(run)
+    assert count("documents") == documents + 1 and count("delivery_documents", f"run_id='{run['id']}'") == 1
     frozen = sql(f"SELECT s.body FROM delivery_documents d JOIN documents s ON s.id=d.spec_id WHERE d.run_id='{run['id']}' AND s.frozen")
     assert frozen == "Add both inputs", frozen
-    said = seen()
-    assert said.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.") and "Add both inputs" in said
+    assert "Role PLN" not in seen()
     # Its report is the owner's alone, inline and saved.
     report = f"runs/{run['id']}/report"
     api(path + "/members", {"login": h.USER, "role": "user"})
@@ -149,8 +149,8 @@ def exercise(h, project, fresh):
         page = api(report + suffix, raw=True)[1].decode()
         assert "<title>Mini-sprint #" in page and "Subfloor mini-sprint report</title>" in page, page[:600]
         assert "<span>Mini-sprint report</span>" in page and "<span>Private mini-sprint report</span>" in page
-        assert "The calculator now adds both inputs." in page and "Add both inputs" in page
-        assert "PLN conclusion · " in page and "PLN plan" not in page and "Starting tree" not in page
+        assert run["answer"].splitlines()[0] in page and "Add both inputs" in page
+        assert "PLN conclu" not in page and "PLN plan" not in page and "Starting tree" not in page
         assert "After planning" not in page and "Sprint report" not in page
         api(report + suffix, remote=h.USER, status=404)
     # A spec PLN corrected on the way is the one frozen, and no other text passes for it.
@@ -162,7 +162,7 @@ def exercise(h, project, fresh):
     sql(f"UPDATE runs SET prompt='Add both inputs',delivery=delivery-'respecs' WHERE id='{run['id']}'")
     # PLN's word on the whole needs its own approval: a planned Build without REV is refused.
     api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "x", "selection": CODEX, "planner": CODEX}, status=400)
-    print("✓ A mini-sprint is DEV, REV and PLN's conclusion: its request is the saved spec", flush=True)
+    print("✓ A mini-sprint is DEV and REV, and its request is the saved spec", flush=True)
 
     # ---- Solo, with nothing set up for PLN: it plans on its default, not on what the person chose for DEV.
     home = "projects/" + solo
@@ -175,7 +175,7 @@ def exercise(h, project, fresh):
         kind="mini-sprint", request="Add both inputs", criteria="2 and 3 give 5.", go="Go"), "selection": {"workload": "medium"}}), "complete")
     assert planned["provider"] == "codex", planned
     run = wait(planned["launch"]["launched"], "verified", timeout=90)
-    assert run["delivery"]["conclusion"]["planner"]["provider"] == "codex", run["delivery"]["conclusion"]
+    assert run["delivery"]["planner"]["provider"] == "codex", run["delivery"]["planner"]
     api(path + "/runs", {"kind": "sprint", "prompt": "x", "selection": CODEX, "reviewer": CODEX, "planner": CODEX}, status=400)
     api(path + "/team", {"mode": team})
     print("✓ A Solo project plans and runs a mini-sprint with no PLN preset saved; a sprint still needs a team", flush=True)

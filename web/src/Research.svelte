@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { Button, Card, Field, Status } from './lib/ui'
+  import { Button, Card, Field, Picker, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
   import KeyLink from './KeyLink.svelte'
+  import LeadFields from './LeadFields.svelte'
   import { api, message, type KeyPage } from './api'
+  import type { ListedModel, Provider } from './models.svelte'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
 
@@ -46,9 +48,9 @@
   }
   type LeadId = 'flash' | 'sol' | 'sonnet'
   type Lead = {
-    id: LeadId; label: string; available: boolean; reason: string | null
+    id: LeadId; label: string; provider: Provider; available: boolean; reason: string | null
     model: string | null; resolved: string | null; effort: string | null
-    models: { id: string; efforts: string[] }[]
+    models: ListedModel[]
   }
   type Choice = { lead: LeadId; model?: string; effort?: string }
   type Leads = { choice: Choice | null; selected: LeadId | null; automatic: LeadId | null; message?: string; leads: Lead[] }
@@ -57,11 +59,6 @@
   let leadBusy = $state(false)
   let leadError = $state('')
   let chosenLead = $derived(leads?.leads.find(l => l.id === pick.lead))
-  let efforts = $derived.by(() => {
-    if (!chosenLead) return []
-    const rows = pick.model ? chosenLead.models.filter(m => m.id === pick.model) : chosenLead.models
-    return [...new Set(rows.flatMap(m => m.efforts))]
-  })
   function showLeads(next: Leads) {
     leads = next
     pick = { lead: next.choice?.lead ?? '', model: next.choice?.model ?? '', effort: next.choice?.effort ?? '' }
@@ -75,7 +72,6 @@
   async function saveLead(reset: boolean) {
     if (!leads) return
     if (reset) { pick.model = ''; pick.effort = '' }
-    if (pick.effort && !efforts.includes(pick.effort)) pick.effort = ''
     const choice = pick.lead ? { lead: pick.lead, model: pick.model || undefined, effort: pick.effort || undefined } : null
     leadBusy = true
     leadError = ''
@@ -105,11 +101,11 @@
   <Card as="section" pad class="research" aria-label="Research web">
     <div class="row wrap pick">
       <Field label="Web" class="grow">
-        <select bind:value={choice} onchange={choose} disabled={!owner || busy}>
+        <Picker bind:value={choice} onchange={choose} disabled={!owner || busy}>
           {#each data.options as option (option.id)}
             <option value={option.id} disabled={option.key === 'missing' && option.id !== data.backend}>{option.label}{suffix(option)}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       <span class="state" role="status" aria-label="Research status">
         <Status state={data.ready ? 'done' : 'warning'} written
@@ -135,28 +131,18 @@
   <Card as="section" pad class="research" aria-label="Research lead">
     <div class="row wrap pick">
       <Field label="Lead" class="grow">
-        <select bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
+        <Picker bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
           <option value="">Automatic</option>
           {#each leads.leads as lead (lead.id)}
             <option value={lead.id} disabled={!lead.available && leads.choice?.lead !== lead.id}>{lead.label}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       {#if chosenLead && chosenLead.models.length}
-        <Field label="Model" class="grow">
-          <select bind:value={pick.model} onchange={() => saveLead(false)} disabled={leadBusy}>
-            <option value="">Latest</option>
-            {#each chosenLead.models as model (model.id)}<option value={model.id}>{model.id}</option>{/each}
-          </select>
-        </Field>
-      {/if}
-      {#if chosenLead && efforts.length}
-        <Field label="Effort">
-          <select bind:value={pick.effort} onchange={() => saveLead(false)} disabled={leadBusy}>
-            <option value="">Default</option>
-            {#each efforts as effort (effort)}<option value={effort}>{effort}</option>{/each}
-          </select>
-        </Field>
+        <fieldset disabled={leadBusy}>
+          <LeadFields only={chosenLead.models} provider={chosenLead.provider} bind:model={pick.model} bind:effort={pick.effort}
+            inherited={{ model: 'Latest', effort: 'default' }} changed={() => saveLead(false)}/>
+        </fieldset>
       {/if}
     </div>
     <p class="small dim">{pick.lead ? 'Research uses only this lead.' : 'Automatic uses the first lead that can run now.'}</p>
@@ -177,7 +163,8 @@
   .heading { margin-bottom: 8px }
   :global(.record.research) { margin-bottom: var(--section-gap) }
   .pick { align-items: flex-end; gap: 12px }
-  .pick :global(.field) { min-width: 220px }
+  .pick > :global(.field) { min-width: 220px }
+  fieldset { flex: 2 1 320px; min-width: 0; margin: 0; padding: 0; border: 0 }
   .state { white-space: nowrap; margin-bottom: 4px; font-size: 12px }
   .small { font-size: 13px }
   .keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px }
@@ -185,5 +172,5 @@
   :global(.record.research) > p { margin-top: 10px }
   .leads { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: 13px }
   .leads li { gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); align-items: flex-start }
-  .state { text-align: right; max-width: 60%; font-size: 12px }
+  .leads .state { white-space: normal; text-align: right; max-width: 60% }
 </style>

@@ -1,4 +1,4 @@
-"""Verification of finished work, for the disposable provider adapters (sprint_branch.py).
+"""REV trying the finished work in its review, for the disposable provider adapters (sprint_branch.py).
 
 VERIFY_FAIL fails until DEV repaired it once, VERIFY_NEVER always, and
 VERIFY_RESPEC fails until PLN corrects the spec. VERIFY_MUTE
@@ -22,7 +22,8 @@ def verify(prompt):
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
     assert (evidence["passed"] or evidence["not_from_this_change"]) and Path("candidate").is_dir() and Path("changes.patch").read_text()
-    assert "Never touch production" in prompt and "Conversation history" not in prompt
+    import fixture_marks
+    assert "Never touch production" in fixture_marks.sc("check", "help") and "Conversation history" not in prompt
     asked = scope["assignment"]
     stay = re.search(r"VERIFY_STAY:(\w+)", asked)
     if stay:
@@ -33,10 +34,9 @@ def verify(prompt):
         while not (holds / stay[1]).exists():
             time.sleep(.05)
     if "VERIFY_MUTE" in asked:
-        return "It looks fine to me."
+        return []
     if "VERIFY_BLIND" in asked:
-        return json.dumps({"summary": "Nothing could be tried here.", "criteria": [
-            {"criterion": "The live check cannot run here", "result": "flagged", "note": "No machine here has a calculator."}]})
+        return [{"criterion": "The live check cannot run here", "result": "flagged", "note": "No machine here has a calculator."}]
     criteria = [] if "VERIFY_FLAGS_ONLY" in asked else [
         {"criterion": "It does what was asked", "result": "seen", "note": "Opened it and used it."}
     ]
@@ -49,8 +49,7 @@ def verify(prompt):
             title = f"Note {n + 1} is missing"
         criteria.append({"criterion": title, "result": "failed", "note": FOUND})
     elif "VERIFY_FAIL" in asked:
-        assert "An earlier candidate was verified." in prompt and FOUND in prompt
-        assert "Recheck only its repair findings" in prompt
+        assert "You tried an earlier candidate. Try only what failed there" in prompt and FOUND in prompt
         assert "search.txt" in Path("repair.patch").read_text()
         assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
         assert UNAVAILABLE.lower() not in prompt
@@ -68,12 +67,12 @@ def verify(prompt):
     for unit in scope["units"]:
         if unit.get("verify") == "Only testable in production.":
             criteria.append({"criterion": unit["title"], "result": "production", "note": "Only the live server shows it."})
-    return json.dumps({"summary": "Used the finished work.", "criteria": criteria})
+    return criteria
 
 
 def repair(prompt):
     """What DEV does about it, or None when nothing failed in use."""
-    if "\nSeen failing when the approved candidate was used" not in prompt:
+    if "\nSeen failing when the candidate was used" not in prompt.partition("\nContinue this conversation: ")[0]:
         return None
     assert FOUND in prompt
     assert not any(title in prompt for title in (BASE, FIGURE, WRAP, UNAVAILABLE))

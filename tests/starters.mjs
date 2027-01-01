@@ -1,11 +1,12 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { runsOn, openModels } from './model_field.mjs'
+import { offerModels, runsOn, openModels } from './model_field.mjs'
 
 export async function starters(page, url, { project, custom, other, queued }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
   const setup = button('Suggested presets')
   const fill = button('Fill missing presets')
-  const field = name => page.getByLabel(name + ' model ID', { exact: true })
+  const field = name => page.getByLabel(name + ' model', { exact: true })
   const preview = page.getByRole('region', { name: 'Suggested presets' })
   const state = async () => (await page.request.get(url + '/api/state?project=' + project)).json()
   const endpoint = url + '/api/projects/' + project
@@ -19,11 +20,12 @@ export async function starters(page, url, { project, custom, other, queued }, sh
     await setup.click()
     assert.equal(await field('Astra').inputValue(), 'gpt-6.10-astra')
   }
+  await offerModels(page, { claude: ['discard-this', 'my-planner-id'] })
   await open()
   await button('Claude Code').click()
   assert.equal(await field('Fable').inputValue(), 'fable')
   assert.match(await preview.innerText(), /Claude Code · fable · high/)
-  await field('Fable').fill('discard-this')
+  await field('Fable').selectOption('discard-this')
   await button('Switch project, current project Calculator').click()
   await page.getByRole('dialog', { name: 'Navigation' }).getByText('fresh', { exact: true }).click()
   await button('Switch project, current project fresh').waitFor()
@@ -33,25 +35,36 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   await open()
   await button('Both · usage reserve').click()
   assert.equal(await field('Fable').inputValue(), 'fable')
-  await field('Fable').fill('my-planner-id')
+  await field('Fable').selectOption('my-planner-id')
   await field('Fable').blur()
   await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition))
   assert.match(await preview.innerText(), /15 to fill · 1 kept/)
   assert.match(await preview.innerText(), /Kept · Codex · personal/)
   assert.equal(await preview.locator('td').count(), 16)
+  await controls(page)
   await shot('suggested-presets')
   assert((await page.request.post(url + '/api/preferences', { data: { theme: 'Light' } })).ok())
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
   await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition))
   await shot('suggested-presets-light')
   await page.setViewportSize({ width: 390, height: 844 })
+  await controls(page)
+  await page.evaluate(() => document.fonts.ready)
+  const quickFix = preview.locator('tbody tr').filter({ has: page.getByText('DEV', { exact: true }) })
+    .locator('td').filter({ hasText: 'Quick fix' })
+  const fallbackLines = await quickFix.getByText(/^→ Claude Code · sonnet · medium$/).evaluate(el => {
+    const text = document.createRange()
+    text.selectNodeContents(el)
+    return new Set([...text.getClientRects()].map(rect => rect.top)).size
+  })
+  assert.equal(fallbackLines, 2, 'the DEV Quick fix fallback wraps on a phone')
   await shot('suggested-presets-phone')
   await page.setViewportSize({ width: 320, height: 680 })
   assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.deepEqual(posts, [])
 
   // Race an independent edit of an existing alternate. Reload the preview
-  // without dropping the new manual ID or the other tab's opt-in.
+  // without dropping the newly chosen model or the other tab's opt-in.
   custom.fallback.effort = 'low'
   assert((await page.request.post(endpoint + '/presets', { data: custom })).ok())
   await fill.click()

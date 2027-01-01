@@ -1,11 +1,10 @@
 <script lang="ts">
   import { api, message, type LimitPause } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
   import { providers, type Lead, type Provider } from './models.svelte'
   import { modelName } from './nextModel'
-  import Dialog from './Dialog.svelte'
-  import ModelPick from './ModelPick.svelte'
+  import LeadFields from './LeadFields.svelte'
 
   // Work paused at a usage limit. Nothing failed: what it did is kept, no
   // model turn is held. Only Close disables the automatic retry.
@@ -17,7 +16,7 @@
     turn?: boolean
   } = $props()
   let open = $state(false)
-  let provider = $state<'claude' | 'codex' | 'opencode'>('codex')
+  let provider = $state<Provider>('codex')
   let model = $state('')
   let effort = $state('')
   let busy = $state('')
@@ -65,7 +64,7 @@
   <Dialog title={'Continue ' + (pause.seat === 'OPS' ? 'DevOps' : pause.seat) + ' on another model'} close={() => { if (!busy) open = false }}>
     <div class="body">
       <p class="small dim">It picks up where it stopped. The work on disk is kept.</p>
-      <ModelPick bind:provider bind:model bind:effort label="Continue with"/>
+      <LeadFields focus bind:provider bind:model bind:effort inherited={{ model: '', effort: 'default' }}/>
     </div>
     {#snippet footer()}
       {#if error}<p class="alert small" role="alert">{error}</p>{/if}
@@ -83,7 +82,4 @@
   .limit span { overflow-wrap: anywhere }
   .limit .alert { flex-basis: 100% }
   .body { display: grid; gap: 12px }
-  .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
-  p.alert { padding: 6px 18px 0 }
-  .limit p.alert { padding: 0 }
 </style>

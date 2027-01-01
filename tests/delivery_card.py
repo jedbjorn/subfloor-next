@@ -140,23 +140,23 @@ def exercise(h, project):
     assert not card(key)["delivered"] and "card" not in current(run)
     print("✓ Where PLN said part of the card is left it stayed open and said what", flush=True)
 
-    # ---- A mini-sprint planned with PLN: PLN judges the card, and the same rules apply
+    # ---- A mini-sprint planned with PLN: REV says it for the card, and the same rules apply
     key = feature("Planned mini")
     run = wait(mini(key, planner=claude, live_drive=True), "verified", timeout=120)
     assert run["delivery"]["stage"] == "concluded" and not run["delivery"]["conclusion"].get("left"), run["delivery"]
     assert run["card"]["state"] == "shipped" and card(key)["status"] == "shipped"
-    assert run["records"][0]["role"] == "PLN" and card(key)["changed_by"].endswith(" via PLN")
+    assert run["records"][0]["role"] == "REV" and card(key)["changed_by"].endswith(" via REV")
     for driven in (True, False):
         key = feature("Planned mini, part left")
-        run = wait(mini(key, "Add totals PLN_LEFT", planner=claude, live_drive=driven), "verified", timeout=120)
-        assert run["card"]["state"] == "left" and run["card"]["left"] == "Subtraction, and a guide for both.", run["card"]
+        run = wait(mini(key, "Add totals REV_LEFT", planner=claude, live_drive=driven), "verified", timeout=120)
+        assert run["card"]["state"] == "left" and run["card"]["left"] == "Subtraction.", run["card"]
         assert card(key)["status"] == "in_progress" and not asked()
-        assert card(key)["delivered"] == {"left": "Subtraction, and a guide for both."}
+        assert card(key)["delivered"] == {"left": "Subtraction."}
     key = feature("Planned mini, no drive")
     run = wait(mini(key, planner=claude), "verified", timeout=120)
     assert run["card"]["state"] == "asked" and list(asked()) == [run["id"]]
     answer(run, "keep")
-    print("✓ PLN concludes a mini-sprint for its card: shipped after a Live drive, asked without, open where part is left", flush=True)
+    print("✓ REV speaks for the card of a mini-sprint: shipped after a Live drive, asked without, open where part is left", flush=True)
 
     # ---- A reviewed Build without PLN: REV's approval stands for the whole
     key = feature("Driven mini")
@@ -222,7 +222,7 @@ def exercise(h, project):
     holds = [Path(h.env[v]) / "holds" for v in ("CODEX_HOME", "CLAUDE_CONFIG_DIR")]
     deadline = time.monotonic() + 120
     while not any((d / "yolo-check.started").exists() for d in holds):
-        assert time.monotonic() < deadline, "the liberty check never started"
+        assert time.monotonic() < deadline, "the review never reached the liberties"
         time.sleep(.1)
     assert run["id"] not in asked() and "card" not in current(run)
     # Cut off close to its end: it still asks once, when it is over.

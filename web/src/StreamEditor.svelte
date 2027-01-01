@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
   import X from '@lucide/svelte/icons/x'
-  import Dialog from './Dialog.svelte'
   import { message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { childStreams, stages } from './planView'
   import { featureLabel, streamLabel } from './references'
   import type { SplitProposal, Stream } from './planning'
-  import { Button, Field } from './lib/ui'
+  import { Button, Dialog, Field, Picker } from './lib/ui'
 
   let { parent, proposal, close }: { parent?: Stream; proposal?: SplitProposal; close: () => void } = $props()
   let moved = $state<Record<string, string>>({})
+  let moveAll = $state('')
   let rows = $state(untrack(() => proposal ? proposal.children.map(({ name, purpose, features }) => {
     const id = crypto.randomUUID()
     for (const card of features) moved[card] = id
@@ -34,6 +34,12 @@
   let error = $state('')
   let busy = $state(false)
   function blank() { return { id: crypto.randomUUID(), name: '', purpose: '' } }
+  async function assignAll(destination: string) {
+    for (const card of cards) moved[card.id] = destination
+    // Let the native change update the Picker binding before restoring its prompt.
+    await tick()
+    moveAll = ''
+  }
   function remove(id: string) {
     rows = rows.filter(r => r.id !== id)
     for (const card of cards) if (moved[card.id] === id) delete moved[card.id]
@@ -92,22 +98,20 @@
       {#if cards.length}
         <div class="row wrap">
           <strong class="small grow">{#if !unassigned}All {cards.length} assigned{:else}{unassigned} of {cards.length} left{/if}</strong>
-          <select aria-label="Move all features" onchange={e => {
-            for (const f of cards) moved[f.id] = e.currentTarget.value
-            e.currentTarget.value = ''
-          }}>
-            <option value="" disabled selected>Move all to…</option>
+          <Picker size="sm" label="Move all features" bind:value={moveAll} onchange={e => assignAll(e.currentTarget.value)}>
+            <option value="" disabled>Move all to…</option>
             {#each rows as row, i}<option value={row.id}>{row.name || 'Child ' + (i + 1)}</option>{/each}
-          </select>
+          </Picker>
         </div>
         <div class="assign">
           {#each cards as f (f.id)}
             <label class="row">
               <span class="grow">{featureLabel(f)}{#if proposal}<small class="dim">{stages[f.status]}</small>{/if}</span>
-              <select aria-label={'Move ' + featureLabel(f)} bind:value={moved[f.id]} required>
+              <Picker size="sm" label={'Move ' + featureLabel(f)} value={moved[f.id] ?? ''} required
+                onchange={e => { moved[f.id] = e.currentTarget.value }}>
                 <option value="">Choose…</option>
                 {#each rows as row, i}<option value={row.id}>{row.name || 'Child ' + (i + 1)}</option>{/each}
-              </select>
+              </Picker>
             </label>
           {/each}
         </div>
@@ -132,10 +136,10 @@
   .assign { display: grid; gap: 7px; overflow-wrap: anywhere }
   .assign label { font-size: 12px }
   small { display: block; font-size: 11px; font-weight: 400 }
-  select { width: 48%; padding: 5px 8px; font-size: 12px }
+  form :global(.picker) { width: 48% }
   @media (max-width: 440px) {
     .assign { gap: 12px }
     .assign label { align-items: stretch; flex-direction: column; gap: 4px }
-    .assign select { width: 100%; min-height: 36px }
+    .assign :global(.picker) { width: 100% }
   }
 </style>

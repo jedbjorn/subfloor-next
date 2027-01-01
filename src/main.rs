@@ -37,6 +37,7 @@ mod labels;
 mod launch;
 mod limits;
 mod login;
+mod made_up;
 mod maintenance;
 mod markdown;
 mod marks;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Field, NavItem, Status, Tabs } from './lib/ui'
+  import { Button, Card, Field, NavItem, Picker, Status, Tabs } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -78,23 +78,21 @@
   {/if}
 {/snippet}
 {#snippet sections()}
-  <div class="page-tools">
-    <Tabs label="Settings sections">
-      <NavItem pressed={!ws.route.settings} onclick={() => ws.navigate({ settings: undefined, preset: undefined })}>General</NavItem>
-      <NavItem pressed={ws.route.settings === 'presets'} onclick={() => ws.navigate({ settings: 'presets' })}>Model presets</NavItem>
-      <NavItem pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</NavItem>
-      {#if ws.project!.role === 'admin'}
-        <NavItem pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</NavItem>
-        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}
-          aria-describedby={areas.github === 'none' ? undefined : 'settings-github-status'}>GitHub{@render flag('github')}</NavItem>
-      {/if}
-      <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
-        aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
-      <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
-        aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
-      <NavItem pressed={ws.route.settings === 'releases'} onclick={() => ws.navigate({ settings: 'releases', preset: undefined })}>Releases</NavItem>
-    </Tabs>
-  </div>
+  <Tabs class="settings-tabs" label="Settings sections">
+    <NavItem pressed={!ws.route.settings} onclick={() => ws.navigate({ settings: undefined, preset: undefined })}>General</NavItem>
+    <NavItem pressed={ws.route.settings === 'presets'} onclick={() => ws.navigate({ settings: 'presets' })}>Model presets</NavItem>
+    <NavItem pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</NavItem>
+    {#if ws.project!.role === 'admin'}
+      <NavItem pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</NavItem>
+      <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}
+        aria-describedby={areas.github === 'none' ? undefined : 'settings-github-status'}>GitHub{@render flag('github')}</NavItem>
+    {/if}
+    <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
+      aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
+    <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
+      aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
+    <NavItem pressed={ws.route.settings === 'releases'} onclick={() => ws.navigate({ settings: 'releases', preset: undefined })}>Releases</NavItem>
+  </Tabs>
 {/snippet}
 
 {#if section === 'skills'}
@@ -115,29 +113,27 @@
     {/snippet}
     {#snippet tabs()}
       {#if global}
-        <div class="page-tools">
-          <Tabs label="Global settings sections">
-            <NavItem pressed={globalSection === '1'} onclick={() => show('1')}>General</NavItem>
-            <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
-            <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
-              aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
-            {#if vault}
-              <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
-                aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
-            {/if}
-            <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
-              aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
-            {#if manage}
-              <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
-              <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
-            {/if}
-            {#if ws.data!.is_owner}
-              <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
-              <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
-                aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
-            {/if}
-          </Tabs>
-        </div>
+        <Tabs class="settings-tabs" label="Global settings sections">
+          <NavItem pressed={globalSection === '1'} onclick={() => show('1')}>General</NavItem>
+          <NavItem pressed={globalSection === 'defaults'} onclick={() => show('defaults')}>Defaults</NavItem>
+          <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
+            aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
+          {#if vault}
+            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
+              aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
+          {/if}
+          <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
+            aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
+          {#if manage}
+            <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
+            <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
+          {/if}
+          {#if ws.data!.is_owner}
+            <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
+            <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
+              aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
+          {/if}
+        </Tabs>
       {:else}
         {@render sections()}
       {/if}
@@ -223,7 +219,8 @@
           <button class="link" onclick={() => show('machines')}>VM pool</button>
         </div>
       {/if}
-      <div class={['panels', { personal: global }]}>
+      <div class={['panels page-columns', { personal: global }]}
+        style:--columns={global ? undefined : 'minmax(0, 1.35fr) minmax(0, 1fr)'}>
         {#if !global}
           <Card as="section" class="panel">
             <h2 class="row"><FolderGit2 size={18} class="accent"/> Project</h2>
@@ -236,9 +233,9 @@
             {#if !global}<p class="page-note">Personal preferences for all your projects.</p>{/if}
             <form class="fields" onsubmit={save}>
               <Field label="App theme">
-                <select bind:value={theme}>
+                <Picker bind:value={theme}>
                   <option>Dark</option><option>Light</option><option>System</option>
-                </select>
+                </Picker>
               </Field>
               <div>
                 <h3>MD Converter</h3>
@@ -246,14 +243,14 @@
               </div>
               <div class="pair">
                 <Field label="Preset profile">
-                  <select bind:value={converter_profile}>
+                  <Picker bind:value={converter_profile}>
                     {#each profiles as item}<option value={item.id}>{item.label}</option>{/each}
-                  </select>
+                  </Picker>
                 </Field>
                 <Field label="Converter style">
-                  <select bind:value={converter_style}>
+                  <Picker bind:value={converter_style}>
                     {#each styles as item}<option value={item.id}>{item.label}</option>{/each}
-                  </select>
+                  </Picker>
                 </Field>
               </div>
               <div>
@@ -262,16 +259,16 @@
               </div>
               <div class="pair">
                 <Field label="Profile">
-                  <select bind:value={profile}>
+                  <Picker bind:value={profile}>
                     {#if !previewProfiles.includes(profile)}<option disabled>{profile}</option>{/if}
                     {#each previewProfiles as item}<option>{item}</option>{/each}
-                  </select>
+                  </Picker>
                 </Field>
                 <Field label="Style">
-                  <select bind:value={style}>
+                  <Picker bind:value={style}>
                     {#if !previewStyles.includes(style)}<option disabled>{style}</option>{/if}
                     {#each previewStyles as item}<option>{item}</option>{/each}
-                  </select>
+                  </Picker>
                 </Field>
               </div>
               {#if !valid}
@@ -295,6 +292,7 @@
 {/if}
 
 <style>
+  :global(.settings-tabs) { margin-bottom: var(--section-gap) }
   .scope { gap: 12px 24px; margin-bottom: var(--section-gap); font-size: 13px; overflow-wrap: anywhere }
   .scope .grow { flex-basis: 330px }
   .scope h2 { margin-bottom: 5px }
@@ -304,13 +302,9 @@
   .scope .link { min-height: 36px }
   .defaults { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap) }
   .defaults :global(.panel) { padding: var(--panel-padding) }
-  .panels { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); align-items: start; gap: var(--section-gap) }
   .preferences { display: grid; gap: var(--section-gap); min-width: 0 }
-  .personal { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .personal .preferences { display: contents }
   .panels :global(.panel) { padding: var(--panel-padding) }
   h2 { margin-bottom: 20px }
   h3 + p { margin-top: 5px }
-  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  @media (max-width: 750px) { .panels { grid-template-columns: minmax(0,1fr) } }
 </style>

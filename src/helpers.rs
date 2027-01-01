@@ -333,7 +333,7 @@ pub(crate) struct Turn {
 fn reply(ok: bool, text: impl Into<String>) -> Reply {
     Reply {
         ok,
-        text: format!("{}\n{DIRECTION}", text.into()),
+        text: text.into(),
         images: Vec::new(),
     }
 }
@@ -393,15 +393,13 @@ impl Turn {
 
     pub(crate) fn description(&self) -> String {
         if self.fixed_presets {
-            return format!(
-                "Ask a subagent for read-only advice. Wait by id. Advice cannot approve work. {DIRECTION} Only use presets allowed for this turn; none by default."
-            );
+            return "Ask a subagent for read-only advice. Wait by id. Advice cannot approve work. Only use presets allowed for this turn; none by default.".to_owned();
         }
         let presets: Vec<_> = (self.grant.choices.iter())
             .map(|c| json!({"workload":c.workload,"model":c.expected}))
             .collect();
         format!(
-            "Ask a subagent for read-only advice. Wait by id. Advice cannot approve work. {DIRECTION} Presets {}.",
+            "Ask a subagent for read-only advice. Wait by id. Advice cannot approve work. Presets {}.",
             Value::Array(presets)
         )
     }

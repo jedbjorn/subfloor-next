@@ -2,13 +2,12 @@
   import { untrack } from 'svelte'
   import Users from '@lucide/svelte/icons/users'
   import { documentLabel, featureLabel } from './references'
-  import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import { message } from './api'
   import { featureFor, openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
-  import { Button, Checkbox, Picker, Segmented } from './lib/ui'
+  import { Button, Checkbox, Dialog, Picker, Segmented } from './lib/ui'
 
   let { doc, restore, source, feature, close, saved }: {
     doc?: SavedDoc

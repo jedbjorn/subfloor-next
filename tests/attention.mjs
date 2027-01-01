@@ -1,4 +1,5 @@
 // Run only through integration.py --attention-ui on the disposable local host.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -111,6 +112,7 @@ try {
       await claude.waitFor()
       if (phase === 'amber') await claude.getByText(/Sign-in ends in 3 days/).waitFor()
       else await claude.getByText(/Sign-in ends in 1 day/).waitFor()
+      await controls(page)
       await shot(page, phase + '-settings-' + look.toLowerCase())
       await page.goto(local + '/?project=' + project)
     }

@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 
 // Keep the workspace aligned as labels, optional actions and available roles change.
@@ -102,6 +103,7 @@ export async function layout(page, shot) {
     for (const tab of tabs) {
       await go(tab)
       if (tab === 'Admin') await page.getByText('Active dev', {exact:true}).waitFor()
+      await controls(page)
       const m = await measure()
       const label = tab + ' at ' + width
       aligned(m, width, label)
@@ -152,6 +154,7 @@ export async function layout(page, shot) {
       if (width === 390 && tab === 'Docs') {
         await page.locator('aside').getByRole('button').filter({ hasText: 'Calculator spec' }).click()
         await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Use the tested addition helper.').waitFor()
+        await controls(page)
         await shot('phone-spec')
         assert(!await toolbar.isVisible())
         await button('Back to documents').click()

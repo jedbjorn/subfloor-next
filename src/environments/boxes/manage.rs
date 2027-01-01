@@ -484,7 +484,7 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
         && !paths.is_empty()
     {
         let (moved, reported) =
-            transport::move_paths(&guest, loan, &paths, rules::ROOM_AFTER_MOVE).await;
+            transport::move_paths(&guest, loan, &paths, rules::ROOM_AFTER_MOVE, false).await;
         after = cleaned(app, id, &guest, keep).await?;
         let left = movable(&before, &after);
         receipt["moved"] = json!(
@@ -775,7 +775,7 @@ pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<Strin
     let Some((claim, revision)) = look(app, id, revision).await? else {
         return Ok(vec![]);
     };
-    recheck_guest(app, &claim, revision, false, false).await
+    check_asked(app, claim, revision, false, false, STALE).await
 }
 
 pub(crate) async fn recheck_for_admin(
@@ -795,7 +795,7 @@ pub(crate) async fn recheck_for_admin(
          LEFT JOIN machine_commands c ON c.machine_id=b.machine_id AND c.id=(b.look->>'command_id')::bigint
          WHERE b.machine_id=$1",
     ).bind(id).bind(project).fetch_one(&app.db).await?;
-    let lines = check_guest(app, &claim, revision, true, true, REFUSED).await?;
+    let lines = check_asked(app, claim, revision, true, true, REFUSED).await?;
     if lines.is_empty() || own {
         return Ok(lines);
     }
@@ -818,7 +818,33 @@ pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<V
     let Some((claim, revision)) = look(app, id, revision).await? else {
         return Ok(vec![]);
     };
-    check_guest(app, &claim, revision, false, true, REFUSED).await
+    check_asked(app, claim, revision, false, true, REFUSED).await
+}
+
+/// Someone asked. The check goes on when their page or turn ends first: the
+/// machine may be off at that moment.
+async fn check_asked(
+    app: &App,
+    claim: lease::Claim,
+    revision: i64,
+    require_reference: bool,
+    require_quiescence: bool,
+    refused: &'static str,
+) -> Api<Vec<String>> {
+    let app = app.clone();
+    tokio::spawn(async move {
+        check_guest(
+            &app,
+            &claim,
+            revision,
+            require_reference,
+            require_quiescence,
+            refused,
+        )
+        .await
+    })
+    .await
+    .map_err(|_| conflict(refused))?
 }
 
 pub(super) async fn recheck_guest(

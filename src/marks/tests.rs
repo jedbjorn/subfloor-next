@@ -28,6 +28,14 @@ impl Mark for Verdict {
     }
 }
 
+struct Advice;
+
+impl Follow for Advice {
+    fn follow<'a>(&'a self, _: &'a Grant, said: &'a str) -> Following<'a> {
+        Box::pin(async move { Some(format!("Advice on: {said}")) })
+    }
+}
+
 async fn mark(grant: &Grant, words: &[&str]) -> Result<String, String> {
     grant
         .run(words.iter().map(|w| w.to_string()).collect())
@@ -106,6 +114,16 @@ fn only_the_command_of_the_running_turn_marks() {
         let other = Grant::new(&app, step);
         assert!(mark(&other, &["review", "approve"]).await.is_err());
 
+        // A whole mark from before something belonged beside it is made anew.
+        grant.renew::<Verdict>(&[]).await.unwrap();
+        assert!(grant.read::<Verdict>().await.is_ok());
+        let kept = sqlx::query_scalar::<_, Value>("SELECT marks FROM runs WHERE id=$1")
+            .bind(step).fetch_one(&db).await.unwrap();
+        grant.renew::<Verdict>(&["check"]).await.unwrap();
+        assert!(grant.read::<Verdict>().await.is_err());
+        sqlx::query("UPDATE runs SET marks=$2 WHERE id=$1").bind(step).bind(kept)
+            .execute(&db).await.unwrap();
+
         // What was given about the same thing stays, and about another goes.
         let same = Grant::new(&app, step).may(Verdict::default(), "tree-1").await.unwrap();
         assert!(same.read::<Verdict>().await.unwrap().said.is_some());
@@ -135,6 +153,13 @@ fn only_the_command_of_the_running_turn_marks() {
         assert_eq!(new.words("Approved!".into()), format!("{said}\n\nApproved!"));
         // The next model is asked anew.
         assert!(question(&new.fresh(), "").await.unwrap().is_some());
+        // Once all is marked, the host adds what it has to say, once.
+        let on = new.fresh().then(Arc::new(Advice));
+        mark(&on, &["review", "approve"]).await.unwrap();
+        assert_eq!(question(&on, "Done.").await.unwrap().unwrap(), "Advice on: Done.");
+        assert_eq!(on.followed().unwrap(), "Done.");
+        assert!(question(&on, "Kept.").await.unwrap().is_none());
+        assert_eq!(on.words("Kept.".into()), "Done.\n\nKept.");
 
         // A turn that was cut off hands its marks to the same step of the
         // same unit. One that ended keeps them.
@@ -161,7 +186,7 @@ fn only_the_command_of_the_running_turn_marks() {
             on.take_over::<Verdict>("tree-1").await.unwrap();
             let on = on.may(Verdict::default(), "tree-1").await.unwrap();
             assert_eq!(on.read::<Verdict>().await.unwrap().whole(), taken);
-            assert_eq!(on.before().await.unwrap().map(|(by, _)| by), taken.then(|| lead.clone()));
+            assert_eq!(on.before().await.unwrap().map(|(by, ..)| by), taken.then(|| lead.clone()));
         }
     });
 }

@@ -7,11 +7,10 @@
   import {
     activeResearch, counts, leadLabel, reportBody, reportStart, researchMessage, researchTitle, researchLabel, type ResearchRun,
   } from './research'
-  import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button, Stop } from './lib/ui'
+  import { Button, Dialog, Empty, Stop, Tag } from './lib/ui'
 
   /** `id` is a run's UUID or number. */
   let { id, close, removed }: { id: string; close: () => void; removed?: () => void } = $props()
@@ -102,9 +101,9 @@
       </div>
       <div class="content">
         {#if open}
-          <p class="empty" role="status">{run.status === 'queued' ? 'Waiting to start…' : 'Researching…'}</p>
+          <Empty role="status">{run.status === 'queued' ? 'Waiting to start…' : 'Researching…'}</Empty>
         {:else if run.status !== 'complete' || !run.report}
-          <p class="empty warn" role="status">{researchMessage(run)}</p>
+          <Empty class="warn" role="status">{researchMessage(run)}</Empty>
         {:else}
           {const body = $derived(reportBody(run.report))}
           {const start = $derived(whole === run.id ? body : reportStart(body))}
@@ -122,7 +121,7 @@
                         <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title || source.url}</a>
                       {:else}<span>{source.title || source.url}</span>{/if}
                       <small>{host(source.url)}</small>
-                      {#if !source.observed}<small class="chip">Reported by the model</small>{/if}
+                      {#if !source.observed}<Tag tone="warn">Reported by the model</Tag>{/if}
                     </li>
                   {/each}
                 </ol>
@@ -133,9 +132,9 @@
       </div>
     </div>
   {:else if error}
-    <p class="empty bad" role="alert">{error}</p>
+    <Empty class="bad" role="alert">{error}</Empty>
   {:else}
-    <p class="empty" role="status">Opening research…</p>
+    <Empty role="status">Opening research…</Empty>
   {/if}
 </Dialog>
 
@@ -156,13 +155,11 @@
   .actions { margin-top: 10px; gap: 8px }
   .alert { margin-top: 8px }
   .content { overflow: auto; flex: 1 }
-  .empty { padding: var(--gutter) }
   .rest { margin-top: 14px }
   .sources { margin: auto; padding-top: 18px; overflow-wrap: anywhere; font-size: 14px }
   .sources h3 { font-size: 14px; margin-bottom: 6px }
   .sources ol { padding-left: 1.6em; display: grid; gap: 6px }
   .sources small { margin-left: 6px; opacity: .7 }
-  .sources .chip { padding: 0 6px; border: 1px solid currentColor; border-radius: 6px; white-space: nowrap }
   .follow { gap: 8px; padding: 12px var(--gutter); border-top: 1px solid var(--line); flex: none }
   :global([data-profile=Reading]) .sources { max-width: 680px }
 </style>

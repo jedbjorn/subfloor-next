@@ -25,6 +25,70 @@ fn named(input: &Value) -> Option<(Direction, String)> {
         .map(|path| (Direction::File, path.to_owned()))
 }
 
+/// How often one turn called its tools, by what for: kept beside the tokens
+/// it used (`model_usage.calls`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub(crate) struct Calls {
+    read: i64,
+    search: i64,
+    edit: i64,
+    run: i64,
+    /// The app's own: its tools and `sc`.
+    app: i64,
+}
+
+impl Calls {
+    pub(crate) fn add(&mut self, more: Calls) {
+        self.read += more.read;
+        self.search += more.search;
+        self.edit += more.edit;
+        self.run += more.run;
+        self.app += more.app;
+    }
+
+    pub(super) fn app(&mut self) {
+        self.app += 1;
+    }
+
+    pub(super) fn count(&mut self, name: &str, command: Option<&str>) {
+        let name = name.to_ascii_lowercase();
+        let kind = match command {
+            _ if ours(&name) => &mut self.app,
+            Some(command) => match program(command) {
+                "sc" => &mut self.app,
+                "cat" | "head" | "tail" | "sed" | "ls" | "nl" | "wc" => &mut self.read,
+                "rg" | "grep" | "find" | "fd" => &mut self.search,
+                _ => &mut self.run,
+            },
+            None => match name.as_str() {
+                "read" | "list" | "ls" => &mut self.read,
+                "grep" | "glob" | "search" | "websearch" | "webfetch" | "fetch" => &mut self.search,
+                "edit" | "write" | "multiedit" | "notebookedit" | "patch" | "apply_patch" => {
+                    &mut self.edit
+                }
+                _ => &mut self.run,
+            },
+        };
+        *kind += 1;
+    }
+}
+
+fn ours(name: &str) -> bool {
+    name.starts_with("subfloor_") || name.starts_with("mcp__subfloor")
+}
+
+/// The first program a command line runs, without the shell around it.
+fn program(command: &str) -> &str {
+    let inner = command.split_once(" -lc ").map_or(command, |(_, c)| c);
+    let inner = inner.trim_start_matches(['\'', '"', ' ']);
+    let steps = inner.split(['&', ';', '\n']).map(str::trim);
+    let mut steps = steps.filter(|s| !s.is_empty() && !s.starts_with("cd "));
+    let words = steps.next().unwrap_or_default().split_whitespace();
+    let word = words.into_iter().find(|w| !w.contains('='));
+    let word = word.unwrap_or_default().trim_end_matches(['\'', '"']);
+    word.rsplit('/').next().unwrap_or_default()
+}
+
 /// Every text of a tool's content: a string, or a list of text parts.
 fn texts<'a>(content: &'a Value, found: &mut Vec<&'a str>) {
     match content {
@@ -43,9 +107,7 @@ fn texts<'a>(content: &'a Value, found: &mut Vec<&'a str>) {
 
 impl Taps {
     fn call(&mut self, id: &Value, name: &Value, input: &Value) {
-        let ours = name
-            .as_str()
-            .is_some_and(|n| n.starts_with("subfloor_") || n.starts_with("mcp__subfloor"));
+        let ours = name.as_str().is_some_and(ours);
         let Some(id) = id.as_str() else { return };
         if matches!(self.0.get(id), Some((Direction::Host, _))) {
             return;
@@ -84,7 +146,11 @@ impl Taps {
         }
         for part in event["message"]["content"].as_array().into_iter().flatten() {
             match part["type"].as_str() {
-                Some("tool_use") => self.call(&part["id"], &part["name"], &part["input"]),
+                Some("tool_use") => {
+                    let name = part["name"].as_str().unwrap_or_default();
+                    progress.called(|c| c.count(name, part["input"]["command"].as_str()));
+                    self.call(&part["id"], &part["name"], &part["input"]);
+                }
                 Some("tool_result") => {
                     self.result(&part["tool_use_id"], &part["content"], progress);
                 }
@@ -108,6 +174,14 @@ impl Taps {
             // The input can arrive after the call was announced.
             self.call(id, &update["name"], &update["rawInput"]);
             if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                let kind = update["kind"].as_str().unwrap_or_default();
+                match id.as_str().and_then(|id| self.0.get(id)) {
+                    Some((Direction::Host, _)) => progress.called(Calls::app),
+                    Some((Direction::Command, line)) => {
+                        progress.called(|c| c.count(kind, Some(line)));
+                    }
+                    _ => progress.called(|c| c.count(kind, None)),
+                }
                 let content = match &update["content"] {
                     Value::Array(parts) if !parts.is_empty() => &update["content"],
                     _ => &update["rawOutput"]["output"],
@@ -121,6 +195,15 @@ impl Taps {
 /// One Codex frame, a helper thread's included. A command carries its output.
 pub(super) fn codex(frame: &Value, progress: &Progress) {
     let item = &frame["params"]["item"];
+    if frame["method"] == "item/completed" {
+        match item["type"].as_str() {
+            Some("commandExecution") => {
+                progress.called(|c| c.count("shell", item["command"].as_str()));
+            }
+            Some("fileChange") => progress.called(|c| c.count("edit", None)),
+            _ => {}
+        }
+    }
     if frame["method"] == "item/completed"
         && item["type"] == "commandExecution"
         && let Some(output) = item["aggregatedOutput"].as_str()
@@ -146,6 +229,24 @@ mod tests {
             assert_eq!(name(json!({key:"a/.env"})), Some((true, "a/.env".into())));
         }
         assert_eq!(name(json!({"url":"https://example.test"})), None);
+    }
+
+    #[test]
+    fn calls_are_counted_by_what_they_are_for() {
+        let mut calls = Calls::default();
+        for command in [
+            "/bin/bash -lc 'sc review approve'",
+            "cd web && rg -n total src",
+            "RUST_LOG=x cargo test",
+            "sed -n 1,20p a.rs",
+        ] {
+            calls.count("Bash", Some(command));
+        }
+        for name in ["Read", "Edit", "Grep", "mcp__subfloor__records"] {
+            calls.count(name, None);
+        }
+        let once = json!({"read":2,"search":2,"edit":1,"run":1,"app":2});
+        assert_eq!(json!(calls), once);
     }
 
     #[test]

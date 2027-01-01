@@ -15,7 +15,6 @@
   import { compact, fitChat } from './viewport.svelte'
   import { ops } from './ops.svelte'
   import { reference } from './opsReference.svelte'
-  import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
   import DevOpsChats from './DevOpsChats.svelte'
   import { nextLead } from './nextLead.svelte'
@@ -45,7 +44,7 @@
   import TrustCard from './TrustCard.svelte'
   import { party } from './roleMessages'
   import { runState } from './statusMap'
-  import { Button, PickerButton, Status } from './lib/ui'
+  import { Button, Dialog, Empty, PickerButton, Status } from './lib/ui'
 
   // The server owner's DevOps, or that of the open project for one of its admins.
   let owner = $derived(!!ws.data?.is_owner)
@@ -300,7 +299,7 @@
           {/each}
         </div>
       {:else}
-        <div class="empty">
+        <Empty>
           <div class="art"><Stack/></div>
           <h2>{owner ? 'What does this server need?' : 'What do this project’s machines need?'}</h2>
           <p>{owner ? 'Ask DevOps to set up this server, add projects or add dev machines.'
@@ -318,7 +317,7 @@
               <Server class="accent" size={15}/> Check available machines
             </Button>
           </div>
-        </div>
+        </Empty>
       {/if}
     </div>
 
@@ -388,7 +387,7 @@
         close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save, !choice); picker = false; ops.error = '' }}/>
     {/if}
   {:else if ops.loading}
-    <p class="empty" role="status">Loading DevOps…</p>
+    <Empty role="status">Loading DevOps…</Empty>
   {/if}
   </section>
   {#if ops.page}
@@ -437,8 +436,8 @@
   .inner { margin-inline: auto; width: min(100%, 945px); padding-inline: var(--gutter) }
   .history { margin-top: 12px; margin-bottom: 5px }
   .art { width: 178px; margin: auto }
-  .empty h2 { font-size: clamp(22px, 2vw, 26px) }
-  .empty p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
+  :global(.empty) h2 { font-size: clamp(22px, 2vw, 26px) }
+  :global(.empty) p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
   .examples { justify-content: center }
   .meta { margin: 18px 0 7px; color: var(--dim); font-size: 11.5px; overflow-wrap: anywhere }
   .meta strong { font: 600 12.5px var(--mono) }
@@ -480,7 +479,6 @@
     .box { padding: 9px }
     .note .grow { flex-basis: 100% }
     textarea { font-size: 16px }
-    .empty { padding: 12px var(--gutter) }
   }
   @media (max-width: 380px) {
     .pane-bar { gap: 6px }

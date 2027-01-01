@@ -276,6 +276,225 @@ async fn another_guest_or_a_pause_keeps_the_vm_as_it_is() {
     assert_eq!(calls(&app, "shutdown"), ["box-vm"]);
 }
 
+/// What stays in /tmp is never the next project's to read: a VM is started
+/// anew for it, once, and any other machine is withheld.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_clears_what_stays_in_tmp() {
+    let Some((_cluster, app, machine)) =
+        fixture("power::tests::a_restart_clears_what_stays_in_tmp").await
+    else {
+        return;
+    };
+    let host = "box.example.ts.net";
+    hypervisor(&app, json!({"box-vm":domain(&app, host, ONE, "running")}));
+    let root = app.cfg.state.join("boxes").join(host);
+    let stuck = root.join("tmp/example-job");
+    let locked = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    // A folder its owner cannot move or empty stands for one with a mount in it.
+    let leave = async |caller: &super::super::Caller| {
+        borrow(caller, "Pool").await.unwrap();
+        fs::create_dir_all(&stuck).unwrap();
+        fs::write(stuck.join("output"), "private").unwrap();
+        locked(0o500);
+        sqlx::query("UPDATE runs SET cancel_requested=true WHERE id=$1")
+            .bind(caller.run)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        app.changed();
+        tokio::time::timeout(Duration::from_secs(150), async {
+            while lease_held(&app, machine).await {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        settled(machine).await;
+    };
+    let check = async || {
+        let revision = fact(&app, machine, "revision").await.unwrap();
+        manage::recheck(&app, machine, revision.parse().unwrap())
+            .await
+            .unwrap()
+    };
+    let (halt, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let a = project(&app, "A").await;
+    let found = ["path added: /tmp/example-job"];
+
+    // Nobody knows a VM for it: a person decides.
+    leave(&turn(&app, a).await).await;
+    assert_eq!(check().await, found);
+    assert!(stuck.exists() && calls(&app, "shutdown").is_empty());
+
+    // Linked, the next look starts it anew. This VM's start clears /tmp.
+    at_start(&app, &clears(&root));
+    id(&app, host, ONE);
+    sql(
+        &app,
+        "UPDATE test_boxes SET vm_checked=now()-interval '2 hours'",
+    )
+    .await;
+    pass(&app).await.unwrap();
+    until(&app, machine, "domain", "box-vm").await;
+    assert!(check().await.is_empty());
+    assert_eq!(fact(&app, machine, "state").await.as_deref(), Some("idle"));
+    assert!(!stuck.exists() && calls(&app, "start") == ["box-vm"]);
+
+    // One that keeps its /tmp is started anew once, and then withheld.
+    at_start(&app, ":");
+    leave(&turn(&app, a).await).await;
+    assert_eq!(
+        fact(&app, machine, "state").await.as_deref(),
+        Some("needs_look")
+    );
+    assert_eq!(calls(&app, "start").len(), 2);
+    assert_eq!(check().await, found);
+    assert_eq!(calls(&app, "start").len(), 2);
+    assert!(calls(&app, "destroy").is_empty());
+    locked(0o700);
+    halt.send(true).unwrap();
+    agent.await.unwrap();
+}
+/// What the fake hypervisor does first when it starts a VM.
+fn at_start(app: &App, effect: &str) {
+    let virsh = app.cfg.state.join("virsh");
+    let real = app.cfg.state.join("virsh-fixture");
+    if !real.exists() {
+        fs::rename(&virsh, &real).unwrap();
+    }
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *' start '*) {effect} ;; esac\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    let next = app.cfg.state.join("virsh-next");
+    fs::write(&next, script).unwrap();
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(next, virsh).unwrap();
+}
+/// A boot that clears /tmp.
+fn clears(root: &Path) -> String {
+    format!(
+        "[ ! -e '{0}' ] || chmod -R u+w '{0}'; rm -rf '{0}'",
+        root.join("tmp").display()
+    )
+}
+
+/// A restart that stops half way never leaves the machine to a person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupted_restart_goes_on() {
+    let Some((_cluster, app, machine)) =
+        fixture("power::tests::an_interrupted_restart_goes_on").await
+    else {
+        return;
+    };
+    let host = "box.example.ts.net";
+    id(&app, host, ONE);
+    hypervisor(&app, json!({"box-vm":domain(&app, host, ONE, "running")}));
+    let root = app.cfg.state.join("boxes").join(host);
+    at_start(&app, &clears(&root));
+    let (halt, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    until(&app, machine, "domain", "box-vm").await;
+    let withhold = async || {
+        let revision: i64 = sqlx::query_scalar(
+            "UPDATE test_boxes SET state='needs_look',look='{\"reason\":\"changes\"}',
+                revision=revision+1 WHERE machine_id=$1 RETURNING revision",
+        )
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        revision
+    };
+    let revision = withhold().await;
+    assert!(
+        manage::recheck(&app, machine, revision)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let stuck = root.join("tmp/example-job");
+    let leave = async || {
+        fs::create_dir_all(&stuck).unwrap();
+        fs::write(stuck.join("output"), "private").unwrap();
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+        withhold().await
+    };
+    let off = async || {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while domains(&app)["box-vm"]["state"] != "shut off" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    let recovered = async |restarts: usize| {
+        until(&app, machine, "state", "idle").await;
+        settled(machine).await;
+        assert!(!stuck.exists());
+        assert_eq!(domains(&app)["box-vm"]["state"], "running");
+        assert_eq!(calls(&app, "shutdown").len(), restarts);
+    };
+
+    // The start fails, and so does the one try more: the usual retry goes on.
+    inject(&app, json!({"start":["refuse", "refuse"]}));
+    let revision = leave().await;
+    let found = manage::recheck(&app, machine, revision).await.unwrap();
+    assert!(
+        found.iter().any(|line| line == lease::NO_ANSWER),
+        "{found:?}"
+    );
+    assert_eq!(domains(&app)["box-vm"]["state"], "shut off");
+    assert_eq!(
+        fact(&app, machine, "look->>'retry_minutes'")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    sql(&app, HOUR_AGO).await;
+    lease::poke();
+    recovered(1).await;
+
+    // The app goes down between the shutdown and the start.
+    at_start(&app, "sleep 600");
+    let revision = leave().await;
+    let process = tokio::runtime::Runtime::new().unwrap();
+    let options = (*app.db.connect_options()).clone();
+    let mut doomed = app.clone();
+    process.spawn(async move {
+        doomed.db = sqlx::PgPool::connect_with(options).await.unwrap();
+        manage::recheck(&doomed, machine, revision).await
+    });
+    off().await;
+    process.shutdown_background();
+    settled(machine).await;
+    assert_eq!(domains(&app)["box-vm"]["state"], "shut off");
+    at_start(&app, &clears(&root));
+    sql(&app, HOUR_AGO).await;
+    lease::poke();
+    recovered(2).await;
+
+    // The page is closed meanwhile.
+    at_start(&app, &format!("sleep 3; {}", clears(&root)));
+    let revision = leave().await;
+    tokio::select! {
+        found = manage::recheck(&app, machine, revision) => panic!("too soon: {:?}", found.is_ok()),
+        () = off() => {}
+    }
+    recovered(3).await;
+    halt.send(true).unwrap();
+    agent.await.unwrap();
+}
+async fn lease_held(app: &App, machine: Uuid) -> bool {
+    sqlx::query_scalar("SELECT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)")
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn loans_and_shutdowns_take_turns() {
     let Some((_cluster, app, machine)) =

@@ -174,7 +174,7 @@ async fn recheck_return(
          WHERE machine_id=$1 AND revision=$2 AND live AND state='needs_look' AND reset='rolling'
            AND NOT look ? 'devops' AND look->>'reason' IN ('changes','unreachable')
            AND (look->>'retry_minutes')::int=$3
-         RETURNING look->>'ending'='run_ended'",
+         RETURNING coalesce(look->>'ending'='run_ended',false)",
     )
     .bind(claim.0)
     .bind(revision)

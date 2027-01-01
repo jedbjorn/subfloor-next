@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, SectionLabel, Segmented, Status } from './lib/ui'
+  import { Button, Dialog, Empty, SectionLabel, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
@@ -8,7 +8,6 @@
   import { documentLabel, featureLabel, reference } from './references'
   import { reviewStatus, type PlanDoc, type SavedDoc, type SpecReview } from './planning'
   import { workspace as ws } from './workspace.svelte'
-  import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import ReviewSpec from './ReviewSpec.svelte'
   import SpecReport from './SpecReport.svelte'
@@ -116,7 +115,7 @@
 {#if selected && reading}
   <Dialog title="Saved revision" large close={() => selected = undefined}>
     {#await reading}
-      <p class="empty" role="status">Loading revision…</p>
+      <Empty role="status">Loading revision…</Empty>
     {:then old}
       <div class="revision">
         <div class="pane-bar wrap">
@@ -137,7 +136,7 @@
           </div>
         {/key}
       </div>
-    {:catch e}<p class="empty bad" role="alert">{message(e)}</p>{/await}
+    {:catch e}<Empty class="bad" role="alert">{message(e)}</Empty>{/await}
   </Dialog>
 {/if}
 {#if report}
@@ -146,7 +145,6 @@
 
 <style>
   .fields, .metadata { overflow-wrap: anywhere }
-  .fields > :global(.segments button) { min-height: 24px }
   .current, .metadata, .grow { display: grid; gap: 3px }
   .current { margin-top: 8px }
   .entry { width: 100%; padding: 14px 8px; border-top: 1px solid var(--line); text-align: left; font-size: 13px }

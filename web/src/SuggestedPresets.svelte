@@ -3,15 +3,15 @@
   import { api, ApiError, message, allRoles, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
+  import { optionText } from './modelList'
   import { families, suggest, suggestedIds, type Choice } from './suggestedPresets'
-  import { Button, Card, Segmented, Status } from './lib/ui'
+  import { Button, Card, Picker, Segmented, Status } from './lib/ui'
 
   let { snapshot, close }: {
     snapshot: () => { project: string; user: string; presets: Preset[] }
     close: (summary?: string) => void
   } = $props()
   const choices = { codex: providers.codex, claude: providers.claude, both: 'Both · usage reserve' }
-  const list = $props.id()
   // Freeze both the cached list and the saved choices the operator reviewed.
   // A role and workload with a global preset is not missing.
   const global = untrack(() => ws.data!.global_presets)
@@ -95,35 +95,29 @@
           <h3>{providers[key]}</h3>
           {#each families[key] as family}
             <label>{family}
-              <input aria-label={family + ' model ID'} bind:value={ids[family]} maxlength="128" disabled={busy}
-                list={list + key} placeholder={models.host(key).model}
-                autocapitalize="off" autocomplete="off" spellcheck="false"/>
+              <Picker label={family + ' model'} bind:value={ids[family]} disabled={busy}>
+                <option value="">{models.host(key).model}</option>
+                {#each models.offers(key) as m (m.id)}<option value={m.id}>{optionText(m)}</option>{/each}
+                {#if ids[family] && !models.offers(key).some(m => m.id === ids[family])}<option value={ids[family]}>{ids[family]}</option>{/if}
+              </Picker>
             </label>
           {/each}
         </div>
       {/if}
     {/each}
-    <!-- Suggestions only. Each harness's own list, with its display names. -->
-    <datalist id={list + 'codex'}>
-      {#each catalog as m}<option value={m.id} label={models.listed('codex', m.id)?.label}></option>{/each}
-    </datalist>
-    <datalist id={list + 'claude'}>
-      {#each models.list('claude')?.models ?? [] as m}<option value={m.id} label={m.label}></option>{/each}
-    </datalist>
     <p class="small dim">
       {#if choice !== 'claude'}
         {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh in Status.'}
       {/if}
-      Blank IDs use host defaults.
     </p>
   </div>
 
-  <table aria-label="Preset preview">
+  <table class="table" aria-label="Preset preview">
     <thead><tr><th>Role</th>{#each keys as key}<th>{workloads[key]}</th>{/each}</tr></thead>
     <tbody>
       {#each rows as row}
         <tr>
-          <th scope="row" class="mono accent">{row.role}</th>
+          <th scope="row"><span class="mono accent">{row.role}</span></th>
           {#each row.slots as { preset, kept }}
             <td>
               <strong>{workloads[preset.workload]}</strong>
@@ -163,10 +157,10 @@
   .fields { gap: 8px }
   .mapping { display: grid; grid-template-columns: 100px repeat(3,minmax(0,1fr)); gap: 16px; align-items: center }
   label { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: center; gap: 8px; color: var(--soft); font-size: 12px }
-  input { padding: 5px 10px }
-  table { border-collapse: collapse; table-layout: fixed; font-size: 13px; text-align: left }
-  th, td { padding: 9px; border-bottom: 1px solid var(--line); vertical-align: top }
-  th { background: var(--bg); font-weight: 550 }
+  table { table-layout: fixed }
+  th, td { vertical-align: top }
+  th { background: var(--bg) }
+  tbody th { font-weight: 550 }
   thead th:first-child { width: 62px }
   td strong { display: none }
   @media (max-width: 930px) {
@@ -184,6 +178,8 @@
     .row :global(.providers button) { flex: 1 1 auto; padding: 6px 4px }
     .mapping { grid-template-columns: minmax(0,1fr); gap: 5px }
     label { grid-template-columns: 54px minmax(0,1fr) }
+    /* Keep the fallback wrap from the 13px preview with the 12px phone table text. */
+    td { grid-template-columns: minmax(0,5fr) minmax(0,8fr) }
     .actions p { flex-basis: 100% }
   }
 </style>

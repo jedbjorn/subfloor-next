@@ -1,28 +1,31 @@
-// The lead editors list each harness's models (web/src/LeadFields.svelte).
-// Choose a listed ID, or type one under Other…, as an operator would.
-export function modelFields(scope, fallback = false) {
-  return {
-    select: scope.getByLabel(fallback ? 'Fallback model' : 'Model', { exact: true }),
-    typed: scope.getByLabel(fallback ? 'Fallback model ID' : 'Model ID', { exact: true }),
-  }
+// The lead editors offer each harness's list (web/src/LeadFields.svelte). Nobody types a model.
+export function modelField(scope, fallback = false) {
+  return scope.getByLabel(fallback ? 'Fallback model' : 'Model', { exact: true })
+}
+
+/** Makes the harness lists longer: { codex: ['gpt-7-example'], claude: [...] }. Before the page loads.
+ * Returns how to undo it. */
+export async function offerModels(page, more) {
+  const lists = /\/api\/models\/(available|refresh)$/
+  await page.route(lists, async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const available = json.available ?? json
+    for (const [provider, ids] of Object.entries(more)) {
+      const listed = available[provider]
+      listed?.models?.push(...ids.filter(id => !listed.models.some(m => m.id === id)).map(id => ({ id, label: id })))
+    }
+    await route.fulfill({ response, json })
+  })
+  return () => page.unroute(lists)
 }
 
 export async function pickModel(scope, id, { fallback = false } = {}) {
-  const { select, typed } = modelFields(scope, fallback)
-  await select.waitFor()
-  if (!await typed.isVisible()) {
-    const values = await select.locator('option').evaluateAll(all => all.map(o => o.value))
-    if (values.includes(id)) return select.selectOption(id)
-    await select.selectOption({ label: 'Other…' })
-  }
-  await typed.fill(id)
+  await modelField(scope, fallback).selectOption(id)
 }
 
-// The saved value either way: a listed choice or the typed ID.
 export async function modelValue(scope, { fallback = false } = {}) {
-  const { select, typed } = modelFields(scope, fallback)
-  await select.waitFor()
-  return await typed.isVisible() ? typed.inputValue() : select.inputValue()
+  return modelField(scope, fallback).inputValue()
 }
 
 // What a model control says, once the host has answered: the line, and on

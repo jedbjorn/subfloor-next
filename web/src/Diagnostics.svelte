@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { Button, Field, SectionLabel, Status } from './lib/ui'
+  import { Button, Dialog, Field, SectionLabel, Status } from './lib/ui'
   import { healthState } from './statusMap'
   import { onDestroy } from 'svelte'
   import Activity from '@lucide/svelte/icons/activity'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import ArrowUp from '@lucide/svelte/icons/arrow-up'
-  import Dialog from './Dialog.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { api, ApiError } from './api'
@@ -174,25 +173,25 @@
             </div>
           </section>
           <div>
-            <table aria-label="Reported error counts">
+            <table class="table" aria-label="Reported error counts">
               <thead>
                 <tr>
-                  <th scope="col">Errors</th><th scope="col">Latest</th>
-                  {#if report.previous}<th scope="col">Prior</th>{/if}
-                  {#if report.delta}<th scope="col">Change</th>{/if}
+                  <th scope="col">Errors</th><th scope="col" class="num">Latest</th>
+                  {#if report.previous}<th scope="col" class="num">Prior</th>{/if}
+                  {#if report.delta}<th scope="col" class="num">Change</th>{/if}
                 </tr>
               </thead>
               <tbody>
                 {#each categories as key}
                   <tr>
-                    <th scope="row">{key}</th><td>{report.current.errors[key]}</td>
-                    {#if report.previous}<td>{report.previous.errors[key]}</td>{/if}
-                    {#if report.delta}<td class={{ warn: report.delta[key] > 0 }}>{signed(report.delta[key])}</td>{/if}
+                    <th scope="row">{key}</th><td class="num">{report.current.errors[key]}</td>
+                    {#if report.previous}<td class="num">{report.previous.errors[key]}</td>{/if}
+                    {#if report.delta}<td class={['num', { warn: report.delta[key] > 0 }]}>{signed(report.delta[key])}</td>{/if}
                   </tr>
                 {/each}
               </tbody>
             </table>
-            <p class={['small', report.delta ? 'dim' : 'warn']}>{comparison[report.comparison]}</p>
+            <p class={['comparison small', report.delta ? 'dim' : 'warn']}>{comparison[report.comparison]}</p>
           </div>
           <p class="small dim">Ask ADM opens a draft for review.</p>
           <div class="actions">
@@ -226,19 +225,16 @@
 {/if}
 
 <style>
-  .fields { font-size: 13px; overflow-wrap: anywhere; gap: 14px }
+  .fields { font-size: 13px; gap: 14px }
   .stamp { margin-bottom: 8px; color: var(--soft) }
   .windows { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px }
   .window { padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; font-size: 12px; color: var(--dim) }
   .reading { color: var(--ink); margin: 4px 0; font-size: 15px; row-gap: 0 }
   .reading code { font-size: 12px }
   .reading strong, tbody th { text-transform: capitalize }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-bottom: 6px }
-  th, td { padding: 5px 0; border-bottom: 1px solid var(--line); text-align: right }
-  th { font-weight: 500; color: var(--soft) }
-  thead th { font-size: 12px; color: var(--dim) }
-  th:first-child { text-align: left }
+  tbody th { color: var(--soft); font-weight: 500 }
   td { overflow-wrap: normal }
+  .comparison { margin-top: 6px }
   .import { border-top: 1px solid var(--line); padding-top: 12px }
   .import button { min-height: 32px }
   textarea { max-height: 46dvh }
@@ -246,10 +242,8 @@
     .window { padding: 8px }
     .reading { flex-direction: column; align-items: flex-start }
     textarea { font-size: 16px }
-    table { font-size: 12px }
   }
   @media (max-width: 365px) {
-    table { font-size: 11px }
     .actions { gap: 6px }
     .actions :global(.btn) { padding: 0 8px }
   }

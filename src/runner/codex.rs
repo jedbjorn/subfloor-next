@@ -609,6 +609,7 @@ async fn listen(
             && let Some(id) = rpc_id
         {
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
+            progress.called(super::taps::Calls::app);
             match daemon.call(tool, key, params["arguments"].clone(), fresh, progress)? {
                 Answer::Ready(reply) => {
                     server
@@ -634,6 +635,8 @@ async fn listen(
             } else {
                 "Inspecting files in the read-only review copy"
             });
+            let command = params["arguments"]["command"].as_str();
+            progress.called(|c| c.count("read", command));
             inspection::respond(&mut server, &frame, cwd, repair, progress).await?;
             continue;
         }

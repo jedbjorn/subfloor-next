@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Button, Status, Stop } from './lib/ui'
+  import { Button, Dialog, Empty, Search, Status, Stop } from './lib/ui'
   import { jobStates } from './statusMap'
   import { tick, untrack } from 'svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
   import Terminal from '@lucide/svelte/icons/terminal'
   import Refresh from '@lucide/svelte/icons/refresh-cw'
-  import Dialog from './Dialog.svelte'
   import { active, api, message, timestamp, type Job } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { jobLabel, wakeLabel } from './jobs'
@@ -142,7 +141,9 @@
     {:else}
       {#if rows?.length}
         <p class="dim small">{ws.project?.name} · Jobs keep running when you close the chat.</p>
-        <input type="search" aria-label="Search jobs" placeholder="Search jobs…" bind:value={query}/>
+        <div class="page-tools">
+          <Search aria-label="Search jobs" placeholder="Search jobs…" bind:value={query}/>
+        </div>
         <div class="list">
           {#each filtered ?? [] as task (task.id)}
             <button class="item row" onclick={() => open(task.id)}>
@@ -153,14 +154,14 @@
               </span>
               {@render badge(task)}
             </button>
-          {:else}<p class="empty">No matching jobs.</p>{/each}
+          {:else}<Empty>No matching jobs.</Empty>{/each}
         </div>
         {#if rows.length === 100}<small class="dim">Showing the latest 100 jobs</small>{/if}
       {:else if rows}
-        <div class="empty">
+        <Empty>
           <h3>No background jobs in {ws.project?.name} yet</h3>
           <p>Ask DEV to run a long check in the background with Codex.</p>
-        </div>
+        </Empty>
       {:else if !error}<p class="dim small">Loading jobs…</p>{/if}
     {/if}
   </section>
@@ -172,12 +173,12 @@
 {/snippet}
 
 <style>
-  .fields { gap: 14px; overflow-wrap: anywhere }
+  .fields { gap: 14px }
+  .fields > .page-tools { margin-bottom: 0; --search-width: 100% }
   .list { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
   .item { font-size: 13px; padding: 10px 12px; text-align: left; background: var(--canvas); border: 1px solid var(--line); border-radius: 9px }
   .item:hover { border-color: var(--blue-edge) }
   .item small { display: block; margin-top: 3px }
   .state { flex: none }
   pre { font-size: 12px; white-space: pre-wrap; background: var(--canvas); border: 1px solid var(--line); border-radius: 9px; padding: 12px; margin: 6px 0 0; max-height: 45dvh; overflow-y: auto }
-  .empty p { margin-top: 8px }
 </style>

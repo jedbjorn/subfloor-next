@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, GroupLabel, Status } from './lib/ui'
+  import { Button, Card, Empty, GroupLabel, Picker, Status } from './lib/ui'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import { untrack } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
@@ -132,11 +132,11 @@
 
 <WorkspacePage title="Decisions" search="Search decisions" bind:query>
   {#snippet filters()}
-    <select aria-label="Decision status" bind:value={status}>
+    <Picker label="Decision status" bind:value={status}>
       <option value="">Current</option>
       <option value="retired">Retired</option>
       {#if ws.route.feature}<option value="feature">{feature ? reference(feature, 'Feature') : 'Feature decisions'}</option>{/if}
-    </select>
+    </Picker>
   {/snippet}
   <Rules/>
   <InstructionFiles/>
@@ -211,12 +211,12 @@
   {/if}
   {#if !places.length && !sections.length}
     {#if query.trim() || status}
-      <p class="empty" role="status">No matching items.</p>
+      <Empty role="status">No matching items.</Empty>
     {:else}
-      <div class="empty">
+      <Empty>
         <BookCheck size={32} class="accent"/>
         <h2>No decisions or preferences yet</h2>
-      </div>
+      </Empty>
     {/if}
   {/if}
   {#if !status && !query.trim()}

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
-  import Dialog from './Dialog.svelte'
   import LeadFields from './LeadFields.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import { choiceIssue } from './leadChoices'
@@ -9,7 +8,7 @@
   import { nextLead } from './nextLead.svelte'
   import { modelName, whyPassed } from './nextModel'
   import { behind, configured, describeLead, initialSelection, models, providers, sameLead, workloads, type Lead, type Provider, type Selection, type Workload } from './models.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
 
   // One button names what is chosen. It opens the four presets, one click each, and below them a specific model.
   let { role, selection = $bindable(), sprint = false, build = false, inlineChat = false, previous, editing = $bindable(false), picked }:
@@ -61,7 +60,7 @@
   }
   function use() {
     if (issue || models.issue(provider, model)) return
-    choose({ workload: selection.workload, provider, model: model.trim() || undefined, effort: effort || undefined })
+    choose({ workload: selection.workload, provider, model: model || undefined, effort: effort || undefined })
   }
   // Each time it opens, from the button or for a new chat, the fields start from what is chosen.
   $effect.pre(() => {

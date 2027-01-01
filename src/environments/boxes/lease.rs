@@ -1234,6 +1234,18 @@ impl Inspection {
                 .any(|line| matches!(line.as_str(), STAGING | NO_ANSWER))
     }
 
+    fn only_tmp(&self) -> bool {
+        !self.moves.is_empty()
+            && self.moves.len() == self.residue.len()
+            && self.moves.iter().all(|path| path.starts_with("/tmp/"))
+    }
+
+    /// What only a boot starts has ended a minute later.
+    fn booted(&self) -> bool {
+        let uptime = self.after.get("uptime").and_then(|s| s.first());
+        uptime.is_some_and(|s| s.parse().is_ok_and(|seconds: u64| seconds < 180))
+    }
+
     fn headless(after: &Fingerprint) -> bool {
         after.get("access").is_some_and(|access| {
             access.contains("admin") && access.contains("headless") && !access.contains("desktop")
@@ -1252,6 +1264,9 @@ pub(super) struct ReturnLog {
     leftovers: BTreeSet<String>,
     failures: BTreeSet<String>,
     tried: Vec<Value>,
+    /// So many of `tried` are in the machine's open record already.
+    #[serde(skip)]
+    saved: usize,
 }
 
 // Cron and Serve contain settings. Keep user and group names, not account details.
@@ -1341,7 +1356,7 @@ impl ReturnLog {
                 "UPDATE box_blocks SET tried=tried||$2 WHERE machine_id=$1 AND closed_at IS NULL",
             )
             .bind(machine)
-            .bind(json!(self.tried))
+            .bind(json!(self.tried[self.saved..]))
             .execute(&mut *tx)
             .await?;
         } else {
@@ -1476,29 +1491,31 @@ impl Return<'_> {
         found: &Inspection,
         seconds: u64,
     ) -> sqlx::Result<()> {
-        let w = self.work.unwrap();
-        sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
-            .bind(w.lease)
-            .bind(json!(log))
-            .execute(&app.db)
-            .await?;
-        let mut detail = findings(found.reason(), &found.residue, &found.credentials);
-        detail["seconds"] = json!(seconds);
-        event(
-            app,
-            self.machine,
-            "settling_session",
-            Some(w.lease),
-            w.run,
-            detail,
-        )
-        .await;
+        if let Some(w) = self.work {
+            sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
+                .bind(w.lease)
+                .bind(json!(log))
+                .execute(&app.db)
+                .await?;
+            let mut detail = findings(found.reason(), &found.residue, &found.credentials);
+            detail["seconds"] = json!(seconds);
+            event(
+                app,
+                self.machine,
+                "settling_session",
+                Some(w.lease),
+                w.run,
+                detail,
+            )
+            .await;
+        }
         tokio::time::sleep(Duration::from_secs(seconds)).await;
         Ok(())
     }
 
     /// Keep the claim throughout. Moving opens one connection *before* the
-    /// quiet interval. Rechecks use the same clearing steps without the waits.
+    /// quiet interval. Rechecks use the same clearing steps, and wait only
+    /// for a machine that has just started.
     pub async fn clear(
         mut self,
         app: &App,
@@ -1506,22 +1523,11 @@ impl Return<'_> {
     ) -> sqlx::Result<(Inspection, ReturnLog)> {
         let mut log = self.work.map(|w| w.return_log.clone()).unwrap_or_default();
         let mut found = self.inspect(app, &mut log).await?;
-        let settle = self.work.is_some() && found.can_clear() && !found.residue.is_empty();
+        let mut waits = self.work.is_some() || found.booted();
+        let settle = waits && found.can_clear() && !found.residue.is_empty();
         let can_move = found.can_clear() && !found.moves.is_empty();
         if can_move {
-            let (moved, reported) =
-                transport::move_paths(self.target, self.loan, &found.moves, rules::ROOM_AFTER_MOVE)
-                    .await;
-            log.tried(format!(
-                "Moved {} of {} paths",
-                moved.len(),
-                found.moves.len()
-            ));
-            if !reported || moved.len() != found.moves.len() {
-                log.failures
-                    .insert("Move failed or did not report back".into());
-            }
-            log.moved.extend(moved.iter().map(|path| display(path)));
+            self.put_aside(&mut log, &found, !holder_round).await;
         }
         if settle {
             self.wait(app, &log, &found, 15).await?;
@@ -1538,8 +1544,22 @@ impl Return<'_> {
         {
             found = self.stop(app, &mut log, found, before).await?;
         }
-        if !offer && self.work.is_some() && found.can_clear() && !found.residue.is_empty() {
-            self.wait(app, &log, &found, 45).await?;
+        let mut restarted = false;
+        while !offer && found.can_clear() && !found.residue.is_empty() {
+            if waits {
+                self.wait(app, &log, &found, 45).await?;
+            }
+            if !found.moves.is_empty() {
+                self.put_aside(&mut log, &found, true).await;
+            }
+            if waits || !found.moves.is_empty() {
+                found = self.inspect(app, &mut log).await?;
+            }
+            // Only a boot clears the rest: a mount, or a program that writes on.
+            if restarted || !found.only_tmp() || !self.restart(app, &mut log, &found).await? {
+                break;
+            }
+            (restarted, waits) = (true, true);
             found = self.inspect(app, &mut log).await?;
         }
         if !offer {
@@ -1547,6 +1567,87 @@ impl Return<'_> {
                 .await?;
         }
         Ok((found, log))
+    }
+
+    async fn put_aside(&self, log: &mut ReturnLog, found: &Inspection, last: bool) {
+        // What did not report back may still use its files.
+        let discard = last && !self.uncertain;
+        let room = rules::ROOM_AFTER_MOVE;
+        let (moved, reported) =
+            transport::move_paths(self.target, self.loan, &found.moves, room, discard).await;
+        log.tried(format!(
+            "Moved {} of {} paths",
+            moved.len(),
+            found.moves.len()
+        ));
+        if !reported || moved.len() != found.moves.len() {
+            log.failures
+                .insert("Move failed or did not report back".into());
+        }
+        log.moved.extend(moved.iter().map(|path| display(path)));
+    }
+
+    /// Once for each time the machine is withheld. That, and when to look
+    /// again, is saved first: whatever stops this half way or keeps the machine
+    /// from starting, an open return or the next of the usual retries goes on.
+    async fn restart(
+        &mut self,
+        app: &App,
+        log: &mut ReturnLog,
+        found: &Inspection,
+    ) -> sqlx::Result<bool> {
+        const LINE: &str = "Restarting the machine to clear /tmp";
+        let before: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM box_blocks WHERE machine_id=$1 AND closed_at IS NULL
+                AND tried @> jsonb_build_array(jsonb_build_object('line',$2::text)))",
+        )
+        .bind(self.machine)
+        .bind(LINE)
+        .fetch_one(&app.db)
+        .await?;
+        if before || log.tried.iter().any(|entry| entry["line"] == LINE) {
+            return Ok(false);
+        }
+        let Some(vm) = power::restartable(app, self.machine).await? else {
+            return Ok(false);
+        };
+        log.tried(LINE.into());
+        if let Some(w) = self.work {
+            sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
+                .bind(w.lease)
+                .bind(json!(log))
+                .execute(&app.db)
+                .await?;
+        } else {
+            let mut look = findings("changes", &found.residue, &[]);
+            look["retry_minutes"] = json!(1);
+            let mut tx = app.db.begin().await?;
+            sqlx::query(
+                "UPDATE test_boxes SET state='needs_look',look=coalesce(look,'{}')||$2
+                    ||jsonb_build_object('at',extract(epoch FROM now())::bigint) WHERE machine_id=$1",
+            )
+            .bind(self.machine)
+            .bind(look)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE box_blocks SET tried=tried||$2 WHERE machine_id=$1 AND closed_at IS NULL",
+            )
+            .bind(self.machine)
+            .bind(json!(log.tried))
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            log.saved = log.tried.len();
+        }
+        match power::restart(app, &vm, self.target).await? {
+            None => return Ok(false),
+            Some(Err(stop)) => log.tried(stop.message().into()),
+            Some(Ok(())) => {}
+        }
+        // No command survives it.
+        self.uncertain = false;
+        Ok(true)
     }
 
     async fn stop(

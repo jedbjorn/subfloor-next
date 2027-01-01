@@ -113,6 +113,14 @@ pub(crate) trait Act: Send + Sync {
     fn act(&self, args: Args) -> Acting<'_>;
 }
 
+/// What the host has to add once a turn marked everything, in the same session.
+pub(crate) trait Follow: Send + Sync {
+    /// `said`: the turn's message. None: nothing to add.
+    fn follow<'a>(&'a self, grant: &'a Grant, said: &'a str) -> Following<'a>;
+}
+
+pub(crate) type Following<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+
 /// Where the person reads what an act did.
 #[derive(Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -320,6 +328,8 @@ pub(crate) struct Grant {
     acts: Vec<Arc<dyn Act>>,
     /// One act at a time, in order.
     order: Arc<tokio::sync::Mutex<()>>,
+    follow: Option<Arc<dyn Follow>>,
+    followed: Arc<AtomicBool>,
     /// It was asked for what is missing, and what it had said by then.
     asked: Arc<AtomicBool>,
     said: Arc<Mutex<String>>,
@@ -337,6 +347,8 @@ impl Grant {
             kinds: Vec::new(),
             acts: Vec::new(),
             order: Arc::default(),
+            follow: None,
+            followed: Arc::default(),
             asked: Arc::default(),
             said: Arc::default(),
             answers: Default::default(),
@@ -375,6 +387,12 @@ impl Grant {
         .await?;
         self.kinds.push(kind::<M>());
         Ok(self)
+    }
+
+    /// Say this once the turn marked everything.
+    pub(crate) fn then(mut self, follow: Arc<dyn Follow>) -> Self {
+        self.follow = Some(follow);
+        self
     }
 
     /// Let the turn do this.
@@ -418,9 +436,16 @@ impl Grant {
     pub(crate) fn fresh(&self) -> Self {
         Self {
             asked: Arc::default(),
+            followed: Arc::default(),
             said: Arc::default(),
             ..self.clone()
         }
+    }
+
+    /// What the turn had said when the host added something (`Follow`).
+    pub(crate) fn followed(&self) -> Option<String> {
+        let followed = self.followed.load(Ordering::Relaxed);
+        followed.then(|| self.said.lock().expect("a turn's words").clone())
     }
 
     /// What is marked now.
@@ -720,15 +745,30 @@ impl Grant {
         Ok(())
     }
 
-    /// The model of the turn before this one and what was said. None: there
-    /// was none.
-    pub(crate) async fn before(&self) -> Result<Option<(Lead, String)>> {
+    /// Keep what the turn said so far, in case it is cut off from here on.
+    async fn keep(&self, said: &str) -> Result<()> {
+        sqlx::query("UPDATE runs SET marks=marks||jsonb_build_object('said',$2::text) WHERE id=$1")
+            .bind(self.run)
+            .bind(said.replace('\0', ""))
+            .execute(&self.app.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The model of the turn before this one, what was said and whether it
+    /// was cut off. None: there was none.
+    pub(crate) async fn before(&self) -> Result<Option<(Lead, String, bool)>> {
         let marks = self.all().await?;
         if marks["lead"].is_null() {
             return Ok(None);
         }
         let said = marks["said"].as_str().unwrap_or_default().to_owned();
-        Ok(Some((serde_json::from_value(marks["lead"].clone())?, said)))
+        let open = marks["open"] == true;
+        Ok(Some((
+            serde_json::from_value(marks["lead"].clone())?,
+            said,
+            open,
+        )))
     }
 
     /// Take over what an earlier row of this same step marked about the same
@@ -767,6 +807,21 @@ impl Grant {
         Ok(())
     }
 
+    /// Give `M` anew where it was marked whole without what belongs beside it
+    /// now: an earlier version had turns of their own for that.
+    pub(crate) async fn renew<M: Mark>(&self, beside: &[&str]) -> Result<()> {
+        let marks = self.all().await?;
+        let whole = typed::<M>(&marks[M::WORD]["mark"]).is_some_and(|m| m.whole());
+        if whole && beside.iter().any(|word| marks[word].is_null()) {
+            sqlx::query("UPDATE runs SET marks=marks-$2::text WHERE id=$1")
+                .bind(self.run)
+                .bind(M::WORD)
+                .execute(&self.app.db)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn missing(&self) -> Result<Option<String>> {
         let marks = self.all().await?;
         let missing: Vec<_> = (self.kinds.iter())
@@ -788,8 +843,8 @@ impl Grant {
 
 const INPUT: &str = "Put each text in quotes. For a long one write - in its place and give it on standard input, or --file PATH.";
 
-/// A turn is about to end with `answer`. When something is still to be marked
-/// it goes on once, with the message this returns.
+/// A turn is about to end with `answer`. When something is still to be marked,
+/// or the host has something to add, it goes on once with what this returns.
 pub(crate) async fn ask(job: &Job, answer: &str) -> Result<Option<String>> {
     match &job.marks {
         Some(grant) => question(grant, answer).await,
@@ -798,17 +853,28 @@ pub(crate) async fn ask(job: &Job, answer: &str) -> Result<Option<String>> {
 }
 
 async fn question(grant: &Grant, answer: &str) -> Result<Option<String>> {
-    if grant.asked.load(Ordering::Relaxed) {
-        return Ok(None);
-    }
-    let Some(missing) = grant.missing().await? else {
-        return Ok(None);
+    let text = match grant.missing().await? {
+        Some(_) if grant.asked.swap(true, Ordering::Relaxed) => return Ok(None),
+        Some(missing) => format!(
+            "{missing} Do not do the work again. The app reads nothing in your message: only the command counts."
+        ),
+        None => {
+            let Some(follow) = &grant.follow else {
+                return Ok(None);
+            };
+            if grant.followed.swap(true, Ordering::Relaxed) {
+                return Ok(None);
+            }
+            grant.keep(&grant.words(answer.trim().to_owned())).await?;
+            match follow.follow(grant, answer).await {
+                Some(text) => text,
+                None => return Ok(None),
+            }
+        }
     };
-    grant.asked.store(true, Ordering::Relaxed);
-    *grant.said.lock().expect("a turn's words") = answer.trim().to_owned();
-    Ok(Some(format!(
-        "{missing} Do not do the work again. The app reads nothing in your message: only the command counts."
-    )))
+    let said = grant.words(answer.trim().to_owned());
+    *grant.said.lock().expect("a turn's words") = said;
+    Ok(Some(text))
 }
 
 /// Whether a turn may end without a word: what it decides is its mark, and

@@ -40,6 +40,7 @@ pub(crate) mod remote;
 pub(crate) mod reuse;
 mod scratch;
 mod taps;
+pub(crate) use taps::Calls;
 #[cfg(test)]
 mod tests;
 
@@ -455,6 +456,7 @@ struct Progress {
     context: std::sync::Mutex<crate::compaction::Reading>,
     /// The run this step belongs to, for exposure findings from any task.
     scope: detect::Scope,
+    calls: std::sync::Mutex<taps::Calls>,
 }
 
 impl Progress {
@@ -468,7 +470,13 @@ impl Progress {
             reset: std::sync::atomic::AtomicI64::new(0),
             context: Default::default(),
             scope: detect::current(),
+            calls: Default::default(),
         }
+    }
+
+    /// The agent called one of its tools.
+    fn called(&self, count: impl FnOnce(&mut taps::Calls)) {
+        count(&mut self.calls.lock().expect("a turn's calls"));
     }
 
     /// Hand text that reached the agent's context to the exposure scanner.
@@ -825,6 +833,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     reply.telemetry.peak_rss(peak.kb());
     reply.telemetry.context = progress.take_context();
+    reply.telemetry.calls = Some(*progress.calls.lock().expect("a turn's calls"));
     if let Some(window) = reply.telemetry.context.window {
         crate::compaction::learn(&job.provider, job.model.as_deref(), window);
     }

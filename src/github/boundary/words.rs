@@ -123,7 +123,7 @@ pub(crate) async fn save(
     };
     let held = |text: &str| !check.find(text, &mut StandIns::default()).is_empty();
     // Those the server makes itself count too.
-    let own = "you@example.com my-server.example.ts.net my-tailnet /home/you \
+    let own = "example@example.com server.example.ts.net /home/example \
         Subfloor Next <server@subfloornext.local> DEV 1 <dev1-example@subfloornext.local> \
         Co-authored-by: PLN 1 REV 1 ADM DevOps";
     if held(own) {
