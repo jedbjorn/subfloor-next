@@ -62,10 +62,11 @@ def stranger(tmp):
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     folder = suite.stdout.readline().strip()
     agent = subprocess.Popen(["/usr/bin/bwrap", "--unshare-user", "--unshare-pid", "--die-with-parent", "--dev-bind",
-                              "/", "/", "--tmpfs", folder, "sleep", "60"], env={"PATH": "/usr/bin:/bin"})
+                              "/", "/", "--tmpfs", folder, "sh", "-c", "echo ready; exec sleep 60"],
+                             stdout=subprocess.PIPE, text=True, env={"PATH": "/usr/bin:/bin"})
     try:
-        while b"sleep" not in Path(f"/proc/{agent.pid}/cmdline").read_bytes():
-            time.sleep(.02)
+        # Said from inside: a sandbox still being set up makes the folder again.
+        assert agent.stdout.readline() == "ready\n"
         suite.communicate("\n", timeout=30)
         assert suite.returncode == 0 and not Path(folder).exists() and agent.poll() is None, (suite.returncode, agent.poll())
     finally:
