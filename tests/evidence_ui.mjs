@@ -1,9 +1,7 @@
 // Run only through integration.py --evidence-ui on the disposable local host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
 const { project, name, totals, export: exportCard, spec } = JSON.parse(json)
 const url = 'http://127.0.0.1:' + port
@@ -11,10 +9,7 @@ const wide = { width: 1920, height: 1080 }
 const narrow = { width: 640, height: 900 }
 const names = ['clip.webm', 'notes.md', 'proof.png', 'slides.html']
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({ viewport: wide, reducedMotion: 'reduce' })
 page.setDefaultTimeout(7500)

@@ -108,12 +108,15 @@ export async function contextIntegrity(browser, page, url, fixture) {
     const { id: winner } = await receipt.json()
     const selected = second.locator('article.record').filter({ hasText: 'Selected Unicode rule' })
     await selected.getByText('Active').waitFor()
+    // The save changes the title and leaves the replacement where the decision was.
+    await dialog.getByLabel('Feature title', { exact: true }).fill('Unicode entry, by cluster')
     await dialog.getByRole('button', { name: 'Save changes' }).click()
-    await dialog.getByRole('alert').filter({ hasText: 'Reopen' }).waitFor()
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'))
     await page.goto(board)
     await dialog.getByRole('button', { name: 'View decisions · 1' }).waitFor()
     const before = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
-    assert.deepEqual(before.features.find(f => f.id === feature).decisions, [winner])
+    const saved = before.features.find(f => f.id === feature)
+    assert.deepEqual([saved.title, saved.decisions], ['Unicode entry, by cluster', [winner]])
     // Its owner retires it: out of force at once, on every open page.
     const entry = url + '/api/entries/' + winner
     const { revision } = (await (await second.request.get(entry)).json()).entry
@@ -123,7 +126,7 @@ export async function contextIntegrity(browser, page, url, fixture) {
     const plan = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
     assert(!plan.features.find(f => f.id === feature).decisions.includes(winner))
   } finally { await second.close() }
-  console.log('✓ Two browser tabs observe replacement, stale editor rejection and live feature refresh on Retire')
+  console.log('✓ Two browser tabs observe replacement, an edit beside it and live feature refresh on Retire')
 
   // One person's agents can save in bursts. An open screen shows the end of
   // it without reloading for every save.

@@ -1,6 +1,7 @@
 """Real scheduler and fixture-provider requests against a disposable guest."""
 from pathlib import Path
 import shutil
+from waiting import until
 
 # No package manager, user install or network call outside this guest directory.
 INSTALL = r"""#!/bin/sh
@@ -64,7 +65,7 @@ def exercise(h, box):
             (state / "fail").touch()
         api("server/turns", {"turns": limit})
         run = box.start(action)
-        box.until((state / "working").exists, "guest package installation", 45)
+        until((state / "working").exists, "guest package installation", 45)
         # One requesting DEV, no polling turns or personal slot for repair.
         line = api("server/turns")
         assert (line["turns"], line["running"]) == (limit, 1), line

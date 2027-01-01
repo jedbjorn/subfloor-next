@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 import uuid
 
-import attach
+from waiting import ended, until
 
 GUIDE = "Kinds: quick-fix (you build it, in one turn)"
 PLANS = "You start new work once the person and you agree on its spec."
@@ -42,15 +42,8 @@ def exercise(h, project, fresh):
     def chat(cid, project_id=pid):
         return api(f"state?conversation={cid}&project={project_id}")["runs"]
 
-    def finished(run, project_id=pid, expect="complete", timeout=40):
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            for row in chat(run["conversation_id"], project_id):
-                if row["id"] == run["id"] and row["status"] not in ("queued", "running"):
-                    assert row["status"] == expect, row
-                    return row
-            time.sleep(.1)
-        raise AssertionError(f"{run} did not finish")
+    def finished(run, project_id=pid, expect="complete", timeout=60):
+        return ended(lambda: next(r for r in chat(run["conversation_id"], project_id) if r["id"] == run["id"]), expect, timeout)
 
     def turn(role, prompt, project_id=pid, cid=None, expect="complete", **extra):
         body = {"kind": "ask", "prompt": prompt, "request_id": str(uuid.uuid4()), **extra}
@@ -263,10 +256,7 @@ def exercise(h, project, fresh):
           to_project,to_role,owner_login,kind,body,wake)
         SELECT gen_random_uuid(),'Work',1,'{pid}','DEV',id,'{pid}','ADM','local','request','Go ahead.
 {unseen(mini)}',true FROM c RETURNING id""").splitlines()[0]
-    until = time.monotonic() + 40
-    while (woken := sql(f"SELECT status FROM runs WHERE role_message='{message}'")) in ("", "queued", "running"):
-        assert time.monotonic() < until, woken
-        time.sleep(.1)
+    woken = until(lambda: (woken := sql(f"SELECT status FROM runs WHERE role_message='{message}'")) not in ("", "queued", "running") and woken, timeout=40)
     said = sql(f"SELECT answer FROM runs WHERE role_message='{message}'")
     assert "Mini-sprint not started: only in a turn the person's own message began. Ask them." in said, said
     assert count("kind<>'ask'") == runs
@@ -280,11 +270,8 @@ def exercise(h, project, fresh):
         {"question": "How should the report open?", "options": [{"label": "Summary first"}, {"label": "Go ahead, finish now"}]}]}]}}))
     def quick(ask):
         run = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "prompt": ask})
-        until = time.monotonic() + 20
         asks = f" AND EXISTS(SELECT FROM waiting_questions WHERE run_id='{run['id']}')" if ask == question else ""
-        while sql(f"SELECT count(*) FROM runs WHERE input_open AND id='{run['id']}'{asks}") != "1":
-            assert time.monotonic() < until, "the turn never listened"
-            time.sleep(.05)
+        until(lambda: sql(f"SELECT count(*) FROM runs WHERE input_open AND id='{run['id']}'{asks}") == "1", "the turn to listen")
         return run
 
     def passes_on(run, text, answers=None):
@@ -305,10 +292,7 @@ def exercise(h, project, fresh):
     (h.fixture_home / "asks.json").write_text(json.dumps({question: {"dev": True, "steps": [{"questions": [
         {"question": q, "options": [{"label": "Yes"}, {"label": "No"}]} for q in ("Wide?", "Long?")][:n]} for n in (1, 2)]}}))
     run = quick(question)
-    until = time.monotonic() + 20
-    while sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") != "3":
-        assert time.monotonic() < until, "it never asked all"
-        time.sleep(.05)
+    until(lambda: sql(f"SELECT count(*) FROM waiting_questions WHERE run_id='{run['id']}'") == "3", "it never asked all", timeout=20)
     unknown = passes_on(run, "Yes", "Q99999")
     assert "That is not an open question there." in unknown, unknown
     assert ": DEV gets it in the turn" in passes_on(run, "Use the metric system and finish now")
@@ -381,13 +365,8 @@ def exercise(h, project, fresh):
     linked = inside["launch"]["launched"]
 
     def observe(step):
-        timeout = time.monotonic() + 30
-        while time.monotonic() < timeout:
-            if sql(f"SELECT count(*) FROM runs WHERE parent_run='{linked['id']}' AND step='{step}' AND subagent_live") == "1":
-                break
-            time.sleep(.08)
-        else:
-            raise AssertionError((step, sql(f"SELECT status,progress FROM runs WHERE id='{linked['id']}'")))
+        until(lambda: sql(f"SELECT count(*) FROM runs WHERE parent_run='{linked['id']}' AND step='{step}' AND subagent_live") == "1",
+              lambda: (step, sql(f"SELECT status,progress FROM runs WHERE id='{linked['id']}'")))
         now = api("state?conversation=" + inside["conversation_id"])
         assert [a for a in now["agent_history"] if a["role"] in ("DEV", "REV")] == histories
         names = [a for a in now["agent_work"] if a["role"] in ("DEV","REV")]
@@ -436,14 +415,9 @@ def exercise(h, project, fresh):
     polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header."}))
     assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
     waiting = polish["launch"]["launched"]["id"]
-    until = time.monotonic() + 15
-    while time.monotonic() < until:
-        rows = sql(f"""SELECT a.state,coalesce(a.lane,0),b.running,b.outstanding
+    rows = until(lambda: sql(f"""SELECT a.state,coalesce(a.lane,0),b.running,b.outstanding
             FROM work_activity a JOIN subagent_activity b ON a.run_id=b.work_id
-            WHERE a.run_id='{waiting}' AND a.stage='develop'""")
-        if rows:
-            break
-        time.sleep(.1)
+            WHERE a.run_id='{waiting}' AND a.stage='develop'"""))
     assert rows == "queued|0|0|1", rows
     state = api("state?conversation=" + polish["conversation_id"])
     assert not next(m for m in state["mini_sprints"] if m["id"] == waiting).get("subagents")
@@ -496,10 +470,7 @@ def exercise(h, project, fresh):
     # one such look.
     sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{pid}'")
     held = waits()
-    until = time.monotonic() + 30
-    while sql(f"SELECT count(*) FROM runs WHERE parent_run='{held}' AND step='review' AND status='running'") != "1":
-        assert time.monotonic() < until, sql(f"SELECT status,progress FROM runs WHERE '{held}' IN (id::text,parent_run::text)")
-        time.sleep(.1)
+    until(lambda: sql(f"SELECT count(*) FROM runs WHERE parent_run='{held}' AND step='review' AND status='running'") == "1", lambda: sql(f"SELECT status,progress FROM runs WHERE '{held}' IN (id::text,parent_run::text)"))
     sql("""CREATE FUNCTION slow_answer() RETURNS trigger LANGUAGE plpgsql AS
            $$ BEGIN PERFORM pg_sleep(.7); RETURN NULL; END $$;
            CREATE TRIGGER slow_answer AFTER UPDATE OF merge_deploys ON projects FOR EACH ROW EXECUTE FUNCTION slow_answer()""")

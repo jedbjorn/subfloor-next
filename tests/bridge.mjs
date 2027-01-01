@@ -1,11 +1,9 @@
 // Driven by integration.py --bridge-ui. Only loopback and the disposable fixture's private socket.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, other, guest, repo, vm, spare, local, check } = JSON.parse(payload)
 const url = 'http://127.0.0.1:' + port
@@ -13,8 +11,7 @@ const env = 'projects/' + project + '/environments'
 const projectURL = '/?project=' + project + '&tab=admin&admin=Environments'
 const guestURL = 'https://subfloor.example.ts.net' + projectURL
 const serverURL = url + '/?project=' + other + '&tab=admin&admin=Server'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1440, height: 1040 }
 const phone = { width: 390, height: 844 }
 const narrow = { width: 320, height: 700 }

@@ -13,6 +13,7 @@ use crate::{
     App,
     conductor::parallel,
     github::watch::secs,
+    loops::{Later, On, run_loop},
     runner::{self, follow, keep, kept},
     vault::scrub,
 };
@@ -30,7 +31,7 @@ use uuid::Uuid;
 /// How often the server looks, and how long it leaves a folder it could not
 /// clear away alone, doubling up to 32 times.
 const LOOK: f64 = 60.0;
-const RETRY: f64 = 300.0;
+const RETRY: (f64, f64) = (300.0, 9600.0);
 const DAY: f64 = 86_400.0;
 /// Closing a chat leaves this interval and the compatible session alone.
 const QUIET: f64 = 7.0 * DAY;
@@ -285,8 +286,8 @@ impl Facts {
 /// What the worker remembers between looks. A restart only looks again.
 #[derive(Default)]
 struct Memory {
-    /// Folders it could not clear away: when to try again, and how often it did.
-    later: HashMap<Uuid, (Instant, u32)>,
+    /// Folders it could not clear away.
+    later: Later,
     /// By run: where the default branch was, and the commit with its tree.
     seen: HashMap<Uuid, (Vec<String>, Option<String>)>,
     /// In this look: where each project's default branch is.
@@ -327,34 +328,33 @@ impl Memory {
     }
 
     fn failed(&mut self, id: Uuid) {
-        let (when, tries) = self.later.entry(id).or_insert((Instant::now(), 0));
-        *when = Instant::now() + Duration::from_secs_f64(secs(RETRY) * f64::from(1 << *tries));
-        *tries = (*tries + 1).min(5);
-    }
-
-    fn waits(&self, id: Uuid) -> bool {
-        self.later
-            .get(&id)
-            .is_some_and(|(when, _)| *when > Instant::now())
+        self.later.failed(id, secs(RETRY.0), secs(RETRY.1), None);
     }
 }
 
-pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let mut memory = Memory::default();
-    loop {
-        tokio::select! {
-            biased;
-            _ = stop.wait_for(|s| *s) => return,
-            result = look(&app, &mut memory) => if let Err(error) = result {
-                eprintln!("Could not look after the worktrees: {error:#}");
-            },
-        }
-        tokio::select! {
-            _ = stop.wait_for(|s| *s) => return,
-            () = WAKE.notified() => {}
-            () = tokio::time::sleep(Duration::from_secs_f64(secs(LOOK).max(0.2))) => {}
-        }
-    }
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "The worktrees",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        Memory::default(),
+        |app, stop, memory| {
+            Box::pin(async move {
+                // Nothing waits for a long removal when the server stops.
+                tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|s| *s) => {}
+                    result = look(app, memory) => result?,
+                }
+                Ok(Duration::from_secs_f64(secs(LOOK).max(0.2)))
+            })
+        },
+    )
+    .await;
 }
 
 async fn look(app: &App, memory: &mut Memory) -> Result<()> {
@@ -381,12 +381,12 @@ async fn look(app: &App, memory: &mut Memory) -> Result<()> {
     }
     let known = facts(&app.db, &chats).await?;
     for chat in &known {
-        if memory.waits(chat.id) {
+        if memory.later.waits(chat.id) {
             continue;
         }
         match tidy(app, memory, chat).await {
             Ok(()) => {
-                memory.later.remove(&chat.id);
+                memory.later.done(chat.id);
             }
             Err(error) => {
                 eprintln!("Kept the worktree of chat {} for now: {error:#}", chat.id);
@@ -400,7 +400,7 @@ async fn look(app: &App, memory: &mut Memory) -> Result<()> {
     .fetch_all(&app.db)
     .await?;
     for chat in facts(&app.db, &saved).await? {
-        if !memory.waits(chat.id)
+        if !memory.later.waits(chat.id)
             && let Err(error) = settle(app, memory, &chat).await
         {
             eprintln!(
@@ -414,7 +414,7 @@ async fn look(app: &App, memory: &mut Memory) -> Result<()> {
         .bind(&chats)
         .fetch_all(&app.db)
         .await?;
-    chats.retain(|id| !there.contains(id) && !memory.waits(*id));
+    chats.retain(|id| !there.contains(id) && !memory.later.waits(*id));
     orphans(app, memory, &root, chats).await?;
     sqlx::query(
         "DELETE FROM worktree_leftovers WHERE patch IS NOT NULL AND saved_at<now()-interval '30 days'",

@@ -4,12 +4,11 @@ Each value is the project's own, else the global one, else the suggested one.
 Two projects, a second person, and an upgrade of saved settings."""
 from pathlib import Path
 import json
-import os
 import subprocess
-import time
 import uuid
 
 from defaults import DIRECT, QUALITY
+from waiting import until
 
 # What the release suggests for a sprint, in the shape somebody saves it.
 BUILT_IN_SPRINT = dict(QUALITY)
@@ -120,9 +119,11 @@ def exercise(h, project, fresh):
 
     assert part(own(), "quick") == (DIRECT, "suggested") and part(own(), "review_rounds") == (5, "suggested")
     assert part(own(), "sprint") == (None, "suggested")
-    stale = state()["global_delivery"]
-    everywhere(quick=QUALITY, sprint=SPRINT, review_rounds=2)
-    api("defaults/delivery", dict(user=h.OWNER, expected=stale, defaults=dict(quick=DIRECT)), status=409)
+    earlier = state()["global_delivery"]
+    everywhere(quick=DIRECT)
+    # The last save wins, also from a client that still sends what it read.
+    api("defaults/delivery", dict(user=h.OWNER, expected=earlier,
+        defaults=dict(quick=QUALITY, sprint=SPRINT, review_rounds=2)))
     for pid in (a, b):
         assert part(own(pid), "quick") == (QUALITY, "global") and part(own(pid), "review_rounds") == (2, "global")
         assert part(own(pid), "sprint") == (SPRINT, "global") and part(own(pid), "medium") == (DIRECT, "suggested")
@@ -272,13 +273,6 @@ def exercise(h, project, fresh):
     print("✓ A changed global reviewer disarms maintenance events of the projects that use it", flush=True)
 
     upgrade(h, a, b)
-
-
-def until(found, what, seconds=30):
-    end = time.monotonic() + seconds
-    while not found():
-        assert time.monotonic() < end, what
-        time.sleep(.1)
 
 
 def upgrade(h, a, b):

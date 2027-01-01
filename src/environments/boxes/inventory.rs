@@ -5,19 +5,66 @@ use crate::{
     App,
     changes::{About, What},
     environments::Tx,
+    loops::REST,
     runner::boxes as transport,
+    scheduler::LOOK,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::time::Instant;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 static SCAN: Mutex<()> = Mutex::const_new(());
 
+/// Ask Tailscale every few seconds and the database only when its answer is
+/// another one, or now and then. Never ends.
+pub(super) async fn watch(app: &App) {
+    let mut known: Option<(Value, Instant)> = None;
+    loop {
+        let status = transport::status().await;
+        let now = status.as_ref().ok().map(facts);
+        let same = match (&now, &known) {
+            (Some(now), Some((then, at))) => now == then && at.elapsed() < REST,
+            (None, _) => true,
+            _ => false,
+        };
+        if !same {
+            match observed(app, status).await {
+                Ok(()) => known = now.map(|now| (now, Instant::now())),
+                Err(e) => eprintln!("Test box inventory unavailable: {e}"),
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// What `reconcile` reads of an answer: the rest counts bytes and minutes.
+fn facts(status: &Value) -> Value {
+    const READ: [&str; 7] = [
+        "ID",
+        "HostName",
+        "DNSName",
+        "TailscaleIPs",
+        "OS",
+        "Tags",
+        "Online",
+    ];
+    let peers = status["Peer"].as_object().into_iter().flatten();
+    let peers: Vec<Value> = peers
+        .map(|(_, node)| READ.iter().map(|key| node[*key].clone()).collect())
+        .collect();
+    json!([status["BackendState"], status["Self"]["ID"], peers])
+}
+
 /// Serialize observations so an older result cannot reinstate a withdrawn
 /// tag. No guest operation or first-contact probe is needed to join.
 pub(crate) async fn refresh(app: &App) -> sqlx::Result<()> {
+    observed(app, transport::status().await).await
+}
+
+async fn observed(app: &App, status: anyhow::Result<Value>) -> sqlx::Result<()> {
     let _scan = SCAN.lock().await;
-    if observe_status(&app.db, transport::status().await).await? {
+    if observe_status(&app.db, status).await? {
         app.changed_in(What::about(About::Machines));
         lease::poke();
     }
@@ -232,7 +279,6 @@ async fn observe(
 mod tests {
     use super::*;
     use crate::test_db::Cluster;
-    use serde_json::json;
 
     #[tokio::test]
     async fn upgrade_repairs_test_box_pool() -> sqlx::Result<()> {

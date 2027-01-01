@@ -270,6 +270,6 @@ def exercise(h, project, fresh):
     assert h.cli("diagnostics", "clear", pid)["ok"]
     assert h.sql("SELECT (SELECT count(*) FROM runs),(SELECT count(*) FROM model_usage),"
                  "(SELECT count(*) FROM background_jobs)") == "0|0|0"
-    for log in (h.state.parent / "diagnostics.log", h.state / "postgres.log"):
+    for log in (h.state.parent / "daemon.log", h.state / "postgres.log"):
         assert not any(x in log.read_text() for x in (MARK, "27.91.18", "9999.0.0"))
     print("✓ Bounded payload-free audit and logs, no chat, provider or background job", flush=True)

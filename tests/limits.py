@@ -3,6 +3,7 @@ running sprint can be switched by the operator or, on their word, by PLN."""
 import subprocess
 import time
 from pathlib import Path
+from waiting import until
 
 
 def exercise(h, project):
@@ -49,10 +50,7 @@ def exercise(h, project):
 
     def woken(row, timeout=30):
         """The worker resumes a paused step on its own within a few seconds."""
-        until = time.monotonic() + timeout
-        while current(row)["status"] == "blocked":
-            assert time.monotonic() < until, "still paused"
-            time.sleep(.5)
+        until(lambda: current(row)["status"] != "blocked", "still paused", timeout=timeout)
         return wait(row, "verified", timeout=120)
 
     def number(row):
@@ -85,7 +83,7 @@ def exercise(h, project):
     row = paused(launch("Fix addition. LIMIT_DEV_CLAUDE_MID"), "DEV", "claude")
     question = row["question"]
     assert question.startswith("DEV paused: Claude Code usage limit until "), question
-    assert question.endswith(" UTC. Continue with another model, or wait and it resumes by itself."), question
+    assert question.endswith(" UTC. It goes on by itself then, or now on another model."), question
     assert row["delivery"]["paused"]["reset_at"] > time.time() + 3000
     assert not row["delivery"]["rounds"]
     subprocess.run(["node", "tests/limits.mjs", str(h.port), pid, row["id"], fell["id"]], check=True)
@@ -116,7 +114,7 @@ def exercise(h, project):
     row = paused(launch("Fix addition. LIMIT_DEV_CLAUDE_START LIMIT_RESET_UNKNOWN"), "DEV", "claude")
     assert row["question"].startswith("DEV paused: Claude Code hit its usage limit and did not say when it resets. "
                                       "It tries again by itself at "), row["question"]
-    assert row["question"].endswith(" UTC, or continue with another model."), row["question"]
+    assert row["question"].endswith(" UTC, or goes on now on another model."), row["question"]
     assert 600 < row["resume_ms"] / 1000 - time.time() <= 900, row["resume_ms"]
     assert "reset_at" not in row["delivery"]["paused"]
     answer(row, {"choice": "wait"})
@@ -192,10 +190,7 @@ def exercise(h, project):
         before = written()
         row = launch("Fix addition. SWITCH_HOLD" + (" hold for steering" if steering else ""))
         h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
-        end = time.monotonic() + 25
-        while not written() - before:
-            assert time.monotonic() < end, "the step wrote nothing"
-            time.sleep(.1)
+        until(lambda: written() - before, "the step wrote nothing", timeout=25)
         return row
 
     # Stop the running step and continue it on the pick, in the same checkout.

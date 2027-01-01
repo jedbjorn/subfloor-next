@@ -13,27 +13,12 @@ import uuid
 
 import git_push
 import pr_watch
+from waiting import until
 
 REPO = git_push.REPO
 TESTS = pr_watch.TESTS
 ALLOWED = git_push.ALLOWED
 run_check = pr_watch.run_check
-LOG = []
-
-
-def until(check, timeout=20, step=0.03, what="condition"):
-    try:
-        return pr_watch.until(check, timeout, step, what)
-    except AssertionError:
-        # The server's own words about merges, to say why it waited.
-        lines = LOG[0].read_text(errors="replace").splitlines() if LOG else []
-        print("\n".join([line for line in lines if "erge" in line or "panic" in line][-30:]), flush=True)
-        if LOG:
-            print(LOG[1]("SELECT number,state,draft,head_sha,observed_head,ci_state,ci_head,mergeable_state,merge_wait,"
-                         "merge_next_at,merge_checked_at,next_poll_at,failure_class FROM pull_requests ORDER BY number"))
-            print(LOG[1]("SELECT pull_request,state,checkout,note,next_follow_at,followed_at FROM merges"))
-            print(LOG[1]("SELECT kind,pr_id,sprint_run_id,via,revoked_at FROM merge_grants"))
-        raise
 
 
 def install(h):
@@ -53,7 +38,6 @@ def exercise(h, project, fresh):
     path = "projects/" + project["id"]
     settings = path + "/github"
     seen = []
-    LOG.extend([root / "daemon.log", h.sql])
 
     def api(*args, **kwargs):
         result = request(*args, **kwargs)
@@ -83,7 +67,7 @@ def exercise(h, project, fresh):
     def waits(run, wait, reason=None):
         try:
             return until(lambda: (m := merge_of(run))["wait"] == wait and (reason is None or m["reason"] == reason)
-                         and m, what=wait)
+                         and m, wait)
         except AssertionError:
             print(json.dumps(view(run)), flush=True)
             raise
@@ -118,7 +102,7 @@ def exercise(h, project, fresh):
         pr = h.sql(f"SELECT id FROM pull_requests WHERE run_id='{run['id']}'")
         start = int(h.sql(f"SELECT count(*) FROM pr_transitions WHERE pull_request='{pr}'"))
         count = len(watch_reads(run))
-        until(lambda: len(watch_reads(run)) >= count + reads, what="watcher reads")
+        until(lambda: len(watch_reads(run)) >= count + reads, "watcher reads")
         time.sleep(0.2)
         return start
 
@@ -167,7 +151,7 @@ def exercise(h, project, fresh):
     # Nothing merges without a grant, however green.
     pull = open_pr(first, [green()])
     number = pull["number"]
-    until(lambda: (v := view(first))["checks"]["state"] == "green" and v["mergeable"] == "clean", what="green")
+    until(lambda: (v := view(first))["checks"]["state"] == "green" and v["mergeable"] == "clean", "green")
     settle(first)
     assert merge_of(first) == {"grant": None, "wait": None, "reason": None, "merge": None}
     assert not merged_calls() and grants() == 0
@@ -205,7 +189,7 @@ def exercise(h, project, fresh):
     # A revoked grant does not merge.
     policy("required", [TESTS])
     script(number, [{"checks": [run_check("Tests", "in_progress")], "mergeable": "clean"}])
-    until(lambda: view(first)["checks"]["state"] == "pending", what="pending before the grant")
+    until(lambda: view(first)["checks"]["state"] == "pending", "pending before the grant")
     granted = grant(number)["merge"]
     assert granted["grant"]["kind"] == "pr" and granted["grant"]["by_owner"] and granted["grant"]["via"] == "button"
     assert granted == grant(number)["merge"], "granting again is the same grant"
@@ -213,14 +197,14 @@ def exercise(h, project, fresh):
     revoked = api(f"{path}/pull-requests/{number}/merge/revoke", {})["merge"]
     assert revoked["grant"] is None and revoked["wait"] is None
     script(number, [green()])
-    until(lambda: view(first)["checks"]["state"] == "green", what="green after revoke")
+    until(lambda: view(first)["checks"]["state"] == "green", "green after revoke")
     settle(first)
     assert not merged_calls() and merge_of(first)["grant"] is None
     print("✓ A revoked grant does not merge.", flush=True)
 
     # Each waiting reason, in a few words; the work is never failed.
     script(number, [{"checks": [run_check("Tests", "in_progress")], "mergeable": "clean"}])
-    until(lambda: view(first)["checks"]["state"] == "pending", what="pending")
+    until(lambda: view(first)["checks"]["state"] == "pending", "pending")
     cli = h.cli("merge", project["id"], f"#{number}")
     assert cli["merge"]["grant"]["via"] == "cli"
     waits(first, "checks_running")
@@ -263,11 +247,11 @@ def exercise(h, project, fresh):
     api(f"{path}/pull-requests/{number}/merge/revoke", {})
     policy("advisory")
     script(number, [{"checks": [run_check("Tests", conclusion="failure")], "mergeable": "clean", "title": "Fix addition"}])
-    until(lambda: (v := view(first))["head"] == pull["head"] and v["checks"]["state"] == "red", what="advisory red")
+    until(lambda: (v := view(first))["head"] == pull["head"] and v["checks"]["state"] == "red", "advisory red")
     refused = len(merged_calls())
     commanded = api(path + "/merge-command", {"text": f"Merge #{number}.", "request_id": str(uuid.uuid4())})
     assert commanded["merge"]["grant"]["via"] == "chat"
-    done = until(lambda: (m := merge_of(first))["merge"] and m["merge"]["state"] == "merged" and m, what="merged")
+    done = until(lambda: (m := merge_of(first))["merge"] and m["merge"]["state"] == "merged" and m, "merged")
     merge_sha = done["merge"]["sha"]
     assert main_tip() == merge_sha
     assert git_push.git("--git-dir", str(remote), "log", "-1", "--format=%s", merge_sha) == f"Fix addition (#{number})"
@@ -285,18 +269,17 @@ def exercise(h, project, fresh):
 
     # After the merge: the sf/ branch is gone, the checkout follows, and the
     # integration check runs for the merge commit by itself.
-    followed = until(lambda: (m := merge_of(first)["merge"])["integration"] and m["checkout"] and m, timeout=40,
-                     what="follow-up")
+    followed = until(lambda: (m := merge_of(first)["merge"])["integration"] and m["checkout"] and m, "follow-up", timeout=40)
     assert followed["branch_deleted"] and followed["checkout"] == "updated", followed
     assert deleted_log.read_text().splitlines() == [pull["branch"]]
     assert not git_push.git("--git-dir", str(remote), "branch", "--list", pull["branch"])
     assert git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "refs/subfloor/base/main") == merge_sha
     assert git(repo, "symbolic-ref", "--short", "HEAD") == "main" and not git(repo, "status", "--porcelain")
     check = until(lambda: (m := merge_of(first)["merge"])["integration"]["status"] in ("passed", "failed", "blocked")
-                  and m["integration"], timeout=60, what="integration check")
+                  and m["integration"], "integration check", timeout=60)
     row = h.sql(f"SELECT status,number,commit_id FROM acceptance_checks WHERE id='{check['id']}'")
     assert row == f"passed|{number}|{merge_sha}", (row, h.sql(f"SELECT detail FROM acceptance_checks WHERE id='{check['id']}'"))
-    until(lambda: view(first)["state"] == "merged", what="watcher saw merged")
+    until(lambda: view(first)["state"] == "merged", "watcher saw merged")
     assert owning(first) == before
     print("✓ The sf/ branch is deleted; the clean checkout on main is fast-forwarded and the integration check "
           "runs for the merge commit by itself.", flush=True)
@@ -306,19 +289,20 @@ def exercise(h, project, fresh):
     policy("off")
     config.write_text(json.dumps({"hold": True}))
     pull2 = open_pr(second, [green()])
-    until(lambda: view(second)["mergeable"] == "clean", what="second clean")
+    until(lambda: view(second)["mergeable"] == "clean", "second clean")
     grant(pull2["number"])
-    until(lambda: (root / "merge-held").exists(), what="merge held")
-    assert h.sql(f"SELECT m.state FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.number={pull2['number']}") == "merging"
+    until(lambda: (root / "merge-held").exists(), "merge held")
+    held = h.sql(f"SELECT m.state FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.number={pull2['number']}")
+    assert held == "merging", held
     h.stop()
     (root / "merge-release").touch()
     config.unlink()
     h.launch()
-    recorded = until(lambda: (m := merge_of(second))["merge"] and m["merge"]["state"] == "merged" and m, what="recorded")
+    recorded = until(lambda: (m := merge_of(second))["merge"] and m["merge"]["state"] == "merged" and m, "recorded")
     assert recorded["merge"]["sha"] == main_tip()
     assert [c["number"] for c in merged_calls()].count(pull2["number"]) == 1
     assert h.sql(f"SELECT count(*) FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.number={pull2['number']}") == "1"
-    until(lambda: merge_of(second)["merge"]["checkout"], timeout=40, what="second follow-up")
+    until(lambda: merge_of(second)["merge"]["checkout"], "second follow-up", timeout=40)
     print("✓ A restart between deciding and recording still merges exactly once.", flush=True)
 
     # A dirty checkout is left alone with one line; the next Build still starts from the merge.
@@ -327,9 +311,9 @@ def exercise(h, project, fresh):
     edited = (repo / "calculator.py").read_text()
     head_before = git(repo, "rev-parse", "HEAD")
     pull3 = open_pr(third, [green()])
-    until(lambda: view(third)["mergeable"] == "clean", what="third clean")
+    until(lambda: view(third)["mergeable"] == "clean", "third clean")
     grant(pull3["number"])
-    left = until(lambda: (m := merge_of(third)["merge"]) and m["checkout"] and m, timeout=40, what="dirty follow-up")
+    left = until(lambda: (m := merge_of(third)["merge"]) and m["checkout"] and m, "dirty follow-up", timeout=40)
     assert left["checkout"] == "dirty" and left["integration"] is None, left
     assert git(repo, "rev-parse", "HEAD") == head_before and (repo / "calculator.py").read_text() == edited
     assert git(repo, "rev-parse", "refs/subfloor/base/main") == left["sha"] == main_tip()
@@ -350,11 +334,10 @@ def exercise(h, project, fresh):
     side = h.wait_for(request(path + "/runs", {**turn, "prompt": "Correct addition REV_SERVICE"}), "verified")
     assert side["delivery"]["rounds"][0]["base"] == local, side["delivery"]["rounds"][0]
     pull4 = open_pr(fourth, [green()])
-    until(lambda: view(fourth)["mergeable"] == "clean", what="fourth clean")
+    until(lambda: view(fourth)["mergeable"] == "clean", "fourth clean")
     grant(pull4["number"])
     try:
-        other = until(lambda: (m := merge_of(fourth)["merge"]) and m["checkout"] and m, timeout=40,
-                      what="branch follow-up")
+        other = until(lambda: (m := merge_of(fourth)["merge"]) and m["checkout"] and m, "branch follow-up", timeout=40)
     except AssertionError:
         print(json.dumps(merge_of(fourth)), h.sql(f"SELECT git_handoff(r,c.project_id,true) FROM runs r "
               f"JOIN conversations c ON c.id=r.conversation_id WHERE r.id='{fourth['id']}'"), flush=True)
@@ -369,28 +352,28 @@ def exercise(h, project, fresh):
     # A sprint launched with "Merge approved units" merges its approved PR with no click;
     # "Pause merges" stopped the other one.
     pull5 = open_pr(auto, [green()])
-    sprinted = until(lambda: (m := merge_of(auto))["merge"] and m["merge"]["state"] == "merged" and m, what="sprint merged")
+    sprinted = until(lambda: (m := merge_of(auto))["merge"] and m["merge"]["state"] == "merged" and m, "sprint merged")
     assert sprinted["grant"]["kind"] == "sprint" and sprinted["grant"]["via"] == "launch"
-    diverged = until(lambda: (m := merge_of(auto)["merge"])["checkout"] and m, timeout=40, what="sprint follow-up")
+    diverged = until(lambda: (m := merge_of(auto)["merge"])["checkout"] and m, "sprint follow-up", timeout=40)
     assert diverged["checkout"] == "diverged" and git(repo, "rev-parse", "HEAD") == local, diverged
     pull6 = open_pr(paused, [green()])
-    until(lambda: view(paused)["mergeable"] == "clean", what="paused clean")
+    until(lambda: view(paused)["mergeable"] == "clean", "paused clean")
     settle(paused)
     assert merge_of(paused)["grant"] is None and merge_of(paused)["merge"] is None
     assert pull6["number"] not in [c["number"] for c in merged_calls()]
     assert h.cli("merges", paused["id"])["allowed"] is False
     allowed = h.cli("merges", paused["id"], "--allow")
     assert allowed["allowed"] is True and allowed["grant"]["via"] == "button"
-    until(lambda: (m := merge_of(paused))["merge"] and m["merge"]["state"] == "merged", what="allowed merged")
-    until(lambda: merge_of(paused)["merge"]["checkout"], timeout=40, what="allowed follow-up")
+    until(lambda: (m := merge_of(paused))["merge"] and m["merge"]["state"] == "merged", "allowed merged")
+    until(lambda: merge_of(paused)["merge"]["checkout"], "allowed follow-up", timeout=40)
     print("✓ A sprint launched with merges allowed merges with no click; Pause merges stops it until allowed.",
           flush=True)
 
     # Nobody said yet whether merging deploys: approved and green, it merges all the same.
     open_pr(unsaid, [green()])
-    went = until(lambda: (m := merge_of(unsaid))["merge"] and m["merge"]["state"] == "merged" and m, what="unsaid merged")
+    went = until(lambda: (m := merge_of(unsaid))["merge"] and m["merge"]["state"] == "merged" and m, "unsaid merged")
     assert went["grant"]["kind"] == "sprint" and went["grant"]["via"] == "launch", went
-    until(lambda: merge_of(unsaid)["merge"]["checkout"], timeout=40, what="unsaid follow-up")
+    until(lambda: merge_of(unsaid)["merge"]["checkout"], "unsaid follow-up", timeout=40)
     asked = request(path + "/merge-settings")
     assert asked["merge_deploys"] is None and asked["can_edit"] is True, asked
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")

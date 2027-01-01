@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
+from waiting import until
 
 
 def exercise(h, project):
@@ -37,14 +37,6 @@ def exercise(h, project):
 
     def marks(row):
         return [(i["mark"], i["by"]) for i in row["delivery"]["liberties"]["items"]]
-
-    def until(check, what, timeout=60):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if check():
-                return
-            time.sleep(.1)
-        raise AssertionError(what)
 
     # Validation: only a reviewed sprint or mini-sprint takes it.
     request(runs, {"kind": "build", "prompt": "No review", "selection": codex, "yolo": True}, status=400)

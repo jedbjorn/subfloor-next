@@ -542,9 +542,9 @@ enum Change {
         id: Uuid,
         revision: i64,
     },
+    /// The last edit wins: a `revision` sent along is not compared.
     Configure {
         id: Uuid,
-        revision: i64,
         verify: String,
         #[serde(default, deserialize_with = "checks_field")]
         named_checks: Option<Value>,
@@ -613,7 +613,6 @@ async fn change(
         }
         Change::Configure {
             id,
-            revision,
             verify,
             named_checks,
             live_drive,
@@ -624,8 +623,7 @@ async fn change(
         } => {
             let (prior, platform) = settings::load(&mut tx, pid, id)
                 .await?
-                .filter(|(e, _)| e.revision == revision)
-                .ok_or_else(|| conflict("Environment changed. Refresh before editing."))?;
+                .ok_or_else(crate::missing)?;
             let proposed = prior.configure(
                 &platform,
                 settings::Edit {

@@ -1,8 +1,8 @@
 """Private, synthetic Codex catalogs and role presets for --families."""
 from concurrent.futures import ThreadPoolExecutor
 import json
-import time
 import uuid
+from waiting import until
 
 
 def catalog(ctx, models, *, guest=False, usage=21):
@@ -91,14 +91,15 @@ def check(ctx, project, other):
     save({**primary, "effort": None}, status=400)
     save({**alternate, "fallback": None}, status=400)
     save({**alternate, "fallback": {**base, "effort": None}}, status=400)
-    api(presets, primary, status=409)
     assert view()["presets"] == []
     api(presets, {**primary, "follow_latest": False})
     original = view()
     save(primary)
     assert saved() == primary
-    api(presets, {**primary, "preview": original}, status=409)
-    api(presets, {"role": "DEV", "workload": "big"}, status=409)
+    # The last save wins, whatever the screen showed.
+    api(presets, {**primary, "effort": "low", "follow_latest": False, "preview": original})
+    assert saved()["effort"] == "low"
+    save(primary)
     save(alternate)
     save(static)
     save(primary, remote=guest)
@@ -120,7 +121,6 @@ def check(ctx, project, other):
     assert saved() == primary and api("models")["family_refresh"] is None
     assert not api("models")["cache"]["data"]["models"]
     assert api("models")["cache"]["data"]["windows"][0]["used"] == 21
-    before = view()
     busy = api(runs, {**ask, "prompt": "Long running"})
     ctx.await_input(busy)
     body = {**ask, "request_id": str(uuid.uuid4())}
@@ -150,7 +150,6 @@ def check(ctx, project, other):
     assert api(runs, body) == queued and api(runs, build) == mixed
     api(runs, ask, status=409)
     api(runs, {**build, "request_id": str(uuid.uuid4())}, status=409)
-    api(presets, {**primary, "preview": before}, status=409)
     active = ctx.await_input(busy)
     assert active["model"] == base["model"]
     api("runs/" + busy["id"] + "/cancel", {})
@@ -203,9 +202,7 @@ def check(ctx, project, other):
         with ThreadPoolExecutor(1) as pool:
             result = pool.submit(api, "models/refresh", {}, remote=remote)
             try:
-                until = time.monotonic() + 2
-                while not active.exists() and time.monotonic() < until:
-                    time.sleep(.02)
+                until(lambda: active.exists(), timeout=2)
                 assert active.exists()
                 api("models/refresh", {}, remote=remote, status=409)
                 edit()
@@ -284,8 +281,8 @@ def check(ctx, project, other):
     save({"role": "DEV", "workload": "medium"})
     catalog(ctx, next_models)
 
-    # Fill stays insert-only. It cannot enroll missing choices, discard
-    # existing enrollment, or silently apply a stale preview.
+    # Fill stays insert-only. It cannot enroll missing choices or discard
+    # existing enrollment, whatever the preview showed.
     save(primary)
     preview = view()
     additions = [{**static, "role": role, "workload": workload}
@@ -296,8 +293,6 @@ def check(ctx, project, other):
     api(presets + "/fill", {**fill, "additions": [{**additions[0], "follow_latest": True}, *additions[1:]]},
         status=400)
     api("models/refresh", {})
-    api(presets + "/fill", fill, status=409)
-    fill["preview"] = view()
     assert api(presets + "/fill", fill)["added"] == len(additions)
     assert api(presets + "/fill", fill)["added"] == 0
     assert len(view()["presets"]) == 16 and saved()["follow_latest"]

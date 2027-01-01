@@ -2,18 +2,13 @@
 // files, lets the chat go on and lets the engine work. Each step arrives as one line of JSON and is
 // answered with "done <step>". Neither page is ever reloaded between "open" and "undo".
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { createInterface } from 'node:readline'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project] = process.argv.slice(2)
 const local = 'http://127.0.0.1:' + port
 const chat = id => local + '/?project=' + project + '&tab=chats&conversation=' + id
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const session = async () => {
   const page = await (await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 840 } })).newPage()

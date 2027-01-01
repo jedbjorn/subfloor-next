@@ -1,4 +1,4 @@
-"""The launch form in a browser: integration.py --launch-form-ui.
+"""The launch form in a browser: integration.py --launch-form.
 
 Canned turns run sc launch, as a role's would. The browser then
 checks that the form opens by itself, shows what the host kept, launches what

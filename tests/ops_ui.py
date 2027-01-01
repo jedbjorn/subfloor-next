@@ -17,7 +17,8 @@ def install(h):
 ''')
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     (root / "calculator.py").write_text("def add(a, b):\n    return a + b\n")
     ops_admin.git(root, "commit", "-qam", "Fix fixture arithmetic")
     head = ops_admin.git(root, "rev-parse", "HEAD")

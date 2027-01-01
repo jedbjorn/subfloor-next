@@ -1,16 +1,12 @@
-// Driven by integration.py --checks-ui against its disposable private host.
+// Driven by integration.py --checks against its disposable private host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { moreOptions } from './launch_options.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
 const { project, other, guest, repo, verify, drive, extra, old, direct, blocked, build, sprint, original, repaired } = JSON.parse(payload)
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu',
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] })
+const browser = await launch('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
 const origin = 'http://127.0.0.1:' + port
 const projectURL = origin + '/?project=' + project
 const admin = '&tab=admin&admin=Environments'
@@ -42,6 +38,8 @@ async function shot(name) {
     await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/' + name + '.png', animations: 'disabled' })
   }
 }
+// A form reads what is saved right before it sends.
+const environments = r => r.request().method() === 'POST' && r.url().endsWith('/projects/' + project + '/environments')
 async function configureChecks() {
   const member = await collaborator(browser, repo, guest)
   member.on('pageerror', e => issues.push(e.message))
@@ -93,22 +91,30 @@ async function configureChecks() {
   await page.setViewportSize(desktop)
   await dialog.locator('.body').evaluate(el => el.scrollTop = 0)
   await shot('checks-configure')
-  await save.click()
+  const [first] = await Promise.all([page.waitForResponse(environments), save.click()])
+  const kept = first.request().postDataJSON()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText(sequence).waitFor()
-  const post = () => Promise.all([member.waitForResponse('**/projects/' + project + '/environments'),
-    button('Save changes', memberDialog).click()])
-  assert.equal((await post())[0].status(), 409)
-  await memberDialog.getByRole('alert').waitFor()
-  assert(await button('Save changes', memberDialog).isDisabled())
-  await button('Cancel', memberDialog).click()
+  // A form that was opened before the other one saves the command it changed. The checks, the
+  // order and the live drive saved meanwhile stay.
+  assert.equal(await memberDialog.getByLabel(/Verification command/).inputValue(), 'exit 1')
+  await button('Save changes', memberDialog).click()
+  await memberDialog.waitFor({ state: 'hidden' })
+  const both = (await (await page.request.get(origin + '/api/projects/' + project + '/environments')).json())
+    .environments.find(e => e.id === kept.id)
+  assert.deepEqual([both.verify, both.named_checks, both.live_drive], ['exit 1', kept.named_checks, kept.live_drive])
+  await member.getByText(sequence).waitFor()
+  assert((await page.request.post(origin + '/api/projects/' + project + '/environments', { data: kept })).ok())
   await member.getByText(sequence).waitFor()
   await button('Configure', member).click()
   await memberDialog.locator('summary').filter({ hasText: 'Additional checks' }).click()
   assert.equal(await memberDialog.getByLabel('Check 1 script').inputValue(), extra[0].script)
   const demote = await page.request.post(origin + '/api/projects/' + project + '/members', { data: { login: guest, role: 'user' } })
   assert(demote.ok())
-  assert.equal((await post())[0].status(), 403)
+  // Already the reading before the save is refused.
+  const [refused] = await Promise.all([member.waitForResponse('**/projects/' + project + '/environments'),
+    button('Save changes', memberDialog).click()])
+  assert.equal(refused.status(), 403)
   await memberDialog.waitFor({ state: 'hidden' })
   await member.close()
   console.log('✓ Four-check limit, validation, order, concurrent edit and revoked project admin.')

@@ -91,7 +91,10 @@ def exercise(h, project, fresh):
     api(save, edit(initial, quick=dict(QUALITY, extra=True)), raw=True, status=422)
     api(save, settings, remote=h.OWNER)
     api(save, settings)
-    api(save, edit(initial, big=QUALITY), status=409)
+    # The last save wins, whatever it was read at.
+    api(save, edit(initial, big=QUALITY))
+    assert chosen(preferences()) == dict(big=QUALITY)
+    api(save, settings)
     assert chosen(preferences()) == settings["defaults"] and preferences(h.USER) == guest
     assert api("state?project=" + fresh["id"])["delivery_defaults"] == other
     api(save, edit(guest, h.USER, big=QUALITY), remote=h.USER)

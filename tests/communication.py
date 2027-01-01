@@ -1,11 +1,11 @@
 """Inspect provider inputs in an isolated host with synthetic replies."""
 import json
 from pathlib import Path
-import time
 import uuid
 
 from doc_urls import docs_url
 import ops_admin
+from waiting import ended
 
 GIVE = "A file for the person: "
 ASKED = "Current operator request:\n"
@@ -62,7 +62,7 @@ def exercise(h, project, fresh):
         # When to write to a teammate is said once, and only where a turn can.
         sends = "sc message send " in text
         assert text.count("Send a message only when it moves work forward") == sends
-        assert text.count("Never relay a shared test VM request") == sends
+        assert text.count("A shared test machine needs none") == sends
         assert text.count("Never confirm, thank or acknowledge") == sends
         assert ("descriptive Markdown links" in text) == chat
         if chat:
@@ -232,14 +232,8 @@ def exercise(h, project, fresh):
 
     def ops(prompt, **extra):
         run = api("ops/runs", {"prompt": prompt, "request_id": request_id(), **extra})
-        for _ in range(250):
-            chat = api("ops?conversation_id=" + run["conversation_id"])
-            row = next(r for r in chat["turns"] if r["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == "complete", row
-                return row
-            time.sleep(.04)
-        raise AssertionError("DevOps fixture timed out")
+        return ended(lambda: next(r for r in api("ops?conversation_id=" + run["conversation_id"])["turns"]
+                                  if r["id"] == run["id"]), "complete")
 
     for role in ("OPS", "ADM"):
         def setup(prompt, **kw):

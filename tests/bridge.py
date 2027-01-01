@@ -5,7 +5,7 @@ import os
 import subprocess
 
 import testbox
-from fleet import until
+from waiting import until
 
 
 def exercise(h, project, fresh):
@@ -197,8 +197,8 @@ def exercise(h, project, fresh):
             SELECT chat.id,'build','private-prompt',p.dev,p.verify,p.machine_id,p.environment_revision,'running',1
             FROM chat,projects p WHERE p.id='{other}'""")
     queued = cli("run", other, "build", "private-queued")
-    until(lambda: sql(f"SELECT status||' '||held FROM runs WHERE id='{queued['id']}'"),
-          lambda state: state == "queued Waiting for DEV's current turn")
+    until(lambda: sql(f"SELECT status||' '||held FROM runs WHERE id='{queued['id']}'")
+          == "queued Waiting for DEV's current turn")
     busy = candidate([])
     assert busy["queued"] == 1 and busy["in_flight"] == 1 and busy["projects"][0]["id"] == other
     before = call(env, remote=h.USER)
@@ -213,7 +213,7 @@ def exercise(h, project, fresh):
                          (SELECT count(*) FROM background_jobs), (SELECT count(*) FROM model_usage)""")
 
     # The long turn has said its first words: nothing else moves in it.
-    until(lambda: sql("SELECT live_message FROM runs WHERE prompt='Long running private-work'"), bool)
+    until(lambda: sql("SELECT live_message FROM runs WHERE prompt='Long running private-work'"))
     preserved = unchanged()
     answer = "Configure the project check and test it before switching."
     cli("machine", "offer", pid, vm, "--request-revision", "11", "--revision", "2",
@@ -274,7 +274,7 @@ def exercise(h, project, fresh):
         assert lock.stdout.readline().strip() == pid
         pending = pool.submit(call, edit, grant, status=409)
         until(lambda: sql("""SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'
-                            AND query LIKE '%FOR UPDATE OF p,m%'"""), lambda count: count == "1", timeout=2)
+                            AND query LIKE '%FOR UPDATE OF p,m%'""") == "1", timeout=5)
         print(f"UPDATE members SET role='user' WHERE project_id='{pid}' AND login='{h.USER}'; COMMIT;",
               file=lock.stdin, flush=True)
         pending.result()

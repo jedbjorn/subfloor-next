@@ -133,7 +133,8 @@ def respond(handler, body, home, command, api):
     return finish("Covered refunds." if repair else "Updated calculator.py.")
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     (root.parent/"native-questions").touch()
     home = root.parent/"codex"
     api = h.request

@@ -29,8 +29,9 @@ const READY_WHERE: &str = "r.resumable AND c.role<>'OPS' AND r.provider IN ('cla
 /// Queue the compactions the host makes on its own: the between-turn
 /// backstop for a chat that ended a turn at or above its limit without the
 /// harness compacting, and, when [`IDLE_AUTO`], the idle compaction of a
-/// large quiet chat inside its cache life. Called by the scheduler loop.
-pub(crate) async fn sweep(app: &App) -> sqlx::Result<bool> {
+/// large quiet chat inside its cache life, once a `minute`. Called by the
+/// scheduler loop.
+pub(crate) async fn sweep(app: &App, minute: bool) -> sqlx::Result<bool> {
     let backstop = sqlx::query(&format!(
         "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before)
          SELECT c.id,'automatic',r.provider,r.model,r.id,x.context_tokens {READY} {LATEST}
@@ -46,7 +47,7 @@ pub(crate) async fn sweep(app: &App) -> sqlx::Result<bool> {
     .execute(&app.db)
     .await?
     .rows_affected();
-    let idle = if IDLE_AUTO {
+    let idle = if IDLE_AUTO && minute {
         sqlx::query(&format!(
             "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before,activity_at)
              SELECT c.id,'idle',r.provider,r.model,r.id,x.context_tokens,x.model_activity_at {READY} {LATEST}

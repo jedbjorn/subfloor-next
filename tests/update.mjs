@@ -4,18 +4,13 @@
 // available: the version from a project; update: click Update, follow the restart, and see the result on
 // every open page until it is closed.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, project, version] = process.argv.slice(2)
 const local = 'http://127.0.0.1:' + port
 const admin = view => local + '/?project=' + project + '&tab=admin&admin=' + view
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 // The result as a person sees it, in both themes and on a phone.
 async function looks(page, name) {

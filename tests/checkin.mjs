@@ -1,14 +1,13 @@
 // Run only through integration.py --check-in-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { writeFileSync } from 'node:fs'
 import { serve } from './serve.mjs'
 import { chatMetadata } from './chat_marker.mjs'
 import { pushes } from './pushes.mjs'
 import { offerModels, pickModel, modelValue, keepUsual } from './model_field.mjs'
+import { launch, until } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, standstill, other, active, draft, question, stalled, socket, host, login, activity, releaseAnswer } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -22,10 +21,7 @@ async function api(path, body, origin = local) {
   return data
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 await offerModels(page, { codex: ['unapplied-model'], claude: ['unapplied-model'] })
@@ -139,8 +135,9 @@ async function checkIn() {
   await message.waitFor()
   await page.evaluate(() => document.fonts.ready)
   assert.equal(reads, 0)
+  // The bar reads its count after the panel did.
+  await until(async () => await waiting.getAttribute('aria-label') === '1 question for you', 'the count in the bar')
   assert.equal(await waiting.locator('.sig-n').innerText(), '1')
-  assert.equal(await waiting.getAttribute('aria-label'), '1 question for you')
   await trigger.click()
   await row(questionText).waitFor()
   await row('Check the export environment').waitFor()

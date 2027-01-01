@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import time
 from pathlib import Path
+from waiting import until
 
 
 def exercise(h, project, fresh, fake, key, submit):
@@ -68,14 +69,6 @@ def exercise(h, project, fresh, fake, key, submit):
         """Move the stored times of a chat back, as if that long had passed."""
         sql(f"UPDATE runs SET created_at=created_at-interval '{minutes} minutes',"
             f"finished_at=finished_at-interval '{minutes} minutes' WHERE conversation_id='{chat}'")
-
-    def until(check, what, timeout=45):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if check():
-                return
-            time.sleep(.3)
-        raise AssertionError(what)
 
     def done(*entries, timeout=45):
         """The pass of each of these is over."""

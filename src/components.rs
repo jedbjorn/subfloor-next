@@ -17,7 +17,7 @@ use crate::{
     auth::{LOCAL, Operator},
     bad,
     changes::{About, What},
-    conflict, denied,
+    denied,
 };
 use axum::{
     Json, Router,
@@ -27,7 +27,7 @@ use axum::{
 };
 use catalog::{Component, Version};
 use fetch::Problem;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -124,14 +124,13 @@ struct State_ {
     version: String,
     sha256: String,
     source: String,
-    revision: i64,
     newer: Option<String>,
     problem: Option<String>,
 }
 
 async fn states(app: &App) -> sqlx::Result<Vec<State_>> {
     sqlx::query_as(
-        "SELECT p.component,p.platform,p.version,p.sha256,p.source,p.revision,l.newer,l.problem
+        "SELECT p.component,p.platform,p.version,p.sha256,p.source,l.newer,l.problem
          FROM component_pins p LEFT JOIN component_listings l USING (component,platform)
          WHERE p.state='current'",
     )
@@ -207,7 +206,6 @@ fn line(
         "pack": c.pack, "installed": installed,
         "pinned": pinned, "label": label, "level": level, "message": message});
     if owner && let Some(s) = state {
-        line["revision"] = json!(s.revision);
         line["newer"] = json!(s.newer);
         // Playwright publishes no checksums: an adopted version was hashed
         // on its first download, and the owner sees that once.
@@ -334,7 +332,7 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Oper
         out.push(json!({"id": c.id, "name": c.name, "pack": c.pack, "platform": c.platform,
             "message": if unavailable { browser::NOT_IN_BUILD } else { "" },
             "pinned": {"version": pin.version.to_string(), "source": pin.source, "pinned_by": pin.pinned_by,
-                       "pinned_at": pin.pinned_at, "revision": pin.revision},
+                       "pinned_at": pin.pinned_at},
             "newer": listing.0, "problem": listing.1.as_deref().map(problem_code_message),
             "checked_at": listing.2, "cached": cached}));
     }
@@ -347,7 +345,10 @@ struct Adopt {
     /// The browsers have a pin per platform.
     platform: String,
     version: String,
-    revision: i64,
+    /// The last choice wins: it names its version, and a `revision` sent
+    /// along is not compared.
+    #[serde(default, rename = "revision")]
+    _revision: IgnoredAny,
 }
 
 /// The owner's Use: fetch and verify a newer release from the live list,
@@ -361,14 +362,7 @@ async fn adopt(
     if login != LOCAL {
         return Err(denied());
     }
-    let pinned = pin_listed(
-        &app,
-        (&id, &body.platform),
-        &body.version,
-        body.revision,
-        &login,
-    )
-    .await?;
+    let pinned = pin_listed(&app, (&id, &body.platform), &body.version, &login).await?;
     Ok(Json(json!({"pinned": pinned})))
 }
 
@@ -378,19 +372,15 @@ pub(crate) async fn pin_listed(
     app: &App,
     (id, platform): (&str, &str),
     version: &str,
-    revision: i64,
     by: &str,
 ) -> Api<String> {
     let c = catalog::find(id, platform).ok_or_else(|| bad("Unknown add-on component."))?;
     let version = Version::parse(version).ok_or_else(|| bad("Choose a listed release."))?;
-    match upkeep::adopt(app, c, version, revision, by).await {
+    match upkeep::adopt(app, c, version, by).await {
         Ok(()) => {
             app.changed_in(What::about(About::Machines));
             Ok(version.to_string())
         }
-        Err(upkeep::AdoptError::Stale) => Err(conflict(
-            "The pinned version changed. Refresh and try again.",
-        )),
         Err(upkeep::AdoptError::NotListed) => Err(bad("Choose a newer listed release.")),
         Err(upkeep::AdoptError::Fetch(p)) => {
             app.changed_in(What::about(About::Machines));
@@ -415,7 +405,7 @@ pub(crate) async fn pins(app: &App) -> sqlx::Result<Vec<Value>> {
         .await?
         .unwrap_or_default();
         out.push(json!({"id": c.id, "name": c.name, "platform": c.platform,
-            "pinned": pin.version.to_string(), "revision": pin.revision, "newer": newer,
+            "pinned": pin.version.to_string(), "newer": newer,
             "problem": problem.as_deref().map(problem_code_message)}));
     }
     Ok(out)
@@ -460,7 +450,6 @@ mod tests {
             version: "0.5.1".into(),
             sha256: c.sha256.clone(),
             source: "bundled".into(),
-            revision: 2,
             newer: Some("0.6.0".into()),
             problem: None,
         };
@@ -486,7 +475,7 @@ mod tests {
             false,
             false,
         );
-        assert!(member.get("newer").is_none() && member.get("revision").is_none());
+        assert!(member.get("newer").is_none());
         let admin = line(
             c,
             &seen("0.5.1", "ready", true),

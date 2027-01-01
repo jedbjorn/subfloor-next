@@ -2,6 +2,8 @@
 """Disposable PostgreSQL, repository, daemon and Codex process. No real account needed."""
 from pathlib import Path
 import http.client
+import importlib
+import inspect
 import json
 import os
 import pty
@@ -15,33 +17,19 @@ import uuid
 import datetime
 import suites
 suites.note_files()
+from scenes import SCENES
 import scratch
+from waiting import ended, until
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 OWNER = "admin@example.test"
 USER = "operator@example.test"
 HOST = "subfloor.example.ts.net"
-# The isolated OpenCode fixture imports launch() without running main.
-diagnostics_test = False
-vault_test = False
-git_push_test = False
-boundary_test = False
-private_test = False
-pr_watch_test = False
-git_status_test = False
-merge_test = False
-draft_pr_test = False
-parallel_test = False
-sprint_branch_test = False
-worktrees_test = False
-member_keys_test = False
-release_test = False
-teammates_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
-# Installed CLIs against scripted answers on loopback, never a real provider.
-NATIVE = any(a.startswith("--native") for a in sys.argv[1:])
+# And what a stand-in stops when the suite is over.
+closing = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
@@ -90,21 +78,20 @@ def earlier_flow(on=True):
 def wait_for(result, expected, project=None, timeout=30, limit=None):
     """With `limit`, `timeout` is how long the run may stand still: each new
     step starts it again, and `limit` ends the wait however much moves."""
-    start, seen = time.monotonic(), None
-    until = start + timeout
-    while time.monotonic() < until:
-        found = request(f"state?conversation={result['conversation_id']}" +
-                        (f"&project={project}" if project else ""))
-        for item in found["runs"]:
-            if item["id"] == result["id"] and (item["status"] not in ("queued","running") or item["status"] == expected):
-                assert item["status"] == expected, item
-                return item
-            if item["id"] == result["id"]:
-                if limit and seen != (item["status"], item["progress"]):
-                    until = min(time.monotonic() + timeout, start + limit)
-                seen = item["status"], item["progress"]
-        time.sleep(0.15)
-    raise AssertionError(f"Run {result} did not reach {expected}: {seen}")
+    path = f"state?conversation={result['conversation_id']}" + (f"&project={project}" if project else "")
+    end = time.monotonic() + (limit or timeout)
+
+    def read():
+        return next((r for r in request(path)["runs"] if r["id"] == result["id"]), {"status": "queued", "progress": "not listed"})
+
+    def reached():
+        assert time.monotonic() < end or not limit, f"{result['id']} did not reach {expected} in {limit} seconds: {read()}"
+        return ((row := read())["status"] == expected or row["status"] not in ("queued", "running")) and row
+
+    row = until(reached, lambda: f"{result['id']} did not reach {expected}: {read()}", timeout, .15,
+                (lambda: ((row := read())["status"], row["progress"])) if limit else None)
+    assert row["status"] == expected, row
+    return row
 
 
 def ask_after(project_id, rounds):
@@ -116,17 +103,16 @@ def ask_after(project_id, rounds):
             "expected": before, "defaults": {**own, "review_rounds": rounds}})
 
 
+def turn_of(turn, **who):
+    return next(r for r in request("state?conversation="+turn["conversation_id"], **who)["runs"] if r["id"]==turn["id"])
+
+
 def await_input(turn, condition=lambda item: item["input_open"], timeout=15):
-    until=time.monotonic()+timeout
-    while time.monotonic()<until:
-        history=request("state?conversation="+turn["conversation_id"])["runs"]
-        row=next(item for item in history if item["id"]==turn["id"])
-        if condition(row):
-            return row
-        if row["status"] not in ("queued","running"):
-            break
-        time.sleep(.05)
-    raise AssertionError(row)
+    def there():
+        row = turn_of(turn)
+        assert (found := condition(row)) or row["status"] in ("queued", "running"), row
+        return found and row
+    return until(there, lambda: str(turn_of(turn)), timeout)
 
 
 def update(body):
@@ -240,7 +226,11 @@ def steering_files(url):
     print("✓ Files of a refused update arrive with its second try and follow the chat to another provider", flush=True)
 
 
-def steering(url):
+def steering(h, project):
+    url = "projects/" + project["id"]
+    concurrent_steering(url)
+    steering_interrupt(url)
+    steering_files(url)
     def selection(provider):
         return {"provider":provider,"workload":"question","model":"sonnet" if provider=="claude" else "first"}
     for provider,other in (("codex","claude"),("claude","codex")):
@@ -303,10 +293,8 @@ def steering(url):
             await_input(turn,lambda row: row["answer"]=="Original answer" and row["inputs"][0]["status"]=="sending")
             request(path+"/cancel",{})
         if after=="limit":
-            until=time.monotonic()+60
-            while (row:=next(r for r in request("state?conversation="+turn["conversation_id"])["runs"] if r["id"]==turn["id"]))["status"]!="complete":
-                assert row["status"] in ("queued","running","blocked") and time.monotonic()<until,row
-                time.sleep(.2)
+            # It pauses at the limit and goes on by itself.
+            row=until(lambda: (r:=turn_of(turn))["status"]=="complete" and r,lambda: str(turn_of(turn)),60)
             assert row["answer"].startswith("Original answer\n\nInvestigated"),row
             assert row["inputs"][0]["status"]=="accepted",row
             continue
@@ -370,23 +358,41 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or boundary_test or private_test or pr_watch_test or git_status_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test or {"--testbox","--testbox-ui","--test-files"} & set(sys.argv):
-        with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
-            daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
-    else:
-        daemon = subprocess.Popen(["scripts/subfloor","serve"],env=env)
-    for _ in range(150):
+    with (state.parent / "daemon.log").open("ab") as log:
+        daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
+
+    def up():
         assert daemon.poll() is None, "daemon exited"
         try:
-            request("status")
-            for hook in ready:
-                hook()
-            return
+            return request("status")
         except (ConnectionError, TimeoutError):
             # The server holds its port before it migrates and answers after:
             # on a slow disk a first request can wait longer than its own limit.
-            time.sleep(.1)
-    raise AssertionError("Startup timed out")
+            return None
+    until(up, "the server to start", 60, .1)
+    for hook in ready:
+        hook()
+
+
+def story():
+    """What a failure needs to be read: the server's last words, and where its work stood."""
+    print("".join(["\n--- server log\n", *(state.parent / "daemon.log").open(errors="replace").readlines()[-30:]]))
+    for table, columns in (
+            ("runs", "id,kind,step,status,held,job_wake,progress,delivery->>'stage' stage,question"),
+            ("work_items", "run_id,unit,state,waits,unit_run,landed,skipped"),
+            ("pull_requests", "run_id,number,state,draft,approved_tree IS NOT NULL approved,ci_state,mergeable_state,merge_wait,failure_class"),
+            ("merges", "pull_request,state,note,next_follow_at,followed_at"),
+            ("draft_pulls", "run_id,next_at,turn,failures,note"),
+            ("worktree_states", "conversation_id,removed_at,restored_at,landed,tree")):
+        order = " ORDER BY created_at DESC LIMIT 20" if table == "runs" else " LIMIT 20"
+        try:
+            rows = sql(f"SELECT {columns} FROM {table}{order}")
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            print("The database does not answer:", str(error)[:300])
+            break
+        if rows:
+            print(f"--- {table} ({columns})\n{rows}")
+    sys.stdout.flush()
 
 
 def crash(database=False):
@@ -487,7 +493,10 @@ def project_records(url,pid,fresh):
     did=request(url+"/docs",doc)["id"]
     request(other+"/docs/"+did,status=404)
     request(url+"/docs",{**doc,"id":did,"revision":1,"body":"Updated durable version."})
-    request(url+"/docs",{**doc,"id":did,"revision":1},status=409)
+    # The last save wins, and what it replaced stays in the history.
+    request(url+"/docs",{**doc,"id":did,"revision":1})
+    assert request(url+"/docs/"+did+"/history/2")["body"]=="Updated durable version."
+    request(url+"/docs",{**doc,"id":did,"body":"Updated durable version."})
     split={"id":stream,"children":[{"name":"Pilot source","features":[a]},{"name":"Pilot result","features":[]}]}
     request(url+"/split",split,status=409)
     assert not any(s["name"]=="Pilot source" for s in request(url+"/plan")["streams"])
@@ -509,10 +518,7 @@ def project_records(url,pid,fresh):
     assert "recipe 702" not in own["answer"] and "Updated durable version." in own["answer"]
     assert not any(r["id"]==own["id"] for r in request(url+"/plan",remote=USER)["runs"])
     user=request(url+"/runs",prompt,remote=USER)
-    for _ in range(100):
-        run=request("state?conversation="+user["conversation_id"],remote=USER)["runs"][-1]
-        if run["status"]=="complete": break
-        time.sleep(.1)
+    run=ended(lambda: turn_of(user,remote=USER),"complete")
     assert run["skills"]==["local-check"] and "recipe 702" in run["answer"]
     request(url+"/skills",{**skill,"id":skill_id,"enabled":False,"revision":1})
     assert not any(s["name"]=="local-check" for s in request(url+"/skills",remote=USER)["skills"])
@@ -535,9 +541,6 @@ def membership(url, pid):
     endpoint = url + "/members"
     invite = {"login": USER, "role": "user"}
     assert request(endpoint, invite)["status"] == "invited"
-    if suite != "default":
-        join(pid)
-        return
     pending = request("state?project=" + pid, remote=USER)
     assert pending["projects"] == [] and not pending["runs"] and not pending["presets"]
     assert len(pending["invitations"]) == 1
@@ -558,7 +561,8 @@ def membership(url, pid):
     print("✓ Opt-in membership, pending isolation, decline, stale invitation, role and replay checks", flush=True)
 
 
-def project_presets(url, pid, other):
+def project_presets(h, project, fresh):
+    url, pid, other = "projects/" + project["id"], project["id"], fresh["id"]
     endpoint = url + "/presets"
     setting = {"role":"DEV","workload":"quick","provider":"claude","model":"sonnet","effort":"high"}
     request(endpoint, setting)
@@ -601,7 +605,8 @@ def project_presets(url, pid, other):
     print("✓ Project, role and user preset boundaries, CLI usage, Admin, model switches and unchanged native session", flush=True)
 
 
-def routing(url,pid):
+def routing(h,project):
+    url,pid="projects/"+project["id"],project["id"]
     endpoint=url+"/presets"
     primary={"provider":"codex","model":"standard","effort":"medium"}
     fallback={"provider":"claude","model":"sonnet","effort":"high","allow_unknown":False}
@@ -676,7 +681,8 @@ def routing(url,pid):
     print("✓ Per-user meters, 90% reserve, unknown fallback policy, native continuity, reset and explicit override",flush=True)
 
 
-def environments(url, pid, other_pid):
+def environments(h, project, fresh):
+    url, pid, other_pid = "projects/" + project["id"], project["id"], fresh["id"]
     other = f"projects/{other_pid}/environments"
     endpoint = url + "/environments"
     def active(target=endpoint):
@@ -697,7 +703,7 @@ def environments(url, pid, other_pid):
     configure(endpoint,local,CHECK,["windows"],status=400)
     check=CHECK+"\npsql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database()'\n"
     configure(endpoint,local,check,["postgres"])
-    configure(endpoint,local,check,["postgres"],status=409)
+    configure(endpoint,local,check,["postgres"])  # The last save wins, also from an earlier read.
     run=build("verified")
     assert run["packs"]==["postgres"] and "subfloor_test" in run["verification"]
     assert not sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'")
@@ -822,17 +828,13 @@ mv "$0.args.$$" "$0.args"
         request("connections/profile",{"login":USER},remote=login,status=403)
     assert not Path(str(terminal)+".args").exists()
     request("connections/open",{"service":"codex","args":"--foo"})
-    for _ in range(50):
-        if Path(str(terminal)+".args").exists(): break
-        time.sleep(.05)
+    until(Path(str(terminal)+".args").exists,"the sign-in terminal")
     assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-codex"),"login"]
     assert request("connections",remote=USER)["codex"]=="disconnected"
     request("connections/open",{"service":"claude"},remote=USER,status=403)
     Path(str(terminal)+".args").unlink()
     request("connections/open",{"service":"claude","args":"--foo"})
-    for _ in range(50):
-        if Path(str(terminal)+".args").exists(): break
-        time.sleep(.05)
+    until(Path(str(terminal)+".args").exists,"the sign-in terminal")
     assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-claude"),"auth","login"]
     # A near sign-in expiry is reported as unix seconds; unknown stays null.
     config=Path(env["CLAUDE_CONFIG_DIR"])
@@ -847,11 +849,8 @@ mv "$0.args.$$" "$0.args"
     finally:
         (config/"fixture-expires").unlink(missing_ok=True)
     guest=request(url+"/runs",{"prompt":"First user request","kind":"ask"},remote=USER)
-    for _ in range(65):
-        run=request("state?conversation="+guest["conversation_id"],remote=USER)["runs"][-1]
-        if run["status"] not in ("queued","running"): break
-        time.sleep(.1)
-    assert run["status"]=="failed" and "profile" in run["progress"] and not run["answer"], run
+    run=ended(lambda: turn_of(guest,remote=USER),"failed")
+    assert "profile" in run["progress"] and not run["answer"], run
     profile=Path(request("connections/profile",{"login":USER})["home"])
     assert profile.parent == state/"profiles"
     (profile/"connected").touch()
@@ -865,15 +864,10 @@ def revoke(url):
     def turn(item):
         return request("state?conversation="+item["conversation_id"],remote=USER)["runs"][-1]
     parent=submit("queue background long command",kind="build")
-    for _ in range(120):
-        report=turn(parent)
-        if report["status"] not in ("running","queued"): break
-        time.sleep(.1)
-    assert report["status"]=="verified" and report["jobs"],report
+    report=ended(lambda: turn(parent),"verified")
+    assert report["jobs"],report
     active=submit("Long running personal task")
-    for _ in range(75):
-        if turn(active)["input_open"]:break
-        time.sleep(.08)
+    until(lambda: turn(active)["input_open"],"the personal task")
     request("runs/"+active["id"]+"/steer",update("hold acknowledgement"),remote=USER)
     queued=submit("Waiting for another agent")
     with socket.create_connection(("127.0.0.1",proxy_port()),timeout=4) as ws:
@@ -891,17 +885,12 @@ def revoke(url):
     assert not request("state",remote=USER)["conversations"]
     invitation=request("state",remote=USER)["invitations"][0]
     request("invitations/"+invitation["id"],{"action":"join"},remote=USER)
-    for _ in range(75):
-        if turn(active)["status"]=="cancelled" and turn(parent)["jobs"][0]["state"]=="cancelled":break
-        time.sleep(.08)
+    until(lambda: turn(active)["status"]=="cancelled" and turn(parent)["jobs"][0]["state"]=="cancelled","the end of both")
     assert turn(active)["status"]==turn(queued)["status"]=="cancelled"
     assert not turn(active)["input_open"] and turn(active)["inputs"][0]["status"] in ("missed","unconfirmed")
     assert turn(parent)["job_wake"]=="skipped" and turn(parent)["jobs"][0]["state"]=="cancelled"
     restored=submit("require fresh",conversation_id=parent["conversation_id"])
-    for _ in range(150):
-        if turn(restored)["status"] not in ("queued","running"):break
-        time.sleep(.1)
-    assert turn(restored)["status"]=="complete",turn(restored)
+    ended(lambda: turn(restored),"complete")
     assert sql(f"SELECT session_reason FROM runs WHERE id='{restored['id']}'")=="membership"
     request(url+"/members",{"login":USER,"role":"remove"})
     request("state",remote=USER,status=403)
@@ -1427,7 +1416,7 @@ def pair_operators():
         assert refused(owner("100.64.0.10"))
         # Removing the tag refuses the device once the short lookup cache expires.
         nodes.write_text(json.dumps({**fleet,laptop:{"name":"laptop","tags":["tag:example"]}}))
-        time.sleep(21)
+        until(lambda: owner(laptop)[0]==403,"the lookup cache to expire",40,1)
         assert refused(owner(laptop)) and refused(visit("/",laptop))
         nodes.write_text(json.dumps(fleet))
         assert tailnet().stdout.splitlines()==[f"Open https://{HOST}"]
@@ -1631,7 +1620,7 @@ def tunnel_ports():
     print("✓ Loopback accepts any tunnel port and still pins Origin to the exact Host",flush=True)
 
 
-def background(project):
+def background(h, project):
     pid=project["id"]
     url="projects/"+pid
     new={"kind":"build","prompt":"queue background"}
@@ -1643,12 +1632,11 @@ def background(project):
     def start(*command,timeout=10):
         return sc("start","--project",pid,"--timeout",timeout,"--label","Task","--",*command)["id"]
     def check(i,expect,limit=15):
-        for _ in range(limit*10):
+        def there():
             data=request(f"jobs/{i}")
-            if data["state"]==expect: return data
-            if data["state"] not in ("queued","running"): break
-            time.sleep(.1)
-        raise AssertionError((expect,data))
+            assert data["state"] in (expect,"queued","running"),(expect,data)
+            return data["state"]==expect and data
+        return until(there,f"job {i} to be {expect}",limit)
     key=str(uuid.uuid4())
     payload={"argv":["printf","%s","literal text $(exit 4)"],"request_key":key,"label":"arg test","timeout":8}
     request(url+"/jobs",payload,remote=USER,status=403)
@@ -1671,6 +1659,7 @@ def background(project):
     check(nested,"succeeded")
     print("✓ A job starts a nested sandbox without exposing the server, state or another project",flush=True)
     # Compiled code of one job is there for the next. Nothing else is.
+    (repo/".git/info").mkdir(exist_ok=True)
     with (repo/".git/info/exclude").open("a") as ignored: ignored.write("target/\n*.left\n")
     built=start("sh","-ec","mkdir target; echo tag > target/CACHEDIR.TAG; echo compiled > target/object; "
                 "echo x > new; echo x > old.left; echo x >> calculator.py")
@@ -1715,10 +1704,7 @@ def background(project):
     started=request(url+"/runs",{**new,"prompt":"queue background two commands handled"})
     run=wait_for(started,"verified")
     assert [j["state"] for j in run["jobs"]]==["succeeded","failed"],run
-    for _ in range(60):
-        run=request("state?conversation="+started["conversation_id"])["runs"][0]
-        if run["job_wake"]!="pending": break
-        time.sleep(.1)
+    run=until(lambda: (r:=turn_of(started))["job_wake"]!="pending" and r,"the jobs to be settled")
     assert run["job_wake"]=="off",run
     assert "changed by job" not in (Path(run["worktree"])/"calculator.py").read_text()
     assert len(request("state?conversation="+started["conversation_id"])["runs"])==1
@@ -1728,14 +1714,15 @@ def background(project):
     run=wait_for(started,"verified")
     assert run["job_wake"]=="pending" and len(run["jobs"])==5
     partial=False
-    for _ in range(450):
+    def woken():
+        nonlocal partial
         history=request("state?conversation="+started["conversation_id"])["runs"]
         states=[j["state"] for j in history[0]["jobs"]]
         if any(s in ("queued","running") for s in states):
             assert len(history)==1,history
             partial |= any(s in ("succeeded","failed") for s in states)
-        if len(history)>2 and history[-1]["status"] not in ("queued","running"): break
-        time.sleep(.1)
+        return len(history)>2 and history[-1]["status"] not in ("queued","running") and (history,states)
+    history,states=until(woken,"both follow-ups",60)
     assert partial and len(history)==3 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
     assert history[1]["status"]=="verified" and history[1]["context_stats"]["resumed"],history[1]
     assert states==["failed","succeeded","failed","succeeded","failed"],states
@@ -1757,10 +1744,10 @@ def background(project):
     run=wait_for(started,"verified")
     wait_for(request(url+"/runs",{"kind":"build","prompt":"Follow my newer instruction","conversation_id":started["conversation_id"]}),"verified")
     check(run["jobs"][0]["id"],"succeeded")
-    for _ in range(60):
-        stopped,newer=[request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
-        if stopped["wake"]=="skipped" and newer["follow_up_status"]=="verified": break
-        time.sleep(.5)
+    def both():
+        return [request(f"jobs/{job}") for job in (task,run["jobs"][0]["id"])]
+    until(lambda: (now:=both())[0]["wake"]=="skipped" and now[1]["follow_up_status"]=="verified",lambda: str(both()))
+    stopped,newer=both()
     # A person's stop wakes nobody. A newer message keeps no result back.
     assert stopped["wake"]=="skipped" and not stopped["follow_up"],stopped
     assert newer["wake"]=="queued" and newer["follow_up_status"]=="verified",newer
@@ -1787,688 +1774,62 @@ def commit_fixture(repo):
                     "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
 
 
-def exercise(root):
-    assert request("state")["projects"] == []
-    if "--maintenance-ui" in sys.argv:
-        subprocess.run(["node", "tests/fresh_settings.mjs", str(port)], check=True)
-        assert not request("state")["projects"] and not request("maintenance/defaults")["projects"]
+def opening(h, project):
+    """Who may ask at all, before anyone is invited."""
     request("state", status=403, headers={"Origin":"https://other.invalid"})
     request("state", status=403, headers={"host":"untrusted.invalid"})
     request("state", status=403, headers={"tailscale-user-login":OWNER})
     request("state", status=403, remote=USER)
-    if disk_test:
-        import disk
-        fixture = disk
-        if "--disk-ui" in disk_test:
-            import disk_ui as fixture
-        ctx = sys.modules[__name__]
-        fixture.exercise(ctx, *disk.projects(ctx, root))
-        return
-    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-fleet" in sys.argv or "--ops-limits" in sys.argv or "--ops-limits-ui" in sys.argv:
-        ops_fixture.exercise(sys.modules[__name__], root)
-        return
-    if "--docs" in sys.argv:
-        import docs
-        docs.before_project(sys.modules[__name__])
-    if "--analytics-replay" in sys.argv:
-        import analytics_replay
-        analytics_replay.exercise(sys.modules[__name__], root)
-        return
-    browser = "--browser" in sys.argv or "--browser-only" in sys.argv
-    if browser and "--context" not in sys.argv and "--retries" not in sys.argv:
-        subprocess.run(["node","tests/browser.mjs",str(port),str(root),CHECK],check=True)
-        project = request("state")["projects"][0]
-        if suite == "browser":
-            # The receipt and history browser checks each have their own seed.
-            assert project["path"] == str(root) and project["mode"] == "small"
-            return
-    else:
-        project = request("projects",{"name":"Calculator","path":str(root),"verify":CHECK})
-    if "--desktop" in sys.argv:
-        import desktop
-        desktop.exercise(port, project, request, wait_for, await_input)
-        return
-    new_path = root.parent/"fresh"
-    request("projects",{"path":str(new_path),"create":True},remote=USER,status=403)
-    assert not new_path.exists()
-    # Both borrowers run builds in worktrees, so each needs the fixture
-    # guard and the input to its saved check in its own committed tree.
-    second_borrower = "--testbox" in sys.argv or "--test-files" in sys.argv
-    fresh=request("projects",{"path":str(new_path),"create":True,"verify":CHECK if second_borrower else ""})
-    if second_borrower or {"--helpers", "--decision-learning", "--joined-pass"} & set(sys.argv):
-        for name in (".test-repository", "calculator.py"):
-            (new_path / name).write_bytes((root / name).read_bytes())
-        commit_fixture(new_path)
+    path = repo.parent/"refused"
+    request("projects",{"path":str(path),"create":True},remote=USER,status=403)
+    assert not path.exists()
+    request("projects",{"path":str(repo),"create":True},status=409)
+    request("projects",{"path":str(repo)},status=409)
+    request(f"projects/{project['id']}/runs",{"kind":"sprint","prompt":"should fail"},status=400)
+
+
+def browser(h):
+    """The whole first visit, from an empty server."""
+    subprocess.run(["node","tests/browser.mjs",str(port),str(repo),CHECK],check=True)
+    project = request("state")["projects"][0]
+    assert project["path"] == str(repo) and project["mode"] == "small"
+
+
+def steering_page(h, project):
+    url, pid = "projects/" + project["id"], project["id"]
+    request(url + "/team", {"mode": "small"})
+    held = request(url + "/runs", {"kind": "ask", "prompt": "Long running receipt check",
+                                 "selection": {"provider":"codex","workload":"medium"}})
+    await_input(held)
+    subprocess.run(["node", "tests/browser.mjs", str(port), "--steering-ui",
+                    json.dumps({"project": pid, "turn": held})], check=True, timeout=60)
+    done = wait_for(held, "cancelled")
+    assert [i["status"] for i in done["inputs"]] == ["accepted", "accepted", "unconfirmed", "missed"]
+    assert [i["files"][0]["name"] for i in done["inputs"] if i.get("unspoken")] == ["confirmed.txt", "queued.txt"]
+    accepted, _, _, missed = done["inputs"]
+    path = "runs/" + held["id"] + "/steer"
+    exact = {"id": accepted["id"], "body": "", "files": [accepted["files"][0]["id"]]}
+    assert request(path, exact)["status"] == "accepted"
+    request(path, {**exact, "files": [missed["files"][0]["id"]]}, status=409)
+    assert accepted["files"][0]["deleted"] and missed["files"][0]["deleted"]
+
+
+def revoked(h, project):
+    connections("projects/" + project["id"])
+    revoke("projects/" + project["id"])
+
+
+def default(h, project, fresh):
+    """Records, permissions, a build and its outputs, a stop and the pairing, on one server."""
+    opening(h, project)
+    url, pid, root = "projects/" + project["id"], project["id"], repo
     assert fresh["mode"]=="solo" and fresh["name"]=="fresh"
-    assert subprocess.check_output(["git","-C",str(new_path),"branch","--show-current"],text=True).strip()=="main"
-    request("projects",{"path":str(root),"create":True},status=409)
+    assert subprocess.check_output(["git","-C",fresh["path"],"branch","--show-current"],text=True).strip()=="main"
     other=request("state?project="+fresh["id"])
     assert not other["runs"] and not other["decisions"]
-    pid=project["id"]
-    project.pop("environment_revision", None)
-    url=f"projects/{pid}"
-    request("projects",{"path":str(root)},status=409)
+    membership(url,pid)
     def turn(kind,prompt,**args):
         return request(url+"/runs",{"kind":kind,"prompt":prompt,**args})
-    request(url,{**project,"mode":"solo"})
-    request(url+"/runs",{"kind":"sprint","prompt":"should fail"},status=400)
-    if teammates_test:
-        import teammates
-        teammates.exercise(sys.modules[__name__], project, fresh)
-        return
-    membership(url,pid)
-    if "--project-metadata" in sys.argv:
-        import project_metadata
-        project_metadata.exercise(sys.modules[__name__], project, fresh)
-        return
-    if references_test:
-        references_fixture.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--ops-admin" in sys.argv:
-        ops_fixture.exercise(sys.modules[__name__], project, fresh, root)
-        return
-    if "--sprint-go" in sys.argv:
-        import sprint_go
-        sprint_go.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--sprint-go-ui" in sys.argv:
-        import sprint_go_ui
-        sprint_go_ui.check(request, sql, wait_for, project, fresh, port)
-        return
-    if "--defaults" in sys.argv:
-        import defaults
-        defaults.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--global-defaults" in sys.argv:
-        import global_defaults
-        global_defaults.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--global-defaults-ui" in sys.argv:
-        import global_defaults_ui
-        global_defaults_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--defaults-ui" in sys.argv:
-        import defaults_ui
-        defaults_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--token-analytics" in sys.argv:
-        import token_analytics
-        token_analytics.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--communication" in sys.argv:
-        import communication
-        communication.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--messages" in sys.argv:
-        import messages
-        messages.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--communication-ui" in sys.argv:
-        import communication_ui
-        communication_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--launch-form" in sys.argv:
-        import launch_form
-        launch_form.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--launch-form-ui" in sys.argv:
-        import launch_form_ui
-        launch_form_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--plan-first" in sys.argv:
-        import plan_first
-        plan_first.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--attach" in sys.argv or "--attach-ui" in sys.argv:
-        import attach
-        (attach.browse if "--attach-ui" in sys.argv else attach.exercise)(sys.modules[__name__], project, fresh)
-        return
-    if "--role-starters" in sys.argv:
-        import role_starters
-        role_starters.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--redline" in sys.argv:
-        import redline
-        redline.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--project-stars" in sys.argv:
-        import project_stars
-        project_stars.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--docs" in sys.argv:
-        import docs
-        docs.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--select-model" in sys.argv:
-        import select_model_ui
-        select_model_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--model-list" in sys.argv:
-        import model_list_ui
-        model_list_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--diagnostics" in sys.argv:
-        import diagnostics
-        diagnostics.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--diagnostics-ui" in sys.argv:
-        import diagnostics_ui
-        diagnostics_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--harness-updates" in sys.argv:
-        import harness_updates
-        harness_updates.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--harness-updates-ui" in sys.argv:
-        import harness_updates_ui
-        harness_updates_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--helpers" in sys.argv:
-        import helpers
-        helpers.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--helpers-ui" in sys.argv:
-        import helpers_ui
-        helpers_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--streams" in sys.argv:
-        import streams
-        streams.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--flags" in sys.argv:
-        import flags
-        flags.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--streams-ui" in sys.argv:
-        import streams_ui
-        streams_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--specs" in sys.argv:
-        import specs
-        specs.check(sys.modules[__name__], project, fresh)
-        return
-    if "--specs-ui" in sys.argv:
-        import specs_ui
-        specs_ui.run(sys.modules[__name__], url)
-        return
-    if "--opencode" in sys.argv:
-        import opencode
-        opencode.check(sys.modules[__name__], project, fresh)
-        return
-    if "--default-leads" in sys.argv:
-        import default_leads
-        default_leads.exercise(sys.modules[__name__], project)
-        return
-    if "--default-leads-ui" in sys.argv:
-        import default_leads
-        default_leads.screens(sys.modules[__name__], project)
-        return
-    if "--opencode-ui" in sys.argv:
-        import opencode_ui
-        opencode_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--media" in sys.argv:
-        import media
-        media.exercise(sys.modules[__name__], project)
-        return
-    if "--checks" in sys.argv:
-        import checks
-        checks.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--checks-ui" in sys.argv:
-        import checks_ui
-        checks_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--packs" in sys.argv:
-        import packs
-        packs.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--packs-ui" in sys.argv:
-        import packs_ui
-        packs_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--fleet" in sys.argv:
-        import fleet
-        fleet.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--fleet-ui" in sys.argv:
-        import fleet_ui
-        fleet_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--bridge" in sys.argv:
-        import bridge
-        bridge.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--bridge-ui" in sys.argv:
-        import bridge_ui
-        bridge_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--notify" in sys.argv:
-        import notify as fixture
-        fixture.exercise(sys.modules[__name__], project)
-        return
-    if "--notify-ui" in sys.argv:
-        import notify_ui
-        notify_ui.exercise(sys.modules[__name__], project)
-        return
-    if "--maintenance" in sys.argv:
-        import maintenance
-        maintenance.exercise(sys.modules[__name__], project, fresh)
-        return
-    if maintenance_pr_test:
-        if "--maintenance-pr-ui" in sys.argv:
-            import maintenance_pr_ui as pull
-        else:
-            import maintenance_pr as pull
-        pull.exercise(sys.modules[__name__], project, fresh)
-        return
-    if event_test:
-        if "--event-intake-ui" in sys.argv:
-            import event_intake_ui as events
-        else:
-            import event_intake as events
-        events.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--maintenance-ui" in sys.argv:
-        import maintenance_ui
-        maintenance_ui.exercise(sys.modules[__name__], project)
-        return
-    if "--reviewed-upgrade" in sys.argv:
-        import upgrade_review
-        upgrade_review.exercise(sys.modules[__name__], project)
-        return
-    if "--acceptance" in sys.argv:
-        import acceptance
-        acceptance.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--acceptance-ui" in sys.argv:
-        import acceptance_ui
-        acceptance_ui.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--acceptance-pr" in sys.argv:
-        import acceptance_pr
-        acceptance_pr.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--github" in sys.argv:
-        import github_pr
-        github_pr.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--github-ui" in sys.argv:
-        import github_pr_ui
-        github_pr_ui.exercise(sys.modules[__name__], project)
-        return
-    if git_push_test:
-        import git_push
-        git_push.exercise(sys.modules[__name__], project, fresh)
-        return
-    if release_test:
-        import releases
-        releases.exercise(sys.modules[__name__], project, fresh)
-        return
-    if member_keys_test:
-        import member_keys
-        member_keys.exercise(sys.modules[__name__], project, fresh)
-        return
-    if private_test:
-        import private_details
-        private_details.exercise(sys.modules[__name__], project, fresh)
-        return
-    if boundary_test:
-        import github_boundary
-        github_boundary.exercise(sys.modules[__name__], project, fresh)
-        return
-    if pr_watch_test:
-        import pr_watch
-        pr_watch.exercise(sys.modules[__name__], project, fresh)
-        return
-    if git_status_test:
-        import git_status
-        git_status.exercise(sys.modules[__name__], project, fresh)
-        return
-    if merge_test:
-        import merge
-        merge.exercise(sys.modules[__name__], project, fresh)
-        return
-    if draft_pr_test:
-        import draft_pr
-        draft_pr.exercise(sys.modules[__name__], project, fresh)
-        return
-    if parallel_test:
-        import parallel
-        parallel.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--stopped-unit" in sys.argv:
-        import stopped_unit
-        stopped_unit.exercise(sys.modules[__name__], project)
-        return
-    if sprint_branch_test:
-        import sprint_branch
-        sprint_branch.exercise(sys.modules[__name__], project, fresh)
-        return
-    if worktrees_test:
-        import worktrees
-        worktrees.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--git-handoff" in sys.argv:
-        import git_handoff
-        git_handoff.exercise(sys.modules[__name__], project)
-        return
-    if "--git-handoff-ui" in sys.argv:
-        import git_handoff_ui
-        git_handoff_ui.exercise(sys.modules[__name__], project)
-        return
-    if "--team" in sys.argv:
-        import team
-        team.exercise(sys.modules[__name__], project)
-        return
-    if "--scheduler" in sys.argv:
-        import scheduler
-        scheduler.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--units" in sys.argv:
-        import units
-        units.exercise(sys.modules[__name__], project)
-        return
-    if "--units-ui" in sys.argv:
-        import units_ui
-        units_ui.exercise(sys.modules[__name__], project)
-        return
-    if "--conductor" in sys.argv:
-        import conductor_restart
-        conductor_restart.exercise(sys.modules[__name__], project)
-        return
-    if "--questions" in sys.argv:
-        import questions
-        questions.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--limits-policy" in sys.argv:
-        import limits_policy
-        limits_policy.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--questions-cli" in sys.argv:
-        import questions_cli
-        questions_cli.check(sys.modules[__name__], project)
-        return
-    if "--questions-ui" in sys.argv:
-        import questions_ui
-        questions_ui.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--compaction" in sys.argv:
-        import compaction
-        compaction.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--position" in sys.argv:
-        import position
-        position.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--position-ui" in sys.argv:
-        import position_ui
-        position_ui.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--compaction-ui" in sys.argv:
-        import compaction_ui
-        compaction_ui.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--check-in" in sys.argv:
-        import checkin
-        checkin.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--check-in-ui" in sys.argv:
-        import checkin_ui
-        checkin_ui.check(sys.modules[__name__], project, fresh, root)
-        return
-    if "--vault" in sys.argv:
-        import vault
-        vault.check(sys.modules[__name__], project, fresh)
-        return
-    if "--exposure" in sys.argv:
-        import exposure
-        exposure.check(sys.modules[__name__], project, fresh)
-        return
-    if {"--decision-learning", "--decision-review", "--review-advice", "--joined-pass"} & set(sys.argv):
-        import decision_learning
-        decision_learning.check(sys.modules[__name__], project, fresh, review="--decision-review" in sys.argv,
-                                advice="--review-advice" in sys.argv, joined="--joined-pass" in sys.argv)
-        return
-    if "--vault-ui" in sys.argv:
-        import vault_ui
-        vault_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--research" in sys.argv:
-        import research_runs
-        research_runs.check(sys.modules[__name__], project, fresh)
-        return
-    if "--local-access" in sys.argv:
-        import local_access
-        local_access.check(sys.modules[__name__], project, fresh)
-        return
-    if "--project-rules" in sys.argv:
-        import project_rules
-        project_rules.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--posture" in sys.argv:
-        import posture
-        posture.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--permissions" in sys.argv:
-        import permissions
-        permissions.check(sys.modules[__name__], project, fresh)
-        return
-    if "--ssh-broker" in sys.argv:
-        import ssh_broker
-        ssh_broker.check(sys.modules[__name__], project, fresh)
-        return
-    if "--evidence" in sys.argv:
-        import evidence
-        evidence.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--evidence-ui" in sys.argv:
-        import evidence_ui
-        evidence_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--records" in sys.argv:
-        import records
-        records.check(sys.modules[__name__], project, fresh)
-        return
-    if "--research-views" in sys.argv:
-        import research_views
-        research_views.check(sys.modules[__name__], project, fresh)
-        return
-    if "--research-ui" in sys.argv:
-        import research_ui
-        research_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--test-files" in sys.argv:
-        import test_files
-        test_files.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--test-files-ui" in sys.argv:
-        import test_files_ui
-        test_files_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--testbox" in sys.argv:
-        import testbox
-        testbox.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--components" in sys.argv:
-        import components
-        components.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--browser-pack" in sys.argv:
-        import browser_pack
-        browser_pack.exercise(sys.modules[__name__], project, fresh)
-        return
-    if "--testbox-ui" in sys.argv:
-        import testbox_ui
-        testbox_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--attention-ui" in sys.argv:
-        import attention_ui
-        attention_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--role-handoff-ui" in sys.argv:
-        import role_handoff_ui
-        role_handoff_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if "--footprint" in sys.argv:
-        import footprint
-        footprint.exercise(sys.modules[__name__], root, pid, fresh["id"])
-        return
-    if "--events" in sys.argv:
-        import footprint
-        footprint.seed(sys.modules[__name__], root, pid, fresh["id"])
-        profile = Path(request("connections/profile", {"login": USER})["home"])
-        (profile / "connected").touch()
-        subprocess.run(["node", "tests/events.mjs", str(port), str(state / "proxy-port"),
-                        HOST, OWNER, USER, pid, fresh["id"]], check=True, timeout=120)
-        return
-    if "--retries" in sys.argv:
-        import retries
-        retries.exercise(sys.modules[__name__], project, fresh["id"], port if browser else None)
-        return
-    if "--context" in sys.argv or "--browser-only" in sys.argv:
-        import context_integrity
-        if "--context" in sys.argv:
-            context_integrity.continuity(sys.modules[__name__], project)
-        context_integrity.exercise(request, wait_for, sql, pid, fresh["id"], USER, port if browser else None)
-        return
-    if "--outputs" in sys.argv:
-        import outputs
-        outputs.run(sys.modules[__name__], url)
-        return
-    if "--outputs-ui" in sys.argv:
-        import outputs_ui
-        outputs_ui.run(sys.modules[__name__], url)
-        return
-    if '--progress' in sys.argv:
-        import progress
-        progress.check(request,sql,wait_for,await_input,root,USER,cli)
-        return
-    if '--progress-ui' in sys.argv:
-        import progress_ui
-        progress_ui.check(request,sql,wait_for,await_input,project,port,env)
-        return
-    if '--converter' in sys.argv:
-        import converter
-        converter.check(sys.modules[__name__], project, fresh)
-        return
-    if '--converter-ui' in sys.argv:
-        import converter_ui
-        converter_ui.check(request,sql,wait_for,project,port,root)
-        return
-    if '--thinking' in sys.argv:
-        import drive
-        request(url, {**project, "mode": "small"})
-        target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
-        request(url + "/environments", {"action": "configure", "id": target["id"],
-                "revision": target["settings_revision"], "activate": True, "packs": [],
-                "verify": "sleep 1.5\n" + CHECK, "live_drive": "sleep 1\n" + drive.HTTP})
-        # The page shows a build queued behind one running turn.
-        request("server/turns", {"turns": 1})
-        subprocess.run(["node", "tests/thinking.mjs", str(port), pid], check=True)
-        return
-    if '--handoff' in sys.argv:
-        import delivery
-        delivery.exercise_roles(sys.modules[__name__],project)
-        return
-    if '--planner-records' in sys.argv:
-        import planner_records
-        planner_records.exercise(sys.modules[__name__],project)
-        return
-    if '--drive' in sys.argv:
-        import drive
-        drive.exercise(sys.modules[__name__],project)
-        return
-    if '--report' in sys.argv:
-        import sprint_report
-        sprint_report.exercise(sys.modules[__name__],project)
-        return
-    if '--delivery' in sys.argv:
-        import context_integrity
-        import delivery
-        delivery.exercise(sys.modules[__name__],project)
-        context_integrity.stopped_delivery(sys.modules[__name__],project["id"])
-        return
-    if '--job-wait' in sys.argv:
-        import job_wait
-        job_wait.exercise(sys.modules[__name__],project)
-        return
-    if '--delivery-card' in sys.argv:
-        import delivery_card
-        delivery_card.exercise(sys.modules[__name__],project)
-        return
-    if '--yolo' in sys.argv:
-        import yolo
-        yolo.exercise(sys.modules[__name__],project)
-        return
-    if '--escalation' in sys.argv:
-        import escalation
-        escalation.exercise(sys.modules[__name__],project)
-        return
-    if '--resume' in sys.argv:
-        import resume
-        resume.exercise(sys.modules[__name__],project,fresh)
-        return
-    if '--leftovers' in sys.argv:
-        import leftovers
-        leftovers.exercise(sys.modules[__name__],project)
-        return
-    if '--limits' in sys.argv:
-        import limits
-        limits.exercise(sys.modules[__name__],project)
-        return
-    if '--revoke' in sys.argv:
-        connections(url)
-        revoke(url)
-        return
-    if '--routing' in sys.argv:
-        routing(url,pid)
-        return
-    if '--families' in sys.argv:
-        import families
-        families.check(sys.modules[__name__], project, fresh)
-        return
-    if '--families-ui' in sys.argv:
-        import families_ui
-        families_ui.check(sys.modules[__name__], project, fresh)
-        return
-    if '--starters' in sys.argv:
-        import starters
-        starters.check(sys.modules[__name__], project, fresh)
-        return
-    if '--presets' in sys.argv:
-        project_presets(url,pid,fresh["id"])
-        return
-    if '--environments' in sys.argv:
-        environments(url,pid,fresh["id"])
-        return
-    if '--steering-ui' in sys.argv:
-        request(url + "/team", {"mode": "small"})
-        held = turn("ask", "Long running receipt check", selection={"provider":"codex","workload":"medium"})
-        await_input(held)
-        subprocess.run(["node", "tests/browser.mjs", str(port), "--steering-ui",
-                        json.dumps({"project": pid, "turn": held})], check=True, timeout=60)
-        done = wait_for(held, "cancelled")
-        assert [i["status"] for i in done["inputs"]] == ["accepted", "accepted", "unconfirmed", "missed"]
-        assert [i["files"][0]["name"] for i in done["inputs"] if i.get("unspoken")] == ["confirmed.txt", "queued.txt"]
-        accepted, _, _, missed = done["inputs"]
-        path = "runs/" + held["id"] + "/steer"
-        exact = {"id": accepted["id"], "body": "", "files": [accepted["files"][0]["id"]]}
-        assert request(path, exact)["status"] == "accepted"
-        request(path, {**exact, "files": [missed["files"][0]["id"]]}, status=409)
-        assert accepted["files"][0]["deleted"] and missed["files"][0]["deleted"]
-        return
-    if '--steering' in sys.argv:
-        concurrent_steering(url)
-        steering_interrupt(url)
-        steering_files(url)
-        steering(url)
-        return
-    if '--jobs' in sys.argv:
-        background(project)
-        return
-    if suite != "default":
-        sys.exit(f"No handler for {suite}.")
     request(url,project,remote=USER,status=403)
     request(url+"/admin/overview", remote=USER,status=403)
     other=request("state?project="+fresh["id"],remote=USER)
@@ -2549,7 +1910,8 @@ def exercise(root):
     pair_serve()
 
 
-def provider_check(root):
+def provider_check(h):
+    root = repo
     project=request("projects",{"name":"Calculator","path":str(root),"verify":CHECK})
     prompt=("Fix add in calculator.py so it returns the sum for any two numbers. "
             "Change only that file. Keep the public function signature. Leave the change uncommitted.")
@@ -2563,7 +1925,7 @@ def provider_check(root):
     print("✓ Provider edited a worktree, the saved check passed and the patch applies",flush=True)
 
 
-def private_network():
+def private_network(native):
     """Run again in a network of its own, so ports this computer really uses
     (Tailscale's included) never meet the suite's and suites can run side by
     side. A dummy interface keeps browsers online; with no route out, any
@@ -2574,8 +1936,8 @@ def private_network():
         return
     ids = [f"--map-user={os.getuid()}", f"--map-group={os.getgid()}"]
     # Installed CLIs keep their test folder in /var/tmp (below): in memory here.
-    memory = "mount -t tmpfs -o mode=1777 tmpfs /var/tmp && " if NATIVE else ""
-    enter = ["unshare", "--map-root-user", "--net", *(["--mount"] if NATIVE else []), "sh", "-c", memory +
+    memory = "mount -t tmpfs -o mode=1777 tmpfs /var/tmp && " if native else ""
+    enter = ["unshare", "--map-root-user", "--net", *(["--mount"] if native else []), "sh", "-c", memory +
              "ip link set lo up && ip link add d0 type dummy && ip addr add 192.0.2.2/24 dev d0 && "
              'ip link set d0 up && exec "$@"', "sh",
              "unshare", "--user", *ids]
@@ -2588,427 +1950,178 @@ def private_network():
     os.execvp(enter[0], [*enter, sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:]])
 
 
+def target(name):
+    """The module and the function a scene names."""
+    module, _, function = name.partition(".")
+    module = sys.modules[__name__] if module == "integration" else importlib.import_module(module)
+    return module, getattr(module, function or "exercise")
+
+
+def call(name, *given):
+    """Run it with as many of (h, project, fresh) as it takes."""
+    _, function = target(name)
+    takes = [p for p in inspect.signature(function).parameters.values() if p.kind is p.POSITIONAL_OR_KEYWORD and p.default is p.empty]
+    return function(*given[:len(takes)])
+
+
+def calculator(folder, module):
+    """A repository with one wrong sum."""
+    folder.mkdir(parents=True)
+    (folder/"package.json").write_text(json.dumps({"scripts":{"dev":"vite"},"devDependencies":{"vite":"^8.0.0"}}))
+    (folder/".test-repository").write_text("Subfloor integration test")
+    (folder/"calculator.py").write_text("def add(a, b):\n    return a - b\n")
+    if hasattr(module, "prepare"):
+        module.prepare(folder)
+    subprocess.run(["git","init","-q",str(folder)],check=True)
+    commit_fixture(folder)
+    return folder
+
+
+def projects(scene):
+    """The calculator, and beside it a project nobody else is in."""
+    project = request("projects",{"name":"Calculator","path":str(repo),"verify":CHECK})
+    if scene.stage == "project":
+        return project, None
+    beside = repo.parent/"fresh"
+    fresh = request("projects",{"path":str(beside),"create":True,"verify":CHECK if scene.verify else ""})
+    if scene.calculators:
+        for name in (".test-repository", "calculator.py"):
+            (beside/name).write_bytes((repo/name).read_bytes())
+        commit_fixture(beside)
+    project.pop("environment_revision", None)
+    request("projects/"+project["id"],{**project,"mode":"solo"})
+    if scene.stage == "team":
+        assert request(f"projects/{project['id']}/members", {"login": USER, "role": "user"})["status"] == "invited"
+        join(project["id"])
+    return project, fresh
+
+
+def run(scene):
+    h, name = sys.modules[__name__], scene.runs[0]
+    module = target(name)[0]
+    if hasattr(module, "before"):
+        module.before(h)
+    call(name, h, *([] if scene.stage in ("server", "bare") else projects(scene)))
+
+
+def one_part(scene):
+    """A scene with several parts runs each on a server of its own: a page is tested from
+    settings, records and limits nobody has changed."""
+    if len(scene.runs) == 1:
+        return scene
+    if part := os.environ.pop("SF_TEST_PART", ""):
+        # What one part's module puts in place before the start, the others find, too.
+        beside = [target(name)[0] for name in scene.runs]
+        beside = [m.__name__ for m in dict.fromkeys(beside) if hasattr(m, "install") and m is not target(scene.runs[int(part)])[0]]
+        return scene._replace(runs=(scene.runs[int(part)],), stand_ins=(*scene.stand_ins, *beside))
+    for part, name in enumerate(scene.runs):
+        print(f"— {name}", flush=True)
+        if code := subprocess.run([sys.executable, "-B", __file__, *sys.argv[1:]],
+                                  env={**os.environ, "SF_TEST_PART": str(part)}).returncode:
+            sys.exit(code)
+    sys.exit(0)
+
+
+def environment(native, isolated):
+    """What the suite and its server see of this account."""
+    if isolated or native:
+        keep = ({"PATH", "TMPDIR", "SF_CODEX", "SF_CLAUDE"} if native else
+                {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM", "NODE_DISABLE_COMPILE_CACHE"})
+        for key in list(os.environ):
+            if key not in keep and not (native and key.startswith("SF_TEST_")):
+                del os.environ[key]
+        os.environ.update(HOME=tmp, LANG="C.UTF-8")
+        if not native:
+            os.environ["PATH"] = "/usr/bin:/bin"
+        os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+                          GIT_TEMPLATE_DIR="", GIT_ALLOW_PROTOCOL="file")
+    env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
+    env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
+               SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
+    # A scratch server beside the operator's own: it claims its state, not the computer.
+    env["SF_SCRATCH_SERVER"]="1"
+    # Never the FAI Browser of the person running the suite.
+    env["FAI_HOME"]=str(Path(tmp)/"fai")
+    # The suites play Tailscale Serve from this account. --local-access takes
+    # this away to prove what every real server refuses.
+    env["SF_TEST_SERVE_PEER"]="1"
+    # Never the operator's own OpenCode: fixtures that need one configure it.
+    env["SF_OPENCODE"]="off"
+    # A role without a preset uses the host's Codex. --default-leads tests
+    # the models a server starts with.
+    env["SF_DEFAULT_LEADS"]="host"
+    # The scheduler sizes its caps from memory. Fix it, so a busy test machine
+    # never holds work: 16 GiB with 8 GiB free (scratch servers only). A suite
+    # that fills the memory writes to the file.
+    memory=Path(tmp)/"memory-available"
+    memory.write_text("8192")
+    env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE=str(memory))
+    # Nobody answers some questions here: do not wait ten minutes for that.
+    env["SF_QUESTION_WAIT"]="30"
+    env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
+    # Add-on downloads and update checks never leave this machine: a closed
+    # loopback port, unless a fixture serves fake releases.
+    env["SF_COMPONENTS_UPSTREAM"]=env["SF_UPDATES_UPSTREAM"]="http://127.0.0.1:9"
+    env["SF_TERMINAL"]=str(state/"fake-terminal")
+    # Never the operator's real provider folders: the fixtures' sign-ins live here.
+    claude, codex = Path(tmp)/"claude-config", Path(tmp)/"fixture-codex-home"
+    claude.mkdir()
+    codex.mkdir(mode=0o700)
+    env.update(CLAUDE_CONFIG_DIR=str(claude), CODEX_HOME=str(codex))
+    if os.environ.get("SF_TEST_WEB"):
+        env["SF_WEB"]=os.environ["SF_TEST_WEB"]
+    # Page suites sign in on the loopback address.
+    os.environ.update(NODE_OPTIONS="--import="+(ROOT/"tests/local_access.mjs").as_uri(), CLAUDE_CONFIG_DIR=str(claude),
+                      SF_TEST_PORT=str(port),SF_TEST_TOKEN=str(state/"owner/token"))
+    return env, codex
+
+
+def free_port():
+    while True:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            found=sock.getsockname()[1]
+        if found not in (39170, 39171):  # The ports of a real server and a trial.
+            return found
+
+
 if __name__=="__main__":
-    from suites import resolve
-    suite = resolve(sys.argv[1:])
-    private_network()
-    if "--one-server" in sys.argv:
-        import one_server
-        one_server.exercise()
+    suite = suites.resolve(sys.argv[1:])
+    scene, native, live = SCENES[suite], suite.startswith("native-"), suite == "live"
+    if not live:
+        private_network(native)
+    scene = one_part(scene)
+    if scene.stage == "alone":
+        call(scene.runs[0])
         sys.exit(0)
-    if "--cleanup" in sys.argv:
-        if len(sys.argv) != 2:
-            sys.exit("Run the cleanup fixture separately.")
-        import cleanup
-        cleanup.check()
-        sys.exit(0)
-    if "--update" in sys.argv:
-        if len(sys.argv) != 2:
-            sys.exit("Run the update fixture separately.")
-        # Its own disposable installs, servers and fake release host.
-        import update
-        update.check()
-        sys.exit(0)
-    setup_test = "--setup" in sys.argv
-    if setup_test:
-        if len(sys.argv) != 2:
-            sys.exit("Run the setup fixture separately.")
-        import install_setup
-        install_setup.check()
-    disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
-    if disk_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable disk fixture separately.")
-    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-fleet", "--ops-limits", "--ops-limits-ui"}
-    if ops_test and len(sys.argv) != 2:
-        sys.exit("Run each disposable operations fixture separately.")
-    sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
-    if sprint_go_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable sprint command fixture separately.")
-    defaults_test = set(sys.argv) & {"--global-defaults", "--global-defaults-ui", "--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui", "--token-analytics"}
-    if defaults_test and len(sys.argv) != 2:
-        sys.exit("Run each disposable delivery and model fixture separately.")
-    references_test = set(sys.argv) & {"--references", "--references-ui", "--work-labels", "--work-labels-ui"}
-    communication_test = references_test or set(sys.argv) & {"--communication", "--communication-ui", "--docs"}
-    native_docs = "--native-docs" in sys.argv
-    if (communication_test or native_docs) and len(sys.argv) != 2:
-        sys.exit("Run each communication and docs fixture separately.")
-    messages_test = "--messages" in sys.argv
-    if messages_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable role message fixture separately.")
-    launch_form_test = bool(set(sys.argv) & {"--launch-form", "--launch-form-ui", "--role-starters", "--plan-first", "--attach", "--attach-ui", "--redline"})
-    if launch_form_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable launch form fixture separately.")
-    role_handoff_test = "--role-handoff-ui" in sys.argv
-    if role_handoff_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable role handoff fixture separately.")
-    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views",
-                                       "--exposure", "--decision-learning", "--decision-review", "--review-advice", "--joined-pass"})
-    if vault_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable vault fixture separately.")
-    teammates_test = "--teammates" in sys.argv or "--teammates-ui" in sys.argv
-    if teammates_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable teammates fixture separately.")
-    checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
-    event_test = "--event-intake" in sys.argv or "--event-intake-ui" in sys.argv
-    maintenance_pr_test = "--maintenance-pr" in sys.argv or "--maintenance-pr-ui" in sys.argv
-    if maintenance_pr_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable maintenance PR fixture separately.")
-    if event_test and len(sys.argv) != 2:
-        sys.exit("Run the private event fixture separately.")
-    if checks_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable checks fixture separately.")
-    packs_test = "--packs" in sys.argv or "--packs-ui" in sys.argv
-    if packs_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable pack fixture separately.")
-    components_test = "--components" in sys.argv or "--browser-pack" in sys.argv
-    if components_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable add-on component fixture separately.")
-    diagnostics_test = "--diagnostics" in sys.argv or "--diagnostics-ui" in sys.argv
-    if diagnostics_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable diagnostics fixture separately.")
-    git_push_test = "--git-push" in sys.argv
-    if git_push_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable Git push fixture separately.")
-    private_test = "--private-details" in sys.argv
-    if private_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable private details fixture separately.")
-    boundary_test = "--github-boundary" in sys.argv
-    if boundary_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable GitHub boundary fixture separately.")
-    pr_watch_test = "--pr-watch" in sys.argv
-    if pr_watch_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable PR watcher fixture separately.")
-    git_status_test = "--git-status" in sys.argv
-    if git_status_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable Git status fixture separately.")
-    merge_test = "--merge" in sys.argv
-    if merge_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable merge fixture separately.")
-    draft_pr_test = "--draft-pr" in sys.argv
-    if draft_pr_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable draft pull request fixture separately.")
-    parallel_test = "--parallel" in sys.argv
-    if parallel_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable parallel units fixture separately.")
-    sprint_branch_test = "--sprint-branch" in sys.argv
-    if sprint_branch_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable sprint branch fixture separately.")
-    worktrees_test = "--worktrees" in sys.argv
-    if worktrees_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable worktree cleanup fixture separately.")
-    member_keys_test = "--member-keys" in sys.argv
-    if member_keys_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable member keys fixture separately.")
-    release_test = "--releases" in sys.argv
-    if release_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable release fixture separately.")
-    acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
-    if acceptance_test and len(sys.argv) != 2:
-        sys.exit("Run the disposable acceptance fixture separately.")
-    fake_notify = maintenance_pr_test or "--notify" in sys.argv or "--notify-ui" in sys.argv
-    if fake_notify and len(sys.argv) != 2:
-        sys.exit("Run the loopback notification fixture separately.")
-    fake_updates = "--harness-updates" in sys.argv or "--harness-updates-ui" in sys.argv
-    if fake_updates and len(sys.argv) != 2:
-        sys.exit("Run the disposable harness update fixture separately.")
-    if set(sys.argv) & {"--helpers", "--helpers-ui", "--native-mixed"} and len(sys.argv) != 2:
-        sys.exit("Run the helper fixture separately.")
-    question_test = set(sys.argv) & {"--questions", "--questions-ui", "--questions-cli", "--limits-policy"}
-    native_question = set(sys.argv) & {"--native-questions", "--native-claude-questions", "--native-oc-questions"}
-    if (question_test or native_question) and len(sys.argv) != 2:
-        sys.exit("Run the question fixture separately.")
-    if "--native-oc-questions" in sys.argv:
-        import native_oc_questions
-        native_oc_questions.check()
-        sys.exit(0)
-    if "--native-opencode" in sys.argv:
-        import native_opencode
-        native_opencode.check()
-        sys.exit(0)
+    given = {key: os.environ[key] for key in ("SF_CODEX", "CODEX_HOME", "SF_MODEL", "SF_EFFORT") if live and key in os.environ}
     # An Ask turn has a /tmp of its own. The installed CLIs' profiles and the
     # files they must not reach stay visible outside it, as in a real install.
-    with scratch.folder("subfloor-", dir="/var/tmp" if NATIVE else None) as tmp:
-        fake_opencode = "--steering" in sys.argv or "--opencode" in sys.argv or "--attach" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--leftovers" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--project-rules" in sys.argv or "--ssh-broker" in sys.argv or "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv or "--position" in sys.argv or member_keys_test
-        fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or private_test or pr_watch_test or git_status_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test or "--github" in sys.argv or "--github-ui" in sys.argv
-        bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or teammates_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--flags" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv or "--test-files" in sys.argv or "--test-files-ui" in sys.argv
-        # Move all writes into the server account's home: a disposable one.
-        isolated = isolated or bool(set(sys.argv) & {"--evidence", "--evidence-ui", "--steering-ui"})
-        if isolated:
-            if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
-                sys.exit("Run the disposable provider fixture separately.")
-            for key in list(os.environ):
-                if key not in {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM", "NODE_DISABLE_COMPILE_CACHE"}:
-                    del os.environ[key]
-            os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
-        if NATIVE:
-            # PATH finds the installed CLIs. Nothing else of this account goes along.
-            for key in list(os.environ):
-                if key not in {"PATH", "TMPDIR", "SF_CODEX", "SF_CLAUDE"} and not key.startswith("SF_TEST_"):
-                    del os.environ[key]
-            os.environ.update(HOME=tmp, LANG="C.UTF-8")
-        if isolated or NATIVE or "--git-handoff" in sys.argv or "--git-handoff-ui" in sys.argv:
-            for key in list(os.environ):
-                if key.startswith("GIT_"):
-                    del os.environ[key]
-            os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-                              GIT_TEMPLATE_DIR="", GIT_ALLOW_PROTOCOL="file")
-        state=Path(tmp)/"state"
-        repo=Path(tmp)/"calculator"
-        repo.mkdir()
-        (repo/"package.json").write_text(json.dumps({"scripts":{"dev":"vite"},"devDependencies":{"vite":"^8.0.0"}}))
-        (repo/".test-repository").write_text("Subfloor integration test")
-        (repo/"calculator.py").write_text("def add(a, b):\n    return a - b\n")
-        if "--analytics-replay" in sys.argv:
-            import analytics_case
-            analytics_case.seed(repo)
-        if "--checks" in sys.argv:
-            (repo/".gitignore").write_text("dist/\n")
-        if not disk_test:
-            subprocess.run(["git","init","-q",str(repo)],check=True)
-            commit_fixture(repo)
-        port=39170
-        while port in (39170, 39171):  # The ports of a real server and a trial.
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1",0))
-                port=sock.getsockname()[1]
-        env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
-        env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
-                   SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
-        # A scratch server beside the operator's own: it claims its state, not the computer.
-        env["SF_SCRATCH_SERVER"]="1"
-        # Never the FAI Browser of the person running the suite.
-        env["FAI_HOME"]=str(Path(tmp)/"fai")
-        # The suites play Tailscale Serve from this account. --local-access takes
-        # this away to prove what every real server refuses.
-        env["SF_TEST_SERVE_PEER"]="1"
-        # Page suites sign in on the loopback address.
-        os.environ.update(NODE_OPTIONS="--import="+(ROOT/"tests/local_access.mjs").as_uri(),
-                          SF_TEST_PORT=str(port),SF_TEST_TOKEN=str(state/"owner/token"))
-        # Never the operator's own OpenCode: fixtures that need one configure it.
-        env["SF_OPENCODE"]="off"
-        # A role without a preset uses the host's Codex. --default-leads tests
-        # the models a server starts with.
-        env["SF_DEFAULT_LEADS"]="host"
-        # The scheduler sizes its caps from memory. Fix it, so a busy test machine
-        # never holds work: 16 GiB with 8 GiB free (scratch servers only).
-        env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
-        # Nobody answers some questions here: do not wait ten minutes for that.
-        env["SF_QUESTION_WAIT"]="30"
-        if "--permissions" in sys.argv:
-            # A throwaway SSH key and agent in the disposable home only.
-            import permissions
-            permissions.ssh_setup(env, Path(tmp))
-        if "--limits-policy" in sys.argv:
-            env["SF_MAX_JOBS"]="3"
-        if "--leftovers" in sys.argv:
-            env["SF_TIMEOUT"]="2"
-        if "--job-wait" in sys.argv:
-            env["SF_TIMEOUT"]="3"
-        if "--resume" in sys.argv:
-            # Seconds this computer slept, and the first gap after an unknown reset.
-            env.update(SF_TEST_ASLEEP=str(Path(tmp)/"asleep"), SF_LIMIT_RETRY="4")
-        if "--scheduler" in sys.argv or messages_test:
-            env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
-            (Path(tmp)/"memory-available").write_text("8192")
-        # Never the operator's real Claude config: the fixture login state lives here.
-        claude_config=Path(tmp)/"claude-config"
-        claude_config.mkdir()
-        env["CLAUDE_CONFIG_DIR"]=os.environ["CLAUDE_CONFIG_DIR"]=str(claude_config)
-        if "--reviewed-upgrade" in sys.argv:
-            from upgrade_review import previous_tools
-            # The extracted package is under ~/.cache. A fresh harness /tmp
-            # would hide the Python modules next to the fixture executables.
-            env.update(previous_tools(ROOT / "previous-tools", ROOT.name))
-        if "--progress-ui" in sys.argv:
-            # The synthetic repair is 333s into its run, inside one step's limit.
-            env["SF_TIMEOUT"]="420"
-        env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
-        # Add-on downloads never leave this machine: a closed loopback port
-        # unless a fixture serves fake releases (--components, --browser-pack).
-        env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
-        # Update checks, too: never a real release list or remote.
-        env["SF_UPDATES_UPSTREAM"]="http://127.0.0.1:9"
-        if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
-            import testbox
-            testbox.install(sys.modules[__name__])
-        if "--ssh-broker" in sys.argv:
-            import ssh_broker
-            ssh_broker.install(sys.modules[__name__], Path(tmp))
-        if packs_test:
-            import packs
-            packs.install(sys.modules[__name__])
-        if "--browser-pack" in sys.argv:
-            import browser_pack
-            browser_pack.install(sys.modules[__name__])
-        elif components_test:
-            import components
-            components.install(sys.modules[__name__])
-        if fake_maintenance:
-            import dependabot
-            env.update(SF_GH=str(Path(tmp)/"fixture-dependabot"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
-            dependabot.install(sys.modules[__name__])
-            if event_test or maintenance_pr_test:
-                import event_intake
-                event_intake.install(sys.modules[__name__])
-        elif fake_github:
-            import github_pr
-            env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
-            github_pr.install(sys.modules[__name__])
-            if git_push_test or boundary_test or private_test or pr_watch_test or git_status_test or merge_test or draft_pr_test or parallel_test or sprint_branch_test or worktrees_test or member_keys_test or release_test:
-                import git_push
-                git_push.install(sys.modules[__name__])
-            if release_test:
-                import releases
-                releases.install(sys.modules[__name__])
-            if pr_watch_test:
-                import pr_watch
-                pr_watch.install(sys.modules[__name__])
-            if git_status_test:
-                import git_status
-                git_status.install(sys.modules[__name__])
-            if merge_test:
-                import merge
-                merge.install(sys.modules[__name__])
-            if draft_pr_test or parallel_test or sprint_branch_test or worktrees_test:
-                import draft_pr
-                draft_pr.install(sys.modules[__name__])
-            if worktrees_test:
-                env["SF_TEST_HOLD_WORKTREES"]="1"
-        env.update(SF_TERMINAL=str(state/"fake-terminal"))
-        if os.environ.get("SF_TEST_WEB"):
-            env["SF_WEB"]=os.environ["SF_TEST_WEB"]
-        if fake_opencode:
-            import opencode
-            opencode.configure(sys.modules[__name__])
-        if "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv:
-            env["SF_DEFAULT_LEADS"]="roles"
-            import default_leads
-            env["SF_USAGE_AGE"]=str(default_leads.OLD)  # When a usage reading is old.
-        if member_keys_test:
-            import member_keys
-            member_keys.install(sys.modules[__name__])
-        if NATIVE:
-            import native_steering
-            only = {"--native-docs":"codex", "--native-questions":"codex", "--native-claude-questions":"claude"}
-            needs = tuple(v for k,v in only.items() if k in sys.argv) or ("codex","claude")
-            env["CODEX_HOME"]=str(Path(tmp)/"no-codex-home")  # Its setup replaces this.
-            native_steering.setup(env,Path(tmp),needs)
-        live=not NATIVE and "--live" in sys.argv
-        if not live and not NATIVE:
-            fixture_home=Path(tmp)/"fixture-codex-home"
-            fixture_home.mkdir(mode=0o700)
-            env.update(CODEX_HOME=str(fixture_home))
-        if "--testbox" in sys.argv and not testbox.LIVE:
-            import ops_admin
-            ops_admin.provider(sys.modules[__name__])
-        if "--default-leads" in sys.argv or "--default-leads-ui" in sys.argv:
-            import default_leads
-            default_leads.install(sys.modules[__name__])
-        if "--families" in sys.argv or "--families-ui" in sys.argv:
-            import families
-            families.install(sys.modules[__name__])
-        if "--communication" in sys.argv:
-            import communication
-            communication.install(sys.modules[__name__])
-        if references_test:
-            if "--references" in references_test:
-                import references as references_fixture
-            elif "--references-ui" in references_test:
-                import references_ui as references_fixture
-            elif "--work-labels" in references_test:
-                import work_labels as references_fixture
-            else:
-                import work_labels_ui as references_fixture
-            if hasattr(references_fixture, "install"):
-                references_fixture.install(sys.modules[__name__])
-        if "--communication-ui" in sys.argv:
-            import communication_ui
-            communication_ui.install(sys.modules[__name__])
-        if "--launch-form-ui" in sys.argv:
-            import launch_form_ui
-            launch_form_ui.install(sys.modules[__name__])
-        if "--plan-first" in sys.argv:
-            import plan_first
-            plan_first.install(sys.modules[__name__])
-        if "--attach" in sys.argv or "--attach-ui" in sys.argv:
-            import attach
-            attach.install(sys.modules[__name__])
-        if "--role-starters" in sys.argv:
-            import role_starters
-            role_starters.install(sys.modules[__name__])
-        if "--redline" in sys.argv:
-            import redline
-            redline.install(sys.modules[__name__])
-        if "--docs" in sys.argv:
-            import docs
-            docs.install(sys.modules[__name__])
-        if "--project-rules" in sys.argv:
-            import project_rules
-            project_rules.install(sys.modules[__name__])
-        if "--posture" in sys.argv:
-            import posture
-            posture.install(sys.modules[__name__])
-        if ops_test:
-            if "--ops-admin" in ops_test:
-                import ops_admin as ops_fixture
-            elif "--ops-server" in ops_test:
-                import ops_server as ops_fixture
-            elif "--ops-fleet" in ops_test:
-                suites.needs_history()  # It checks for an update of this checkout.
-                import ops_fleet as ops_fixture
-            elif "--ops-limits" in ops_test:
-                import ops_limits as ops_fixture
-            elif "--ops-limits-ui" in ops_test:
-                import ops_limits_ui as ops_fixture
-            else:
-                import ops_ui as ops_fixture
-            if hasattr(ops_fixture, "install"):
-                ops_fixture.install(sys.modules[__name__])
-        if fake_updates:
-            import harness_updates
-            harness_updates.install(sys.modules[__name__], "--harness-updates-ui" in sys.argv)
+    with scratch.folder("subfloor-", dir="/var/tmp" if native else None) as tmp:
+        state, daemon, port = Path(tmp)/"state", None, free_port()
+        env, fixture_home = environment(native, scene.isolated)
+        env.update({key: value.replace("{tmp}", tmp) for key, value in scene.env.items()})
+        module = target(scene.runs[0])[0]
+        repo = calculator(Path(tmp)/"calculator", module)
         if live:
-            env.update(SF_CODEX=os.environ.get("SF_CODEX","codex"),SF_TIMEOUT="300")
-            for key in ["SF_MODEL","SF_EFFORT"]:
-                if key in os.environ:
-                    env[key]=os.environ[key]
-        daemon=None
-        if fake_notify:
-            import notify as fixture
-            notify = fixture.Sink(sys.modules[__name__])
+            env.pop("CODEX_HOME")
+            env.update({"SF_CODEX": "codex", "SF_TIMEOUT": "300", **given})
+        here = sys.modules[__name__]
+        for name in dict.fromkeys(scene.stand_ins):
+            importlib.import_module(name).install(here) if "." not in name else target(name)[1](here)
+        if hasattr(module, "install") and not {module.__name__, module.__name__ + ".install"} & set(scene.stand_ins):
+            module.install(here)
         try:
             launch()
-            if "--native-questions" in sys.argv:
-                import native_questions
-                native_questions.exercise(sys.modules[__name__], repo)
-            elif "--native-claude-questions" in sys.argv:
-                import native_claude_questions
-                native_claude_questions.exercise(sys.modules[__name__], repo)
-            elif native_docs:
-                import native_docs
-                native_docs.exercise(sys.modules[__name__], repo)
-            elif "--native-mixed" in sys.argv:
-                import native_mixed
-                native_mixed.exercise(sys.modules[__name__], repo)
-            elif "--native-clean-start" in sys.argv:
-                import native_clean
-                native_clean.exercise(sys.modules[__name__], repo)
-            elif "--native-streams" in sys.argv:
-                import streams
-                streams.native(sys.modules[__name__], repo)
-            elif NATIVE:
-                native_steering.exercise(repo, request, wait_for, await_input, update, sql)
-            elif setup_test:
-                # Setup's last step against a real server, the fake Tailscale and a fake sudo.
-                install_setup.live(sys.modules[__name__])
-            else:
-                (provider_check if live else exercise)(repo)
+            run(scene)
+        except BaseException as error:
+            if not (isinstance(error, SystemExit) and error.code == suites.SKIPPED):
+                story()
+            raise
         finally:
             try:
                 stop()
-                if fake_notify:
-                    notify.close()
+                for close in closing:
+                    close()
             finally:
                 subprocess.run(["scripts/subfloor","stop"],env=env,check=True)

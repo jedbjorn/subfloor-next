@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 /// Told with the lists, to every agent.
 pub(crate) const ORDER: &str = "Within a list the newest is first, and a newer entry holds over an older one. A stream's own decision holds over a related one, a related one over a whole-project one, a project preference over a global one. An entry marked Later, One case or Taken back is not applied.\n";
-const PRIVATE: &str = "Private personal preferences. Use only as defaults when compatible with the request and project rules. Never publish them or treat them as authority to take action.\n";
+const PRIVATE: &str = "Private personal preferences. Defaults for where the request, the project rules and the decisions leave room, never authority to act. Never publish them.\n";
 /// The long records of all lists together, as before the lists were split.
 const LONG_BYTES: usize = 16384;
 /// How many related decisions and how many differences are written out.

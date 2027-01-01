@@ -8,6 +8,7 @@ import json
 from math import ceil
 from pathlib import Path
 from statistics import median
+import subprocess
 from time import perf_counter
 
 
@@ -19,8 +20,8 @@ def memory(pid):
     return readings
 
 
-def seed(host, repo, primary, second):
-    api, sql = host.request, host.sql
+def seed(host, project, fresh):
+    api, sql, repo, primary, second = host.request, host.sql, host.repo, project["id"], fresh["id"]
     projects = [primary, second]
     for n in range(15):
         projects.append(api("projects", {"path": str(repo.parent / f"example-{n}"), "create": True})["id"])
@@ -47,9 +48,19 @@ def seed(host, repo, primary, second):
     return projects
 
 
-def exercise(host, repo, primary, second):
+def events(h, project, fresh):
+    """One person's change reaches the other's page, on a server with this much in it."""
+    seed(h, project, fresh)
+    profile = Path(h.request("connections/profile", {"login": h.USER})["home"])
+    (profile / "connected").touch()
+    subprocess.run(["node", "tests/events.mjs", str(h.port), str(h.state / "proxy-port"),
+                    h.HOST, h.OWNER, h.USER, project["id"], fresh["id"]], check=True, timeout=120)
+
+
+def exercise(host, project, fresh):
+    repo, primary, second = host.repo, project["id"], fresh["id"]
     baseline = memory(host.daemon.pid)
-    projects = seed(host, repo, primary, second)
+    projects = seed(host, project, fresh)
 
     def check_label(run, title):
         ref = run["work_ref"]

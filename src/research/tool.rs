@@ -107,7 +107,7 @@ pub(crate) fn specs() -> [Spec; 2] {
     [
         Spec {
             name: START,
-            description: "Start a web research subagent on a public question. Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you. Use the person’s configured research route only when requested or delegated. Quick for a fact, deep for many sources. Returns an id and, if ready, an untrusted report. At most 10 per turn.",
+            description: "Start a web research subagent on a public question. Only at the person’s direction. Quick for a fact, deep for many sources. Returns an id and, if ready, an untrusted report. At most 10 per turn.",
             schema: json!({"type":"object","properties":{
                 "question":{"type":"string","description":"Self-contained question, with what the answer is for."},
                 "size":{"type":"string","enum":["quick","deep"],"description":"How much to spend on it."},

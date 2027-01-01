@@ -1,19 +1,14 @@
 // What was recorded shows under the reply as a line that opens, on Decisions and on the card of
 // its stream, in force and its owner's to change. Nothing waits for an approval.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const ids = JSON.parse(json)
 const { project, conversation, mine, member, pref } = ids
 const local = 'http://127.0.0.1:' + port
 const at = query => local + '/?project=' + project + query
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const page = await browser.newPage({ reducedMotion: 'reduce' })
 page.setDefaultTimeout(10000)
 const issues = []
@@ -260,6 +255,19 @@ try {
   await entry(back).getByRole('button', { name: 'Save', exact: true }).click()
   await back.waitFor({ state: 'detached' })
   await page.waitForFunction(text => [...document.querySelectorAll('textarea')].some(t => t.value === text), third)
+  // Moved in the second session while the person rewords it in the first: both stay.
+  const reworded = third.replace('.', ', ever.')
+  await field(opened).fill(reworded)
+  const held3 = (await decisions()).find(d => d.body === third)
+  assert((await page.request.post(local + '/api/entries/' + held3.id,
+    { data: { place: 'stream', stream: ids.billing, project } })).ok())
+  await opened.getByText('This entry changed elsewhere.').waitFor()
+  await save()
+  const placed3 = (await decisions()).find(d => d.body === reworded)
+  assert.equal(placed3.stream.id, ids.billing)
+  await field(opened).fill(third)
+  await place(opened).selectOption('project')
+  await save()
   assert.equal(await field(opened).inputValue(), third)
 
   // "It stands" lifts how the engine read an entry.

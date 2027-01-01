@@ -15,6 +15,7 @@ from pathlib import Path
 import draft_pr
 import git_push
 import merge
+from waiting import until
 
 REPO = git_push.REPO
 job = draft_pr.job
@@ -32,17 +33,6 @@ def exercise(h, project, fresh):
     git_push.expect(h, (root / "gh-login-token").read_text())
     codex = {"provider": "codex", "workload": "medium"}
     claude = {"provider": "claude", "model": "sonnet", "workload": "medium"}
-
-    def until(check, timeout=40, what="condition"):
-        try:
-            return merge.pr_watch.until(check, timeout, 0.05, what)
-        except AssertionError:
-            print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]))
-            print(sql("SELECT run_id,unit,state,waits,unit_run,landed,skipped FROM work_items ORDER BY id"))
-            print(sql("SELECT id,kind,step,status,held,progress,delivery->>'stage',question FROM runs ORDER BY created_at DESC LIMIT 25"))
-            print(sql("SELECT run_id,number,state,draft,approved_tree IS NOT NULL,ci_state,mergeable_state,merge_wait FROM pull_requests ORDER BY number"))
-            print(sql("SELECT run_id,next_at,failures,note FROM draft_pulls"), flush=True)
-            raise
 
     def git(*args, **kwargs):
         return git_push.git("--git-dir", str(remote), *args, **kwargs)
@@ -73,7 +63,7 @@ def exercise(h, project, fresh):
         return {u["unit"]: u for u in board(run).get("unit_runs") or []}
 
     def unit_run(run, n):
-        u = until(lambda: (u := units(run).get(n)) and u.get("run") and u, what=f"unit {n} started")
+        u = until(lambda: (u := units(run).get(n)) and u.get("run") and u, f"unit {n} started")
         return {"id": u["run"], "conversation_id": u["conversation_id"]}
 
     def finished(run, timeout=60):
@@ -81,7 +71,7 @@ def exercise(h, project, fresh):
             row = current(run)
             assert row["status"] in ("queued", "running", "verified"), row
             return row["status"] == "verified" and row
-        return until(ended, timeout, "the end of " + run["id"])
+        return until(ended, "the end of " + run["id"], timeout)
 
     def said(row):
         """PLN's summary of a concluded sprint."""
@@ -92,7 +82,7 @@ def exercise(h, project, fresh):
             row = current(run)
             assert row["status"] in ("queued", "running"), row
             return row["delivery"]["stage"] == name and row
-        return until(there, timeout, "the stage " + name)
+        return until(there, "the stage " + name, timeout)
 
     def let(name):
         for folder in holds:
@@ -156,14 +146,14 @@ def exercise(h, project, fresh):
         unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}, verify="Only testable in production."),
         unit(unit_title.replace("/first", "/third"), "HOLD:a3", requires=[1], needs=["one.txt"], without=["two.txt"], write={"three.txt": "3\n"}),
         says="Do a live check.")
-    until(lambda: started("a1") and started("a2"), what="two DEV steps at once")
+    until(lambda: started("a1") and started("a2"), "two DEV steps at once")
     assert not started("a3") and current(run)["delivery"]["flow"] == 2
     trees = {current(unit_run(run, n))["worktree"] for n in (1, 2)}
     assert len({*trees, current(run)["worktree"]}) == 3
     browse("titles", run)
     assert units(run)[1]["title"] == unit_title and unit_title in current(run)["prompt"]
     let("a1")
-    until(lambda: started("a3"), what="unit 3 once unit 1 is approved")
+    until(lambda: started("a3"), "unit 3 once unit 1 is approved")
     assert units(run)[1]["state"] == "done" and units(run)[2]["state"] == "active"
     let("a2")
     let("a3")
@@ -209,13 +199,13 @@ def exercise(h, project, fresh):
         unit("Eighth line", "HOLD:b2", replace={"shared.txt": ["line 8\n", "line 8 of unit 2\n"]}),
         unit("Second line again", "HOLD:b3", replace={"shared.txt": ["line 2\n", "line 2 of unit 3\n"]}),
         says="VERIFY_STAY:used")
-    until(lambda: started("b1") and started("b2") and "run" in units(run)[3], what="two at once, the third in the queue")
+    until(lambda: started("b1") and started("b2") and "run" in units(run)[3], "two at once, the third in the queue")
     let("b1")
-    until(lambda: (u := units(run)) and u[1]["state"] == "done", what="unit 1 on the branch")
+    until(lambda: (u := units(run)) and u[1]["state"] == "done", "unit 1 on the branch")
     let("b2")
-    until(lambda: units(run)[2]["state"] == "done", what="unit 2 on the branch")
+    until(lambda: units(run)[2]["state"] == "done", "unit 2 on the branch")
     let("b3")
-    until(lambda: started("used"), 90, "the verification")
+    until(lambda: started("used"), "the verification", timeout=90)
     second, third = (current(unit_run(run, n))["delivery"]["rounds"] for n in (2, 3))
     # The same file, another place: REV looks again. The same line: DEV first.
     assert second[-1]["sync"]["both"] == ["shared.txt"] and second[-1]["sync"]["sprint"], second[-1]
@@ -230,7 +220,7 @@ def exercise(h, project, fresh):
             '{{"verdict":"approved","evidence":"I read it.","gaps":"","findings":[]}}') WHERE id='{run['id']}'""")
     h.stop()
     h.launch()
-    until(lambda: started("used") == 2, 60, "the verification again")
+    until(lambda: started("used") == 2, "the verification again", timeout=60)
     let("used")
     done = finished(run)
     n, = merged()
@@ -285,7 +275,7 @@ def exercise(h, project, fresh):
     # ---- It keeps failing: after five rounds the person is asked, and "stop" merges nothing
     before = len(merged())
     run = sprint(unit("Bad note", write={"bad.txt": "b\n"}), unit("Bad other", write={"bad2.txt": "b\n"}), says="VERIFY_NEVER")
-    until(lambda: current(run)["delivery"]["stage"] == "escalated", 180, "the question")
+    until(lambda: current(run)["delivery"]["stage"] == "escalated", "the question", timeout=180)
     row = current(run)
     assert len(row["delivery"]["rounds"]) == 5 and "Round 5 was approved, but it still fails when it is used" in row["question"], row["question"]
     assert "Nothing is merged." in row["question"] and len(merged()) == before
@@ -313,7 +303,7 @@ def exercise(h, project, fresh):
 
     # ---- REV marks nothing it saw, twice: one card, and the person goes on without it
     run = sprint(unit("Mute note", write={"mute.txt": "m\n"}), unit("Mute other", write={"mute2.txt": "m\n"}), says="VERIFY_MUTE")
-    waits = until(lambda: (r := current(run))["status"] == "blocked" and r, what="the card")
+    waits = until(lambda: (r := current(run))["status"] == "blocked" and r, "the card")
     last = waits["delivery"]["escalations"][-1]
     assert (last["step"], last["accept"]) == ("review", True) and "marked no result" in waits["question"], waits["question"]
     request("runs/" + run["id"] + "/escalation", {"choice": "accept", "round": last["round"]})
@@ -328,9 +318,9 @@ def exercise(h, project, fresh):
     run = sprint(unit("Fifth line", replace={"shared.txt": ["line 5\n", "line 5 of the sprint\n"]}),
                  unit("Click note", write={"click.txt": "c\n"}), says="Do a live check.", merge_approved=True)
     stage(run, "merging")
-    n = until(lambda: watch(run), what="its pull request")["number"]
-    until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="what it waits for")
-    until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+    n = until(lambda: watch(run), "its pull request")["number"]
+    until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", "what it waits for")
+    until(lambda: watch(run)["checks"]["state"] == "green", "green")
     mine, = [m for m in request("check-in")["merges"] if m["number"] == n]
     assert mine["wait"] == "yours", mine
     assert "board" not in board(run)
@@ -356,12 +346,12 @@ def exercise(h, project, fresh):
     stage(run, "merging")
     # Nobody asked for a live check: reviewed work goes straight to its merge.
     assert "verified" not in current(run)["delivery"]["rounds"][-1]
-    n = until(lambda: watch(run), what="its pull request")["number"]
+    n = until(lambda: watch(run), "its pull request")["number"]
     listed = pulls()
     next(p for p in listed if p["number"] == n)["state"] = "closed"
     pulls_file.write_text(json.dumps(listed))
     sql(f"UPDATE pull_requests SET next_poll_at=now() WHERE number={n}")
-    until(lambda: current(run)["status"] == "blocked", 60, "the closed pull request")
+    until(lambda: current(run)["status"] == "blocked", "the closed pull request", timeout=60)
     assert current(run)["progress"] == f"#{n} was closed without merging. Reply here to go on with it."
 
     # A flag DEV reports fixed in a mini-sprint closes with the merge, not before. Where a part is left it stays.
@@ -373,8 +363,8 @@ def exercise(h, project, fresh):
         sql(f"""UPDATE flags SET reported='fixed' WHERE id='{flag['id']}';
             INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
             VALUES('{run['id']}','{project['id']}','DEV','flag','{flag['id']}','reported','{name}')""")
-        n = until(lambda: watch(run), what="its pull request")["number"]
-        until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+        n = until(lambda: watch(run), "its pull request")["number"]
+        until(lambda: watch(run)["checks"]["state"] == "green", "green")
         assert sql(f"SELECT resolved FROM flags WHERE id='{flag['id']}'") == "f"
         allow(n)
         done = finished(run)
@@ -401,9 +391,9 @@ def exercise(h, project, fresh):
     def held_back(*runs):
         for run in runs:
             stage(run, "merging", 120)
-            n = until(lambda: watch(run), what="its pull request")["number"]
-            until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="the click it waits for")
-            until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+            n = until(lambda: watch(run), "its pull request")["number"]
+            until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", "the click it waits for")
+            until(lambda: watch(run)["checks"]["state"] == "green", "green")
 
     sql(f"UPDATE projects SET merge_deploys=NULL WHERE id='{project['id']}'")
     before = len(merged())
@@ -454,9 +444,9 @@ def exercise(h, project, fresh):
     request(path + "/team", {"mode": "large"})
     late = sprint(unit("Late note", write={"late.txt": "l\n"}), unit("Late other", write={"late2.txt": "l\n"}), says="VERIFY_STAY:late", lane=1)
     deadline = time.monotonic() + 90
-    until(lambda: started("late"), deadline - time.monotonic(), "the first verification")
+    until(lambda: started("late"), "the first verification", timeout=deadline - time.monotonic())
     back = sprint(unit("Back note", write={"back.txt": "b\n"}), unit("Back other", write={"back2.txt": "b\n"}), says="VERIFY_STAY:back", lane=2)
-    until(lambda: started("late") and started("back"), deadline - time.monotonic(), "both verifications")
+    until(lambda: started("late") and started("back"), "both verifications", timeout=deadline - time.monotonic())
     assert sql(f"""SELECT count(DISTINCT parent_run),count(DISTINCT lane) FROM runs
                    WHERE parent_run IN ('{late['id']}','{back['id']}') AND step='review'
                      AND seat='REV' AND status='running'""") == "2|2"
@@ -469,9 +459,9 @@ def exercise(h, project, fresh):
     asked = lambda: {m["number"] for m in request("check-in")["merges"]}
     for run in (late, back):
         stage(run, "merging")
-        n = until(lambda: watch(run), what="its pull request")["number"]
-        until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", what="the click it waits for")
-        until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+        n = until(lambda: watch(run), "its pull request")["number"]
+        until(lambda: current(run)["progress"] == f"Waits for you to merge #{n}", "the click it waits for")
+        until(lambda: watch(run)["checks"]["state"] == "green", "green")
         assert watch(run)["merge"]["grant"] is None, watch(run)
         assert n in asked(), "Check in lists it"
     time.sleep(1.5)
@@ -513,10 +503,10 @@ def exercise(h, project, fresh):
                  unit("Look around", "Say what is there.", requires=[1], kind="report"),
                  unit("Colour note", requires=[1, 2], needs=["docs/CLAUDE.md"], write={"colour.txt": "c\n"}),
                  says="VERIFY_STAY:colours")
-    until(lambda: started("g1"), what="unit 1 at work")
+    until(lambda: started("g1"), "unit 1 at work")
     answered(run, "Use blue everywhere.")
     let("g1")
-    until(lambda: started("colours"), 90, "the verification")
+    until(lambda: started("colours"), "the verification", timeout=90)
     first, last = (unit_run(run, n) for n in (1, 3))
     since = "What the person answered since the sprint was planned."
     assert told("CODEX_HOME", since, "Use blue everywhere.", "Colour note\n"), "DEV of the later unit"
@@ -530,9 +520,9 @@ def exercise(h, project, fresh):
     request(path + "/merge-settings", {"merge_deploys": True})
     let("colours")
     stage(run, "merging")
-    n = until(lambda: watch(run), what="its pull request")["number"]
+    n = until(lambda: watch(run), "its pull request")["number"]
     qid = answered(run, "Green after all.")
-    until(lambda: len(current(run)["delivery"]["rounds"]) == 2, what="REV's second look")
+    until(lambda: len(current(run)["delivery"]["rounds"]) == 2, "REV's second look")
     request(path + "/merge-settings", {"merge_deploys": False})
     done = finished(run, 90)
     again = done["delivery"]["rounds"][1]
@@ -546,8 +536,7 @@ def exercise(h, project, fresh):
     time.sleep(1)
     assert sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND parent_run IS NULL") == "1"
     # Its own check ran for the merge commit once PLN was done.
-    check = until(lambda: sql(f"SELECT status||' '||commit_id FROM acceptance_checks WHERE run_id='{run['id']}' AND status IN ('passed','failed','blocked')"),
-                  what="the check after the merge")
+    check = until(lambda: sql(f"SELECT status||' '||commit_id FROM acceptance_checks WHERE run_id='{run['id']}' AND status IN ('passed','failed','blocked')"), "the check after the merge")
     assert check == "passed " + git("rev-parse", "main"), (check, sql("SELECT note,checkout FROM merges ORDER BY merged_at DESC LIMIT 1"))
     print("✓ A late answer to the planner reaches the units that start after it and REV, also once the work was approved."
           " An instruction file the task asked for is merged with the rest.", flush=True)
@@ -557,18 +546,17 @@ def exercise(h, project, fresh):
     before = len(merged())
     run = sprint(unit("Third line", replace={"shared.txt": ["line 3\n", "line 3 of the sprint\n"]}),
                  unit("Other line", write={"other-line.txt": "o\n"}), says="VERIFY_STAY:third")
-    until(lambda: started("third"), 90, "the verification")
+    until(lambda: started("third"), "the verification", timeout=90)
     request(path + "/merge-settings", {"merge_deploys": True})
     let("third")
     stage(run, "merging")
-    n = until(lambda: watch(run), what="its pull request")["number"]
-    until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+    n = until(lambda: watch(run), "its pull request")["number"]
+    until(lambda: watch(run)["checks"]["state"] == "green", "green")
     commit("shared.txt", git("show", "main:shared.txt").replace("line 7", "line seven") + "\n")
     request(path, {**project, "mode": "small", "verify": project["verify"] + "\ntrue"})
     request(path + "/merge-settings", {"merge_deploys": False})
-    until(lambda: watch(run)["merge"]["wait"] == "overlaps", what="the merge that waits")
-    until(lambda: current(run)["progress"] == f"#{n} waits for you to merge it: the default branch changed the same files since the review",
-          what="why it waits")
+    until(lambda: watch(run)["merge"]["wait"] == "overlaps", "the merge that waits")
+    until(lambda: current(run)["progress"] == f"#{n} waits for you to merge it: the default branch changed the same files since the review", "why it waits")
     mine, = [m for m in request("check-in")["merges"] if m["number"] == n]
     assert mine["wait"] == "yours" and mine["why"] == "overlaps", mine
     browse("overlaps", run)
@@ -578,8 +566,8 @@ def exercise(h, project, fresh):
     sql(f"""WITH d AS (INSERT INTO decisions(project_id,author,body,status) VALUES('{project["id"]}','local','Notes are short.','superseded') RETURNING id)
         UPDATE runs SET session_decisions=session_decisions||(SELECT id FROM d) WHERE id='{run["id"]}'""")
     allow(n)
-    until(lambda: merged()[before:] == [n], what="the click merges it")
-    until(lambda: "line 3 of the sprint" in (shared := git("show", "main:shared.txt")) and "line seven" in shared, what="both on main")
+    until(lambda: merged()[before:] == [n], "the click merges it")
+    until(lambda: "line 3 of the sprint" in (shared := git("show", "main:shared.txt")) and "line seven" in shared, "both on main")
     assert finished(run, 90)["delivery"]["stage"] == "concluded"
     request(path, {**project, "mode": "small"})
     print("✓ Work that cannot follow a default branch with the same files waits for the click on its pull request, and PLN concludes it.", flush=True)
@@ -588,7 +576,7 @@ def exercise(h, project, fresh):
     run = sprint(unit("Asking note", ask="Shall I use capitals?", write={"asking.txt": "a\n"}),
                  unit("Free note", write={"free.txt": "f\n"}),
                  unit("After asking", requires=[1], write={"after.txt": "x\n"}))
-    until(lambda: (u := units(run)) and u[2]["state"] == "done" and u[1].get("question"), what="the others done, one stuck")
+    until(lambda: (u := units(run)) and u[2]["state"] == "done" and u[1].get("question"), "the others done, one stuck")
     browse("stuck", run)
     assert request("runs/" + run["id"] + "/skip", {"unit": 1})["units"] == [1, 3]
     done = finished(run)
@@ -598,7 +586,7 @@ def exercise(h, project, fresh):
 
     # ---- The spec was wrong: a new sprint keeps the finished units
     old = sprint(unit("Kept note", write={"kept.txt": "k\n"}), unit("Wrong note", "HOLD:wrong", write={"wrong.txt": "w\n"}))
-    until(lambda: (u := units(old)) and u[1]["state"] == "done" and started("wrong"), what="one done, one running")
+    until(lambda: (u := units(old)) and u[1]["state"] == "done" and started("wrong"), "one done, one running")
     stuck = unit_run(old, 2)
     number = current(old)["work_ref"]["number"]
     request(path + "/runs", {"prompt": "Fix", "kind": "build", "selection": codex, "continues": old["id"]}, status=400)

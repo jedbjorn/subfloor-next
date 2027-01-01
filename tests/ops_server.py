@@ -2,11 +2,11 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import time
 import uuid
 
 from fixture_marks import halted
 import ops_admin
+from waiting import ended, until
 
 
 CLAUDE = r'''
@@ -52,7 +52,8 @@ def request(prompt, **kwargs):
     return {"prompt": prompt, "request_id": str(uuid.uuid4()), **kwargs}
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     api, cli, sql = h.request, h.cli, h.sql
     path = "ops/runs"
     home = h.fixture_home
@@ -85,24 +86,14 @@ def exercise(h, root):
         return json.loads(logged()[at]["prompt"].rsplit("Current inventory\n", 1)[1].splitlines()[0])
 
     def wait(result, expected="complete"):
-        for _ in range(250):
-            turns = api("ops?conversation_id=" + result["conversation_id"])["turns"]
-            row = next(t for t in turns if t["id"] == result["id"])
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] == expected, row
-                return row
-            time.sleep(.04)
-        raise AssertionError(row)
+        return ended(lambda: next(t for t in api("ops?conversation_id=" + result["conversation_id"])["turns"]
+                                  if t["id"] == result["id"]), expected)
 
     def hold(prompt):
         prior = len(logged())
         result = api(path, request(prompt))
-        for _ in range(150):
-            records = logged()
-            if len(records) > prior and records[-1]["prompt"].endswith(prompt):
-                return result
-            time.sleep(.04)
-        raise AssertionError("Provider did not receive the held prompt")
+        until(lambda: len(records := logged()) > prior and records[-1]["prompt"].endswith(prompt), "the provider to receive the prompt")
+        return result
 
     def check_in(questions, active=0, remote=None):
         items = api("check-in", remote=remote)
@@ -296,11 +287,8 @@ def exercise(h, root):
     assert "Which dedicated machine should I check?" in logged()[-1]["prompt"]
     # The owner's answer starts the next turn in that chat.
     api("questions/submit", given(), remote=h.OWNER)
-    for _ in range(250):
-        woken = api("ops?conversation_id=" + thread)["turns"][-1]
-        if woken["id"] != reply["id"] and woken["status"] not in ("queued", "running"):
-            break
-        time.sleep(.04)
+    woken = until(lambda: (woken := api("ops?conversation_id=" + thread)["turns"][-1])["id"] != reply["id"]
+                  and woken["status"] not in ("queued", "running") and woken)
     assert woken["status"] == "complete" and woken["answers"][0]["items"][0]["answer"] == "Yes", woken
     assert thread not in json.dumps(check_in(0))
     print("✓ Owner Check in before and after setup, private tray counts, a queued message and an answer that wakes the chat", flush=True)
@@ -318,10 +306,7 @@ def exercise(h, root):
     gate = h.state / "hold-transport"
     gate.touch()
     flying = api(path, request("Check Builder now"))
-    for _ in range(250):
-        if gate.read_text():
-            break
-        time.sleep(.04)
+    until(lambda: gate.read_text())
     under_way = sql(f"SELECT in_flight FROM runs WHERE id='{flying['id']}'")
     assert under_way.startswith("sc ops check "), under_way
     h.crash()
@@ -341,11 +326,8 @@ def exercise(h, root):
     ops_admin.answer(h, replies)
     before_request = sql("SELECT count(*) FROM ops_requests")
     guest = api(url + "/runs", request("Private admin request", role="ADM", kind="ask", setup=True), remote=h.USER)
-    for _ in range(150):
-        turns = api("state?conversation=" + guest["conversation_id"], remote=h.USER)["runs"]
-        if turns[0]["status"] not in ("queued", "running"):
-            break
-        time.sleep(.04)
+    turns = until(lambda: (turns := api("state?conversation=" + guest["conversation_id"], remote=h.USER)["runs"])[0]["status"]
+                  not in ("queued", "running") and turns)
     assert turns[0]["status"] == "complete", turns
     api("ops?conversation_id=" + guest["conversation_id"], status=404)
     api(path, request("Offer Builder", conversation_id=guest["conversation_id"]), status=404)

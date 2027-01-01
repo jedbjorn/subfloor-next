@@ -8,10 +8,10 @@ differs, once, while a Build of the same person goes on. A new session holds
 its own person's lists. The suite moves stored times."""
 import json
 import subprocess
-import time
 from pathlib import Path
 
 from decision_learning import member_home
+from waiting import ended, until
 
 RULE = "Totals are whole cents."
 ORDER = ("Within a list the newest is first, and a newer entry holds over an older one. A stream's own decision "
@@ -56,14 +56,6 @@ def exercise(h, project, fresh, fake, key, submit):
         sql(f"UPDATE runs SET created_at=created_at-interval '{minutes} minutes',"
             f"finished_at=finished_at-interval '{minutes} minutes' WHERE conversation_id='{chat}'")
 
-    def until(check, what, timeout=45):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if check():
-                return
-            time.sleep(.3)
-        raise AssertionError(what)
-
     def done(*entries):
         listed = ",".join(f"'{e['id']}'" for e in entries)
         until(lambda: sql(f"SELECT count(*) FROM entry_jobs WHERE entry_id IN ({listed}) AND finished_at IS NULL") == "0",
@@ -97,13 +89,8 @@ def exercise(h, project, fresh, fake, key, submit):
         before = len(launches())
         turn = api(f"projects/{project}/runs", {"kind": "ask", "prompt": "repeat context", **extra}, remote=remote)
         row = None
-        end = time.monotonic() + 60
-        while time.monotonic() < end:
-            row = next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
-                       if r["id"] == turn["id"])
-            if row["status"] not in ("queued", "running"):
-                break
-            time.sleep(.1)
+        row = ended(lambda: next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
+                       if r["id"] == turn["id"]))
         assert row["status"] == "complete", row
         sent = [r for r in launches()[before:] if "Current operator request:\nrepeat context" in r["prompt"]]
         return {**row, "sent": sent[-1] if sent and not remote else None}

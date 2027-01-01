@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import subprocess
-import tempfile
 import uuid
 
 import ops_admin

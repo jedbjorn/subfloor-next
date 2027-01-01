@@ -1,4 +1,5 @@
 """Personal check-in against integration.py's disposable server and fake providers."""
+from waiting import until
 
 
 def final(prompt, request, resumed, answer):
@@ -7,7 +8,7 @@ def final(prompt, request, resumed, answer):
     return answer + "\n\nQuestion for you: " + (question or "Which tax rate should I apply?")
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     from concurrent.futures import ThreadPoolExecutor
     import json
     from pathlib import Path
@@ -48,12 +49,8 @@ def check(h, project, fresh, root):
         for pid in {q["project_id"] for q in rows}:
             api("questions/submit", {"id": str(uuid.uuid4()), "conversation": None, "answers": [
                 {"id": q["id"], "version": q["version"], "choice": 0} for q in rows if q["project_id"] == pid]}, remote=remote)
-        for _ in range(200):
-            if sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0" and not api(
-                    "check-in", remote=remote)["active"]:
-                return
-            time.sleep(.1)
-        raise AssertionError("an answer did not arrive")
+        until(lambda: sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0"
+              and not api("check-in", remote=remote)["active"], "the answers to arrive")
 
     assert counts(0) == empty
     # Personal decisions follow current membership, not the membership at creation.
@@ -145,11 +142,7 @@ def check(h, project, fresh, root):
     profile = Path(api("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
     launch("Personal\nCHECK_IN_QUESTION Guest choice?", remote=h.USER)
-    for _ in range(150):
-        view = api("check-in", remote=h.USER)
-        if view.get("asked") and not view["active"]:
-            break
-        time.sleep(.05)
+    view = until(lambda: (view := api("check-in", remote=h.USER)).get("asked") and not view["active"] and view)
     private = view["asked"]
     assert private[0]["questions"] == ["Guest choice?"]
     assert counts(0) == empty
@@ -211,10 +204,7 @@ def check(h, project, fresh, root):
     assert not post_plan["outputs"] and not post_plan["delivery"]["conclusion"]
     api(f"runs/{post_plan['id']}/report", status=404)
     assert not sql(f"SELECT run_id FROM delivery_documents WHERE run_id='{post_plan['id']}'")
-    for _ in range(100):
-        if api("jobs/" + str(direct["jobs"][0]["id"]))["state"] == "succeeded":
-            break
-        time.sleep(.05)
+    until(lambda: api("jobs/" + str(direct["jobs"][0]["id"]))["state"] == "succeeded")
     assert counts(1)["questions"][0]["id"] == post_plan["id"]
     assert api("jobs/" + str(direct["jobs"][0]["id"]))["state"] == "succeeded"
     print("✓ No checks or publication after a sprint stops for a sign-in, five-sample forecast", flush=True)

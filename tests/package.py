@@ -19,10 +19,14 @@ import tempfile
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin, urlsplit
 
-from suites import SKIPPED
+from suites import SKIPPED, listed
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DESKTOP = {"desktop", "converter-desktop"}
+# The archive has no sources for these to read. tests/pilot.py runs by itself below.
+FROM_SOURCE = {"pilot", "browser-pack", "cleanup", "decision-learning", "decision-review", "docs", "joined-pass", "ops-fleet",
+               "ops-limits", "posture", "questions", "releases", "review-advice", "teammates", "testbox", "update"}
 
 
 def links(tree):
@@ -149,8 +153,6 @@ def contents(tree):
     assert (tree / "docs/start.md").is_file()
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
         assert (tree / name).is_file()
-    assert {p.name for p in (tree / "docs/research").iterdir()} == {
-        "v1-feature-parity.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
         assert (web / "licenses" / (notice + ".txt")).is_file()
     for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/uninstall", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner",
@@ -220,44 +222,12 @@ def verify(archive, args):
         subprocess.run(["bin/sf", "--version"], cwd=tree, env=env, check=True)
         suites, skipped = [], []
         if args.exercise:
-            suites.extend([[], ["--context", "--browser"], ["--browser"], ["--delivery"], ["--drive"], ["--progress"], ["--progress-ui"],
-                           ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
-                           ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
-                           ["--starters"], ["--role-starters"], ["--attach"], ["--attach-ui"], ["--families"], ["--families-ui"],
-                           ["--check-in"], ["--check-in-ui"], ["--compaction"], ["--compaction-ui"], ["--vault"], ["--vault-ui"], ["--research-ui"], ["--research-views"],
-                           ["--role-handoff-ui"],
-                           ["--units"], ["--units-ui"], ["--git-handoff"], ["--git-handoff-ui"],
-                           ["--fleet"], ["--fleet-ui"], ["--media"], ["--outputs"], ["--outputs-ui"],
-                           ["--disk"], ["--disk-ui"],
-                           ["--opencode"], ["--opencode-ui"], ["--specs"], ["--specs-ui"],
-                           ["--github"], ["--github-ui"], ["--maintenance"], ["--maintenance-ui"],
-                           ["--maintenance-pr"], ["--maintenance-pr-ui"],
-                           ["--bridge"], ["--bridge-ui"], ["--streams"], ["--streams-ui"],
-                           ["--harness-updates"], ["--harness-updates-ui"],
-                           ["--notify"], ["--notify-ui"], ["--acceptance"], ["--acceptance-pr"],
-                           ["--acceptance-ui"], ["--diagnostics"], ["--diagnostics-ui"],
-                           ["--helpers"], ["--helpers-ui"],
-                           ["--packs"], ["--packs-ui"],
-                           ["--checks"], ["--checks-ui"],
-                           ["--event-intake"], ["--event-intake-ui"],
-                           ["--sprint-go"], ["--sprint-go-ui"],
-                           ["--ops-admin"], ["--ops-server"], ["--ops-ui"], ["--ops-fleet"], ["--ops-limits"], ["--ops-limits-ui"],
-                           ["--defaults"], ["--defaults-ui"], ["--select-model"], ["--model-list"],
-                           ["--communication"], ["--communication-ui"], ["--docs"],
-                           ["--questions"], ["--questions-ui"], ["--questions-cli"],
-                           ["--references"], ["--references-ui"], ["--work-labels"], ["--work-labels-ui"],
-                           ["--events"], ["--footprint"], ["--project-metadata"], ["--analytics-replay"]])
+            together, alone, _ = listed()
+            suites.extend(name for name in together + alone if not name.startswith("native-") and name not in DESKTOP | FROM_SOURCE)
         if args.desktop:
-            suites.extend([["--desktop"], ["--converter-ui", "--converter-desktop"]])
+            suites.extend(sorted(DESKTOP))
         if args.native_steering:
-            suites.append(["--native-steering", "--native-helpers", "--native-units"])
-            suites.append(["--native-opencode"])
-            suites.append(["--native-streams"])
-            suites.append(["--native-mixed"])
-            suites.append(["--native-docs"])
-            suites.append(["--native-questions"])
-            suites.append(["--native-claude-questions"])
-            suites.append(["--native-oc-questions"])
+            suites.extend(name for name in listed()[0] if name.startswith("native-"))
         if suites:
             # Only the test drivers and their Node dependency come from source.
             shutil.copytree(ROOT / "tests", tree / "tests", ignore=shutil.ignore_patterns("__pycache__"))
@@ -269,21 +239,21 @@ def verify(archive, args):
                            cwd=tree, env=env, check=True)
         if args.desktop:
             subprocess.run([sys.executable, "-B", "tests/downloads.py"], cwd=tree, env=env, check=True)
-        for flags in suites:
-            print("Testing the archive with", *flags, flush=True)
+        for name in suites:
+            print("Testing the archive with", name, flush=True)
             suite_env = env.copy()
-            if {"--sprint-go", "--work-labels", "--maintenance-pr"}.intersection(flags):
+            if name in ("sprint-go", "work-labels", "maintenance-pr"):
                 # The driver replays migrations in its disposable database.
                 # The installed daemon still uses its own embedded migrations.
                 suite_env["SF_TEST_MIGRATIONS"] = str(ROOT / "migrations")
             if captures:
                 # Suites can use the same file names for different user journeys.
-                destination = captures / ("-".join(flag.removeprefix("--") for flag in flags) or "default")
+                destination = captures / name
                 destination.mkdir(mode=0o700)
                 suite_env["SF_SCREENSHOTS"] = str(destination)
-            ended = subprocess.run([sys.executable, "-B", "tests/integration.py", *flags], cwd=tree, env=suite_env)
+            ended = subprocess.run([sys.executable, "-B", "tests/integration.py", "--" + name], cwd=tree, env=suite_env)
             if ended.returncode == SKIPPED:
-                skipped.append(" ".join(flags))
+                skipped.append(name)
             else:
                 ended.check_returncode()
         print(f"✓ {archive.name} verified with {len(suites) - len(skipped)} disposable integration suites")

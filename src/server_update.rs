@@ -12,6 +12,7 @@ use crate::{
     Api, App,
     auth::{LOCAL, Operator},
     bad, conflict, denied,
+    loops::{On, run_loop},
     runner::kept,
 };
 use axum::{
@@ -334,31 +335,43 @@ async fn check(app: &App) -> sqlx::Result<()> {
 /// Not right after a start (tests and restarts make no network calls), then daily.
 const FIRST_CHECK: Duration = Duration::from_secs(600);
 
-pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
+pub async fn worker(app: App, stop: watch::Receiver<bool>) {
     let since = Instant::now();
     started();
     let status = folder(&app).join("status.json");
-    loop {
-        // While an update runs, every open page hears its result at once.
-        let wait = if status.exists() { 1 } else { 15 };
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
-            _ = stop.changed() => return,
-        }
-        ingest(&app).await;
-        if since.elapsed() < FIRST_CHECK {
-            continue;
-        }
-        let due = sqlx::query_scalar::<_, bool>(
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Updates of this server",
+            hears: &[],
+            wake: None,
+        },
+        (status, None::<Instant>),
+        |app, _, (status, asked)| {
+            Box::pin(async move {
+                ingest(app).await;
+                // While an update runs, every open page hears its result at once.
+                let wait = Duration::from_secs(if status.exists() { 1 } else { 15 });
+                if since.elapsed() < FIRST_CHECK
+                    || asked.is_some_and(|at| at.elapsed() < FIRST_CHECK)
+                {
+                    return Ok(wait);
+                }
+                *asked = Some(Instant::now());
+                let due: bool = sqlx::query_scalar(
             "SELECT checked_at IS NULL OR checked_at<now()-interval '24 hours' FROM server_update",
         )
         .fetch_one(&app.db)
-        .await
-        .unwrap_or(false);
-        if due && let Err(e) = check(&app).await {
-            eprintln!("Update check not recorded: {e}");
-        }
-    }
+        .await?;
+                if due {
+                    check(app).await?;
+                }
+                Ok(wait)
+            })
+        },
+    )
+    .await;
 }
 
 pub async fn recover(app: &App) {

@@ -1,19 +1,16 @@
 // Run with python3 -B tests/integration.py --specs-ui
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, runsOn, pickPreset } from './model_field.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { pid, other, guest, repo, feature, spec, large, frozen, solo, standalone } = JSON.parse(payload)
 const reviewed = 'Spec #1 · Invoice totals · revision 7 · Feature #1 · Invoice adjustments'
 const origin = 'http://127.0.0.1:' + port
 const link = (doc, project = pid) => '/?tab=docs&project=' + project + '&doc=' + doc
 const endpoint = origin + '/api/projects/' + pid
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
 await offerModels(page, { codex: ['independent'], claude: ['independent'] })
 const phone = await collaborator(browser, repo, guest)
@@ -117,8 +114,8 @@ try {
   await page.goto(origin + link(spec))
   console.log('✓ Dismissal leaves a private draft alone and the first chat opens after a delayed response')
 
-  // The second login has a disconnected event stream. Its stale POST must
-  // preserve the unsaved draft and leave the other writer’s save intact.
+  // The second login has a disconnected event stream. The last save wins, and
+  // the other writer's stays in the history.
   await phone.setViewportSize({ width: 320, height: 700 })
   await phone.goto('https://subfloor.example.ts.net' + link(spec))
   await button(phone, 'Review spec').waitFor()
@@ -136,12 +133,7 @@ try {
   await shot(phone, 'phone-restore-preview')
   await click(phone, 'Write')
   await edit(page, '# Round once\n\nKeep every line in cents.')
-  await click(phone, 'Save changes')
-  await editor.getByRole('alert').getByText(/changed/).waitFor()
-  assert.match(await field(phone, 'Markdown').inputValue(), /Receipts/)
   assert.equal((await document()).revision, 4)
-  await phone.reload()
-  await restore(phone, 1)
   await click(phone, 'Save changes')
   await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Receipts', { exact:true }).first().waitFor()
   assert.equal(await button(page, 'Review spec').count(), 0)
@@ -158,7 +150,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Total after credits').first().waitFor()
   assert.equal((await document()).revision, 7)
-  console.log('✓ Second login restores a retired document, conflicting writes retain drafts and stale reviews cannot start')
+  console.log('✓ Second login restores a retired document, the last save wins with the other in the history, and stale reviews cannot start')
 
   // Occupy the single fixture harness to keep the launch queued while
   // another member edits. Drop both responses after the server commits.

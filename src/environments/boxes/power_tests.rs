@@ -83,7 +83,7 @@ async fn peer(app: &App, name: &str) -> Uuid {
         .args([
             "-B",
             "-c",
-            "import testbox, sys; testbox.make_box(testbox.Path(sys.argv[1]))",
+            "import testbox, sys; testbox.make_box(sys.argv[1])",
         ])
         .arg(app.cfg.state.join("boxes").join(&host))
         .status()

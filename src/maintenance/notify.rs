@@ -3,7 +3,7 @@
 use super::{Actor, Api, App, Json, Path, Project, State, Uuid, dashboard, owner};
 use crate::{auth::LOCAL, bad, conflict, connections};
 use axum::extract::rejection::JsonRejection;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::Semaphore;
@@ -69,7 +69,9 @@ pub(super) fn profile(app: &App) -> Result<Profile, &'static str> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Setting {
-    revision: String,
+    /// The last choice wins: a `revision` sent along is not compared.
+    #[serde(default, rename = "revision")]
+    _revision: IgnoredAny,
     enabled: bool,
 }
 
@@ -84,23 +86,30 @@ pub(super) async fn change(
     let mut tx = app.db.begin().await?;
     let p = Project::lock(&mut tx, id, LOCAL).await?;
     let stale = || conflict("Notification settings or access changed. Reload Maintenance.");
-    let pin = if setting.enabled {
-        Some(profile(&app).map_err(|_| stale())?.pin)
+    if setting.enabled {
+        // Alerts that go to another destination are turned off first: where
+        // they go is what the owner agrees to.
+        let pin = profile(&app).map_err(|_| stale())?.pin;
+        sqlx::query(
+            "UPDATE maintenance_projects SET notify_pin=$2,
+                notify_revision=CASE WHEN notify_pin IS NULL THEN gen_random_uuid() ELSE notify_revision END
+             WHERE project_id=$1 AND (notify_pin IS NULL OR notify_pin=$2)
+               AND mode IN ('prepare','drive') AND login='local' RETURNING project_id",
+        )
+        .bind(p.id)
+        .bind(pin)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(stale)?;
     } else {
-        None
-    };
-    sqlx::query(
-        "UPDATE maintenance_projects s SET notify_pin=$2,notify_revision=gen_random_uuid()
-        WHERE project_id=$1 AND notify_revision(s,$2)=$3 AND (notify_pin IS NULL)=$4
-        AND (NOT $4 OR (mode IN ('prepare','drive') AND login='local')) RETURNING project_id",
-    )
-    .bind(p.id)
-    .bind(pin)
-    .bind(setting.revision)
-    .bind(setting.enabled)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(stale)?;
+        sqlx::query(
+            "UPDATE maintenance_projects SET notify_pin=NULL,notify_revision=gen_random_uuid()
+             WHERE project_id=$1 AND notify_pin IS NOT NULL",
+        )
+        .bind(p.id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     app.private_changed(LOCAL);
     dashboard(&app, LOCAL).await

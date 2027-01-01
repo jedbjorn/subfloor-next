@@ -3,9 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import re
-import time
 import uuid
 from fixture_delivery import assert_service_guidance
+from waiting import ended
 
 
 def key():
@@ -55,11 +55,10 @@ def check(h, project, fresh):
     request(history + "/18", status=404)
     request(other + f"/docs/{doc}/history", status=404)
     request(other + f"/docs/{doc}/history/17", remote=h.USER, status=404)
-    # An edit between preview and restore rejects the stale write, even
-    # when the requested content is already the new version.
+    # Restoring what is already there writes no further version.
     restore = {**archived, "revision": current["revision"]}
     request(docs, restore, remote=h.USER)
-    request(docs, restore, status=409)
+    assert request(docs, restore)["revision"] == 19
     restored = request(path)
     assert all(restored[k] == original[k] for k in fields[:-2]) and restored["revision"] == 19
     assert request(history + "/18")["body"] == current["body"]
@@ -235,11 +234,7 @@ def check(h, project, fresh):
     failed = request(runs, launch(detached), remote=h.USER)
     failed_url = url + "/spec-reviews/" + failed["id"]
     guest = h.USER
-    for _ in range(100):
-        state = request(failed_url, remote=guest)
-        if state["status"] not in ("queued", "running"):
-            break
-        time.sleep(.05)
+    state = ended(lambda: request(failed_url, remote=guest))
     assert state["status"] == "failed" and not state["answered"]
     request(url + "/members", {"login": guest, "role": "remove"})
     request(url + "/members", {"login": guest, "role": "user"})

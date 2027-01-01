@@ -417,7 +417,6 @@ async fn raise(tx: &mut Tx, project: Uuid, q: &Asked, note: &str) -> Api<Uuid> {
     }
     let flag = Flag {
         id: None,
-        revision: None,
         title: clip(&q.body, 200),
         body,
         feature_id: q.feature_id,
@@ -433,20 +432,18 @@ async fn raise(tx: &mut Tx, project: Uuid, q: &Asked, note: &str) -> Api<Uuid> {
 
 /// The answer resolves its flag. One already resolved or gone stays as it is.
 async fn clear(tx: &mut Tx, project: Uuid, id: Uuid, answer: &str) -> Api<()> {
-    let Some((revision, title, body, feature_id)) =
-        sqlx::query_as::<_, (i32, String, String, Option<Uuid>)>(
-            "SELECT revision,title,body,feature_id FROM flags WHERE id=$1 AND project_id=$2 AND NOT resolved",
-        )
-        .bind(id)
-        .bind(project)
-        .fetch_optional(&mut **tx)
-        .await?
+    let Some((title, body, feature_id)) = sqlx::query_as::<_, (String, String, Option<Uuid>)>(
+        "SELECT title,body,feature_id FROM flags WHERE id=$1 AND project_id=$2 AND NOT resolved",
+    )
+    .bind(id)
+    .bind(project)
+    .fetch_optional(&mut **tx)
+    .await?
     else {
         return Ok(());
     };
     let flag = Flag {
         id: Some(id),
-        revision: Some(revision),
         title,
         body: clip(&format!("{}\n\nAnswered: {answer}", body.trim_end()), 16384),
         feature_id,

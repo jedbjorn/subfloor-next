@@ -74,7 +74,7 @@ def number(text):
     return int(text.split("Subagent ", 1)[1].split(".", 1)[0])
 
 
-DIRECTION = "Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you."
+DIRECTION = "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed."
 
 
 def worker(readonly, names):

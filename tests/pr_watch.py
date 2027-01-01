@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 
 import git_push
+from waiting import until
 
 REPO = git_push.REPO
 SCALE = 0.005
@@ -33,16 +34,6 @@ def install(h):
     h.env["SF_GITHUB_EVENTS_CONFIG"] = str(path)
     path.touch(mode=0o600, exist_ok=False)
     path.write_text(json.dumps({"secret": secrets.token_hex(24), "installation_id": INSTALLATION_ID}))
-
-
-def until(check, timeout=20, step=0.03, what="condition"):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        value = check()
-        if value:
-            return value
-        time.sleep(step)
-    raise AssertionError("timed out waiting for " + what)
 
 
 def read_later(h, pr):
@@ -91,7 +82,7 @@ def exercise(h, project, fresh):
         may answer the request with the previous script."""
         time.sleep(10 * SCALE + 0.05)
         check_now(run)
-        return until(lambda: (v := view(run)) and condition(v) and v, what=what)
+        return until(lambda: (v := view(run)) and condition(v) and v, what)
 
     def view(run):
         return request("runs/" + run["id"] + "/github/watch")
@@ -157,9 +148,9 @@ def exercise(h, project, fresh):
     pr = h.sql(f"SELECT id FROM pull_requests WHERE run_id='{run['id']}'")
     head = pull["head"]
     before = owning(run)
-    first = until(lambda: pull_reads(number), what="first read")[0]
+    first = until(lambda: pull_reads(number), "first read")[0]
     assert first >= opened_at + 0.3, (first - opened_at)
-    until(lambda: view(run)["checks"]["state"] == "green", what="green")
+    until(lambda: view(run)["checks"]["state"] == "green", "green")
     found = [t for t in transitions(pr) if t["kind"] == "checks"]
     assert found == [{"kind": "checks", "value": "pending", "head": head, "failing": []},
                      {"kind": "checks", "value": "red", "head": head, "failing": ["Tests"]},
@@ -167,7 +158,7 @@ def exercise(h, project, fresh):
     assert len(pull_reads(number)) == 4
     every = transitions(pr)
     count = len(pull_reads(number))
-    until(lambda: len(pull_reads(number)) > count + 1, what="two more reads")
+    until(lambda: len(pull_reads(number)) > count + 1, "two more reads")
     assert transitions(pr) == every
     current = view(run)
     assert current["checks"] == {"state": "green", "total": 1, "done": 1, "failing": []}, current
@@ -182,13 +173,13 @@ def exercise(h, project, fresh):
     script(number, [{"status": 504}])
     count = len(pull_reads(number))
     check_now(run)
-    until(lambda: (view(run)["problem"] or {}).get("kind") == "unreachable", what="unreachable")
-    times = until(lambda: (t := pull_reads(number, 504)) and len(t) >= 3 and t, what="three failed reads")
+    until(lambda: (view(run)["problem"] or {}).get("kind") == "unreachable", "unreachable")
+    times = until(lambda: (t := pull_reads(number, 504)) and len(t) >= 3 and t, "three failed reads")
     gap1, gap2 = times[1] - times[0], times[2] - times[1]
     assert 300 * SCALE * 0.8 <= gap1 <= 300 * SCALE + 1.0, gap1
     assert 600 * SCALE * 0.8 <= gap2 <= 600 * SCALE + 1.0 and gap2 > gap1 * 1.5, (gap1, gap2)
     assert not attention()
-    item = until(attention, timeout=1800 * SCALE + 6, what="unreachable attention")
+    item = until(attention, "unreachable attention", timeout=1800 * SCALE + 6)
     assert [(i["source"], i["level"], i["project"]) for i in item] == [
         ("github-unreachable", "amber", project["id"])], item
     since = item[0]["since"]
@@ -216,11 +207,11 @@ def exercise(h, project, fresh):
         reset = asked + 2 if code == 429 else int(headers["X-RateLimit-Reset"])
         time.sleep(0.3)
         check_now(run)
-        after = until(lambda: [t for t in pull_reads(number, 200) if t > asked], timeout=8, what="read after reset")[0]
+        after = until(lambda: [t for t in pull_reads(number, 200) if t > asked], "read after reset", timeout=8)[0]
         # Nothing read in between, Check now included.
         assert [t for t in pull_reads(number) if t > asked][0] == after
         assert after >= min(reset, asked + 2) - 1.05 and after >= asked + 1.0, (asked, after, reset)
-        until(lambda: view(run)["problem"] is None, what="recovery after rate limit")
+        until(lambda: view(run)["problem"] is None, "recovery after rate limit")
         assert len(pull_reads(number)) > count
     assert len(lines(number, "rate limited")) == 2
     print("✓ A rate limit (Retry-After or reset time) waits for GitHub's reset; Check now does not jump it.", flush=True)
@@ -251,7 +242,7 @@ def exercise(h, project, fresh):
         if status == 403:
             # A changed GitHub connection lets the watcher try again by itself.
             policy("advisory")
-            until(lambda: view(run)["problem"] is None, what="resume after the connection changed")
+            until(lambda: view(run)["problem"] is None, "resume after the connection changed")
             policy("off")
         else:
             assert check_now(run)["problem"] is None
@@ -263,12 +254,12 @@ def exercise(h, project, fresh):
     # A signed delivery is a hint: the next read happens at once.
     script(number, [{"checks": [run_check("Tests")]}])
     count = len(pull_reads(number))
-    until(lambda: len(pull_reads(number)) > count, what="a scheduled read")
+    until(lambda: len(pull_reads(number)) > count, "a scheduled read")
     scheduled = read_later(h, pr)
     count = len(pull_reads(number))
     packet, result = hint()
     assert result == {"status": "checking", "reason": "Checking the pull request now."}, result
-    hinted = until(lambda: pull_reads(number)[count:], timeout=10, what="hinted read")[0]
+    hinted = until(lambda: pull_reads(number)[count:], "hinted read", timeout=10)[0]
     assert hinted < scheduled - 1, scheduled - hinted
     assert hint(delivery=packet["delivery"])[1]["status"] == "duplicate"
     assert transitions(pr) == every, ("a hint sets no state", transitions(pr)[len(every) - 1:])
@@ -280,7 +271,7 @@ def exercise(h, project, fresh):
     h.stop()
     count = len(pull_reads(number))
     h.launch()
-    resumed = until(lambda: pull_reads(number)[count:], timeout=15, what="read after restart")[0]
+    resumed = until(lambda: pull_reads(number)[count:], "read after restart", timeout=15)[0]
     assert stored - 0.1 <= resumed <= stored + 2, (resumed - stored)
     print("✓ Watching resumes after a restart at the time stored on the row.", flush=True)
 
@@ -290,7 +281,7 @@ def exercise(h, project, fresh):
     script(number, [{"head": moved}])
     first = ask(run, lambda v: v["head"] == moved, "moved head")
     assert first["head_moved"] and first["checks"]["state"] == "pending", first
-    until(lambda: view(run)["checks"]["state"] == "none", timeout=180 * SCALE + 5, what="no CI")
+    until(lambda: view(run)["checks"]["state"] == "none", "no CI", timeout=180 * SCALE + 5)
     tail = transitions(pr)[-3:]
     assert tail == [{"kind": "head", "value": moved, "head": moved, "failing": []},
                     {"kind": "checks", "value": "pending", "head": moved, "failing": []},
@@ -331,7 +322,7 @@ def exercise(h, project, fresh):
                     {"head": moved, "state": "merged", "draft": False}])
     reopened = check_now(run)
     assert reopened["state"] == "open" and not reopened["draft"] and reopened["mergeable"] == "clean", reopened
-    until(lambda: view(run)["state"] == "merged", what="merged")
+    until(lambda: view(run)["state"] == "merged", "merged")
     assert icon(run, "state") == ["merged"]
     count = len(pull_reads(number))
     time.sleep(2)

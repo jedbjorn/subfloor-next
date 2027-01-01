@@ -13,6 +13,7 @@ use crate::{
     Api, App,
     changes::{About, What},
     conflict,
+    loops::{On, REST, run_loop, waits},
     runner::{
         boxes::{self as transport, Fingerprint, Outcome, Target},
         client::Fault,
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::{LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
@@ -53,6 +54,9 @@ pub fn unreached(fault: Fault, silent: &'static str) -> &'static str {
         Fault::NoAnswer => silent,
     }
 }
+
+/// Between two looks while a loan or a request is open: a heartbeat ends.
+const OPEN: Duration = Duration::from_secs(2);
 
 static WAKE: Notify = Notify::const_new();
 static FREED: Notify = Notify::const_new();
@@ -133,32 +137,38 @@ pub async fn event(
     }
 }
 
-pub async fn driver(app: App, mut stop: watch::Receiver<bool>) {
-    let mut scan = tokio::time::Instant::now();
-    let mut look = scan;
-    while !*stop.borrow() {
-        if scan <= tokio::time::Instant::now() {
-            scan = tokio::time::Instant::now() + Duration::from_secs(5);
-            if let Err(e) = inventory::refresh(&app).await {
-                eprintln!("Test box inventory unavailable: {e}");
-            }
-        }
-        if look <= tokio::time::Instant::now() {
-            look = tokio::time::Instant::now() + power::every();
-            power::spawn_pass(&app);
-        }
-        if let Err(e) = tick(&app).await {
-            eprintln!("Test box leases unavailable: {e}");
-        }
-        tokio::select! {
-            _ = WAKE.notified() => {}
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-            _ = stop.changed() => {}
-        }
+pub async fn driver(app: App, stop: watch::Receiver<bool>) {
+    let seen = inventory::watch(&app);
+    let hears = [About::Machines, About::Work, About::Queue];
+    let loans = run_loop(
+        &app,
+        stop,
+        On {
+            name: "Test boxes",
+            hears: &hears,
+            wake: Some(&WAKE),
+        },
+        Instant::now(),
+        |app, _, look| {
+            Box::pin(async move {
+                if *look <= Instant::now() {
+                    *look = Instant::now() + power::every();
+                    power::spawn_pass(app);
+                }
+                let next = look.saturating_duration_since(Instant::now());
+                let open = if tick(app).await? { OPEN } else { REST };
+                Ok(next.clamp(Duration::from_millis(100), open))
+            })
+        },
+    );
+    tokio::select! {
+        _ = loans => {}
+        () = seen => {}
     }
 }
 
-async fn tick(app: &App) -> sqlx::Result<()> {
+/// Whether a loan, or a request for one, is open.
+async fn tick(app: &App) -> sqlx::Result<bool> {
     // A guest operation this process did not see finish: after a restart
     // its outcome is unknown. Report it once and never retry it.
     let interrupted = sqlx::query_as::<_, (Uuid, String)>(
@@ -237,7 +247,12 @@ async fn tick(app: &App) -> sqlx::Result<()> {
             poke();
         }
     }
-    Ok(())
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM box_leases) OR EXISTS(SELECT FROM box_queue
+            WHERE status IN ('waiting','blocked','preparing'))",
+    )
+    .fetch_one(&app.db)
+    .await
 }
 
 pub(super) async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
@@ -951,10 +966,9 @@ async fn pack_layer(app: &App, w: &Work) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// How long a request waits before the same machine is tried again when the
-/// reason stays the same: twice as long each time, up to four hours.
-const AGAIN: &str = "interval '5 minutes'*power(2,least(g.tries,6)-1)";
-const LONGEST: &str = "interval '4 hours'";
+/// Seconds a request waits before the same machine is tried again when the
+/// reason stays the same, at first and at the longest. `g.tries` counts.
+const AGAIN: (f64, f64) = (300.0, 14400.0);
 
 /// Record the failed match and relinquish the reservation atomically.
 /// A cancellation that raced the probe must stay cancelled.
@@ -984,12 +998,14 @@ async fn mismatch(app: &App, machine: Uuid, w: &Work, tool: &str) -> sqlx::Resul
             ON CONFLICT(queue_id,machine_id) DO UPDATE SET revision=excluded.revision,
                 image_id=excluded.image_id,tool=excluded.tool,cause=NULL,
                 tries=CASE WHEN {SAME} THEN g.tries+1 ELSE 1 END,
-                recheck_at=CASE WHEN {SAME} THEN now()+least({AGAIN}*2,{LONGEST}) ELSE excluded.recheck_at END",
+                recheck_at=CASE WHEN {SAME} THEN now()
+                    +($4::float8[])[least(g.tries+1,cardinality($4))]*interval '1 second' ELSE excluded.recheck_at END",
         SAME = "g.cause IS NULL AND g.tool=excluded.tool",
     ))
     .bind(w.lease)
     .bind(message)
     .bind(tool)
+    .bind(waits(AGAIN.0, AGAIN.1))
     .execute(&app.db)
     .await?;
     app.changed_in(What::about(About::Machines));
@@ -1109,7 +1125,7 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
         .bind(w.lease).bind(message).bind(machine).execute(&mut *tx).await?;
     // A request comes back once the machine is repaired. When that did not
     // change what it was refused for, it waits longer each time.
-    sqlx::query(&format!(
+    sqlx::query(
         "INSERT INTO box_capability_gaps AS g(queue_id,machine_id,revision,image_id,tool,cause,recheck_at)
          SELECT q.id,b.machine_id,-1,i.id,'',
             concat_ws(' ',$2::text,b.look->>'reason',b.look->>'note',b.look->>'residue'),now()
@@ -1121,10 +1137,12 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
          ON CONFLICT(queue_id,machine_id) DO UPDATE SET revision=excluded.revision,
             image_id=excluded.image_id,tool=excluded.tool,cause=excluded.cause,
             tries=CASE WHEN g.cause=excluded.cause THEN g.tries+1 ELSE 1 END,
-            recheck_at=CASE WHEN g.cause=excluded.cause THEN now()+{AGAIN} ELSE now() END",
-    ))
+            recheck_at=CASE WHEN g.cause=excluded.cause THEN now()
+                +($3::float8[])[least(g.tries,cardinality($3))]*interval '1 second' ELSE now() END",
+    )
     .bind(w.lease)
     .bind(message)
+    .bind(waits(AGAIN.0, AGAIN.1))
     .execute(&mut *tx)
     .await?;
     sqlx::query(

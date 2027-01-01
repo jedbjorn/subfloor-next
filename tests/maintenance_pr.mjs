@@ -1,19 +1,15 @@
-// Only via integration.py --maintenance-pr-ui. Local server and fixture data only.
+// Only via integration.py --maintenance-pr. Local server and fixture data only.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
 const { project, repo, owner, member, repoId, installation, repository, item, head, base, tree,
   required, run, work } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const admin = '/?project=' + project + '&tab=admin&admin=Maintenance'
 const endpoint = origin + '/api/projects/' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu',
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] })
+const browser = await launch('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
 const small = { width:320, height:760 }
 const phone = { width:390, height:844 }
 const desktop = { width:1366, height:900 }

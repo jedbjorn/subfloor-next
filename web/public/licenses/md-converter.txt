@@ -27,8 +27,8 @@ Update the pin and license here and
 regenerate THIRD_PARTY_NOTICES.txt with scripts/third-party-notices.py. Then
 run npm run check and npm run build in web and python3 -B
 tests/integration.py --converter-ui at the repo root with SF_TEST_WEB
-pointing to that build. Add --converter-desktop for the Linux WebKit test
-under Xvfb.
+pointing to that build, and --converter-desktop instead for the Linux
+WebKit test under Xvfb.
 
 MIT License
 

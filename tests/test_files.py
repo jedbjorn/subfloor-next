@@ -17,11 +17,11 @@ import resource
 import shutil
 import subprocess
 import sys
-import time
 from urllib.parse import quote
 import uuid
 
 import testbox
+from waiting import until
 
 MIB = 1 << 20
 LARGE = 300 * MIB
@@ -584,7 +584,7 @@ def box(h, project, fresh, sf, work, local, configure):
     assert (cache / "subfloor/scratch/tmp/private").read_bytes() == model
     api(f"runs/{run['id']}/cancel", {})
     h.wait_for(run, "cancelled")
-    held.until(lambda: not held.lease(), "cleanup on cancellation")
+    until(lambda: not held.lease(), "cleanup on cancellation")
     assert held.owner()["box"]["state"] == "idle"
     next_project()
     assert not (held.folder / "libvirt/calls.log").exists()

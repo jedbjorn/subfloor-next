@@ -9,7 +9,7 @@ new=${1:-}
 old=$(sed -n 's/^SF_VERSION=//p' scripts/env)
 [[ $new != "$old" ]] || { echo "Issue: The version is $old already." >&2; exit 1; }
 files=(Cargo.toml Cargo.lock desktop/Cargo.toml desktop/Cargo.lock scripts/env
-    web/package.json web/package-lock.json docs/capabilities.md docs/requirements.md)
+    web/package.json web/package-lock.json docs/requirements.md)
 for file in "${files[@]}"; do
     grep -qF -- "$old" "$file" || { echo "Issue: $file does not name version $old. Nothing changed." >&2; exit 1; }
 done

@@ -21,7 +21,7 @@ import threading
 import time
 import zipfile
 
-from fleet import until
+from waiting import until
 
 NOT_IN_BUILD = "The Browser add-on is not available in this build yet."
 LIBRARIES = ("Chrome needs nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib on this machine; "
@@ -247,8 +247,8 @@ def exercise(h, project, fresh):
         # The background upkeep lists releases first; a placeholder line never shows Preparing.
         platform = target(machine)["platform"]
         until(lambda: sql("SELECT count(*) FROM component_listings WHERE component='playwright-browsers' "
-                          f"AND platform='{platform}' AND checked_at > now()-interval '10 minutes'"), lambda n: n == "1", timeout=30)
-        until(lambda: line(machine)["label"], lambda label: label != "Preparing", timeout=90)
+                          f"AND platform='{platform}' AND checked_at > now()-interval '10 minutes'") == "1")
+        until(lambda: line(machine)["label"] != "Preparing", timeout=90)
         return observed
 
     def relist():
@@ -288,9 +288,9 @@ def exercise(h, project, fresh):
 
     # ---- The owner's Use hashes 1.58.0 on its first download; Check prepares Local.
     call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
-    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0", "revision": current["revision"]},
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0"},
          remote=h.USER, status=403)
-    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0", "revision": current["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.58.0"})
     assert pinned()["pinned"]["version"] == "1.58.0" and pinned()["pinned"]["source"] == "adopted"
     assert pinned()["message"] == "" and pinned()["cached"] is True
     fetched = list(upstream.downloads)
@@ -498,8 +498,7 @@ def exercise(h, project, fresh):
     check(win)
     current = line(win)
     assert (current["label"], current["newer"]) == ("Not available", "1.58.0"), current
-    call("components/playwright-browsers/adopt", {"platform": "windows", "version": "1.58.0",
-                                                  "revision": current["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "windows", "version": "1.58.0"})
     assert pinned("windows")["pinned"]["version"] == "1.58.0" and pinned("macos")["pinned"]["version"] == "1.57.0"
     check(win)
     assert (line(win)["installed"], line(win)["label"]) == ("1.58.0", "Ready"), line(win)
@@ -533,7 +532,7 @@ def exercise(h, project, fresh):
     check()
     newer = line()["newer"]
     assert newer == "1.59.0", line()
-    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.59.0", "revision": line()["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.59.0"})
     item = upstream.items["1.59.0"]
     path = "/cft/141.0.7390.3/linux64/chrome-linux64.zip"
     item["files"][path] = archive({"chrome-linux64/chrome": TRUE, "chrome-linux64/extra": b"changed"})
@@ -548,7 +547,7 @@ def exercise(h, project, fresh):
     upstream.publish("1.60.0", "1200", integrity="sha512-" + base64.b64encode(b"0" * 64).decode())
     relist()
     check()
-    refused = call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.60.0", "revision": line()["revision"]},
+    refused = call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.60.0"},
                    status=502)
     assert refused["error"] == CHECKSUM, refused
     assert pinned()["pinned"]["version"] == "1.59.0"
@@ -560,7 +559,7 @@ def exercise(h, project, fresh):
     sql("UPDATE component_listings SET problem=NULL,problem_version=NULL,newer=NULL")
     upstream.publish("1.61.0", "1205", "142.0.7444.2")
     relist()
-    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.61.0", "revision": line()["revision"]})
+    call("components/playwright-browsers/adopt", {"platform": "linux", "version": "1.61.0"})
     check()
     assert line()["installed"] == "1.61.0" and sorted(p.name for p in local_root.iterdir()) == ["1.61.0"]
     assert target(local)["readiness"]["browser"]["state"] == "stale", "the receipt proved 1.58.0"

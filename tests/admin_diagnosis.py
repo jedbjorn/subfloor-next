@@ -5,6 +5,7 @@ import time
 
 from fixture_marks import halted
 import ops_admin
+from waiting import until
 
 
 def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
@@ -103,10 +104,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
 
     hold = submit(reply("Hold diagnosis", "Private answer."), setup=False, conversation_id=view)
     held = api(runs, hold, remote=h.USER)
-    for _ in range(120):
-        if log()[-1]["prompt"].endswith("Hold diagnosis"):
-            break
-        time.sleep(.05)
+    until(lambda: log()[-1]["prompt"].endswith("Hold diagnosis"))
     assert log()[-1]["prompt"].endswith("Hold diagnosis")
     api(path + "/members", {"login": h.USER, "role": "user"})
     stopped = guest_wait(held, "failed")
@@ -166,18 +164,12 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     kept = assignment(local)["verify"]
     turn = api(runs, submit(reply("Try the long test", {**setup, "verify": "sleep 60"})))
     locked = f"SELECT 1 FROM machine_maintenance WHERE setup_project='{pid}'"
-    for _ in range(200):
-        if sql(locked):
-            break
-        time.sleep(.05)
+    until(lambda: sql(locked))
     assert sql(locked)
     time.sleep(1)
     api(f"runs/{turn['id']}/cancel", {})
     h.wait_for(turn, "cancelled")
-    for _ in range(100):
-        if not sql(locked):
-            break
-        time.sleep(.1)
+    until(lambda: not sql(locked))
     assert assignment(local)["verify"] == kept
     assert not sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{pid}'")
     print("✓ Paired Linux pack failure, safe skipped steps and a cancelled long check left the target intact", flush=True)

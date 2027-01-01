@@ -1,4 +1,4 @@
-"""The check after a merge in the browser, on the disposable loopback host, via --acceptance-ui."""
+"""The check after a merge in the browser, on the disposable loopback host, via --acceptance."""
 import json
 import subprocess
 
@@ -36,7 +36,7 @@ def exercise(h, project, other):
     settings = path + "/github"
     h.request(settings, {**h.request(settings), "repository": github_pr.REPO, "ci": "required",
                          "required": [github_pr.TESTS, github_pr.LINT]})
-    data, scenario = acceptance_pr.install(h, approved["base"], approved["tree"], commit)
+    data, scenario = acceptance_pr.prepared(h, approved["base"], approved["tree"], commit)
     scenario("success")
     acceptance.settings(h, project, drive=acceptance.DRIVE, packs=["linux"])
     acceptance.start(h, run, 42)

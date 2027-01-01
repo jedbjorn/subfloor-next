@@ -10,6 +10,7 @@ import time
 import uuid
 
 import suites
+from waiting import until
 
 
 MODEL = "demo/office-8107"
@@ -35,11 +36,9 @@ def exposure(h, launch):
     # A later file finding also tells us the scanner has passed those answers.
     token = "ghp" + "_" + uuid.uuid4().hex + uuid.uuid4().hex[:12]
     run = h.wait_for(launch("TOOL_LEAK " + token), "complete")
-    until = time.monotonic() + 15
-    places = []
-    while time.monotonic() < until and not any(p[0] == "file" for p in places):
-        places = [(p["surface"], p["detail"], p["run"]) for f in h.request("exposure")["findings"] for p in f["places"]]
-        time.sleep(.1)
+    def found_in():
+        return [(p["surface"], p["detail"], p["run"]) for f in h.request("exposure")["findings"] for p in f["places"]]
+    places = until(lambda: (found := found_in()) and any(p[0] == "file" for p in found) and found, found_in)
     assert ("file", ".env", run["id"]) in places, places
     matches = [m["run"] for rule in h.request("exposure/exceptions") if rule["builtin"] == "Board marker"
                for m in h.request(f"exposure/exceptions/{rule['id']}/matches") if m["surface"] == "answer"]
@@ -264,11 +263,8 @@ def check(h, project, fresh):
     chat = "conversations/" + full["conversation_id"]
     assert request(chat + "/context")["compact"]["available"]
     request(chat + "/compact", {})
-    until = time.monotonic() + 30
-    while (row := sql(f"""SELECT status||' '||tokens_before||' '||input_tokens||' '||output_tokens FROM chat_compactions
-                          WHERE conversation_id='{full["conversation_id"]}' AND status NOT IN ('queued','running')""")) == "":
-        assert time.monotonic() < until
-        time.sleep(.2)
+    row = until(lambda: sql(f"""SELECT status||' '||tokens_before||' '||input_tokens||' '||output_tokens FROM chat_compactions
+                          WHERE conversation_id='{full["conversation_id"]}' AND status NOT IN ('queued','running')"""))
     assert row.startswith("done 150000 "), row
     after = wait(launch("require resume.", conversation_id=full["conversation_id"]), "complete")
     assert after["context_stats"]["regrounded"], after["context_stats"]
@@ -317,11 +313,8 @@ def check(h, project, fresh):
     asked, = [q for q in request("questions")["questions"] if q["run_id"] == asking["id"]]
     assert asked["question"] == "Which currency?" and asked["options"][0] == {"label": "Yes", "description": "", "recommended": True}
     request("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": asked["id"], "version": asked["version"], "choice": 1, "comment": "Euros"}]})
-    for _ in range(200):
-        rows = request("state?conversation=" + asking["conversation_id"])["runs"]
-        if len(rows) == 2 and all(r["status"] == "complete" for r in rows):
-            break
-        time.sleep(.1)
+    rows = until(lambda: len(rows := request("state?conversation=" + asking["conversation_id"])["runs"]) == 2
+                 and all(r["status"] == "complete" for r in rows) and rows)
     assert [r["answers"][0]["items"][0]["comment"] for r in rows if r["answers"]] == ["Euros"], rows
     print("✓ Explicit CLI leads, saved choices, private resume after restart, model swap and missing usage", flush=True)
 
@@ -451,10 +444,7 @@ def check(h, project, fresh):
                 found = entry("Probe")
                 request(f"vault/entries/{found['id']}/rotate", {"version": found["version"], "value": PROBE_ROTATED})
         assert tokens[0] != tokens[1]
-        until = time.monotonic() + 5
-        while any(replay(h, t) != 401 for t in tokens):
-            assert time.monotonic() < until, "a run token outlived its run"
-            time.sleep(.1)
+        until(lambda: not (any(replay(h, t) != 401 for t in tokens)), "a run token outlived its run", timeout=5)
         assert len(upstream.seen) == 2
     finally:
         upstream.close()

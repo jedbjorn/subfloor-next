@@ -19,8 +19,9 @@ LINT = {"name": "Lint", "source": "status", "issuer": 24}
 
 
 def install(h):
-    executable = Path(h.env["SF_GH"])
-    assert executable == h.state.parent / "fixture-gh" and not executable.is_symlink()
+    executable = h.state.parent / "fixture-gh"
+    assert not executable.is_symlink()
+    h.env.update(SF_GH=str(executable), GH_CONFIG_DIR=str(h.state.parent / "gh"))
     if not executable.exists():
         shutil.copyfile(__file__, executable)
         executable.chmod(0o700)
@@ -256,6 +257,11 @@ def host_pull(root, method, route):
                               "refs/heads/" + pull["head"]["ref"]], capture_output=True, text=True)
         if pull["state"] == "open" and tip.returncode == 0:
             pull["head"]["sha"] = tip.stdout.strip()
+    hidden = root / "merge-hidden"
+    if hidden.exists() and not (root / "merge-release").exists() and (method == "GET" or route == "graphql"):
+        for pull in listed:
+            if str(pull["number"]) == hidden.read_text():
+                pull.update(state="open", merged=False)
     if route == f"/repos/{REPO}":
         assert method == "GET"
         data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
@@ -443,6 +449,10 @@ def merging(root, method, route, listed, pulls, remote):
             assert git("update-ref", "refs/heads/main", sha, parent).returncode == 0
             pull.update(state="closed", merged=True, merge_commit_sha=sha, draft=False,
                         merged_at="2026-12-22T10:00:00Z")
+            if config.get("hold"):
+                # A read does not show the merge before the answer is out, or
+                # the watcher records it while the server waits for the answer.
+                (root / "merge-hidden").write_text(found.group(1))
             pulls.write_text(json.dumps(listed))
         if config.get("hold"):
             # Merged on GitHub; the answer never reaches a server stopped now.
@@ -675,7 +685,8 @@ def exercise(h, project, other):
     request("runs/" + direct["id"] + "/github", status=404)
     config = request(settings, binding)
     assert config == {**default, "repository": REPO, "revision": 1}
-    request(settings, binding, status=409)
+    # Another repository is authority: it replaces only the one that was read.
+    request(settings, {**binding, "repository": "example/other"}, status=409)
     assert not log.exists()
     print("✓ GitHub and CI start off. Access, settings and approval checks use no CLI.", flush=True)
 

@@ -15,12 +15,23 @@
 //!   session heard is not said to it again.
 //! - A start that fails is tried again, each time after a longer wait, and
 //!   ends with the next turn being told (`resume::later`).
-use crate::{App, api::Turn, changes::What};
+use crate::{
+    App,
+    api::Turn,
+    changes::{About, What},
+    github::watch::secs,
+    loops::{Later, On, SOON, run_loop, until},
+};
 use anyhow::{Result, anyhow};
 use sqlx::{Postgres, Transaction};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
 use tokio::sync::watch;
 use uuid::Uuid;
+
+/// Jobs whose news could not start a turn: seconds to the next try, at first
+/// and at the longest. After the last one it comes with the chat's next turn.
+const JOBS: (f64, f64, i32) = (15.0, 480.0, crate::resume::TRIES);
+static LATER: LazyLock<Mutex<Later>> = LazyLock::new(Mutex::default);
 
 static DUE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -29,19 +40,36 @@ pub(crate) fn wake_soon() {
     DUE.notify_one();
 }
 
-pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
-    let mut events = app.events.subscribe();
-    while !*shutdown.borrow() {
-        if let Err(e) = deliver(&app).await {
-            eprintln!("News for the chats waits for the next try: {e:#}");
-        }
-        tokio::select! {
-            _ = shutdown.changed() => break,
-            _ = DUE.notified() => {}
-            _ = events.recv() => {}
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
-        }
-    }
+pub async fn worker(app: App, stop: watch::Receiver<bool>) {
+    let hears = [About::Work, About::Queue, About::Releases];
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "News for the chats",
+            hears: &hears,
+            wake: Some(&DUE),
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
+                if deliver(app).await? {
+                    crate::scheduler::wake();
+                }
+                // Answers settle with their turns; the rest waits for its next try.
+                let (answers, next): (bool, Option<f64>) = sqlx::query_as(
+                    "SELECT EXISTS(SELECT FROM question_answers WHERE delivered_at IS NULL),
+                (SELECT extract(epoch FROM min(retry_at)-now())::float8 FROM role_messages
+                 WHERE wake AND held IS NULL AND woke_run IS NULL AND retry_at>now())",
+                )
+                .fetch_one(&app.db)
+                .await?;
+                let soon = answers || LATER.lock().unwrap().any();
+                Ok(if soon { SOON } else { until(next, SOON) })
+            })
+        },
+    )
+    .await;
 }
 
 /// Start one turn in every free chat that has news.
@@ -62,6 +90,9 @@ pub(crate) async fn deliver(app: &App) -> Result<bool> {
     .await?;
     let mut started = false;
     for (kind, id) in due {
+        if LATER.lock().unwrap().waits(id) {
+            continue;
+        }
         let one = match kind.as_str() {
             "answer" => crate::questions::wake(app, id).await,
             "jobs" => crate::background::continue_chat(app, id).await,
@@ -69,7 +100,10 @@ pub(crate) async fn deliver(app: &App) -> Result<bool> {
             _ => crate::messages::wake(app, id).await,
         };
         match one {
-            Ok(done) => started |= done,
+            Ok(done) => {
+                LATER.lock().unwrap().done(id);
+                started |= done;
+            }
             Err(e) => {
                 eprintln!("Could not start a turn for news ({kind}): {e:#}");
                 match kind.as_str() {
@@ -79,13 +113,20 @@ pub(crate) async fn deliver(app: &App) -> Result<bool> {
                     }
                     "release" => crate::releases::waits(app, id).await?,
                     "message" => crate::messages::failed(app, id).await?,
-                    _ => {}
+                    _ => {
+                        let (first, cap, tries) = (secs(JOBS.0), secs(JOBS.1), Some(JOBS.2));
+                        let more = LATER.lock().unwrap().failed(id, first, cap, tries);
+                        if !more {
+                            sqlx::query("UPDATE runs SET job_wake='skipped' WHERE id=$1")
+                                .bind(id)
+                                .execute(&app.db)
+                                .await?;
+                            app.changed_in(What::of(id));
+                        }
+                    }
                 }
             }
         }
-    }
-    if started {
-        crate::scheduler::wake();
     }
     Ok(started)
 }

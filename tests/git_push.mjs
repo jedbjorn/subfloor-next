@@ -1,13 +1,10 @@
 // Driven by integration.py --git-push: the Git handoff panel's Open pull request.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, run, phase, line } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
 page.setDefaultTimeout(7500)
 const issues = []

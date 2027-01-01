@@ -2,15 +2,12 @@
 // Run with python3 -B tests/integration.py --flags
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch, settled } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { pid, billing, search } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
 page.setDefaultTimeout(7500)
 const issues = []
@@ -33,7 +30,7 @@ const shot = async name => {
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), name + suffix + ' scrolls sideways')
     for (const value of ['Light', 'Dark']) {
       await theme(value)
-      await page.waitForTimeout(300)
+      await settled(page)
       await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/${name}${suffix}-${value.toLowerCase()}.png`, animations: 'disabled' })
     }
   }
@@ -75,6 +72,23 @@ try {
   assert.equal(await tab('For you').getAttribute('aria-pressed'), 'true')
   let saved = await flag('An old worry')
   assert.deepEqual([saved.stream_id, saved.next_up], [search, 'you'])
+
+  // Answered and closed elsewhere while the person words the title: both stay.
+  const live = await flag('An old worry')
+  await page.getByRole('button', { name: 'Flag #4 · An old worry' }).click()
+  await dialog.getByLabel('Flag title', { exact: true }).fill('An older worry')
+  const answer = (live.body + '\n\nAnswer: it is settled').trim()
+  for (const body of [{ ...live, body: answer, resolved: true }, undefined, { ...live, body: answer, resolved: false }]) {
+    if (body) assert((await page.request.post(`${origin}/api/projects/${pid}/flags`, { data: body })).ok())
+    else {
+      await dialog.getByRole('button', { name: 'Save changes' }).click()
+      await page.waitForFunction(() => !document.querySelector('dialog[open]'))
+      saved = await flag('An older worry')
+      assert.deepEqual([saved.resolved, saved.body, saved.stream_id, saved.next_up], [true, answer, search, 'you'])
+    }
+  }
+  await tab('For you · 2').waitFor()
+  await tab('For you').click()
 
   // The person closes one and takes it back.
   await row('An old worry').getByRole('button', { name: 'Resolve', exact: true }).click()

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from waiting import until
 
 CODEX = {"provider": "codex", "workload": "medium"}
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
@@ -38,15 +39,6 @@ def exercise(h, calculator, fresh):
 
     def row(t):
         return next(r for r in request("state?conversation=" + t["conversation_id"])["runs"] if r["id"] == t["id"])
-
-    def until(check, what, timeout=30):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            found = check()
-            if found:
-                return found
-            time.sleep(.1)
-        raise AssertionError(what)
 
     def started(label, n=1):
         def count():
@@ -321,10 +313,7 @@ def subagents(h, alpha, bravo):
                                   ("psi", "SF_MEMORY_PRESSURE", 60, 0), ("cpu", "SF_CPU_LOAD", 5, 0)):
         gate = "before_" + label
         lead = w.batch(alpha, label, 1, note="HOLD:" + gate)
-        until = time.monotonic() + 15
-        while not w.starts(gate):
-            assert time.monotonic() < until, label
-            time.sleep(.05)
+        until(lambda: w.starts(gate), lambda: label, timeout=15)
         set_reading(key, low)
         w.release(gate)
         calls = w.check(lead, 0, 1, label, 0)

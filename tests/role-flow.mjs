@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, pickPreset } from './model_field.mjs'
+import { pickModel, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 // Runs against the real candidate, saved HTTP interaction and optional browser

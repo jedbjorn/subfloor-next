@@ -198,7 +198,7 @@
             {/if}
           </div>
           {#if ready || alerts.enabled}
-            <Button {disabled} onclick={() => configure({ revision: alerts.revision, enabled: !alerts.enabled })}>
+            <Button {disabled} onclick={() => configure({ enabled: !alerts.enabled })}>
               {alerts.enabled ? 'Turn off alerts' : 'Turn on alerts'}
             </Button>
           {/if}

@@ -21,7 +21,7 @@ use axum::{
     extract::{Extension, Path, State},
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use sqlx::{Acquire, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
@@ -98,8 +98,11 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Actor) -> Api 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    revision: i64,
-    roster_revision: Option<String>,
+    /// The last lead wins: revisions sent along are not compared.
+    #[serde(default, rename = "revision")]
+    _revision: IgnoredAny,
+    #[serde(default, rename = "roster_revision")]
+    _roster_revision: IgnoredAny,
     lead: Shared,
 }
 
@@ -135,19 +138,15 @@ async fn lead(
         models::check_opencode(&app, &login, lead.model.as_deref()).await?;
     }
     let mut tx = app.db.begin().await?;
-    defaults::lock(&mut tx, &login)
-        .await?
-        .check_lead(s.roster_revision.as_deref())?;
+    defaults::lock(&mut tx, &login).await?;
     sqlx::query(
         "UPDATE maintenance_lead SET revision=revision+(lead IS DISTINCT FROM $2)::integer,lead=$2
-        WHERE revision=$1 AND login=$3 RETURNING revision",
+        WHERE login=$1",
     )
-    .bind(s.revision)
-    .bind(json!(l))
     .bind(&login)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(stale)?;
+    .bind(json!(l))
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     app.private_changed(&login);
     dashboard(&app, &login).await
@@ -310,7 +309,11 @@ impl Project {
             }
             return Ok(false);
         }
-        self.expect(r, 0)?;
+        // The last mode wins. What starts work, and taking over from another
+        // admin, needs what is there now to be what the person looked at.
+        if !(matches!(r.action, Action::Set { .. }) && self.mine()) {
+            self.expect(r, 0)?;
+        }
         if self.repository.is_empty() {
             return Err(bad(
                 "Connect the GitHub repository before enabling maintenance.",

@@ -9,13 +9,11 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import threading
-import time
 
-from fleet import until
+from waiting import until
 import testbox
 
 REPO = "jedbjorn/dos-win-mcp"
@@ -186,7 +184,7 @@ def exercise(h, project, fresh):
         observed = call(f"{endpoint}/{machine_id}/check", {}, remote=remote)["observation"]
         assert observed["available"] is True and observed["runner"] is True, observed
         if machine_id == win:
-            until(lambda: line()["label"], lambda label: label != "Installing", timeout=60)
+            until(lambda: line()["label"] != "Installing", timeout=60)
         return observed
 
     def relist():
@@ -277,14 +275,15 @@ def exercise(h, project, fresh):
     call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
     member = line(remote=h.USER)
     assert "newer" not in member and "revision" not in member and "download" not in member, member
-    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"]},
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0"},
          remote=h.USER, status=403)
-    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"] - 1}, status=409)
-    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.7.0", "revision": current["revision"]}, status=400)
-    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0;x", "revision": current["revision"]}, status=400)
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.7.0"}, status=400)
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0;x"}, status=400)
     print("✓ A new minor is held with one amber item; only the owner can Use it", flush=True)
 
-    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": current["revision"]})
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0"})
+    # The same choice from another window, whatever it had seen.
+    call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": 1})
     assert pinned()["version"] == "0.6.0" and pinned()["pinned_by"] == "local"
     assert "newer" in line() and line()["newer"] is None and items() == []
     assert installed() == "0.5.1"
@@ -393,7 +392,7 @@ def windows_check(h, pid, previous, win, home):
     try:
         job = h.request(f"projects/{pid}/runs", {"kind": "build", "prompt": "Correct the arithmetic",
                                               "selection": {"provider": "codex", "workload": "medium"}})
-        until(lambda: (home / "checking").exists(), bool, timeout=30)
+        until((home / "checking").exists)
         assert not old.exists()
         assert not h.sql(f"SELECT 1 FROM box_leases WHERE machine_id='{win}'")
         assert h.sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{win}'") == "1"
@@ -420,9 +419,8 @@ def screens(h, pid, win):
     def check():
         h.sql("UPDATE component_listings SET checked_at=now()-interval '1 hour'")
         h.request(f"projects/{pid}/environments/{win}/check", {})
-        until(lambda: h.request(f"projects/{pid}/environments")["environments"],
-              lambda targets: all(line["label"] != "Installing" for t in targets for line in t.get("components", [])),
-              timeout=60)
+        until(lambda: all(line["label"] != "Installing" for t in h.request(f"projects/{pid}/environments")["environments"]
+                          for line in t.get("components", [])), timeout=60)
 
     fault.write_text("busy")
     upstream.publish("0.6.5")

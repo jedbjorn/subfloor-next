@@ -11,6 +11,7 @@ import time
 import uuid
 
 import dependabot as bot
+from waiting import until
 
 REPO = "example/calculator"
 REPO_ID = "12345"
@@ -164,13 +165,12 @@ def exercise(h, project, fresh):
     assert preview["roster_revision"] == roster["revision"]
     change("sync")
     assert policy()["repository_id"] == REPO_ID
-    # Another tab enabled events after the lead dialog opened. Neither a
-    # stale preview nor a client omitting that preview may revoke consent.
-    saved = policy()
-    edit = {"revision": preview["revision"], "lead": LEAD | {"effort": "medium"}}
-    ask("maintenance", edit | {"roster_revision": roster["revision"]}, status=409)
-    ask("maintenance", edit, status=409)
-    assert policy() == saved and ask("maintenance")["lead"] == LEAD
+    # The last lead wins, also from a dialog opened before events were on.
+    # Another lead always needs a new consent for events.
+    edit = {"revision": preview["revision"], "roster_revision": roster["revision"], "lead": LEAD | {"effort": "medium"}}
+    assert ask("maintenance", edit)["lead"]["effort"] == "medium" and policy()["action"] == "off"
+    assert ask("maintenance", {"lead": LEAD})["lead"] == LEAD
+    change("sync")
     change("prepare", 409)
     before = log.read_text()
     post(packet)
@@ -256,10 +256,7 @@ def exercise(h, project, fresh):
     scenario([row], "sleep")
     with ThreadPoolExecutor(1) as pool:
         result = pool.submit(post, packet, status=403)
-        until = time.monotonic()+3
-        while not (root/"waiting").exists():
-            assert time.monotonic() < until
-            time.sleep(.02)
+        until(lambda: (root/"waiting").exists(), timeout=3)
         change("off")
         (root/"release").touch()
         result.result()

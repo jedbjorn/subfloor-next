@@ -3,10 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import time
 import uuid
 
 import doc_urls  # noqa: F401  fixture_helpers checks a link to a help page: a change in docs/ matters here
+from waiting import until
 
 
 # One white dot.
@@ -149,10 +149,7 @@ def exercise(h, project, fresh):
     detached = wait(send("MIXED-CALL queue background"), "verified")
     assert len(detached["jobs"]) == 1
     assert detached["mixed_helpers"]["calls"][0]["status"] == "complete"
-    until = time.monotonic() + 20
-    while len(history := api("state?conversation=" + detached["conversation_id"])["runs"]) == 1:
-        assert time.monotonic() < until, history
-        time.sleep(.1)
+    history = until(lambda: (len(history := api("state?conversation=" + detached["conversation_id"])["runs"]) != 1) and history, timeout=20)
     parent, follow_up = history
     assert parent["job_wake"] == "queued" and follow_up["job_parent"] == parent["id"]
     assert not wait(follow_up, "verified").get("mixed_helpers")
@@ -204,12 +201,7 @@ def exercise(h, project, fresh):
     save(quick, guest)
     shared_limits(h, project, fresh, profile, medium)
     active = api(runs, payload("MIXED-PEND", [quick]), remote=guest)
-    for _ in range(120):
-        row = api("state?conversation=" + active["conversation_id"], remote=guest)["runs"][-1]
-        if consulting(row):
-            break
-        time.sleep(.05)
-    assert consulting(row)
+    until(lambda: consulting(api("state?conversation=" + active["conversation_id"], remote=guest)["runs"][-1]))
     api(url + "/members", {"login": guest, "role": "remove"})
     api("state?conversation=" + active["conversation_id"], remote=guest, status=403)
     assert sql(f"SELECT mixed_helpers#>>'{{calls,-1,status}}' FROM runs WHERE id='{active['id']}'") == "cancelled"
@@ -253,20 +245,21 @@ class Workers:
                 (folder / label).touch()
 
     def check(self, run, running, outstanding, label, started):
-        end = time.monotonic() + 15
-        while time.monotonic() < end:
+        seen = None
+
+        def there():
+            nonlocal seen
             status, live, left, receipts = self.h.sql(f"""
                 SELECT r.status,coalesce(a.running,0),coalesce(a.outstanding,0),
                     coalesce(r.mixed_helpers->'calls','[]')
                 FROM runs r LEFT JOIN subagent_activity a ON a.work_id=r.id
                 WHERE r.id='{run["id"]}'""").split("|", 3)
-            actual = self.starts(label)
-            if (int(live), int(left), len(actual)) == (running, outstanding, started):
-                return json.loads(receipts)
-            if status not in ("queued", "running"):
-                break
-            time.sleep(.08)
-        raise AssertionError((label, status, live, left, actual, receipts[:500]))
+            seen = label, status, live, left, self.starts(label), receipts[:500]
+            if (int(live), int(left), len(seen[4])) == (running, outstanding, started):
+                return [json.loads(receipts)]
+            assert status in ("queued", "running"), seen
+
+        return until(there, lambda: seen)[0]
 
 
 def shared_limits(h, project, fresh, profile, medium):

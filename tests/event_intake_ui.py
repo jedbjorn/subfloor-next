@@ -1,4 +1,4 @@
-"""Disposable signed deliveries for integration.py --event-intake-ui."""
+"""Disposable signed deliveries for integration.py --event-intake."""
 import json
 import subprocess
 

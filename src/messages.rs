@@ -225,7 +225,7 @@ const UNSAVED: &str = "Not sent: the server could not save it. Try again.";
 const DUPLICATE: &str = "Not sent again: the same message is already open.";
 
 /// When a message is worth its cost. Every role that can send reads this.
-const WHEN: &str = "Send a message only when it moves work forward. Check the records first. Never relay a shared test VM request, wait, repair or return. ADM and DevOps: act on the machine yourself, one real try, never pass it to the other role. Tell the person in one line what remains, what you found and tried. Finish a role's task with sc message done, which wakes nobody. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
+const WHEN: &str = "Send a message only when it moves work forward. Check the records first. A shared test machine needs none: the host lends, prepares and takes back. A request or escalation back to the role that woke you is saved as info, even on a new thread. Never confirm, thank or acknowledge, or answer a message that only does that.\n";
 
 /// What a project role reads in its instructions when it can send.
 pub(crate) fn guidance(role: &str) -> String {
@@ -242,7 +242,7 @@ pub(crate) fn guidance(role: &str) -> String {
 
 pub(crate) fn writing(to: &str, example: &str) -> String {
     format!(
-        "Role messages. You can write to {to}: sc message send {example} escalation \"what you need and why, with item numbers\". An escalation or request wakes the receiver now; info waits for its next turn. Answer on a thread with sc message reply, or done when its task is done. sc message help says more.\n{WHEN}"
+        "Role messages. You can write to {to}: sc message send {example} escalation \"what you need and why, with item numbers\". An escalation or request wakes the receiver now; info waits for its next turn. Answer on a thread with sc message reply, or with done, which wakes nobody, when its task is done. sc message help says more.\n{WHEN}"
     )
 }
 

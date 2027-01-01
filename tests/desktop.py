@@ -12,9 +12,11 @@ import threading
 import time
 
 from screen_reader import ScreenReader
+from waiting import until
 
 
-def exercise(port, project, request, wait_for, await_input):
+def exercise(h, project):
+    port, request, wait_for, await_input = h.port, h.request, h.wait_for, h.await_input
     request("projects", {"name": "Inventory", "path": str(Path(project["path"]).parent / "inventory"), "create": True})
     turn = request(f"projects/{project['id']}/runs", {
         "kind": "ask", "prompt": "Long running investigation of the calculator totals",
@@ -126,14 +128,6 @@ def interact(executable):
             subprocess.run(["import", "-window", target, str(Path(folder)/f"desktop-{name}.png")],
                            check=True, timeout=4)
 
-    def wait_until(condition, timeout=7):
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            if condition():
-                return
-            time.sleep(.05)
-        raise AssertionError("Desktop condition timed out")
-
     def selected_text(target):
         # Read WebKit's actual selected text through this test's X11 clipboard.
         from Xlib import X, display
@@ -144,10 +138,10 @@ def interact(executable):
         try:
             x11("windowfocus", "--sync", target, "key", "ctrl+a", "ctrl+c")
             time.sleep(.1)
-            wait_until(lambda: screen.get_selection_owner(clipboard))
+            until(lambda: screen.get_selection_owner(clipboard))
             reader.convert_selection(clipboard, utf8, utf8, X.CurrentTime)
             screen.sync()
-            wait_until(lambda: reader.get_full_property(utf8, utf8))
+            until(lambda: reader.get_full_property(utf8, utf8))
             return reader.get_full_property(utf8, utf8).value.decode()
         finally:
             reader.destroy()
@@ -155,11 +149,11 @@ def interact(executable):
 
     if "--tray" in sys.argv:
         import desktop_tray
-        desktop_tray.exercise(executable, window, wait_until)
+        desktop_tray.exercise(executable, window, until)
         return
     if "--downloads" in sys.argv:
         import downloads
-        downloads.interact(executable, window, click, shot, wait_until)
+        downloads.interact(executable, window, click, shot, until)
         return
 
     reader = ScreenReader()
@@ -172,15 +166,15 @@ def interact(executable):
         time.sleep(.5)
         if "--workspace-downloads" in sys.argv:
             import downloads
-            downloads.workspace(workspace, reader, press, shot, wait_until, x11, sys.argv[-2], json.loads(sys.argv[-1]))
+            downloads.workspace(workspace, reader, press, shot, until, x11, sys.argv[-2], json.loads(sys.argv[-1]))
             return
         if "--sent-file" in sys.argv:
             import downloads
-            downloads.sent(workspace, press, shot, wait_until, *sys.argv[-2:])
+            downloads.sent(workspace, press, shot, until, *sys.argv[-2:])
             return
         if "--converter" in sys.argv:
             import converter_ui
-            converter_ui.interact(workspace, reader, press, shot, wait_until, x11, Path(sys.argv[-1]))
+            converter_ui.interact(workspace, reader, press, shot, until, x11, Path(sys.argv[-1]))
             return
         press("Message", "entry")
         x11("type", "--delay", "5", CORRECTION)
@@ -227,7 +221,7 @@ def interact(executable):
         # The circled i beside the Settings title opens the manual.
         press("Subfloor help", "link")
         opened = Path(os.environ["HOME"]) / "opened-urls"
-        wait_until(lambda: opened.exists() and opened.read_text().strip())
+        until(lambda: opened.exists() and opened.read_text().strip())
         assert opened.read_text().splitlines() == [docs_url("help/workspace.html")]
         press("Switch project, .*")
         x11("mousemove", "--window", workspace, 820, 420)
@@ -269,19 +263,19 @@ def interact(executable):
             "SUBFLOOR_URL": f"http://127.0.0.1:{server.server_port}"})
         try:
             workspace = window("^Subfloor$")
-            wait_until(lambda: requests.count("/api/status") >= 2, timeout=4)
+            until(lambda: requests.count("/api/status") >= 2, timeout=4)
             shot("access", workspace)
             assert requests == ["/api/status", "/api/status"], requests
             # Retry and Switch are on the trusted access page. A root request
             # with a 403 would instead show arbitrary server content.
             press("Retry now", "link")
-            wait_until(lambda: len(requests) >= 3, timeout=2)
+            until(lambda: len(requests) >= 3, timeout=2)
             assert set(requests) == {"/api/status"}, requests
             press("Switch server", "link")
             picker = window("Servers")
             shot("access-picker", picker)
             status_code = 200
-            wait_until(lambda: "/" in requests)
+            until(lambda: "/" in requests)
             # A failed status poll after connection must leave the page (and
             # its unsent form text) intact, including after status recovers.
             time.sleep(.4)
@@ -291,21 +285,21 @@ def interact(executable):
             # Same-tab document destinations (including former bookmarks)
             # must open in the external browser and keep the workspace draft.
             x11("key", "Tab", "Tab", "Return")
-            wait_until(lambda: len(opened.read_text().splitlines()) >= 2)
+            until(lambda: len(opened.read_text().splitlines()) >= 2)
             assert opened.read_text().splitlines() == [
                 docs_url("help/workspace.html"), docs_url("help/tailscale.html#1-set-up-access-in-tailscale")]
             before = requests.count("/api/status")
             status_code = 503
-            wait_until(lambda: requests.count("/api/status") > before, timeout=17)
+            until(lambda: requests.count("/api/status") > before, timeout=17)
             time.sleep(.2)
             before = requests.count("/api/status")
             status_code = 200
-            wait_until(lambda: requests.count("/api/status") > before)
+            until(lambda: requests.count("/api/status") > before)
             time.sleep(.2)
             assert requests.count("/") == 1, requests
             click(workspace, 110, 20)
             x11("key", "Return")
-            wait_until(lambda: "/draft?body=Pending+draft" in requests)
+            until(lambda: "/draft?body=Pending+draft" in requests)
         finally:
             client.terminate()
             client.wait(timeout=5)

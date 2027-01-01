@@ -4,8 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import stat
-import time
 import uuid
+from waiting import until
 
 
 def check(host, project, other):
@@ -190,9 +190,7 @@ def check(host, project, other):
     sql(f"UPDATE outputs SET expires_at=now()-interval '1 second' WHERE id='{mine['output_id']}'")
     call(views, mine, status=410)
     call(views, first, status=409)
-    deadline = time.monotonic() + 22
-    while len(files()) > 1 and time.monotonic() < deadline:
-        time.sleep(.15)
+    until(lambda: len(files()) <= 1, timeout=22)
     verify("## Frozen spec")
     call(owner, {}, status=404)
     call(old, {}, status=404)

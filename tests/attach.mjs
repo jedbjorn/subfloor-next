@@ -1,6 +1,7 @@
-// Files in a chat and the quick starts' dialogs, in a browser. Run by integration.py --attach-ui.
+// Files in a chat and the quick starts' dialogs, in a browser. Run by integration.py --attach.
 import { strict as assert } from 'node:assert'
 import { writeFileSync } from 'node:fs'
+import { settled } from './page.mjs'
 
 export async function attach(page, url, data, shot) {
   const button = (name, on = page) => on.getByRole('button', { name, exact: true })
@@ -29,7 +30,7 @@ export async function attach(page, url, data, shot) {
       assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), name + suffix + ' scrolls sideways')
       for (const value of ['Dark', 'Light']) {
         await theme(value)
-        await page.waitForTimeout(350)
+        await settled(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
     }
@@ -257,7 +258,7 @@ export async function attach(page, url, data, shot) {
   await open('PLN')
   await looks('cards-pln')
   await card('start-spec').focus()
-  await page.waitForTimeout(150)
+  await settled(page)
   await shot('icon-moves')
   await message.fill('A calendar for the week.')
   await card('start-spec').click()
@@ -368,7 +369,7 @@ export async function attach(page, url, data, shot) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await card('ui-fix').hover()
   assert.deepEqual(await card('ui-fix').locator('svg *').evaluateAll(all => [...new Set(all.map(e => getComputedStyle(e).animationName))]), ['none'])
-  await page.waitForTimeout(100)
+  await settled(page)
   await shot('cards-still')
   await page.emulateMedia({ reducedMotion: null })
   // The start of a row of cards in Solo: no sprint there.

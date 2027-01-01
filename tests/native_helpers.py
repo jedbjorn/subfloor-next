@@ -1,6 +1,6 @@
 """Six host-admitted Codex assignments in one disposable Build.
 
-Run via python3 -B tests/integration.py --native-steering --native-helpers.
+Run via python3 -B tests/integration.py --native-steering.
 Each actual CLI's requests go to a local deterministic loopback responder.
 """
 import json
@@ -13,7 +13,7 @@ MARKER = "Delegation fixture 9173."
 REQUEST = MARKER + " Fix the addition function. Use six subagents on the current model to check it."
 CHILD = MARKER + " Check the candidate in slot "
 TOOL = "delegate_subagent"
-GUIDANCE = "Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you."
+GUIDANCE = "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed."
 
 
 def call(key, **params):

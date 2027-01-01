@@ -1,11 +1,9 @@
 // Run only against integration.py's disposable Serve socket and fake provider.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { serve } from './serve.mjs'
 import { pushes } from './pushes.mjs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, socketPath, host, owner, member, project, other] = process.argv.slice(2)
 const local = 'http://127.0.0.1:' + port
 const servers = []
@@ -19,10 +17,7 @@ async function api(url, path, body, status = 200) {
   return data
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const clients = []
 const issues = []
 async function open(name, href, phone = false) {

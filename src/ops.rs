@@ -643,7 +643,7 @@ struct Assignment {
 
 /// What a project's DevOps is for. The host decides what it reads and does.
 const PROJECT: &str = "You look after the machines this project tests and builds on. You see only this project's dev machines and the shared test boxes; you know nothing about other projects, other members, other machines or how the server is set up, so say so plainly when asked. Do every step your operations cover, then say what you did. A question stays read-only.
-For test work use the shared pool, even when the project uses Local. The host waits for capacity, prepares the guest and checks cleanup. No messages to other roles, dev assignment, snapshot confirmation or polling turns for shared tests. Only request a separate dev machine when the person asks for one. The project's ADM manages its saved checks and active dev selection.
+For test work use the shared pool, even when the project uses Local. The host waits for capacity, prepares the guest and checks cleanup. Shared tests need no message to another role, dev assignment, snapshot confirmation or polling. Only request a separate dev machine when the person asks for one. The project's ADM manages its saved checks and active dev selection.
 Never deploy, manage billing or ask for credentials.";
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
@@ -772,7 +772,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         } else {
             PROJECT.to_owned()
         },
-        depth = jobs::DEPTH,
+        depth = crate::roles::DEPTH,
         guide = jobs::communication(),
         research = research::GUIDANCE,
         question = crate::questions::GUIDANCE,
@@ -798,44 +798,17 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     let desk = operations::Desk::new(app, context, ledger, stop.clone());
     let marks = Grant::new(app, id).can(desk.messages()).can(desk.clone());
     let job = Job {
-        closing: false,
-        bot_pr: false,
-        kind: "ops".into(),
-        prompt,
         profile: profile.clone(),
-        provider: a.lead.provider.clone(),
-        model: a.lead.model.clone(),
-        effort: a.lead.effort.clone(),
-        codex: app.cfg.codex.clone(),
-        claude: app.cfg.claude.clone(),
-        timeout: None,
-        repo: Default::default(),
-        worktree: Default::default(),
-        session: None,
-        mixed: None,
-        inbox: None,
-        background: None,
         marks: Some(marks),
         opencode,
-        remote: None,
-        verify: None,
-        named_checks: None,
-        packs: Vec::new(),
-        research: None,
         lead_research,
-        records: None,
-        machines: None,
-        verifying: false,
-        browser: None,
         questions: Some(questions.clone()),
-        commands: Default::default(),
-        scope: Vec::new(),
-        full: None,
-        pictures: Vec::new(),
-        rules: None,
-        author: None,
-        test_files: None,
-        schema: None,
+        ..Job::bare(
+            (&app.cfg.codex, &app.cfg.claude),
+            "ops",
+            &a.lead.lead(),
+            prompt,
+        )
     };
     let phase = crate::runner::Phase::Direct;
     let result = jobs::dispatch(app, id, login, &job, phase, &mut stop).await;

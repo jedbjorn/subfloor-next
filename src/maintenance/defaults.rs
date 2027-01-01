@@ -1,6 +1,7 @@
-//! One operator's Dependabot defaults, applied only to the roster reviewed.
+//! One operator's Dependabot defaults, applied only to the projects reviewed.
 //! This path cannot read GitHub, authorize events, grant merges or start work.
 use super::*;
+use serde::de::IgnoredAny;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Roster {
@@ -42,8 +43,8 @@ async fn snapshot(db: &mut sqlx::PgConnection, login: &str) -> sqlx::Result<Rost
     )
 }
 
-// Match Project::lock's order. A new consent must either finish before
-// this read (invalidating the preview), or see the lead edit first.
+// Match Project::lock's order. A new consent either finishes before this
+// read or sees the edit first.
 pub(super) async fn lock(tx: &mut Tx<'_>, login: &str) -> Api<Roster> {
     let ids = sqlx::query_scalar::<_, Uuid>(
         "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
@@ -64,35 +65,21 @@ pub(super) async fn lock(tx: &mut Tx<'_>, login: &str) -> Api<Roster> {
     Ok(before)
 }
 
-impl Roster {
-    fn check(&self, revision: &str) -> Api<()> {
-        if self.revision != revision {
-            return Err(conflict(
-                "Dependabot settings or project access changed. Review the current projects and save again.",
-            ));
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_lead(&self, revision: Option<&str>) -> Api<()> {
-        // Earlier clients can still set their first lead if it cannot
-        // invalidate a pending fix or revoke an event authorization.
-        if revision.is_none() && self.lead.is_none() && !self.projects.iter().any(|p| p.events) {
-            return Ok(());
-        }
-        self.check(revision.unwrap_or_default())
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Edit {
+    /// The last choice wins: a `revision` sent along is not compared.
     Global {
-        revision: String,
+        #[serde(default, rename = "revision")]
+        _revision: IgnoredAny,
+        /// The projects shown with the choice. One that joined since keeps
+        /// its mode until somebody looked at it.
+        projects: Option<Vec<Uuid>>,
         mode: String,
     },
     Project {
-        revision: String,
+        #[serde(default, rename = "revision")]
+        _revision: IgnoredAny,
         project: Uuid,
         mode: String,
     },
@@ -103,13 +90,9 @@ pub(super) async fn change(
     Extension(Operator(login)): Actor,
     Json(edit): Json<Edit>,
 ) -> Api {
-    let (revision, project, mode) = match edit {
-        Edit::Global { revision, mode } => (revision, None, mode),
-        Edit::Project {
-            revision,
-            project,
-            mode,
-        } => (revision, Some(project), mode),
+    let (project, shown, mode) = match edit {
+        Edit::Global { projects, mode, .. } => (None, projects, mode),
+        Edit::Project { project, mode, .. } => (Some(project), None, mode),
     };
     if !matches!(
         mode.as_str(),
@@ -124,7 +107,6 @@ pub(super) async fn change(
     {
         return Err(denied());
     }
-    before.check(&revision)?;
     let follows = project.is_none() || mode == "inherit";
     let next = match (project, mode.as_str()) {
         (Some(_), "inherit") => before.mode.as_deref(),
@@ -147,7 +129,11 @@ pub(super) async fn change(
                     "Connect the repository in project GitHub settings first.",
                 ));
             }
-        } else if row.managed || row.pinned || row.repository.is_empty() {
+        } else if row.managed
+            || row.pinned
+            || row.repository.is_empty()
+            || row.fresh && shown.as_ref().is_some_and(|ids| !ids.contains(&row.id))
+        {
             continue;
         }
         if row.mode != effective {

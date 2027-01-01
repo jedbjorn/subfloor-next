@@ -5,7 +5,8 @@ import subprocess
 from drive import HTTP
 
 
-def check(request, sql, wait, project, fresh, port):
+def check(h, project, fresh):
+    request, sql, wait, port = h.request, h.sql, h.wait_for, h.port
     pid = project["id"]
     path = f"projects/{pid}"
     request(path, {**project, "mode": "small"})

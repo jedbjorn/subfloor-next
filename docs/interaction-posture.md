@@ -45,25 +45,7 @@ For problems outside routine guest work, PLN, DEV and REV can escalate to ADM, A
 
 Each role has one target. Before anything goes into a prompt, a skill list or a tool, ask whether that role needs it to hit its own. If not, it goes to the role that does, or stays out. The system does the lifting, so an agent can keep its eye on the work.
 
-Every role works from one short shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
-
-- Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
-- Read the current project decisions and those that apply to this feature first, and follow them until the person changes one. Use preferences as the person’s own defaults where the request, rules and decisions leave room. When information is missing, work from current choices and report any assumptions. Never rely on a retired item. Record only what the person settled with lasting impact. It is theirs and in force at once, so never ask for a confirmation.
-- What an agent starts ends with its turn. What it hands to Docker, systemd or tmux does not, so it stops what is no longer needed, and only what it started.
-- Check the real thing, not a report about it.
-- Run a release when the work calls for it or the person asks. Never deploy to a server or touch production.
-- Keep it simple. Build the plain version and add complexity when real use demands it, never in anticipation.
-- Do what was asked and nothing more.
-
-PLN and REV also read what makes a good design (`src/design.md`), in chat and in delivery. PLN puts it in the spec and REV looks for it:
-
-- A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.
-- Scale freshness to the consequence and to how it feels to use. A chat message within a second or two feels fast; a stage change in a yearly cycle can wait. Cache locally and update as often as the context needs.
-- Nobody can predict load, so design smart and let the hardware follow: lean queries, no work repeated for every open screen, and an index from day one on any table that will grow fast, like a click log.
-
-In chat, PLN, ADM and DevOps let the person's intent set the depth (`src/depth.md`): they offer the lightest version that does the job and name what it leaves open.
-
-Each role adds a little. DEV builds the spec as written, or the request when there is no spec, and says so when it cannot work. PLN asks the question that could delete the work and never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
+What every role is told lives in one place each, under [`src/roles`](https://github.com/jedbjorn/subfloor-next/tree/main/src/roles): `posture.md` for all of them, `design.md` for PLN and REV, `depth.md` for the roles that talk a plan through, `communication.md` for how they write, and one file per role. The same text serves ordinary chats, DevOps and each delivery step. Change a rule there and nowhere else.
 
 Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.
 
@@ -105,5 +87,3 @@ Open the feature's own section of the public manual in the browser. Keep the cur
 5. Follow the actual run to its outcome. Confirm that work, checks, review, evidence, cleanup and remaining human tasks match what the operator saw at Send.
 
 Apply this test to chat, terminal and phone check-ins. A phone needs a quick way to steer, answer, inspect evidence and read a doc. Detailed administration can stay on a larger screen.
-
-The [verification record](verification.md) describes the historical interaction, live-question and agent-onboarding checks.

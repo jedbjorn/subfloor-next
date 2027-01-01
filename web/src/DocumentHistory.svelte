@@ -22,7 +22,10 @@
   let compare = $state(false)
   let current = $derived(ws.plan.docs.find(d => d.id === doc.id))
   let stale = $derived(current?.revision !== doc.revision || current.frozen)
-  let revisions = $derived(api<{ number: number; revision: number; history: PlanDoc[] }>(path + '/history'))
+  let revisions = $derived.by(() => {
+    current?.revision
+    return api<{ number: number; revision: number; history: PlanDoc[] }>(path + '/history')
+  })
   let reading = $derived(selected && api<SavedDoc>(path + '/history/' + selected.revision))
   // Only watch for turn transitions while this private list is open.
   let activity = $derived(ws.data!.conversations.filter(t => t.role === 'REV' && active(t.status)).map(t => t.id + t.status).join())
@@ -90,22 +93,18 @@
         {#await revisions}
           <p role="status">Loading revisions…</p>
         {:then result}
-          {#if stale || result.revision !== doc.revision}
-            <p class="warn small" role="status">This document changed. Reopen History.</p>
-          {:else}
-            <div>
-              <SectionLabel as="p">Previous revisions</SectionLabel>
-              <p class="dim small">Up to 20 revisions or 4 MiB of text.</p>
-            </div>
-            <div>
-              {#each result.history as item (item.revision)}
-                <button class="entry row" onclick={() => { selected = item; compare = false }}>
-                  <span class="grow">{@render entry(item)}</span>
-                  <ChevronRight size={16}/>
-                </button>
-              {:else}<p class="small dim">No earlier revisions available.</p>{/each}
-            </div>
-          {/if}
+          <div>
+            <SectionLabel as="p">Previous revisions</SectionLabel>
+            <p class="dim small">Up to 20 revisions or 4 MiB of text.</p>
+          </div>
+          <div>
+            {#each result.history as item (item.revision)}
+              <button class="entry row" onclick={() => { selected = item; compare = false }}>
+                <span class="grow">{@render entry(item)}</span>
+                <ChevronRight size={16}/>
+              </button>
+            {:else}<p class="small dim">No earlier revisions available.</p>{/each}
+          </div>
         {:catch e}<p role="alert" class="alert">{message(e)}</p>{/await}
       {/if}
     </div>
@@ -123,8 +122,8 @@
             <button aria-pressed={!compare} onclick={() => compare = false}>v{old.revision}</button>
             <button aria-pressed={compare} onclick={() => compare = true}>{stale ? 'Opened' : 'Current'} v{doc.revision}</button>
           </Segmented>
-          {#if stale}
-            <p class="warn small" role="status">This document changed. Reopen History before restoring.</p>
+          {#if !current || current.frozen}
+            <p class="warn small" role="status">This document is frozen or unavailable.</p>
           {:else}
             <Button disabled={compare} onclick={() => restore(old)}><RotateCcw size={14}/> Restore v{old.revision}…</Button>
           {/if}

@@ -44,7 +44,7 @@ const MOST: i64 = 50;
 /// How many open questions a turn is reminded of by name.
 const SHOWN: usize = 20;
 
-pub(crate) const GUIDANCE: &str = "When a choice is the person's and your checks did not settle it, ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential.\n";
+pub(crate) const GUIDANCE: &str = "When a choice noticeably changes the result and the request, the records and your checks do not settle it, it is the person's: ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential.\n";
 /// Reviewed work: a step that plans or reviews does not wait at all.
 pub(crate) const STEP: &str = "You can ask the person with sf_question when a choice is theirs. Do not wait for the answer: go on with the choice you recommend and say so.\n";
 
@@ -237,7 +237,7 @@ fn broken(e: impl std::fmt::Display) -> String {
     UNAVAILABLE.into()
 }
 
-/// One call of the tool or of `sf-question` in the sandbox.
+/// One call of the tool or of `sc question` in the sandbox.
 pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let args: Args = if args.is_null() {
         Args::default()

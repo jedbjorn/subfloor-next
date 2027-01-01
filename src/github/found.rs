@@ -12,7 +12,11 @@ use super::{
     broker::{self, Access, Repository},
     watch::{self, secs},
 };
-use crate::{App, changes::What};
+use crate::{
+    App,
+    changes::What,
+    loops::{On, REST, run_loop},
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{
@@ -89,7 +93,7 @@ pub(crate) fn explain(project: Uuid, github: &mut Value, look: bool) {
     github["reason"] = json!(reason);
 }
 
-pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
     static SLOTS: Semaphore = Semaphore::const_new(3);
     // Every project once after a start, so also those from before this.
     let all = "SELECT p.id FROM projects p
@@ -99,41 +103,51 @@ pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool
         Ok(ids) => ids.into_iter().for_each(ask),
         Err(e) => eprintln!("Could not look for GitHub repositories: {e}"),
     }
-    loop {
-        let due: Vec<Uuid> = looks()
-            .iter_mut()
-            .filter_map(|(id, look)| std::mem::take(&mut look.due).then_some(*id))
-            .collect();
-        for id in due {
-            let app = app.clone();
-            tokio::spawn(async move {
-                let Ok(_slot) = SLOTS.acquire().await else {
-                    return;
-                };
-                match look(&app, id).await {
-                    Ok((reason, changed)) => {
-                        let at = Instant::now();
-                        let before = looks().insert(
-                            id,
-                            Look {
-                                at,
-                                due: false,
-                                reason,
-                            },
-                        );
-                        if changed || before.is_none_or(|l| l.reason != reason) {
-                            app.changed_in(What::project(id));
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "GitHub repositories",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
+                let due: Vec<Uuid> = looks()
+                    .iter_mut()
+                    .filter_map(|(id, look)| std::mem::take(&mut look.due).then_some(*id))
+                    .collect();
+                for id in due {
+                    let app = app.clone();
+                    tokio::spawn(async move {
+                        let Ok(_slot) = SLOTS.acquire().await else {
+                            return;
+                        };
+                        match look(&app, id).await {
+                            Ok((reason, changed)) => {
+                                let at = Instant::now();
+                                let before = looks().insert(
+                                    id,
+                                    Look {
+                                        at,
+                                        due: false,
+                                        reason,
+                                    },
+                                );
+                                if changed || before.is_none_or(|l| l.reason != reason) {
+                                    app.changed_in(What::project(id));
+                                }
+                            }
+                            Err(e) => eprintln!("Could not connect project {id} to GitHub: {e}"),
                         }
-                    }
-                    Err(e) => eprintln!("Could not connect project {id} to GitHub: {e}"),
+                    });
                 }
-            });
-        }
-        tokio::select! {
-            _ = WAKE.notified() => {}
-            _ = stop.changed() => return,
-        }
-    }
+                Ok(REST)
+            })
+        },
+    )
+    .await;
 }
 
 /// The GitHub repository a remote names, without whatever else is in it.

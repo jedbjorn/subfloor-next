@@ -6,7 +6,6 @@ use crate::{
     auth::Operator,
     bad,
     changes::What,
-    conflict,
 };
 use axum::{
     Json, Router,
@@ -170,7 +169,6 @@ async fn list(
 #[derive(Deserialize)]
 struct Skill {
     id: Option<Uuid>,
-    revision: Option<i32>,
     name: String,
     description: String,
     body: String,
@@ -236,14 +234,14 @@ async fn save(
     .fetch_one(&mut *tx)
     .await?;
     let id=sqlx::query_scalar::<_,Uuid>(if s.id.is_some(){
-        "UPDATE project_skills SET name=$1,description=$2,body=$3,trigger=$4,enabled=$5,everyone=$6,roles=coalesce($10,roles),revision=revision+1
-         WHERE project_id=$7 AND id=$8 AND revision=$9 RETURNING id"
+        "UPDATE project_skills SET name=$1,description=$2,body=$3,trigger=$4,enabled=$5,everyone=$6,roles=coalesce($9,roles),revision=revision+1
+         WHERE project_id=$7 AND id=$8 RETURNING id"
     }else{
         "INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id,roles)
-         SELECT $1,$2,$3,$4,$5,$6,$7,coalesce($10::text[],'{}') WHERE $8::uuid IS NULL AND $9::int IS NULL RETURNING id"
+         SELECT $1,$2,$3,$4,$5,$6,$7,coalesce($9::text[],'{}') WHERE $8::uuid IS NULL RETURNING id"
     }).bind(name).bind(text(&s.description,240)?).bind(text(&s.body,LONGEST)?)
-        .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(s.revision).bind(only)
-        .fetch_optional(&mut *tx).await?.ok_or_else(||conflict("This skill changed. Refresh before editing."))?;
+        .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(only)
+        .fetch_one(&mut *tx).await?;
     sqlx::query("DELETE FROM skill_assignments WHERE skill_id=$1")
         .bind(id)
         .execute(&mut *tx)

@@ -100,6 +100,20 @@ impl What {
     }
 }
 
+impl Change {
+    /// Whether this may be about one of these, as the server's loops ask. A
+    /// turn's text never is.
+    pub(crate) fn touches(&self, subjects: &[About]) -> bool {
+        match self {
+            Self::Activity(_) => false,
+            Self::Access => true,
+            Self::Shared(what) | Self::Private(_, what) => {
+                what.about.is_none_or(|about| subjects.contains(&about))
+            }
+        }
+    }
+}
+
 /// The text a running turn shows right now, for its owner. It travels inside
 /// its event, so nothing is read for it.
 pub(crate) struct Live {

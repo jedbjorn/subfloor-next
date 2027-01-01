@@ -1,6 +1,7 @@
 use crate::{
     App,
     changes::{About, What},
+    loops::{AGAIN, On, REST, SOON, run_loop},
     runner::{self, process},
     standstill::{self, FOLLOW_UPS},
 };
@@ -13,11 +14,14 @@ use std::{
 };
 use tokio::{
     io::AsyncReadExt,
-    sync::watch,
+    sync::{Notify, watch},
     task::JoinSet,
     time::{interval, sleep, timeout},
 };
 use uuid::Uuid;
+
+/// A place for a job is free.
+static FREE: Notify = Notify::const_new();
 
 #[derive(FromRow)]
 struct Task {
@@ -43,16 +47,17 @@ pub async fn recover(app: &App) -> Result<()> {
     // checkout, so running it again from the start repeats nothing in the
     // project. What it did over the network, it does again.
     sqlx::query(
-        "UPDATE background_jobs SET restarts=restarts+1,crashes=next_crash(crashes,started_at),
-            state=CASE WHEN cancel_requested THEN 'cancelled'
-                WHEN argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN 'lost' ELSE 'queued' END,
-            finished_at=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN now() END,
-            argv=CASE WHEN NOT cancel_requested AND next_crash(crashes,started_at)<$1 THEN argv END,
-            log=CASE WHEN cancel_requested OR argv IS NULL OR next_crash(crashes,started_at)>=$1 THEN log ELSE '' END,
+        "UPDATE background_jobs j SET restarts=restarts+1,crashes=n.crashes,
+            state=CASE n.verdict WHEN 'cancelled' THEN 'cancelled' WHEN 'again' THEN 'queued' ELSE 'lost' END,
+            finished_at=CASE WHEN n.verdict<>'again' THEN now() END,
+            argv=CASE WHEN n.verdict='again' THEN argv END,
+            log=CASE WHEN n.verdict='again' THEN '' ELSE log END,
             trouble=NULL,trouble_read=false
-         WHERE state='running'",
+         FROM (SELECT x.id,a.crashes,CASE WHEN a.verdict='again' AND x.argv IS NULL THEN 'stopped' ELSE a.verdict END AS verdict
+            FROM background_jobs x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
+            WHERE x.state='running') n
+         WHERE n.id=j.id",
     )
-    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     expire(app).await?;
@@ -65,44 +70,50 @@ pub async fn expire(app: &App) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let mut updates = app.events.subscribe();
+pub async fn worker(app: App, stop: watch::Receiver<bool>) {
     // Several jobs run at once, each in its own copy of its checkout. One
     // starts per look, when the scheduler's live readings leave room for it.
-    let mut jobs = JoinSet::new();
-    while !*stop.borrow() {
-        while jobs.try_join_next().is_some() {}
-        match next(&app, jobs.len()).await {
-            Ok(Next::Cancelled) => continue,
-            Ok(Next::Start(task)) => {
-                let (app, stop) = (app.clone(), stop.clone());
-                jobs.spawn(async move {
-                    let (id, owner) = (task.id, task.owner_login.clone());
-                    // Its own task: a job that breaks off still gets an end.
-                    let run = tokio::spawn({
+    let hears = [About::Work, About::Queue, About::Machines];
+    let mut jobs = run_loop(
+        &app,
+        stop,
+        On {
+            name: "Jobs",
+            hears: &hears,
+            wake: Some(&FREE),
+        },
+        JoinSet::new(),
+        |app, stop, jobs| {
+            Box::pin(async move {
+                while jobs.try_join_next().is_some() {}
+                match next(app, jobs.len()).await? {
+                    Next::Start(task) => {
                         let (app, stop) = (app.clone(), stop.clone());
-                        async move { execute(&app, task, stop).await }
-                    });
-                    let error = match run.await {
-                        Ok(Ok(())) => return,
-                        Ok(Err(e)) => format!("{e:#}"),
-                        Err(e) => e.to_string(),
-                    };
-                    eprintln!("Could not record a background job: {error}");
-                    lost(&app, id, &owner, stop).await;
-                });
-                continue;
-            }
-            Ok(Next::Idle) => {}
-            Err(e) => eprintln!("Job worker unavailable: {e}"),
-        }
-        tokio::select! {
-            _=stop.changed()=>break,
-            Some(_)=jobs.join_next()=>{},
-            _=updates.recv()=>{},
-            _=sleep(Duration::from_secs(3))=>{},
-        }
-    }
+                        jobs.spawn(async move {
+                            let (id, owner) = (task.id, task.owner_login.clone());
+                            // Its own task: a job that breaks off still gets an end.
+                            let run = tokio::spawn({
+                                let (app, stop) = (app.clone(), stop.clone());
+                                async move { execute(&app, task, stop).await }
+                            });
+                            let ended = run.await;
+                            FREE.notify_one();
+                            let error = match ended {
+                                Ok(Ok(())) => return,
+                                Ok(Err(e)) => format!("{e:#}"),
+                                Err(e) => e.to_string(),
+                            };
+                            eprintln!("Could not record a background job: {error}");
+                            lost(&app, id, &owner, stop).await;
+                        });
+                        Ok(AGAIN)
+                    }
+                    Next::Wait(time) => Ok(time),
+                }
+            })
+        },
+    )
+    .await;
     while jobs.join_next().await.is_some() {}
 }
 
@@ -129,9 +140,8 @@ async fn lost(app: &App, id: i64, owner: &str, mut stop: watch::Receiver<bool>) 
 }
 
 enum Next {
-    Cancelled,
     Start(Task),
-    Idle,
+    Wait(Duration),
 }
 
 async fn next(app: &App, running: usize) -> Result<Next> {
@@ -148,16 +158,19 @@ async fn next(app: &App, running: usize) -> Result<Next> {
         for owner in removed {
             app.private_changed(&owner);
         }
-        return Ok(Next::Cancelled);
+        return Ok(Next::Wait(AGAIN));
     }
     if !sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT FROM background_jobs WHERE state='queued')",
     )
     .fetch_one(&app.db)
     .await?
-        || !crate::scheduler::job_room(running)
     {
-        return Ok(Next::Idle);
+        return Ok(Next::Wait(REST));
+    }
+    // Memory moves on its own.
+    if !crate::scheduler::job_room(running) {
+        return Ok(Next::Wait(SOON));
     }
 
     let task = sqlx::query_as::<_, Task>(
@@ -175,7 +188,7 @@ async fn next(app: &App, running: usize) -> Result<Next> {
     )
     .fetch_optional(&app.db)
     .await?;
-    Ok(task.map_or(Next::Idle, |task| {
+    Ok(task.map_or(Next::Wait(SOON), |task| {
         crate::scheduler::job_starting();
         Next::Start(task)
     }))

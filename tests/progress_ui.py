@@ -1,12 +1,13 @@
 """Browser fixtures for the private timing panel. Use only integration.py's temporary DB."""
 import json
-import time
 import subprocess
 from pathlib import Path
 from progress import record_wait
+from waiting import until
 
 
-def check(request, sql, wait, during, project, port, env):
+def check(h, project):
+    request, sql, wait, during, port, env = h.request, h.sql, h.wait_for, h.await_input, h.port, h.env
     pid = project["id"]
     url = f"projects/{pid}"
     quick = {"provider": "codex", "workload": "quick"}
@@ -94,11 +95,10 @@ def check(request, sql, wait, during, project, port, env):
     second = send("Add a keyboard shortcut to recalculate", medium, reviewer=reviewer)
     sql(f"""UPDATE runs SET created_at=now()-interval '73 seconds' WHERE id='{queued['id']}';
             UPDATE runs SET created_at=now()-interval '42 seconds' WHERE id='{second['id']}'""")
-    for _ in range(100):
+    def waiting():
         rows = {r["id"]: r for r in request("state?project=" + pid)["mini_sprints"]}
-        if all(rows[r["id"]]["timing"]["held"] for r in (queued, second)):
-            break
-        time.sleep(.1)
+        return all(rows[r["id"]]["timing"]["held"] for r in (queued, second)) and rows
+    rows = until(waiting)
     # Ahead counts earlier waiting turns only; each says what it waits for.
     assert [(rows[r["id"]]["timing"]["ahead"], rows[r["id"]]["timing"]["held"]) for r in (queued, second)] == \
         [(0, "Waiting for a free turn"), (1, "Waiting for a free turn")], rows

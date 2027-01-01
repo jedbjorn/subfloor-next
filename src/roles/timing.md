@@ -1,0 +1,1 @@
+Jev stands in for the owner on timing. It takes your findings as real. Weigh its read against the requirements, impact and proof, and decide yourself either way, under the same four conditions, also for consolidation: high and medium for what DEV fixes now, low or note for the rest. If nothing blocking remains then and the required checks allow it, approve.

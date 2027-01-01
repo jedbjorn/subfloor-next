@@ -10,6 +10,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from waiting import until
 
 NOTE = "The server restarted during this turn. Look at what is already done, then go on."
 STOPPED = "Stopped: the server went down three times in a row during this turn. Send a message to go on."
@@ -34,15 +35,6 @@ def exercise(h, project, fresh):
     def row(turn, remote=None):
         found = api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
         return next(r for r in found if r["id"] == turn["id"])
-
-    def until(check, what, timeout=40):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            found = check()
-            if found:
-                return found
-            time.sleep(.05)
-        raise AssertionError(what() if callable(what) else what)
 
     def ended(turn, expected, remote=None, timeout=60):
         # A turn that goes on after a pause passes through blocked.

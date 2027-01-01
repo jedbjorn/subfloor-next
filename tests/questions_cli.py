@@ -2,9 +2,9 @@
 import json
 import re
 import subprocess
-import time
 
 from questions import Person, question
+from waiting import until
 
 
 def check(h, project):
@@ -61,8 +61,5 @@ def check(h, project):
     assert (rows[layout]["choice"], rows[layout]["comment"]) == (1, "Keep it short")
     assert rows[period]["comment"] == "From April through June" and rows[currency]["handed_back"]
     assert rows[readers]["status"] == "deferred"
-    until = time.monotonic() + 30
-    while h.sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") != "0":
-        assert time.monotonic() < until
-        time.sleep(.1)
+    until(lambda: h.sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0")
     print("✓ sf questions lists what agents ask on safe lines; sf answer chooses, comments, hands back and puts off", flush=True)

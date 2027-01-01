@@ -1,20 +1,16 @@
 // Run only through integration.py --test-files-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, picked } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const wide = { width: 1920, height: 1080 }
 const narrow = { width: 640, height: 900 }
 const issues = []
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 
 try {
   const page = await browser.newPage({ viewport: wide, reducedMotion: 'reduce' })

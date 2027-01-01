@@ -1,10 +1,9 @@
 // Run only through integration.py --testbox-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { writeFileSync } from 'node:fs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, json] = process.argv.slice(2)
 const { project, missingSandbox } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -13,10 +12,7 @@ const environments = local + '/?project=' + project + '&tab=admin&admin=Environm
 const desktop = { width: 1280, height: 900 }
 const phone = { width: 390, height: 844 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({ viewport: desktop, reducedMotion: 'reduce' })
 page.setDefaultTimeout(7500)

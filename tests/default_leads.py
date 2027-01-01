@@ -11,6 +11,7 @@ from urllib.parse import quote
 import ops_admin
 import suites
 from disk import observe
+from waiting import ended, until
 
 SOL, ASTRA = "gpt-6.2-sol", "gpt-6.3-astra"
 KIMI, FLASH = "ollama-cloud/kimi-k3.1-pro", "ollama-cloud/deepseek-v4.1-flash"
@@ -66,6 +67,7 @@ def lists(h, codex=("gpt-6.2-luna", "gpt-6.1-sol", SOL, ASTRA), claude=("fable",
 
 def install(h):
     """Before the server starts: the tests' model lists, and a DevOps that Claude Code answers."""
+    h.env.update(SF_DEFAULT_LEADS="roles", SF_USAGE_AGE=str(OLD))
     lists(h)
     ops_admin.provider(h)
     claude = Path(h.env["CLAUDE_CONFIG_DIR"]) / "leads-claude"
@@ -119,10 +121,8 @@ class Leads:
         usable = [n for n, up in (("codex", codex), ("claude", claude), ("opencode", keys)) if up]
         expect = expect or {role: [(m, effort) for m in row if provider(m) in usable and ("/" not in m or m in keys)]
                             for role, (effort, row) in ROWS.items()}
-        until = time.monotonic() + 40
-        while (found := {role: self.chain(role) for role in expect}) != expect or not self.roles()["ready"]:
-            assert time.monotonic() < until, (found, expect)
-            time.sleep(.3)
+        found = until(lambda: (found := {role: self.chain(role) for role in expect}) == expect and self.roles()["ready"] and found,
+                      lambda: ({role: self.chain(role) for role in expect}, expect), timeout=40)
         return expect
 
     def ask(self, role="DEV", prompt="Look at the calculator", status=200, **extra):
@@ -152,12 +152,6 @@ class Leads:
         """Every reading, and the last try, is old."""
         time.sleep(OLD + .2)
         self.h.sql("UPDATE rate_windows SET checked_at=now()-interval '10 minutes'")
-
-    def until(self, what, found):
-        end = time.monotonic() + 15
-        while not found():
-            assert time.monotonic() < end, what
-            time.sleep(.1)
 
     def clear_limits(self):
         self.h.sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
@@ -299,10 +293,7 @@ def exercise(h, project):
     old = at.ask("PLN", conversation_id=kept["conversation_id"],
                  selection={"workload": "quick", "continue_from": again["id"]})
     assert at.lead(old)[:3] == ("codex", "", "")
-    for _ in range(100):
-        if sql("SELECT count(*) FROM runs WHERE status IN ('queued','running')") == "0":
-            break
-        time.sleep(.3)
+    until(lambda: sql("SELECT count(*) FROM runs WHERE status IN ('queued','running')") == "0")
     # What was confirmed must still be what runs.
     stale = at.ask("DEV", status=409, selection={"workload": "quick", "expected": {
         "provider": "codex", "model": "gpt-6.1-sol", "effort": "high"}, "expected_fallback": None})
@@ -373,7 +364,7 @@ def exercise(h, project):
     start = time.monotonic()
     assert [now(opened=True)["lead"]["model"] for _ in range(2)] == [SOL, SOL]
     assert time.monotonic() - start < 3
-    at.until("no reading started", lambda: at.reads() == reads + 1)
+    until(lambda: at.reads() == reads + 1, "no reading started")
     assert turns() == before
     # Sent meanwhile: the turn takes the reading that is under way.
     start = time.monotonic()
@@ -392,7 +383,7 @@ def exercise(h, project):
     fails.touch()
     reads = at.reads()
     now(opened=True)
-    at.until("no reading started", lambda: at.reads() == reads + 1)
+    until(lambda: at.reads() == reads + 1, "no reading started")
     time.sleep(1)
     assert now(opened=True)["lead"]["model"] == "opus"
     for _ in range(OLD + 1):
@@ -401,7 +392,7 @@ def exercise(h, project):
     assert at.reads() == reads + 1 and now()["lead"]["model"] == "opus"
     fails.unlink()
     now(opened=True)
-    at.until("the limit is over", lambda: now()["lead"]["model"] == SOL)
+    until(lambda: now()["lead"]["model"] == SOL, "the limit is over")
     # A recent reading is not taken again.
     reads = at.reads()
     now(opened=True)
@@ -409,17 +400,17 @@ def exercise(h, project):
     assert at.reads() == reads
     # Claude Code tells its plan the same way, the weekly limit of one model too.
     usage = claude_home / "fixture-usage.json"
-    until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    resets = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
     def plan(hours, fable):
-        usage.write_text(json.dumps({"five_hour": {"utilization": hours, "resets_at": until}, "seven_day": None,
-                                     "model_scoped": [{"display_name": "Fable", "utilization": fable, "resets_at": until}]}))
+        usage.write_text(json.dumps({"five_hour": {"utilization": hours, "resets_at": resets}, "seven_day": None,
+                                     "model_scoped": [{"display_name": "Fable", "utilization": fable, "resets_at": resets}]}))
     before = turns()
     for hours, fable, pln, rev in ((5, 100, ASTRA, "opus"), (100, 5, ASTRA, KIMI), (5, 5, "fable", "opus")):
         at.age()
         plan(hours, fable)
         reads = at.reads("claude")
         now("PLN", opened=True)
-        at.until((hours, fable), lambda: (now("PLN")["lead"]["model"], now("REV")["lead"]["model"]) == (pln, rev))
+        until(lambda: (now("PLN")["lead"]["model"], now("REV")["lead"]["model"]) == (pln, rev), str((hours, fable)))
         assert at.reads("claude") == reads + 1
     # Signed out there is nothing to read. An API key has no plan, and keeps what is known.
     at.connect(claude=False)
@@ -431,7 +422,7 @@ def exercise(h, project):
     usage.unlink()
     at.age()
     now("REV", opened=True)
-    at.until("no reading started", lambda: at.reads("claude") == reads + 2)
+    until(lambda: at.reads("claude") == reads + 2, "no reading started")
     assert now("REV")["lead"]["model"] == "opus" and turns() == before
     # Another person's chat never reads this one's accounts.
     at.age()
@@ -496,10 +487,7 @@ def exercise(h, project):
     for kind in ("build", "sprint"):
         extra = {"reviewer": big} if kind == "sprint" else {}
         row = request(runs, {"kind": kind, "prompt": "Fix addition. CUT:gone", "selection": big, **extra})
-        until = time.monotonic() + 60
-        while not (h.fixture_home / "holds/gone.started").exists():
-            assert time.monotonic() < until, "the turn did not start"
-            time.sleep(.1)
+        until(lambda: (h.fixture_home / "holds/gone.started").exists(), "the turn did not start", timeout=60)
         (h.fixture_home / "fixture-logged-out").touch()
         (h.fixture_home / "holds/gone").write_text("die")
         done = wait(row, "verified", timeout=120)
@@ -547,14 +535,7 @@ def exercise(h, project):
         return ops_result(row, state)
 
     def ops_result(row, state):
-        until = time.monotonic() + 60
-        while True:
-            turn = next(t for t in request("ops?conversation_id=" + row["conversation_id"])["turns"] if t["id"] == row["id"])
-            if turn["status"] not in ("queued", "running"):
-                assert turn["status"] == state, turn
-                return turn
-            assert time.monotonic() < until, turn
-            time.sleep(.2)
+        return ended(lambda: next(t for t in request("ops?conversation_id=" + row["conversation_id"])["turns"] if t["id"] == row["id"]), state)
 
     turn = devops("Say hello.")
     assert (turn["model"], turn["effort"], turn["answer"]) == ("opus", "medium", "Claude Code answered."), turn

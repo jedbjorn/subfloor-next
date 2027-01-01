@@ -9,6 +9,8 @@ use crate::{
     App,
     changes::{About, What},
     connections,
+    github::watch::secs,
+    loops::{backoff, waits},
     models::{Lead, Policy},
     runner::limits::{Limited, clock, now, provider_name},
 };
@@ -22,8 +24,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Crashes in a row, without progress in between, that end the work.
-pub(crate) const MOST: i32 = 3;
 pub(crate) const STOPPED: &str =
     "Stopped: the server went down three times in a row during this turn. Send a message to go on.";
 /// The progress line of a turn waiting to go on after a restart.
@@ -135,15 +135,15 @@ impl Awake {
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE runs r SET restarts=restarts+1,crashes=n.crashes,held=NULL,
-            status=CASE WHEN r.cancel_requested THEN 'cancelled' WHEN n.crashes>=$1 THEN 'blocked' ELSE 'queued' END,
-            resume=CASE WHEN r.cancel_requested OR n.crashes>=$1 THEN r.resume ELSE 'restart' END,
-            interrupted=r.cancel_requested OR n.crashes>=$1,
-            finished_at=CASE WHEN r.cancel_requested OR n.crashes>=$1 THEN now() END,
-            progress=CASE WHEN r.cancel_requested THEN 'Cancelled' WHEN n.crashes>=$1 THEN $2 ELSE $3 END
-         FROM (SELECT id,next_crash(crashes,started_at) AS crashes FROM runs WHERE status='running') n
-         WHERE n.id=r.id AND r.status='running' AND NOT r.conducted AND r.parent_run IS NULL",
+            status=CASE n.verdict WHEN 'cancelled' THEN 'cancelled' WHEN 'stopped' THEN 'blocked' ELSE 'queued' END,
+            resume=CASE n.verdict WHEN 'again' THEN 'restart' ELSE r.resume END,
+            interrupted=n.verdict<>'again',
+            finished_at=CASE WHEN n.verdict<>'again' THEN now() END,
+            progress=CASE n.verdict WHEN 'cancelled' THEN 'Cancelled' WHEN 'stopped' THEN $1 ELSE $2 END
+         FROM (SELECT x.id,a.* FROM runs x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
+            WHERE x.status='running' AND NOT x.conducted AND x.parent_run IS NULL) n
+         WHERE n.id=r.id",
     )
-    .bind(MOST)
     .bind(STOPPED)
     .bind(AGAIN)
     .execute(&app.db)
@@ -170,12 +170,10 @@ pub(crate) async fn after_sleep(app: &App, id: Uuid) -> sqlx::Result<bool> {
 
 // ---------- What failed and is tried again ----------
 
-/// Seconds to wait after the first failure; twice as long after each one.
-const PAUSE: f64 = 15.0;
+/// Seconds to wait after the first failure, and at the longest.
+const PAUSE: (f64, f64) = (15.0, 3840.0);
 /// So often, about a quarter of an hour in all, before it gives up.
 pub(crate) const TRIES: i32 = 6;
-/// The longest wait of what never gives up is about an hour.
-const LONGEST: i32 = 8;
 
 /// Leave a row of `table` (it has `tries` and `retry_at`) for a while that
 /// grows with each failure, and at least until `at`. False once that was
@@ -189,12 +187,11 @@ pub(crate) async fn later(
 ) -> sqlx::Result<bool> {
     let left = sqlx::query(&format!(
         "UPDATE {table} SET tries=tries+1,retry_at=greatest(
-            now()+$2*power(2,least(tries,$3))*interval '1 second',to_timestamp($4))
-         WHERE id=$1 AND ($5::int IS NULL OR tries<$5)"
+            now()+($2::float8[])[least(tries+1,cardinality($2))]*interval '1 second',to_timestamp($3))
+         WHERE id=$1 AND ($4::int IS NULL OR tries<$4)"
     ))
     .bind(id)
-    .bind(crate::github::watch::secs(PAUSE))
-    .bind(LONGEST)
+    .bind(waits(secs(PAUSE.0), secs(PAUSE.1)))
     .bind(at.map(|at| at as f64))
     .bind(most)
     .execute(db)
@@ -335,20 +332,112 @@ pub(crate) async fn reset(app: &App, login: &str, limit: &Limited) -> Option<i64
 pub(crate) fn gap(tries: i32) -> i64 {
     let first = crate::scheduler::memory::test_override("SF_LIMIT_RETRY")
         .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(900);
-    first << tries.clamp(0, 4)
+        .unwrap_or(900.0);
+    backoff(tries.max(0) + 1, first, 16.0 * first, None).unwrap_or(first) as i64
 }
 
-/// The one line a person sees while a turn waits on a limit.
-fn line(provider: &str, reset: Option<i64>, again: i64) -> String {
+/// When a model can work, as far as anyone knows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Back {
+    Now,
+    At(i64),
+    /// At its limit, and nobody said until when.
+    Unknown,
+    /// Signed out, no longer there, or passed over.
+    Gone,
+}
+
+impl Back {
+    pub(crate) fn limited(reset: Option<i64>) -> Self {
+        reset.map_or(Self::Unknown, Self::At)
+    }
+}
+
+/// Who waits beside the work, and so what it may do by itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Way {
+    /// A person's chat stays on its own model, the first in the list, and
+    /// offers the next one that can work.
+    Offer,
+    /// Work nobody sits beside goes on with the first that can.
+    MoveOn,
+}
+
+/// What becomes of work whose model met its limit or is gone. The numbers
+/// are places in the list.
+#[derive(PartialEq, Debug)]
+pub(crate) enum Next {
+    Go(usize),
+    /// Until `at`, when that one is back (`reset`) or is tried again.
+    Wait {
+        on: usize,
+        at: i64,
+        reset: Option<i64>,
+        offer: Option<usize>,
+    },
+    /// Nothing to go on with, and nothing that comes back.
+    Stop,
+}
+
+/// The one place that decides it, for chats, reviewed work, turns that mark
+/// and the live drive; each stores the outcome its own way. `leads` is in
+/// order of preference. `again`: the next try where no reset is known.
+pub(crate) fn next<'l>(
+    way: Way,
+    leads: impl IntoIterator<Item = &'l (Lead, Back)>,
+    again: i64,
+) -> Next {
+    let now = now();
+    let backs: Vec<Back> = leads
+        .into_iter()
+        .map(|(_, back)| match back {
+            Back::At(at) if *at <= now => Back::Now,
+            back => *back,
+        })
+        .collect();
+    let free = backs.iter().position(|back| *back == Back::Now);
+    let wait = |on: usize, offer| {
+        let reset = match backs[on] {
+            Back::At(at) => Some(at),
+            _ => None,
+        };
+        let at = reset.unwrap_or(again);
+        Next::Wait {
+            on,
+            at,
+            reset,
+            offer,
+        }
+    };
+    match (way, free) {
+        (Way::Offer, offer) if !backs.is_empty() => wait(0, offer.filter(|n| *n > 0)),
+        (Way::MoveOn, Some(free)) => Next::Go(free),
+        _ => {
+            let back = backs.iter().enumerate().filter_map(|(n, back)| match back {
+                Back::At(at) => Some((*at, n)),
+                Back::Unknown => Some((again, n)),
+                Back::Now | Back::Gone => None,
+            });
+            back.min().map_or(Next::Stop, |(_, on)| wait(on, None))
+        }
+    }
+}
+
+/// The one line a person sees while work waits on a limit. `seat`: whose
+/// step it is, in reviewed work.
+pub(crate) fn pause_line(seat: &str, provider: &str, reset: Option<i64>, again: i64) -> String {
     let name = provider_name(provider);
+    let paused = match seat {
+        "" => "Paused".to_owned(),
+        seat => format!("{seat} paused"),
+    };
     match reset {
         Some(at) => format!(
-            "Paused: {name} usage limit until {}. It goes on by itself then, or now on another model.",
+            "{paused}: {name} usage limit until {}. It goes on by itself then, or now on another model.",
             clock(at)
         ),
         None => format!(
-            "Paused: {name} hit its usage limit and did not say when it resets. It tries again by itself at {}, or goes on now on another model.",
+            "{paused}: {name} hit its usage limit and did not say when it resets. It tries again by itself at {}, or goes on now on another model.",
             clock(again)
         ),
     }
@@ -396,44 +485,47 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     let mut until = turn.until.map(|u| u.0).unwrap_or_default();
     until.retain(|_, at| *at > now());
     until.insert(turn.lead.meter(), known.unwrap_or(again));
-    let mut leads = vec![turn.lead.clone()];
-    if let Some(Json(policy)) = turn.policy {
-        leads.push(policy.primary);
-        leads.extend(policy.fallback.leads().cloned());
-    }
+    let mut leads = vec![(turn.lead.clone(), Back::limited(known))];
     let profile = connections::profile(app, &turn.login).await?;
-    let mut best: Option<(i64, Lead)> = None;
-    for lead in leads {
-        if lead.meter() != turn.lead.meter()
-            && !crate::models::defaults::reachable(app, &turn.login, profile.as_deref(), &lead)
-                .await
+    for lead in turn.policy.iter().flat_map(|p| p.0.leads()) {
+        let meter = lead.meter();
+        let back = if meter == turn.lead.meter() {
+            Back::limited(known)
+        } else if !crate::models::defaults::reachable(app, &turn.login, profile.as_deref(), lead)
+            .await
         {
-            continue;
-        }
-        let at = match until.get(&lead.meter()) {
-            Some(at) => *at,
-            None => stored_reset(app, &turn.login, &lead.provider)
-                .await
-                .unwrap_or_default(),
+            Back::Gone
+        } else {
+            let at = match until.get(&meter) {
+                Some(at) => Some(*at),
+                None => stored_reset(app, &turn.login, &lead.provider).await,
+            };
+            at.map_or(Back::Now, Back::At)
         };
-        if best.as_ref().is_none_or(|(first, _)| at < *first) {
-            best = Some((at, lead));
-        }
+        leads.push((lead.clone(), back));
     }
-    let (first, next) = best.unwrap_or((again, turn.lead.clone()));
-    // A previous unanswered offer counts as declined on a reset (TURN).
-    let offer =
-        (turn.personal && first <= now() && next != turn.lead && !turn.declined.contains(&next))
-            .then_some(&next);
-    let (at, lead) = if turn.personal {
-        (known.unwrap_or(again), &turn.lead)
+    let way = if turn.personal {
+        Way::Offer
     } else {
-        (first, &next)
+        Way::MoveOn
     };
+    let (go, on, at, reset, offer) = match next(way, &leads, again) {
+        Next::Go(on) => (true, on, now(), None, None),
+        Next::Wait {
+            on,
+            at,
+            reset,
+            offer,
+        } => (false, on, at, reset, offer),
+        Next::Stop => return Ok(false),
+    };
+    let lead = &leads[on].0;
+    // A previous unanswered offer counts as declined on a reset (TURN).
+    let offer = offer
+        .map(|n| &leads[n].0)
+        .filter(|lead| !turn.declined.contains(lead));
     let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
-    let go = !turn.personal && at <= now();
     let reason = moved.then_some(crate::delivery::limits::AFTER_LIMIT);
-    let reset = (lead.provider != limit.provider || known.is_some()).then_some(at);
     let progress = if go {
         format!(
             "Goes on with {} after {}'s usage limit",
@@ -441,7 +533,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
             provider_name(&limit.provider)
         )
     } else {
-        line(&lead.provider, reset, at)
+        pause_line("", &lead.provider, reset, at)
     };
     let done = sqlx::query(
         "UPDATE runs SET status=CASE WHEN $2 THEN 'queued' ELSE 'blocked' END,
@@ -488,10 +580,19 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
     if usable(app, &turn.login, home, &turn.lead).await {
         return Ok(false);
     }
-    for lead in std::iter::once(&policy.primary).chain(policy.fallback.leads()) {
-        if *lead == turn.lead || !usable(app, &turn.login, home, lead).await {
-            continue;
+    let mut leads = Vec::new();
+    for lead in policy.leads().filter(|l| **l != turn.lead) {
+        let back = match usable(app, &turn.login, home, lead).await {
+            true => Back::Now,
+            false => Back::Gone,
+        };
+        leads.push((lead.clone(), back));
+        if back == Back::Now {
+            break;
         }
+    }
+    if let Next::Go(on) = next(Way::MoveOn, &leads, 0) {
+        let lead = &leads[on].0;
         let reason = format!(
             "{} is not available. Using {}, the next {}.",
             name(&turn.lead),
@@ -663,7 +764,7 @@ mod tests {
         )
         .execute(&db)
         .await?;
-        crate::clean_up(&crate::test_db::app(db.clone())).await;
+        crate::clear(&crate::test_db::app(db.clone())).await;
         assert!(
             sqlx::query_scalar::<_, bool>("SELECT log IS NULL FROM background_jobs")
                 .fetch_one(&db)
@@ -704,13 +805,55 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_offers_and_other_work_moves_on() {
+        let lead = |model: &str| Lead {
+            provider: "codex".into(),
+            model: Some(model.into()),
+            effort: None,
+        };
+        let all = |backs: &[Back]| -> Vec<_> {
+            backs.iter().map(|back| (lead("example"), *back)).collect()
+        };
+        let (soon, late, again) = (now() + 60, now() + 600, now() + 900);
+        let wait = |on, at, reset, offer| Next::Wait {
+            on,
+            at,
+            reset,
+            offer,
+        };
+        for (backs, offer, move_on) in [
+            (
+                all(&[Back::At(late), Back::Gone, Back::Now]),
+                wait(0, late, Some(late), Some(2)),
+                Next::Go(2),
+            ),
+            (
+                all(&[Back::Unknown, Back::At(late), Back::At(soon)]),
+                wait(0, again, None, None),
+                wait(2, soon, Some(soon), None),
+            ),
+            (
+                all(&[Back::Unknown, Back::At(1)]),
+                wait(0, again, None, Some(1)),
+                Next::Go(1),
+            ),
+        ] {
+            assert_eq!(next(Way::Offer, &backs, again), offer);
+            assert_eq!(next(Way::MoveOn, &backs, again), move_on);
+        }
+        assert_eq!(next(Way::MoveOn, &all(&[Back::Gone]), again), Next::Stop);
+    }
+
+    #[test]
     fn unknown_resets_are_tried_with_growing_gaps() {
         assert_eq!([gap(0), gap(1), gap(4), gap(9)], [900, 1800, 14400, 14400]);
         assert!(
-            line("claude", Some(now() + 60), 0)
+            pause_line("", "claude", Some(now() + 60), 0)
                 .starts_with("Paused: Claude Code usage limit until ")
         );
-        assert!(line("codex", None, now() + 900).contains("tries again by itself at"));
+        let line = pause_line("DEV unit 2", "codex", None, now() + 900);
+        assert!(line.starts_with("DEV unit 2 paused: Codex hit its usage limit"));
+        assert!(line.contains("tries again by itself at ") && !line.contains('\n'));
         assert_ne!(mark(&["a", "b"]), mark(&["ab", ""]));
     }
 }

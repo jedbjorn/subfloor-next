@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { api, ApiError, message, allRoles, timestamp } from './api'
+  import { api, message, allRoles, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
   import { optionText } from './modelList'
@@ -18,7 +18,7 @@
   const cache = models.data?.cache
   const catalog = cache?.data?.models ?? []
   onMount(() => { void models.loadAvailable() })
-  let preview = $state.raw(untrack(() => snapshot()))
+  const preview = untrack(() => snapshot())
   let ids = $state(suggestedIds(catalog))
   // What is connected, until the person picks.
   let picked = $state<Choice>()
@@ -26,7 +26,6 @@
   let choice = $derived<Choice>(picked ?? (lists('claude') ? lists('codex') ? 'both' : 'claude' : 'codex'))
   let busy = $state(false)
   let error = $state('')
-  let stale = $state(false)
   const keys = Object.keys(workloads) as Workload[]
   let rows = $derived(allRoles.map(role => ({
     role, slots: keys.map(workload => {
@@ -38,19 +37,8 @@
   let additions = $derived(rows.flatMap(row => row.slots.filter(s => !s.kept).map(s => s.preset)))
   let kept = $derived(rows.flatMap(row => row.slots).length - additions.length)
 
-  async function reload() {
-    busy = true
-    await ws.refresh()
-    if (ws.project?.id === preview.project && !ws.stale) {
-      preview = snapshot()
-      error = ''
-      stale = false
-    }
-    busy = false
-  }
-
   async function save() {
-    if (busy || stale || !additions.length || ws.project?.id !== preview.project) return
+    if (busy || !additions.length || ws.project?.id !== preview.project) return
     busy = true
     error = ''
     try {
@@ -58,10 +46,8 @@
       if (ws.project?.id !== preview.project) return
       await ws.refresh()
       close(added ? `Saved ${added} new preset${added === 1 ? '' : 's'} · ${kept} kept` : 'All presets already saved')
-    } catch (e) {
-      stale = e instanceof ApiError && e.status === 409
-      error = message(e)
-    } finally { busy = false }
+    } catch (e) { error = message(e) }
+    finally { busy = false }
   }
 </script>
 
@@ -144,9 +130,7 @@
   <div class="actions">
     <p class="grow small">{additions.length} to fill · {kept} kept</p>
     <Button disabled={busy} onclick={() => close()}>{additions.length ? 'Cancel' : 'Close'}</Button>
-    {#if stale}
-      <Button variant="primary" disabled={busy} onclick={reload}>Reload preview</Button>
-    {:else if additions.length}
+    {#if additions.length}
       <Button variant="primary" disabled={busy} onclick={save}>Fill missing presets</Button>
     {/if}
   </div>

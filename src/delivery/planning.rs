@@ -232,11 +232,7 @@ Dev readiness: {setup}
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
 {units}{criteria}Mark the plan with sc: sc plan spec --file PATH, then sc plan ready, or sc plan blocked "THE BLOCKER AND A USEFUL NEXT STEP". When you have the evidence, add sc plan estimate LOW HIGH: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment. sc plan help has the rest. Then end your turn with a few plain sentences for people."#,
-            guidance = concat!(
-                include_str!("planner.md"),
-                "\n",
-                include_str!("../design.md")
-            ),
+            guidance = crate::roles::planner(),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             units = self.plan.planning_units(split),
@@ -397,7 +393,7 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
 {card}{flags}sc conclude help lists the commands. Then end your turn with a sentence for people."#,
-            guidance = include_str!("conclusion.md"),
+            guidance = crate::roles::CONCLUSION,
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             bounds = bounds(job),

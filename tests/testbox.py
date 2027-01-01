@@ -4,10 +4,13 @@ acting as the box root. No real device, VM or network is touched."""
 import contextlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import time
+from pathlib import Path
+
+import ops_admin
+from waiting import ended, until
 
 BOX = "box1.example.ts.net"
 PROD = "prodbox.example.ts.net"
@@ -72,6 +75,7 @@ echo stopped""",
 
 
 def make_box(root, account="sf-test"):
+    root = Path(root)
     for path in ("etc", "opt", "usr/local/bin", "srv", "var/lib/pacman/local", "fake-state", "fakebin", "home/" + account):
         (root / path).mkdir(parents=True, exist_ok=True)
     (root / "etc/os-release").write_text("ID=arch\nVERSION_ID=rolling\n")
@@ -127,6 +131,12 @@ def install(h):
     make_box(folder / "boxes" / PROD)
     h.env["SF_TAILSCALE"] = str(script)
     install_libvirt(h, folder)
+
+
+def lead(h):
+    """The fake DevOps agent, which repairs the fake boxes."""
+    if not LIVE:
+        ops_admin.provider(h)
 
 
 def install_libvirt(h, folder):
@@ -186,15 +196,9 @@ def designate(h, name, platform=None, *, new=False):
 
 def discovered(h, address):
     """Wait for the host's automatic inventory. No enrollment or assignment."""
-    until = time.monotonic() + 30
-    while time.monotonic() < until:
-        by_address = h.sql("SELECT json_object_agg(m.address,m.id) FROM dev_machines m "
-                           "JOIN test_boxes b ON b.machine_id=m.id WHERE b.live")
-        machine = json.loads(by_address or "{}").get(address)
-        if machine:
-            return machine
-        time.sleep(.2)
-    raise AssertionError(f"Not discovered: {address}")
+    return until(lambda: json.loads(h.sql("SELECT json_object_agg(m.address,m.id) FROM dev_machines m "
+                                          "JOIN test_boxes b ON b.machine_id=m.id WHERE b.live") or "{}").get(address),
+                 f"{address} to be discovered")
 
 
 class Box:
@@ -214,8 +218,7 @@ class Box:
 
     def handed(self):
         """A finding the host couldn't settle is visible to the owner."""
-        self.until(lambda: self.owner()["box"]["state"] == "needs_look" and not self.owner()["box"].get("devops"),
-                   "the host to leave a finding for the owner")
+        until(lambda: self.owner()["box"]["state"] == "needs_look" and not self.owner()["box"].get("devops"), "the host to leave a finding for the owner")
         assert self.h.sql(f"SELECT count(*) FROM ops_requests WHERE started_by='box' AND machine_id='{self.machine}'") == "0"
         return self.owner()["box"]
 
@@ -224,21 +227,10 @@ class Box:
 
     def cancel_blocked(self, run, timeout=60):
         state = lambda: self.h.sql(f"SELECT status FROM box_queue WHERE run_id='{run['id']}'")
-        self.until(lambda: state() == "blocked" and not self.lease(), "fault with a durable request", timeout)
+        until(lambda: state() == "blocked" and not self.lease(), "fault with a durable request", timeout)
         self.h.request(f"runs/{run['id']}/cancel", {})
         self.h.wait_for(run, "cancelled")
-        self.until(lambda: state() == "cancelled", "cancellation of the request")
-
-    def until(self, condition, what, timeout=30, progress=lambda: None):
-        """`timeout` seconds in which `progress` stays the same."""
-        end, before = time.monotonic() + timeout, progress()
-        while time.monotonic() < end:
-            if condition():
-                return
-            time.sleep(0.2)
-            if (now := progress()) != before:
-                end, before = time.monotonic() + timeout, now
-        raise AssertionError("Timed out waiting for " + what)
+        until(lambda: state() == "cancelled", "cancellation of the request")
 
     def start(self, scenario, project=None):
         shutil.rmtree(self.signals, ignore_errors=True)
@@ -250,19 +242,13 @@ class Box:
         return self.h.request(f"projects/{project or self.pid}/runs", {"kind": "build", "prompt": prompt})
 
     def finished(self, run):
-        until = time.monotonic() + 60
-        while time.monotonic() < until:
-            for item in self.h.request("state?conversation=" + run["conversation_id"])["runs"]:
-                if item["id"] == run["id"] and item["status"] not in ("queued", "running"):
-                    assert item["status"] in ("verified", "complete"), item
-                    return item
-            time.sleep(0.2)
-        raise AssertionError("run did not finish")
+        return ended(lambda: next(r for r in self.h.request("state?conversation=" + run["conversation_id"])["runs"]
+                                  if r["id"] == run["id"]), ("verified", "complete"))
 
-    def record(self, name, timeout=40, run=None, progress=lambda: None):
+    def record(self, name, timeout=40, run=None, progress=None):
         path = self.signals / (name + ".json")
         try:
-            self.until(path.exists, name, timeout, progress)
+            until(path.exists, name, timeout, progress=progress)
         except AssertionError:
             error = self.signals / "error.txt"
             if error.exists():
@@ -350,14 +336,13 @@ def exercise(h, project, fresh):
     print("✓ The test tag alone puts the box in the pool; production, tag:sf-dev and libvirt-kind requests refused",
           flush=True)
 
-    if "--testbox" in __import__("sys").argv:
-        import testbox_repair
-        import testbox_upkeep
-        install_in_loan(box)
-        testbox_upkeep.before_first_use(box)
-        testbox_repair.exercise(h, box)
-        with renamed_peer(box):
-            project_checks(box)
+    import testbox_repair
+    import testbox_upkeep
+    install_in_loan(box)
+    testbox_upkeep.before_first_use(box)
+    testbox_repair.exercise(h, box)
+    with renamed_peer(box):
+        project_checks(box)
 
     # Two projects contend. Calculator's DEV run holds the box; a waiting run
     # from the other project queues behind it and sees only "another project".
@@ -402,7 +387,7 @@ def exercise(h, project, fresh):
     assert not (box.home / "work").exists() and not (box.home / "made-by-agent").exists()
     assert not (box.root / "etc/run-setting").exists()
     assert "temporary.service" not in (box.root / "fake-state/units-enabled").read_text()
-    box.until(lambda: box.lease() == "held", "the waiter to get the box")
+    until(lambda: box.lease() == "held", "the waiter to get the box")
     assert sql(f"SELECT run_id FROM box_leases WHERE machine_id='{machine}'") == waiter
     assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{machine}'")
     assert before == sql(f"SELECT machine_id,dev,verify,environment_revision FROM projects WHERE id='{other}'")
@@ -412,8 +397,7 @@ def exercise(h, project, fresh):
     # Restart while the other project's run holds the box: the host ends the
     # lease with that run and checks the box without anyone asking.
     sql(f"UPDATE box_leases SET heartbeat_until=now()+interval '1 hour' WHERE machine_id='{machine}'")
-    if "--testbox" in __import__("sys").argv:
-        testbox_upkeep.while_held(box)
+    testbox_upkeep.while_held(box)
     # Private copies left by a send interrupted before the guest was cleaned.
     for staging in (".cache/subfloor/test-files/old", ".sf-tests/01234567"):
         target = box.home / staging
@@ -421,9 +405,8 @@ def exercise(h, project, fresh):
         (target / "partial").write_bytes(b"partial transfer")
     h.stop()
     h.launch()
-    box.until(lambda: not box.lease(), "release after restart")
-    if "--testbox" in __import__("sys").argv:
-        testbox_upkeep.after_return(box)
+    until(lambda: not box.lease(), "release after restart")
+    testbox_upkeep.after_return(box)
     assert box.events().endswith("released:clean:run_ended"), box.events()
     assert box.owner()["box"]["state"] == "idle"
     assert not (box.home / ".cache/subfloor/test-files").exists() and not (box.home / ".sf-tests/01234567").exists()
@@ -434,7 +417,7 @@ def exercise(h, project, fresh):
     gone = box.start("die")
     assert box.record("die")["put"]["state"] == "put"
     box.finished(gone)
-    box.until(lambda: not box.lease(), "release of a dead holder")
+    until(lambda: not box.lease(), "release of a dead holder")
     assert box.events().endswith("released:clean:run_ended") or box.events().endswith("released:clean:heartbeat")
     assert not (box.home / "work").exists()
     print("✓ A holder that dies is released and cleaned without anyone asking", flush=True)
@@ -463,7 +446,21 @@ def exercise(h, project, fresh):
     (box.root / "fake-state/desktop").unlink()
     print("✓ A command whose outcome is unknown is reported uncertain and never retried", flush=True)
 
-    # A dirty release: back to the agent once, then Needs a look, then Accept.
+    accept(box, dirtied(box))
+    print("✓ A dirty release goes back to the agent once, then Needs a look with one red item, then Accept",
+          flush=True)
+    credentials(box)
+    paused(box)
+    import testbox_snapshots
+    testbox_snapshots.exercise(h, project, fresh)
+    import testbox_power
+    testbox_power.exercise(box)
+    withdraw(box)
+
+
+def dirtied(box):
+    """A dirty release: back to the agent once, then Needs a look."""
+    api, other = box.h.request, box.other
     dirty = box.start("dirty")
     result = box.record("dirty", timeout=110)
     assert "package added: nginx 1.24" not in result["first"]["changes"]
@@ -478,22 +475,11 @@ def exercise(h, project, fresh):
     assert box.view(other)["look"] == {"reason": "changes"}, "members see why, not what"
     items = [(i["area"], i["source"], i["level"]) for i in api("attention")["items"]]
     assert items.count(("server", "test-box-changes", "red")) == 1, items
-    assert not [i for i in api("attention", remote=h.USER)["items"] if i["area"] == "server"]
+    assert not [i for i in api("attention", remote=box.h.USER)["items"] if i["area"] == "server"]
     blocked = box.start("blocked")
     assert box.record("blocked")["take"]["error"] == NEEDS_LOOK
     box.finished(blocked)
-    if "--testbox-ui" in __import__("sys").argv:
-        return box
-    accept(box, look)
-    print("✓ A dirty release goes back to the agent once, then Needs a look with one red item, then Accept",
-          flush=True)
-    credentials(box)
-    paused(box)
-    import testbox_snapshots
-    testbox_snapshots.exercise(h, project, fresh)
-    import testbox_power
-    testbox_power.exercise(box)
-    withdraw(box)
+    return look
 
 
 @contextlib.contextmanager
@@ -527,7 +513,7 @@ def renamed_peer(box):
 
 def request_box(box, login, cancelled=False):
     """Like the installer waiter: a running fixture turn, this time with its actual grant."""
-    return box.h.sql(f"""WITH c AS (
+    run = box.h.sql(f"""WITH c AS (
         INSERT INTO conversations(project_id,owner_login,title,role)
             VALUES ('{box.pid}','{login}','Loan','DEV') RETURNING id
         ), r AS (
@@ -539,20 +525,21 @@ def request_box(box, login, cancelled=False):
                    now()+interval '1 hour',m.grant_id,p.environment_revision
             FROM r,projects p JOIN members m ON m.project_id=p.id
             WHERE p.id='{box.pid}' AND m.login='{login}' RETURNING run_id""").splitlines()[0]
+    box.h.request("server/defaults", {})  # Changes nothing and tells the loops, which SQL does not.
+    return run
 
 
 def swept(box):
     # Wait for the driver to observe a later cancellation, not a guessed delay.
     run = request_box(box, "local", cancelled=True)
-    box.until(lambda: box.h.sql(f"SELECT status FROM box_queue WHERE run_id='{run}'") == "cancelled",
-              "the next queue sweep")
+    until(lambda: box.h.sql(f"SELECT status FROM box_queue WHERE run_id='{run}'") == "cancelled", "the next queue sweep")
     box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
 
 
 def own_grant(box, settings):
     h, pid, machine = box.h, box.pid, box.machine
     held = request_box(box, h.USER)
-    box.until(lambda: box.lease() == "held", "the member's loan")
+    until(lambda: box.lease() == "held", "the member's loan")
     waiting = request_box(box, h.USER)
     revision = f"SELECT environment_revision FROM projects WHERE id='{pid}'"
     before = h.sql(revision)
@@ -568,7 +555,7 @@ def own_grant(box, settings):
 
     members = f"projects/{pid}/members"
     h.request(members, {"login": h.USER, "role": "remove"})
-    box.until(lambda: not box.lease(), "the revoked loan to end")
+    until(lambda: not box.lease(), "the revoked loan to end")
     turns = f"run_id IN ('{held}','{waiting}')"
     assert h.sql(f"SELECT count(*) FROM box_queue WHERE {turns} AND status='cancelled' "
                  "AND end_reason='Access was taken away'") == "2"
@@ -636,9 +623,8 @@ def withdraw(box):
     """Keep the former address online and the grant cached, but remove the tag."""
     run = box.start("withdraw")
     box.record("started")
-    if "--testbox" in __import__("sys").argv:
-        import testbox_upkeep
-        testbox_upkeep.schedule(box, "update")
+    import testbox_upkeep
+    testbox_upkeep.schedule(box, "update")
     path = box.folder / "status.json"
     status = json.loads(path.read_text())
     status["Peer"]["box"]["Tags"] = []
@@ -649,10 +635,10 @@ def withdraw(box):
     (box.signals / "go").touch()
     assert box.record("withdraw")["error"]
     box.finished(run)
-    box.until(lambda: not box.lease(), "the revoked lease to end")
+    until(lambda: not box.lease(), "the revoked lease to end")
     assert not (box.home / "forbidden").exists()
     assert (box.folder / "ssh.log").stat().st_size == before, "no command, even for cleanup"
-    box.until(lambda: box.machine not in {e["id"] for e in box.h.request(
+    until(lambda: box.machine not in {e["id"] for e in box.h.request(
         f"projects/{box.pid}/environments")["boxes"]}, "revoked guest to leave the shared list")
     box.h.request(f"projects/{box.pid}/environments", {"action": "prepare_dev", "id": box.machine}, status=409)
     assert "upkeep" not in box.owner()["box"]
@@ -674,7 +660,7 @@ def install_in_loan(box):
     tool = box.root / "usr/local/bin/probe"
     for install in (True, False):
         run = request_box(box, "local")
-        box.until(lambda: box.lease() == "held", "the install loan")
+        until(lambda: box.lease() == "held", "the install loan")
         if install:
             subprocess.run([box.root / "fakebin/pacman", "-S", "probe"], check=True,
                            env={"SF_BOX_ROOT": str(box.root), "PATH": "/usr/bin:/bin"})
@@ -682,7 +668,7 @@ def install_in_loan(box):
         else:
             assert subprocess.check_output([tool]) == b"installed\n"
         box.h.request(f"machines/{box.machine}/test-box/release", {})
-        box.until(lambda: not box.lease(), "the install return")
+        until(lambda: not box.lease(), "the install return")
         assert box.events().endswith("released:clean:owner"), box.events()
         box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
     assert box.h.sql(f"SELECT count(*) FROM box_drift WHERE machine_id='{box.machine}' "
@@ -699,11 +685,11 @@ def temporary(box, browser=None):
         root.mkdir(mode=0o700, parents=True)
         (root / "artifact").write_bytes(b"old temporary file")
     run = request_box(box, "local")
-    box.until(lambda: box.lease() == "held", "the temporary-directory loan")
+    until(lambda: box.lease() == "held", "the temporary-directory loan")
     paths = box.h.sql(f"SELECT quote_literal(before->'path') FROM box_leases WHERE run_id='{run}'")
     shutil.rmtree(roots[0])
     api(url + "/release", {})
-    box.until(lambda: not box.lease(), "the temporary-directory return")
+    until(lambda: not box.lease(), "the temporary-directory return")
     assert box.events().endswith("released:clean:owner"), box.events()
     box.h.sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{run}'")
     initial = box.owner()["box"]["revision"]
@@ -786,7 +772,7 @@ def paused(box):
         "prompt": 'Correct addition MACHINES ' + json.dumps({"steps": steps}) + ' END'})
     state = box.root / "fake-state"
     try:
-        box.until((state / "started").exists, "a command before the pause")
+        until((state / "started").exists, "a command before the pause")
         box.h.sql(f"UPDATE machine_maintenance SET paused=true WHERE machine_id='{box.machine}'")
         swept(box)
         assert box.lease() == "held"

@@ -30,8 +30,8 @@ use uuid::Uuid;
 
 pub(crate) const TOOL: &str = "consult_helper";
 pub(crate) const DELEGATE: &str = "delegate_subagent";
-pub(crate) const DIRECTION: &str = "Use subagents only at the person’s direction. Ask which models they prefer before launching unless they’ve already told you.";
-pub(crate) const GUIDANCE: &str = "Ask once when agreeing the work. A model preference alone is not a go. Honor explicit delegation of model choice. Keep your model unless the person directs otherwise. Use delegate_subagent for a scoped assignment, including research in project records. Only DEV in an authorized Build or sprint can delegate edits, in the same candidate. Give separate files to concurrent editors. Ask and review stay read-only. Wait for each result by id, check it and integrate the work yourself. Never send credentials or private logs. Subagents cannot delegate or approve work.\n";
+pub(crate) const DIRECTION: &str = "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed.";
+pub(crate) const GUIDANCE: &str = "A model preference alone is not a go. Honor explicit delegation of model choice. Keep your model unless the person directs otherwise. Use delegate_subagent for a scoped assignment, including research in project records. Only DEV in an authorized Build or sprint can delegate edits, in the same candidate. Give separate files to concurrent editors. Ask and review stay read-only. Wait for each result by id, check it and integrate the work yourself. Never send credentials or private logs. Subagents cannot delegate or approve work.\n";
 
 pub(crate) fn consult_guidance(choices: &[Choice]) -> String {
     let names = choices
@@ -844,54 +844,28 @@ impl Grant {
             };
             format!("{role}\n\n{before}Question:\n{question}")
         };
+        let kind = if choice.workload == "edit" {
+            "build"
+        } else {
+            "ask"
+        };
         let helper = Job {
-            closing: false,
-            bot_pr: false,
-            kind: if choice.workload == "edit" {
-                "build"
-            } else {
-                "ask"
-            }
-            .into(),
-            provider: lead.provider.clone(),
-            model: lead.model.clone(),
-            effort: lead.effort.clone(),
-            prompt,
-            codex: base.codex.clone(),
-            claude: base.claude.clone(),
             opencode: launch,
             profile: base.profile.clone(),
             repo: base.cwd.clone(),
             worktree: base.cwd.clone(),
-            inbox: None,
-            background: None,
-            marks: None,
-            schema: None,
             session,
-            mixed: None,
-            named_checks: None,
-            verify: None,
-            remote: None,
-            packs: Vec::new(),
-            research: None,
-            lead_research: None,
             records: if choice.delegated() {
                 base.records.clone()
             } else {
                 None
             },
-            machines: None,
-            verifying: false,
-            browser: None,
-            questions: None,
             commands: base.commands,
-            scope: Vec::new(),
-            full: None,
-            pictures: Vec::new(),
             rules: base.rules.as_ref().map(crate::rules::Rules::advice),
             author: base.author.clone(),
             timeout: base.timeout,
             test_files: base.test_files.clone(),
+            ..Job::bare((&base.codex, &base.claude), kind, &lead, prompt)
         };
         let (progress, _) = mpsc::channel(1);
         let (_cancel, stop) = watch::channel(false);

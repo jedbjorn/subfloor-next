@@ -9,10 +9,10 @@ import time
 import before_update
 
 
-def run(h, url):
+def run(h, project, fresh):
+    url = "projects/" + project["id"]
     api, sql = h.request, h.sql
-    project = url.split("/")[-1]
-    other = next(p["id"] for p in api("state")["projects"] if p["id"] != project)
+    project, other = project["id"], fresh["id"]
     library = url + "/outputs"
     other_library = f"projects/{other}/outputs"
     empty = {"items": [], "total": 0, "usage": {

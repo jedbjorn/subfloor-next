@@ -100,7 +100,7 @@ def child(h, tree, title, *parents):
     return git(h.repo, "commit-tree", tree, "-m", title, *[x for p in parents for x in ("-p", p)]).decode()
 
 
-def install(h, base, tree, commit):
+def prepared(h, base, tree, commit):
     from github_pr import REPO, TESTS, LINT
 
     root = h.state.parent
@@ -120,6 +120,7 @@ def install(h, base, tree, commit):
 
 
 def exercise(h, project, other):
+    from waiting import until  # Not above: a copy of this file is the stand-in for gh.
     import acceptance as dev
     from git_handoff import git, snapshot
     from github_pr import REPO, TESTS, LINT
@@ -139,7 +140,7 @@ def exercise(h, project, other):
     commit = dev.integrate(h, project, run)
     api = dev.endpoint(run)
     base, tree = (run["delivery"]["rounds"][-1][k] for k in ("base", "tree"))
-    data, scenario = install(h, base, tree, commit)
+    data, scenario = prepared(h, base, tree, commit)
     head = data["head"]
 
     def check(case, passed=False):
@@ -199,10 +200,7 @@ def exercise(h, project, other):
 
     scenario("wait")
     dev.start(h, run, 42)
-    for _ in range(500):
-        if (root / "waiting").exists():
-            break
-        time.sleep(.02)
+    until(lambda: (root / "waiting").exists())
     assert (root / "waiting").exists()
     pending = request(api)["checks"]
     assert not any(c["current"] or (c["merge"] and c["merge"]["ready"]) for c in pending)

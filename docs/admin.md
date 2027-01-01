@@ -121,6 +121,20 @@ A partial reading covers only the work the server could finish within the scan l
 
 **Last 30 days** on that card counts the turns that ran, stalled and died. A turn stalled when it showed nothing new for two hours while its processes did next to nothing; a long command that keeps the processor busy is not a stall, but one that only waits for another machine looks like one. A turn died when its CLI ended before the turn did, or the server went down under it.
 
+### Go back to an earlier version
+
+An earlier version cannot open a database a newer one has changed. Going back means its own backup, made [before the update](start.md#updating-an-existing-subfloor-next-installation), at the original path.
+
+1. Let work finish and stop the server. Move the current state folder aside; do not merge it.
+2. Put the backup back at the path it came from and start the earlier version from its own folder.
+3. Work saved after the backup stays in the folder you moved aside. The newer version opens it again once it is back in place.
+
+Keep the same PostgreSQL major version. A database of your own, worktrees and provider sign-ins need their own backup.
+
+### Operating boundaries
+
+Subfloor assumes a trusted Linux account and trusted people. An editing session may do more than a review session, which reads only. Keep production credentials and access away from the server and the dev guests. A passed check or an approved change is evidence for that exact tree on its dev target. You own what happens to it after that.
+
 ## Decisions and preferences on this server
 
 What a person settles in chat is [recorded and in force at once, and theirs](workspace.md#decisions-and-documents). No admin approves, reviews or accepts it, and **Check in** shows nothing from it. A project admin's part is the [project rules](workspace.md#project-rules). The server owner's part is two controls under **Global settings → Server → Decisions**:
@@ -285,7 +299,7 @@ Run these commands from the installation directory on the server. They use the l
 ./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.'
 ```
 
-Replace `PROJECT_ID` and `MACHINE_ID` with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale edits. A connection has `revision`, a maintenance pause has `pause_revision` and a project's settings on a particular machine have `settings_revision`.
+Replace `PROJECT_ID` and `MACHINE_ID` with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale changes to a connection, a pause or an attachment; for a project's check settings the last save wins. A connection has `revision`, a maintenance pause has `pause_revision` and a project's settings on a particular machine have `settings_revision`.
 
 | Action | Command after `./scripts/subfloor cli` |
 | --- | --- |
@@ -416,7 +430,7 @@ SHOT
 
 For a video, pass `recordVideo: { dir: process.env.SF_PROOF_DIR }` to `newPage` and close the page before the browser. Traces stay out of proof.
 
-`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures the flat regular images and videos of a round, however many there are. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. A silent assertion can pass: exit 0 passes, a nonzero exit does not. Log the response or capture media if you want to show what happened. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
+`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures the flat regular images and videos of a round, however many there are. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. A silent assertion can pass: exit 0 passes, a nonzero exit does not. Log the response or capture media if you want to show what happened. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. Windows and macOS dev interaction require validation on their own targets.
 
 ## Add-ons
 

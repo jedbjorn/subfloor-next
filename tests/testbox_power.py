@@ -6,6 +6,7 @@ import subprocess
 import time
 
 import testbox
+from waiting import until
 
 VM = "box1-vm"
 
@@ -49,7 +50,7 @@ def exercise(box):
     print("✓ A machine whose VM is not certain is left running until the owner picks the VM", flush=True)
 
     off = lambda: box.owner()["box"].get("power") == "off"
-    box.until(off, "the idle VM to shut down")
+    until(off, "the idle VM to shut down")
     view = box.owner()["box"]
     assert state() == "shut off" and view["state"] == "idle" and not view["look"], view
     assert not notices() and state("other-vm") == "running"
@@ -68,7 +69,7 @@ def exercise(box):
     (box.signals / "go").touch()
     assert box.record("hold-2", timeout=90)["second"]["result"] == "clean"
     box.finished(run)
-    box.until(off, "the VM to shut down after its loan")
+    until(off, "the VM to shut down after its loan")
     print("✓ A checkout starts the VM and keeps it up", flush=True)
 
     # Paused, it is the person's: neither switched off nor on.
@@ -79,7 +80,7 @@ def exercise(box):
     time.sleep(14)
     assert state() == "running"
     h.sql(pause % "false")
-    box.until(off, "the VM to shut down after the pause")
+    until(off, "the VM to shut down after the pause")
     print("✓ A paused machine is left alone", flush=True)
 
     h.sql(others % "false")
@@ -90,7 +91,7 @@ def exercise(box):
     box.record("insist", timeout=90)
     box.finished(run)
     assert not notices()
-    box.until(lambda: not box.lease() and off(), "return and shutdown", 90)
+    until(lambda: not box.lease() and off(), "return and shutdown", 90)
 
     # The second refusal withholds it with one notice, and the request waits.
     (libvirt / "inject.json").write_text(json.dumps({"start": ["refuse", "refuse"]}))
@@ -99,7 +100,7 @@ def exercise(box):
     assert (look["look"]["reason"], look["look"]["operation"]) == ("reset_failed", "start"), look
     assert len(notices()) == 1
     waiting = lambda: h.sql(f"SELECT status||':'||problem FROM box_queue WHERE run_id='{run['id']}'")
-    box.until(lambda: waiting() == "waiting:The machine did not start.", "the request to wait and say why")
+    until(lambda: waiting() == "waiting:The machine did not start.", "the request to wait and say why")
     api(url + "/recheck", {"revision": look["revision"]}, timeout=90)
     assert box.record("insist", timeout=60)["release"]["result"] == "clean"
     box.finished(run)
@@ -107,13 +108,13 @@ def exercise(box):
     print("✓ A failed start is tried once more, then shown; Check again starts it and the request goes on", flush=True)
 
     # The rule goes on after a restart of the server.
-    box.until(lambda: not box.lease() and off(), "return and shutdown", 90)
+    until(lambda: not box.lease() and off(), "return and shutdown", 90)
     subprocess.run([str(box.folder / "virsh"), "-c", "qemu:///system", "start", "--domain", VM],
                    check=True, capture_output=True)
     h.stop()
     h.launch()
     # The server's own word for it can still be from before it was started.
-    box.until(lambda: state() == "shut off" and off(), "a VM started by hand to shut down after a restart")
+    until(lambda: state() == "shut off" and off(), "a VM started by hand to shut down after a restart")
     calls = [json.loads(line) for line in (libvirt / "calls.log").read_text().splitlines()]
     assert not [c for c in calls if c[2] == "destroy" and c[-1] == VM], "never by force"
     assert not [c for c in calls if c[2] in ("start", "shutdown", "destroy") and c[-1] == "other-vm"]

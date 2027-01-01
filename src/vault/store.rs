@@ -381,7 +381,8 @@ impl Vault {
             .await
     }
 
-    /// Metadata edit with an optimistic `revision`. The value `version` stays:
+    /// Metadata edit: the last one wins, but another base URL sends the key
+    /// elsewhere and needs the `revision` it was read at. The value `version` stays:
     /// it is bound into the sealed value and changes only on rotate. A base
     /// URL change re-seals the current and previous values under the new URL
     /// from their opened values (the request never carries a value) and clears
@@ -400,13 +401,13 @@ impl Vault {
         };
         let mut tx = self.db.begin().await?;
         let (row, current) = Self::locked_row(&mut tx, id).await?;
-        if current != revision {
-            return Err(Refused::Stale.into());
-        }
         let moved = edit
             .base_url
             .as_deref()
             .filter(|url| row.base_url.as_deref() != Some(*url));
+        if moved.is_some() && current != revision {
+            return Err(Refused::Stale.into());
+        }
         let (mut sealed, mut previous) = (row.sealed.clone(), row.previous.clone());
         if let (Some(url), Some(guard)) = (moved, &guard)
             && (sealed.is_some() || previous.is_some())

@@ -95,21 +95,10 @@ def listed():
     return together, alone, focused
 
 
-def flags(name):
-    if name == "default":
-        return []
-    first, *extra = name.split()
-    return ["--" + first, *extra]
-
-
 def resolve(args):
-    """Only integration.py has live, upgrade and partial fixture modes."""
-    direct = ["live", "reviewed-upgrade", "browser-only", "native-steering",
-              "native-steering --native-helpers", "native-steering --native-units",
-              "browser --context", "browser --retries"]
-    together, alone, focused = listed()
-    for name in together + alone + focused + direct:
-        if name != "pilot" and flags(name) == args:
-            return name
-    raise SystemExit("Unknown or incomplete integration selection: " + " ".join(args)
-                     + ". See tests/suites.txt for complete selections.")
+    """The one suite these arguments name."""
+    from scenes import SCENES
+    name = args[0].removeprefix("--") if args else "default"
+    if len(args) > 1 or name not in SCENES or (args and not args[0].startswith("--")):
+        raise SystemExit("Unknown integration suite: " + " ".join(args) + ". See tests/suites.txt.")
+    return name

@@ -1,5 +1,4 @@
-"""What teammates see of each other: integration.py --teammates, and
---teammates-ui for the pages.
+"""What teammates see of each other: integration.py --teammates.
 
 Two members and an outsider. Each member and their agent read who decided,
 who changed a record last and what the other's Builds and Sprints are on; a
@@ -10,9 +9,8 @@ import http.client
 import json
 import re
 import subprocess
-import sys
-import time
 from pathlib import Path
+from waiting import ended, until
 
 OUTSIDER = "outsider@example.test"
 PROMPT, ANSWER, TITLE = ("PRIVATE" + "-" + part for part in ("PROMPT", "ANSWER", "TITLE"))
@@ -28,15 +26,8 @@ def exercise(h, project, fresh):
     api(url, {**project, "mode": "small"})
 
     def settled(turn, remote, statuses=("complete",)):
-        until = time.monotonic() + 60
-        while time.monotonic() < until:
-            row = next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
-                       if r["id"] == turn["id"])
-            if row["status"] not in ("queued", "running"):
-                assert row["status"] in statuses, row
-                return row
-            time.sleep(.1)
-        raise AssertionError(turn)
+        return ended(lambda: next(r for r in api("state?conversation=" + turn["conversation_id"], remote=remote)["runs"]
+                       if r["id"] == turn["id"]), statuses)
 
     def ask(remote, role, *tools, prompt="Look around", **extra):
         """One turn of `role`: what it was given, and what each tool answered."""
@@ -131,10 +122,7 @@ def exercise(h, project, fresh):
     sql(f"UPDATE conversations SET title='{TITLE}' WHERE owner_login='{h.USER}'")
     build = api(url + "/runs", {"kind": "build", "prompt": f"Fix it {PROMPT} HOLD:team", "feature_id": signin["id"],
                                 "selection": CODEX}, remote=h.USER)
-    until = time.monotonic() + 30
-    while not (homes[h.USER] / "holds/team.started").exists():
-        assert time.monotonic() < until, "the Build never started"
-        time.sleep(.1)
+    until(lambda: (homes[h.USER] / "holds/team.started").exists(), "the Build never started")
 
     def seed(kind, status, delivery, feature=None, extra="", login=h.USER):
         """Work at a stage a fixture turn passes too quickly to be seen in."""
@@ -167,9 +155,6 @@ def exercise(h, project, fresh):
                    (h.USER, "build", "waiting", None), (h.USER, "build", "paused", None)]
                   + [(h.USER, "sprint", stage, invoices["number"]) for stage in stages.values()], key=str)
     assert show(work()) == want, work()
-    if "--teammates-ui" not in sys.argv:
-        # The conductor keeps trying these; the pages alone need them longer.
-        sql("DELETE FROM runs WHERE status='running' AND id IN (" + ",".join(f"'{r}'" for r in seeded) + ")")
     print("✓ A teammate's Builds and Sprints show the person, the feature and the stage, and nothing without a feature", flush=True)
 
     # The owner's agents: names in a few characters, the work in PLN's and ADM's turns only.
@@ -255,10 +240,11 @@ def exercise(h, project, fresh):
     print(f"✓ A marker in a teammate's prompt, answer and chat title is in none of {len(addresses)} addresses "
           f"({read} answered), tool results or built contexts; the outsider gets nothing", flush=True)
 
-    if "--teammates-ui" in sys.argv:
-        subprocess.run(["node", "tests/teammates.mjs", str(h.port), json.dumps({
-            "project": pid, "signin": signin["id"], "invoices": invoices["id"], "draft": draft["id"], "stream": billing["id"],
-            "user": h.USER, "owner": h.OWNER, "private": [PROMPT, ANSWER, TITLE]})], check=True)
+    subprocess.run(["node", "tests/teammates.mjs", str(h.port), json.dumps({
+        "project": pid, "signin": signin["id"], "invoices": invoices["id"], "draft": draft["id"], "stream": billing["id"],
+        "user": h.USER, "owner": h.OWNER, "private": [PROMPT, ANSWER, TITLE]})], check=True)
+    # The conductor keeps trying these, and nothing below is about them.
+    sql("DELETE FROM runs WHERE status='running' AND id IN (" + ",".join(f"'{r}'" for r in seeded) + ")")
 
     # Finished work leaves the list; what someone removed recorded keeps their name.
     (homes[h.USER] / "holds/team").touch()

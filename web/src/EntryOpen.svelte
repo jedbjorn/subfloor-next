@@ -32,8 +32,10 @@
   let elsewhere = $derived(!!latest?.project_id && latest.project_id !== ws.project!.id)
   let form = $state({ line: '', place: '', related: [] as string[] })
   let seeded = ''
+  // The entry the form was filled from: an edit is what the person changed since.
+  let opened = $state.raw<Entry>()
   let behind = $state(false)
-  let edit = $derived(latest && entryEdit(latest, form, ws.project!.id))
+  let edit = $derived(opened && latest && entryEdit(opened, form, ws.project!.id, latest))
   let streams = $derived(placeStreams(ws.plan.streams, stream))
   let chosen = $derived(form.place.startsWith('stream:') ? form.place.slice(7) : undefined)
   let long = $derived(latest?.kind === 'decision' && !latest.memory)
@@ -57,6 +59,7 @@
 
   function seed(entry: Entry) {
     form = entryForm(entry)
+    opened = entry
     seeded = entry.id + ':' + entry.revision
     behind = false
   }
@@ -90,9 +93,9 @@
     } catch (e) { error = message(e) } finally { busy = false }
   }
   const save = () => edit && send('/entries/' + latest!.id, edit)
-  const stands = () => send('/entries/' + latest!.id, { revision: latest!.revision, lift_mark: true })
-  const leave = () => send('/entries/' + latest!.id + '/retire', { revision: latest!.revision })
-  const again = () => send('/entries/' + latest!.id + '/again', { revision: latest!.revision })
+  const stands = () => send('/entries/' + latest!.id, { lift_mark: true })
+  const leave = () => send('/entries/' + latest!.id + '/retire', {})
+  const again = () => send('/entries/' + latest!.id + '/again', {})
 </script>
 
 <div class="entry" role="group" aria-label="Recorded entry" aria-busy={busy}>
@@ -184,7 +187,7 @@
             </p>
           {/if}
           <div class="row wrap">
-            <Button type="submit" variant="primary" size="sm" disabled={!edit || busy || ws.stale || behind}>Save</Button>
+            <Button type="submit" variant="primary" size="sm" disabled={!edit || busy || ws.stale}>Save</Button>
             {#if retire}<Button size="sm" disabled={busy || ws.stale} onclick={() => retiring = true}>Retire</Button>{/if}
           </div>
         </form>

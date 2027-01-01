@@ -1,5 +1,5 @@
-"""Files a person adds to a chat (src/files.rs): integration.py --attach over the API with all three harnesses, and
---attach-ui in a browser."""
+"""Files a person adds to a chat (src/files.rs): integration.py --attach, first
+over the API with all three harnesses, then in a browser."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -16,7 +16,7 @@ import uuid
 import zipfile
 import zlib
 
-import opencode
+from waiting import until
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
@@ -29,9 +29,8 @@ FILE = ".subfloor-outputs/files/"
 def install(h):
     import launch_form_ui
     launch_form_ui.install(h)
-    if "--attach" in h.sys.argv:
-        h.ready.append(lambda: h.request("vault/entries/" + h.request("vault")["entries"][0]["id"], {
-            "revision": h.request("vault")["entries"][0]["revision"], "models": ["office-8107", "office-flash"]}))
+    h.ready.append(lambda: h.request("vault/entries/" + h.request("vault")["entries"][0]["id"], {
+        "revision": h.request("vault")["entries"][0]["revision"], "models": ["office-8107", "office-flash"]}))
 
 
 def png(width=8, height=8, color=(200, 40, 40)):
@@ -92,12 +91,9 @@ def exercise(h, project, fresh):
         return wait(turn, status)
 
     def closed(chat):
-        deadline = time.monotonic() + 10
-        while not sql(f"SELECT closed_at FROM conversations WHERE id='{chat}'") or \
-                sql(f"SELECT count(*) FROM chat_files WHERE conversation_id='{chat}' AND spec_id IS NULL "
-                    "AND purged_at IS NULL") != "0":
-            assert time.monotonic() < deadline, ("still open", chat)
-            time.sleep(.1)
+        until(lambda: sql(f"SELECT closed_at FROM conversations WHERE id='{chat}'") and
+              sql(f"SELECT count(*) FROM chat_files WHERE conversation_id='{chat}' AND spec_id IS NULL "
+                  "AND purged_at IS NULL") == "0", lambda: ("still open", chat), timeout=10)
         assert not api("state?conversation=" + chat)["retained_files"]
 
     def slow(kind):
@@ -366,6 +362,7 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT closed_at IS NULL AND NOT chat_ready_to_close(id) FROM conversations WHERE id='{busy}'") == "t"
     assert api("files/" + held, raw=True)[1] == b"Waiting"
     sql(f"UPDATE runs SET job_wake='skipped' WHERE id='{rid}'")
+    api("server/defaults", {})  # Changes nothing and tells the loops, which SQL does not.
     closed(busy)
     api("files/" + held, status=410)
     print("✓ Pending follow-up wins a simultaneous close and keeps the original file", flush=True)
@@ -418,9 +415,7 @@ def exercise(h, project, fresh):
     orphan.write_text("left")
     for p in (orphan, store / old["id"]):
         os.utime(p, (time.time() - 7200,) * 2)
-    until = time.monotonic() + 40
-    while (orphan.exists() or (store / old["id"]).exists()) and time.monotonic() < until:
-        time.sleep(.5)
+    until(lambda: not (orphan.exists() or (store / old["id"]).exists()), timeout=40)
     assert not orphan.exists() and not (store / old["id"]).exists()
     assert (store / mine["id"]).exists()
     print("✓ Unsent files go after a week; one from today stays", flush=True)

@@ -522,7 +522,10 @@ async fn frozen_documents_cannot_change(c: Case) {
         json!({"action": "save_document", "number": 2, "revision": 1, "body": "third body"}),
     )
     .await;
-    assert!(!r.ok && r.text.contains("Read it again"), "{r:?}");
+    assert!(
+        !r.ok && r.text.contains("apply your change to it again"),
+        "{r:?}"
+    );
     let history: Vec<(i32, String)> =
         sqlx::query_as("SELECT revision,body FROM document_revisions ORDER BY revision")
             .fetch_all(&c.app.db)

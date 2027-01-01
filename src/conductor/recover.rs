@@ -55,31 +55,24 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
         .bind(inputs)
         .execute(&mut *tx)
         .await?;
-    // A step that keeps taking the server down ends the work.
-    let stopped: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE runs SET status='blocked',crashes=next_crash(crashes,started_at),restarts=restarts+1,
-            finished_at=now(),interrupted=true,progress=$2
-         WHERE parent_run IS NOT NULL AND status='running' AND NOT cancel_requested
-           AND next_crash(crashes,started_at)>=$1 RETURNING parent_run",
-    )
-    .bind(crate::resume::MOST)
-    .bind(STOPPED)
-    .fetch_all(&mut *tx)
-    .await?;
+    // A step that keeps taking the server down ends the work with it.
     sqlx::query(
-        "UPDATE runs SET status='blocked',finished_at=now(),interrupted=true,progress=$2
-         WHERE id=ANY($1) AND status IN ('queued','running')",
-    )
-    .bind(stopped)
-    .bind(STOPPED)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE runs SET status='queued',crashes=next_crash(crashes,started_at),restarts=restarts+1,
-            held=NULL,progress=$1
-         WHERE parent_run IS NOT NULL AND status='running' AND NOT cancel_requested",
+        "WITH cut AS (
+            SELECT x.id,x.parent_run,a.* FROM runs x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
+            WHERE x.parent_run IS NOT NULL AND x.status='running' AND NOT x.cancel_requested
+         ), work AS (
+            UPDATE runs SET status='blocked',finished_at=now(),interrupted=true,progress=$2
+            WHERE id IN (SELECT parent_run FROM cut WHERE verdict='stopped') AND status IN ('queued','running')
+         )
+         UPDATE runs r SET crashes=cut.crashes,restarts=restarts+1,held=NULL,
+            status=CASE cut.verdict WHEN 'stopped' THEN 'blocked' ELSE 'queued' END,
+            finished_at=CASE cut.verdict WHEN 'stopped' THEN now() END,
+            interrupted=cut.verdict='stopped' OR interrupted,
+            progress=CASE cut.verdict WHEN 'stopped' THEN $2 ELSE $1 END
+         FROM cut WHERE cut.id=r.id",
     )
     .bind(RESTARTED)
+    .bind(STOPPED)
     .execute(&mut *tx)
     .await?;
     // A cancel that never reached its step ends here, with its envelope.

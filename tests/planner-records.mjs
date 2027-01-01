@@ -1,13 +1,10 @@
-// Run with python3 -B tests/integration.py --planner-records --planner-browser
+// Run with python3 -B tests/integration.py --planner-records
 import { strict as assert } from 'node:assert'
-import { createRequire } from 'node:module'
-import { existsSync } from 'node:fs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, feature, spec] = process.argv.slice(2)
 const url = 'http://127.0.0.1:' + port + '/?project=' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args:['--disable-dev-shm-usage','--disable-gpu'] })
+const browser = await launch()
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 } })
   page.setDefaultTimeout(7500)

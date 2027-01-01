@@ -5,12 +5,13 @@ import json
 import re
 from pathlib import Path
 import subprocess
-import time
 import uuid
 
 from fixture_marks import STOPPED, halted
 import ops_admin
+import suites
 import testbox
+from waiting import ended, until
 
 # A scripted lead in the disposable Codex copy. Each plan is a list of steps
 # for `fixture_marks.Inventory`: operations up to the first that fails, then
@@ -81,13 +82,15 @@ def repository(path):
 
 
 def install(h):
+    suites.needs_history()  # It checks for an update of this checkout.
     testbox.install(h)
     ops_admin.provider(h)
     fake = Path(h.env["SF_CODEX"])
     ops_admin.private_copy(fake, fake, 'answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"', PLANNER)
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     api, sql = h.request, h.sql
     home = h.fixture_home.parent
     repos = home / "Repos"
@@ -108,16 +111,12 @@ def exercise(h, root):
         (h.fixture_home / "fleet-plans.json").write_text(json.dumps(plans))
 
     def wait(run, expected):
-        for _ in range(3000):
-            turns = api("ops?conversation_id=" + run["conversation_id"])["turns"]
-            row = next(t for t in turns if t["id"] == run["id"])
-            if row["status"] not in ("queued", "running"):
-                if expected == "refused":
-                    return halted(row)
-                assert expected is None or row["status"] == expected, row
-                return row
-            time.sleep(.04)
-        raise AssertionError(row)
+        row = ended(lambda: next(t for t in api("ops?conversation_id=" + run["conversation_id"])["turns"]
+                                 if t["id"] == run["id"]), timeout=120)
+        if expected == "refused":
+            return halted(row)
+        assert expected is None or row["status"] == expected, row
+        return row
 
     def ask(request, expected="complete"):
         return wait(api("ops/runs", {"prompt": request, "request_id": str(uuid.uuid4())}), expected)
@@ -230,10 +229,7 @@ def exercise(h, root):
     run = api(f"projects/{pid}/runs", dict(role="ADM", kind="ask", prompt=check, setup=True,
               selection={"provider": "codex", "workload": "question"}, request_id=str(uuid.uuid4())))
     held, release = (h.fixture_home / name for name in ("fleet-held", "fleet-release"))
-    for _ in range(500):
-        if held.exists():
-            break
-        time.sleep(.025)
+    until(lambda: held.exists())
     assert held.exists()
     held.unlink()
     sql(f"""UPDATE project_environments SET revision=revision+1, live_drive='test -s README.md'
@@ -299,11 +295,8 @@ def exercise(h, root):
     def turn(project, prompt):
         # The fake lead answers nothing outside DevOps; the host's words are set below.
         run = api(f"projects/{project}/runs", {"kind": "ask", "prompt": prompt})
-        for _ in range(500):
-            if sql(f"SELECT status FROM runs WHERE id='{run['id']}'") not in ("queued", "running"):
-                return run["id"]
-            time.sleep(.04)
-        raise AssertionError(run)
+        until(lambda: sql(f"SELECT status FROM runs WHERE id='{run['id']}'") not in ("queued", "running"))
+        return run["id"]
     stopped = turn(pid, "Summarize the parser")
     asking = turn(beta, "Plan the import")
     sql(f"UPDATE runs SET status='blocked',progress='The verify check failed: make test exited 2' WHERE id='{stopped}'")
@@ -321,19 +314,13 @@ def exercise(h, root):
     # --- Cancel another project's queued work from DevOps.
     plan("Cancel the queued beta work", kind="cancel", project="beta", hold=True)
     run = api("ops/runs", {"prompt": "Cancel the queued beta work", "request_id": str(uuid.uuid4())})
-    for _ in range(500):
-        if any(t["status"] == "running" for t in api("ops?conversation_id=" + run["conversation_id"])["turns"]
-               if t["id"] == run["id"]):
-            break
-        time.sleep(.04)
+    until(lambda: any(t["status"] == "running" for t in api("ops?conversation_id=" + run["conversation_id"])["turns"]
+               if t["id"] == run["id"]))
     # Several turns run at once: a cap of one keeps beta's turn queued behind DevOps.
     api("server/turns", {"turns": 1})
     queued = [api(f"projects/{beta}/runs", {"kind": "ask", "prompt": f"Queued behind DevOps {n}"})["id"] for n in range(4)]
     for one in queued:
-        for _ in range(100):
-            if sql(f"SELECT held FROM runs WHERE id='{one}'") == "Waiting for a free turn":
-                break
-            time.sleep(.05)
+        until(lambda: sql(f"SELECT held FROM runs WHERE id='{one}'") == "Waiting for a free turn")
     (h.fixture_home / "fleet-release").touch()
     done = wait(run, "complete")
     states = [sql(f"SELECT status FROM runs WHERE id='{one}'") for one in queued]
@@ -447,22 +434,22 @@ def exercise(h, root):
     plan(goal, [{**command, "command": 'sudo -n pacman -S probe && touch "$SF_BOX_ROOT/started"; '
                  'timeout 30 sh -c \'until test -e "$SF_BOX_ROOT/finish"; do sleep .1; done\''}, "Installed."])
     run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
-    box.until(lambda: (guest / "started").exists(), "idle command to start")
+    until(lambda: (guest / "started").exists(), "idle command to start")
     assert sql(state) == "idle" and box.owner()["box"]["look"] is None
     loan = testbox.request_box(box, "local")
     testbox.swept(box)
     assert not box.lease() and sql(f"SELECT status FROM box_queue WHERE run_id='{loan}'") == "waiting"
     (guest / "finish").touch()
     assert "Done." in wait(run, "complete")["answer"]
-    box.until(lambda: box.lease() == "held", "the waiting loan")
+    until(lambda: box.lease() == "held", "the waiting loan")
     assert sql(f"SELECT reference::text LIKE '%probe%' FROM test_boxes WHERE machine_id='{rolling}'") == "t"
     print("✓ An idle command holds off a waiter and takes a fresh reference before the loan", flush=True)
 
-    until = sql(f"SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id='{rolling}'")
+    due = sql(f"SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id='{rolling}'")
     plan("Try a command on loan", [command, "Finished."])
-    assert until + " UTC" in ask("Try a command on loan")["answer"]
+    assert due + " UTC" in ask("Try a command on loan")["answer"]
     for op in ("accept", "recheck"):
-        assert until in api(owner + "/" + op, {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
+        assert due in api(owner + "/" + op, {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
     print("✓ A loan refuses repairs with its end time", flush=True)
 
     def wake(goal, actions, project=None, login="local", expected="complete"):
@@ -478,8 +465,11 @@ def exercise(h, root):
               to_project,to_role,owner_login,kind,body,wake)
             SELECT gen_random_uuid(),'Repair',1,'{project or pid}','{source}',id,{to},'{login}',
                'request','FLEET_WAKE {goal}',true FROM c RETURNING id""").splitlines()[0]
+        # SQL tells the loops nothing. On their slow timer the message and the
+        # host's own recheck, due a minute after the return, would meet.
+        api("server/defaults", {})
         row = f"FROM runs WHERE role_message='{message}'"
-        box.until(lambda: sql("SELECT status " + row) not in ("", "queued", "running"), goal, 45)
+        until(lambda: sql("SELECT status " + row) not in ("", "queued", "running"), goal, 45)
         answer = sql("SELECT answer " + row)
         assert sql("SELECT status " + row) == "complete", (goal, answer, sql("SELECT progress " + row))
         assert answer.endswith(STOPPED) == (expected == "refused"), (goal, answer)
@@ -498,13 +488,13 @@ def exercise(h, root):
     plan("Owner approves release", [release, "Released."])
     api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": qid, "version": 1, "choice": 0}]})
     answered = f"FROM runs r JOIN question_answers a ON a.run_id=r.id WHERE a.asked_run=(SELECT run_id FROM questions WHERE id='{qid}')"
-    box.until(lambda: sql("SELECT r.status " + answered) not in ("", "queued", "running"), "the owner's answer")
+    until(lambda: sql("SELECT r.status " + answered) not in ("", "queued", "running"), "the owner's answer")
     reply = sql("SELECT r.answer " + answered)
     assert "Ended the lease" in reply, reply
     assert sql("SELECT r.role_message IS NOT NULL " + answered) == "t"
     print("✓ Only the owner's yes lets message-woken DevOps end the loan", flush=True)
     sql(f"UPDATE runs SET status='complete',finished_at=now() WHERE id='{loan}'")
-    box.until(lambda: not box.lease() and sql(state) == "needs_look", "withheld return", 100)
+    until(lambda: not box.lease() and sql(state) == "needs_look", "withheld return", 100)
     assert sql(f"SELECT project_id FROM box_blocks WHERE machine_id='{rolling}' AND closed_at IS NULL") == pid
     leftover = home / "after-return"
 
@@ -530,7 +520,7 @@ def exercise(h, root):
               "selection": {"provider": "codex", "workload": "question"}}, remote=h.USER)
     def adm():
         return api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][0]
-    box.until(lambda: adm()["status"] not in ("queued", "running"), goal)
+    until(lambda: adm()["status"] not in ("queued", "running"), goal)
     assert halted(adm()) and "unassigned test box" in adm()["answer"], adm()["answer"]
     assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{rolling}'")
     print("✓ Seeing an unassigned guest does not let another admin configure it", flush=True)
@@ -624,7 +614,7 @@ def exercise(h, root):
     goal = "Interrupt an idle repair"
     plan(goal, [{**command, "command": 'touch "$SF_BOX_ROOT/repair-started"; sleep 15'}, "Interrupted."])
     run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
-    box.until((guest / "repair-started").exists, "the command to reach the guest")
+    until((guest / "repair-started").exists, "the command to reach the guest")
     h.crash()
     h.launch()
     assert sql(f"SELECT state FROM machine_commands WHERE run_id='{run['id']}'") == "lost"

@@ -1,4 +1,4 @@
-"""Run via python3 -B tests/integration.py --native-steering --native-units.
+"""Run via python3 -B tests/integration.py --native-steering.
 
 The two installed CLI harnesses perform real inspection and editing. Model
 replies, token counts, planning forecast and reserve headers are scripted.

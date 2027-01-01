@@ -329,11 +329,6 @@ pub(crate) async fn save(
         return super::ok();
     }
     let saved = Policies::resolve(own, global);
-    if saved != edit.expected.policies {
-        return Err(conflict(
-            "Delivery defaults changed. Review the current choices before saving.",
-        ));
-    }
     edit.defaults.validate()?;
     saved_helpers(&mut tx, &edit.defaults, &saved, Some(project), &login).await?;
     if edit.defaults == Own::default() {
@@ -362,7 +357,9 @@ pub(crate) async fn save(
 #[serde(deny_unknown_fields)]
 pub(crate) struct GlobalEdit {
     user: String,
-    expected: Policies,
+    /// Earlier clients send what they showed. The last save wins.
+    #[serde(default, rename = "expected")]
+    _expected: serde::de::IgnoredAny,
     defaults: Own,
 }
 
@@ -381,11 +378,6 @@ pub(crate) async fn save_global(
         return super::ok();
     }
     let saved = Policies::resolve(Own::default(), own);
-    if saved != edit.expected {
-        return Err(conflict(
-            "Delivery defaults changed. Review the current choices before saving.",
-        ));
-    }
     edit.defaults.validate()?;
     saved_helpers(&mut tx, &edit.defaults, &saved, None, &login).await?;
     if edit.defaults == Own::default() {

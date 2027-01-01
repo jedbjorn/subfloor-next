@@ -4,47 +4,39 @@
 //! it was (src/resume.rs) and is never replayed; a step of reviewed work
 //! does the same (src/conductor).
 use crate::{
-    App,
+    App, Change,
     background::{News, Of},
     changes::{About, Live, What},
     environments::{advice, operations},
     history,
     marks::Grant,
-    outputs, resume,
+    outputs, resume, roles,
     runner::{self, Activity, Job},
     teammates,
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 use sqlx::FromRow;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-// Human prose also appears inside structured handoffs. Chat formatting and
-// the terminal question convention only belong on conversational replies.
-pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
 /// What every turn with a shell can do besides, on every harness.
 pub(crate) const WORK: &str = "Jobs run commands. Subagents take assignments. For a long command run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS in a detached sandbox copy of this checkout, keeping only logs and the result, and end your turn: the app watches it and brings you the result, a failure or a stall. A command of a minute or two you just run. sc job list, tail ID and kill ID show or stop a job. It does not count as dev verification.\n";
 /// For a live drive, which no job result can wake again.
 pub(crate) const NO_JOBS: &str =
     "No job result comes back after this turn: run what it needs yourself, not as a job.";
-/// How every role works (docs/interaction-posture.md): ordinary turns,
-/// DevOps and each delivery step read the same text. What only some roles
-/// need to hit their own target is given to those alone.
-const POSTURE: &str = include_str!("posture.md");
-/// For the roles that settle with the person how much to do: PLN, ADM and
-/// DevOps in chat. DEV builds the spec as written.
-pub(crate) const DEPTH: &str = include_str!("depth.md");
-/// What a good design does about data and load. PLN puts it in the spec and
-/// REV looks for it, in chat and in delivery.
-const DESIGN: &str = include_str!("design.md");
 /// For chats, where the person can answer.
-const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
+const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, and change nothing before a yes.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
 
 pub(crate) fn communication() -> String {
-    format!("{POSTURE}{COMMUNICATION}{}", crate::doc_context::guidance())
+    format!(
+        "{}{}{}",
+        roles::POSTURE,
+        roles::COMMUNICATION,
+        crate::doc_context::guidance()
+    )
 }
 
 // Private display data only. Keep it out of skill selection, the session
@@ -360,7 +352,7 @@ pub(crate) const LATER: &str = "Later: plan for it, do not build it now";
 
 /// An Ask's reach. The operating system keeps the files read-only
 /// (`runner::confine`), so this only says what will work.
-const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders. When the answer is a change, work it out and offer the Build.\n";
+const ASK: &str = "This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders. When the answer is a change, work it out and offer the Build.\n";
 /// How a turn gives the person a file.
 const OUTPUTS: &str = "A file for the person: write it in a temporary folder and give it with sc output publish FILE. Standalone HTML decks, Markdown, PNG, GIF, JPEG, WebP, MP4 or WebM. Link it as [label](filename). Do not publish sensitive content.\n";
 const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say a project admin can do it from their own ADM chat.\n";
@@ -528,10 +520,10 @@ async fn context(
                 None => format!("{NO_SETUP} Only the person's own message can start one.\n"),
             };
         }
-        "Subfloor. Role ADM. Task type ask. Production is off limits. Do not deploy, merge, push or access credentials.\n".into()
+        "Subfloor. Role ADM. Task type ask. Production is off limits. Do not deploy, merge, push or access credentials; only sc release publishes.\n".into()
     } else {
         format!(
-            "Subfloor. Role {}. Task type {}. Dev target {}. Production is off limits. Do not deploy, merge, push, access credentials or change files outside the working directory.\n",
+            "Subfloor. Role {}. Task type {}. Dev target {}. Production is off limits. Do not deploy, merge, push, access credentials or change files outside the working directory; only sc release publishes.\n",
             a.role, a.kind, a.dev
         )
     };
@@ -543,28 +535,8 @@ async fn context(
     }
     let duty_start = instructions.len();
     if a.kind == "ask" {
-        let duty = match a.role.as_str() {
-            "ADM" => {
-                "You own the project's floor: its environment, checks and repository health. Your question is what went wrong. Recovery comes before cleanup. Never disturb another worktree or unrelated changes; the server clears away worktrees of merged work itself. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. When asked to recheck a shared guest, use the listed host operation. Other shared host work belongs to DevOps."
-            }
-            "REV" => {
-                "You are the independent quality judge. Your question is what could go wrong. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking. Made-up data is the word example as a whole value (server.example, name@example.com, ghp_example0000): that is no leak."
-            }
-            "PLN" => {
-                "You think before the team builds. Ask the question that could delete or shrink the work. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
-            }
-            _ => {
-                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
-            }
-        };
-        instructions += duty;
+        instructions += &roles::asked(&a.role);
         instructions += ASK;
-        if matches!(a.role.as_str(), "PLN" | "ADM") {
-            instructions += DEPTH;
-        }
-        if matches!(a.role.as_str(), "PLN" | "REV") {
-            instructions += DESIGN;
-        }
         if advice_grant.is_some() {
             instructions += &if a.admin {
                 format!(
@@ -578,7 +550,7 @@ async fn context(
     } else {
         // Keep the same native DEV session across reviewed and direct work.
         // Only this turn's verification inputs and spec belong in the delta.
-        instructions += include_str!("delivery/developer.md");
+        instructions += &roles::developer();
         instructions += "Work in this checkout only. Do not commit; leave edits on disk. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
             instructions += "This Sprint has separate DEV turns. Do only the assigned work unit, on top of the earlier ones.\n";
@@ -1137,45 +1109,29 @@ async fn execute(
     {
         crate::components::prepare(app, machine).await;
     }
-    let mut job = Job {
-        closing: false,
-        bot_pr,
-        mixed: None,
-        inbox: None,
-        background: None,
-        marks: None,
-        profile: profile.clone(),
-        session: None,
-        repo: a.path.clone().into(),
-        worktree: tree.clone(),
-        kind: a.kind.clone(),
-        prompt: String::new(),
-        codex: app.cfg.codex.clone(),
-        claude: app.cfg.claude.clone(),
-        opencode,
+    let lead = crate::models::Lead {
         provider: a.provider.clone(),
         model: a.model.clone(),
         effort: a.effort.clone(),
+    };
+    let mut job = Job {
+        bot_pr,
+        profile: profile.clone(),
+        repo: a.path.clone().into(),
+        worktree: tree.clone(),
+        opencode,
         verify: (!ask && !a.verify.is_empty()).then_some(a.verify.clone()),
         named_checks,
         remote,
         packs: a.packs.clone(),
-        research: None,
-        lead_research: None,
-        records: None,
-        machines: None,
-        verifying: false,
-        browser: None,
-        questions: None,
-        commands: Default::default(),
-        scope: Vec::new(),
         full: a.files(app),
-        pictures: Vec::new(),
-        rules: None,
         author: crate::attribution::turn(&app.db, step.map_or(id, |s| s.id)).await?,
-        timeout: None,
-        test_files: None,
-        schema: None,
+        ..Job::bare(
+            (&app.cfg.codex, &app.cfg.claude),
+            &a.kind,
+            &lead,
+            String::new(),
+        )
     };
     // The one place a turn or a conducted step gets its command access.
     // YOLO work (the envelope's `yolo` flag; `id` is the envelope here) runs
@@ -1990,6 +1946,8 @@ async fn dispatch_inner(
     };
     let monitor = async {
         let (mut pending, mut commentary) = (None, None);
+        let mut news = app.events.subscribe();
+        let mut looked: Option<Instant> = None;
         loop {
             let note = tokio::select! {
                 // The runner owns the sole sender until it returns.
@@ -2011,6 +1969,12 @@ async fn dispatch_inner(
                             app.activity(Live { login: login.into(), project, turn });
                         }
                     }
+                    // Whether it may go on: once something changed, and now and then.
+                    let told = crate::loops::told(&mut news, |change| !matches!(change, Change::Activity(_)));
+                    if !told && looked.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+                        continue;
+                    }
+                    looked = Some(Instant::now());
                     if reviewed || job.named_checks.is_some() {
                         if crate::delivery::cancellation(app, id).await? {
                             // The runner stops the check and records its evidence before returning.

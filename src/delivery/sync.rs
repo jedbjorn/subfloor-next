@@ -334,23 +334,25 @@ impl Sprint<'_> {
     }
 }
 
-/// Queue approved work again with the merge its next step takes.
+/// Put reviewed work back in the queue with its plan as it now stands. What
+/// it asked, and the seal of an earlier approval, are over.
 pub(super) async fn requeue(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     plan: &Plan,
     line: &str,
-) -> Result<()> {
+) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,progress=$3
-         WHERE id=$1",
+        "UPDATE runs SET delivery=$2,status='queued',finished_at=NULL,review_fingerprint=NULL,
+            question=NULL,switch_requested=NULL,progress=$3
+         WHERE id=$1 AND NOT cancel_requested RETURNING id",
     )
     .bind(id)
     .bind(Json(plan))
     .bind(line)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+    .fetch_one(&mut **tx)
+    .await
+    .map(drop)
 }
 
 pub(super) const KEPT: &str = "Synced with the default branch. REV's approval stands.";
@@ -402,7 +404,7 @@ pub(crate) async fn follow(
     let moved = Moved::new(base, merge.tree, synced);
     let line = "The default branch moved. Queued to sync.";
     Ok(
-        if able && take_up(app, id, &round.tree, moved, line).await? {
+        if able && take_up(app, id, &round.tree, line, |plan| plan.follow_on(moved)).await? {
             Follow::Back
         } else if apart {
             Follow::Clean
@@ -427,12 +429,20 @@ pub(crate) async fn answered(app: &App, id: Uuid) -> Result<bool> {
         ..Synced::default()
     };
     let moved = Moved::new(&round.base, round.tree.clone(), synced);
-    take_up(app, id, &round.tree, moved, ANSWERED).await
+    take_up(app, id, &round.tree, ANSWERED, |plan| plan.follow_on(moved)).await
 }
 
-/// Queue approved work again with `moved` as its next step, where its
-/// approval of `tree` still stands and its worktree holds just that.
-async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> Result<bool> {
+/// Queue approved work again with what `change` puts in its plan as the next
+/// step. Only where its approval of `tree` still stands, nothing is merged,
+/// the chat has not moved on, the dev settings are the ones REV approved and
+/// its worktree holds just that tree.
+pub(super) async fn take_up(
+    app: &App,
+    id: Uuid,
+    tree: &str,
+    line: &str,
+    change: impl FnOnce(&mut Plan),
+) -> Result<bool> {
     let open = format!("SELECT r.delivery,r.worktree {}", ci::OPEN);
     let found = sqlx::query_as::<_, (Json<Plan>, String)>(&open)
         .bind(id)
@@ -457,7 +467,7 @@ async fn take_up(app: &App, id: Uuid, tree: &str, moved: Moved, line: &str) -> R
     else {
         return Ok(false);
     };
-    plan.follow_on(moved);
+    change(&mut plan);
     requeue(&mut tx, id, &plan, line).await?;
     card::take_back(&mut tx, id, &plan).await?;
     tx.commit().await?;

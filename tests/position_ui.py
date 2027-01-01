@@ -5,7 +5,7 @@ import subprocess
 from position import CLAUDE, Suite, noted
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     s = Suite(h, project)
     chat = s.ask("Settle the rounding. " + noted("In hand: the rounding table."), CLAUDE, role="DEV")
     cid = chat["conversation_id"]

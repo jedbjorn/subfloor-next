@@ -595,13 +595,24 @@ class Workspace {
     }
   }
 
-  async savePlan(kind: 'streams' | 'features' | 'docs' | 'flags' | 'split', body: unknown) {
+  private async readPlan() {
     const pid = this.project!.id
-    const saved = await api<{ id: string }>('/projects/' + pid + '/' + kind, body)
     const plan = await api<Plan>('/projects/' + pid + '/plan')
     if (pid !== this.project?.id) throw new Error('Project changed.')
-    this.plan = plan
+    return this.plan = plan
+  }
+
+  async savePlan(kind: 'streams' | 'features' | 'docs' | 'flags' | 'split', body: unknown) {
+    const saved = await api<{ id: string }>('/projects/' + this.project!.id + '/' + kind, body)
+    await this.readPlan()
     return saved.id
+  }
+
+  /** Change a card or flag over what is saved right now, which an open screen may not have yet. */
+  async editPlan<K extends 'features' | 'flags'>(kind: K, id: string, change: (live: Plan[K][number]) => object) {
+    const live = (await this.readPlan())[kind].find(item => item.id === id)
+    if (!live) throw new Error('This item is no longer there.')
+    return this.savePlan(kind, { id, ...change(live) })
   }
 
   getDoc(id: string) {

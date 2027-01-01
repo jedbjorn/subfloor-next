@@ -1,15 +1,12 @@
 // Run via integration.py --delivery-card with SF_SCREENSHOTS set: the question
 // in Check in, the chat and Review, and the Roadmap card, at desktop and phone.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, project, list] = process.argv.slice(2)
 const work = JSON.parse(list)
 const url = 'http://127.0.0.1:' + port
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const issues = []
 const fits = async (page, name) => {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' overflows')

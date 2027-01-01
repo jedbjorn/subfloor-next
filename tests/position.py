@@ -7,6 +7,7 @@ The cache clock is driven through chat_context.model_activity_at.
 import json
 from pathlib import Path
 import time
+from waiting import ended, until
 
 HARNESSES = {
     "claude": {"provider": "claude", "workload": "question", "model": "sonnet"},
@@ -49,14 +50,10 @@ class Suite:
                     cached_input_tokens AS cached FROM chat_closings WHERE conversation_id='{cid}') k"""))
 
     def closed(self, cid, status="done", count=1, timeout=40):
-        until = time.monotonic() + timeout
-        while time.monotonic() < until:
-            rows = self.closings(cid)
-            if len(rows) >= count and rows[-1]["status"] == status:
-                assert len(rows) == count, rows
-                return rows
-            time.sleep(.1)
-        raise AssertionError(f"closing turns of {cid}: {self.closings(cid)}")
+        rows = until(lambda: len(rows := self.closings(cid)) >= count and rows[-1]["status"] == status and rows,
+                     lambda: f"closing turns of {cid}: {self.closings(cid)}", timeout)
+        assert len(rows) == count, rows
+        return rows
 
     def shown(self, cid):
         """What a person sees of the chat."""
@@ -68,7 +65,7 @@ class Suite:
         self.sql(f"UPDATE chat_context SET model_activity_at=now()-interval '{minutes} minutes' WHERE conversation_id='{cid}'")
 
 
-def check(h, project, fresh, root):
+def check(h, project, fresh):
     s = Suite(h, project)
     api, sql, url, pid = s.api, s.sql, s.url, project["id"]
     # Two planners at once: a new chat can start beside a busy one.
@@ -228,10 +225,7 @@ def check(h, project, fresh, root):
     # 8. A restart in the middle runs it again.
     cut = s.ask(noted(note, wait=4))
     s.press()
-    until = time.monotonic() + 20
-    while s.closings(cut["conversation_id"])[-1]["status"] != "running":
-        assert time.monotonic() < until
-        time.sleep(.1)
+    until(lambda: s.closings(cut["conversation_id"])[-1]["status"] == "running", timeout=20)
     h.stop()
     h.launch()
     s.closed(cut["conversation_id"])
@@ -247,13 +241,7 @@ def check(h, project, fresh, root):
     profile = Path(api("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
     started = api(url + "/runs", {"kind": "ask", "prompt": "repeat context", "role": "PLN"}, remote=h.USER)
-    until = time.monotonic() + 40
-    while True:
-        row, = api("state?conversation=" + started["conversation_id"], remote=h.USER)["runs"]
-        if row["status"] not in ("queued", "running"):
-            break
-        assert time.monotonic() < until
-        time.sleep(.2)
+    row = ended(lambda: api("state?conversation=" + started["conversation_id"], remote=h.USER)["runs"][0])
     assert row["status"] == "complete" and STOPPED not in row["answer"], row
     assert "Quick fix #" not in row["answer"].split("Current operator request:")[0], row["answer"]
     print("✓ Another role, and another person, never see the note", flush=True)

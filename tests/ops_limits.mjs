@@ -1,10 +1,8 @@
-// Run only through integration.py --ops-limits-ui on the disposable local host.
+// Run only through integration.py --ops-limits on the disposable local host.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, host, login, portFile } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -12,10 +10,7 @@ const desktop = { width: 1280, height: 900 }
 const phone = { width: 390, height: 844 }
 const servers = []
 const issues = []
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 
 async function open(url) {
   const page = await browser.newPage({ viewport: desktop, reducedMotion: 'reduce' })

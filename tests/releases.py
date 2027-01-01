@@ -15,6 +15,7 @@ import git_push
 import packs
 import pr_watch
 import testbox
+from waiting import until
 
 REPO = git_push.REPO
 PLAN = {
@@ -111,18 +112,6 @@ def exercise(h, project, fresh):
     def last():
         return releases()["releases"][0]
 
-    def until(check, what, timeout=60):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            found = check()
-            if found:
-                return found
-            time.sleep(0.1)
-        row = last()
-        print(json.dumps(row), api("releases/" + row["id"])["log"][-3000:])
-        print("\n".join((root / "daemon.log").read_text(errors="replace").splitlines()[-25:]), flush=True)
-        raise AssertionError("timed out waiting for " + what)
-
     def reaches(status, timeout=60):
         return until(lambda: (r := last())["status"] == status and r, status, timeout)
 
@@ -204,10 +193,7 @@ def exercise(h, project, fresh):
     assert part["delivered"] == {"left": "Negative numbers"} and "Shipped with it: Feature #1\n" in log, (part, log)
     # Afterwards, on its own, the server clears away what the work left.
     log = Path(h.state) / "releases" / sql("SELECT id FROM releases WHERE version='1.0.0' AND status='published'") / "log"
-    end = time.monotonic() + 30
-    while "Cleaned up after the release: " not in log.read_text():
-        assert time.monotonic() < end, log.read_text()
-        time.sleep(0.1)
+    until(lambda: "Cleaned up after the release: " in log.read_text(), lambda: log.read_text())
     assert "Not cleaned" not in log.read_text(), log.read_text()
     assert release["body"].startswith(notes + "\n\n---\n") and release["prerelease"] is False, release["body"]
     assert git("rev-parse", "refs/tags/v1.0.0") == tip and release["target_commitish"] == tip

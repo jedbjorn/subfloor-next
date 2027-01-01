@@ -1,14 +1,14 @@
-"""Only run via integration.py --ops-limits-ui: the owner's tap on a machine,
+"""Only run via integration.py --ops-limits: the owner's tap on a machine,
 and DevOps as another project admin sees it."""
 import json
 import subprocess
 from pathlib import Path
 
 import ops_limits
-from ops_limits import install  # noqa: F401  the same stand-ins
 
 
-def exercise(h, root):
+def exercise(h):
+    root = h.repo
     api, ops = h.request, ops_limits.Ops(h)
     project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})
     path = root.parent / "fresh"

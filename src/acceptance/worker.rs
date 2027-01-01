@@ -2,11 +2,13 @@ use super::{CHANGED, Head, lock, mismatch};
 use crate::{
     App, environments,
     github::acceptance as github,
+    loops::{AGAIN, REST},
     runner::{
         acceptance::{self, Snapshot},
         checks,
         dev::{Machine, Remote},
     },
+    scheduler::LOOK,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -23,14 +25,14 @@ const STALE: &str = "Access, approval, GitHub or dev settings changed during the
 pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE acceptance_checks a SET crashes=n.crashes,
-        finished_at=CASE WHEN cancel_requested OR n.crashes>=$2 THEN clock_timestamp() END,
-        status=CASE WHEN cancel_requested THEN 'cancelled' WHEN n.crashes>=$2 THEN 'blocked' ELSE 'queued' END,
-        detail=CASE WHEN cancel_requested THEN 'Cancelled.' WHEN n.crashes>=$2 THEN $1 ELSE 'Continues after a restart.' END
-        FROM (SELECT id,crashes+(SELECT NOT clean FROM server_alive)::int AS crashes FROM acceptance_checks) n
-        WHERE n.id=a.id AND a.status='running'",
+        finished_at=CASE WHEN n.verdict<>'again' THEN clock_timestamp() END,
+        status=CASE n.verdict WHEN 'cancelled' THEN 'cancelled' WHEN 'stopped' THEN 'blocked' ELSE 'queued' END,
+        detail=CASE n.verdict WHEN 'cancelled' THEN 'Cancelled.' WHEN 'stopped' THEN $1 ELSE 'Continues after a restart.' END
+        FROM (SELECT x.id,v.* FROM acceptance_checks x,after_restart(x.crashes,NULL,x.cancel_requested) v
+            WHERE x.status='running') n
+        WHERE n.id=a.id",
     )
     .bind(INTERRUPTED)
-    .bind(crate::resume::MOST)
     .execute(&app.db)
     .await?;
     Ok(())
@@ -91,7 +93,7 @@ async fn watch_check(db: &PgPool, check: &Check) -> Result<()> {
 // The single integration worker can run other checks while the host
 // repairs a guest. When the repair finishes, execute the usual authorization
 // and HEAD checks, even if the repair failed or the tag was withdrawn.
-pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx::Result<bool> {
+pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Result<Duration> {
     let check = sqlx::query_as::<_, Check>(
         "UPDATE acceptance_checks SET status='running',detail='Confirming the integrated commit…'
         WHERE id=(SELECT a.id FROM acceptance_checks a WHERE a.status='queued'
@@ -105,7 +107,15 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
     )
     .fetch_optional(&app.db)
     .await?;
-    let Some(check) = check else { return Ok(false) };
+    let Some(check) = check else {
+        // One that waits for its box to be looked after.
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM acceptance_checks WHERE status='queued')",
+        )
+        .fetch_one(&app.db)
+        .await?;
+        return Ok(if waits { LOOK } else { REST });
+    };
     app.private_changed(&check.login);
     let interrupted = async {
         if !*shutdown.borrow() {
@@ -116,7 +126,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
     let result = tokio::select! {
         biased;
         // The row stays as it is: `recover` queues it again.
-        _=interrupted=>return Ok(true),
+        _=interrupted=>return Ok(AGAIN),
         result=watch_check(&app.db,&check)=>result,
         result=check.perform(app, &measured)=>result,
     };
@@ -147,7 +157,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
         .await?;
     }
     super::queue_changed(app, &check.login, None).await?;
-    Ok(true)
+    Ok(AGAIN)
 }
 
 impl Check {

@@ -47,8 +47,8 @@
     busy = true
     error = ''
     try {
-      const { id, revision, title, summary, criteria, blockers, decisions, stream_id } = card
-      await ws.savePlan('features', { id, revision, title, summary, criteria, blockers, decisions, stream_id, status })
+      await ws.editPlan('features', card.id, ({ title, summary, criteria, blockers, decisions, stream_id }) =>
+        ({ title, summary, criteria, blockers, decisions, stream_id, status }))
     } catch (e) { error = message(e) }
     finally { busy = false }
   }

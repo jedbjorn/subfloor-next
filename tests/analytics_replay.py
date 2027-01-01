@@ -10,7 +10,12 @@ import subprocess
 import analytics_case as case
 
 
-def exercise(h, root):
+def prepare(repo):
+    case.seed(repo)
+
+
+def exercise(h):
+    root = h.repo
     assert case.FIREFOX, "Firefox is needed to capture the real dashboard"
     project = h.request("projects", {"name": "Subfloor Manager", "path": str(root), "verify": case.CHECK})
     pid = project["id"]

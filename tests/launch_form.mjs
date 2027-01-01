@@ -1,7 +1,8 @@
-// The launch form a role opens, in a browser. Run by integration.py --launch-form-ui.
+// The launch form a role opens, in a browser. Run by integration.py --launch-form.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { writeFileSync } from 'node:fs'
+import { settled, until } from './page.mjs'
 
 export async function launchForm(page, url, data, shot) {
   const { say, chats } = data
@@ -40,7 +41,7 @@ export async function launchForm(page, url, data, shot) {
       } else assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), name + suffix + ' scrolls sideways')
       for (const value of ['Light', 'Dark']) {
         await theme(value)
-        await page.waitForTimeout(350)
+        await settled(page)
         if (dialog) await controls(page)
         await shot(name + suffix + '-' + value.toLowerCase())
       }
@@ -307,7 +308,7 @@ export async function launchForm(page, url, data, shot) {
   }
   await post('projects/' + data.project + '/runs', { kind: 'ask', conversation_id: chats.pln, prompt: say.again, request_id: crypto.randomUUID() })
   const waits = async () => (await (await page.request.get(url + '/api/check-in')).json()).launches?.length ?? 0
-  for (let i = 0; !await waits() && i < 80; i++) await page.waitForTimeout(250)
+  await until(waits, 'the form to wait in Check in', 20000)
   await page.getByRole('button', { name: /^Check in/ }).click()
   const item = page.locator('article').filter({ hasText: 'Sprint ready to start' })
   await item.waitFor()
@@ -315,8 +316,7 @@ export async function launchForm(page, url, data, shot) {
   await looks('check-in-form')
   await item.getByRole('button', { name: 'Look at it' }).click()
   await card.waitFor()
-  for (let i = 0; await waits() && i < 40; i++) await page.waitForTimeout(250)
-  assert.equal(await waits(), 0, 'seen in the chat')
+  await until(async () => !await waits(), 'the form to be seen in the chat')
   assert.equal(await launched(), 4)
   console.log('✓ A form nobody watched waits in Check in until the person looks at it')
 
@@ -338,7 +338,7 @@ export async function launchForm(page, url, data, shot) {
   await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
   await sprint.getByLabel('Acceptance criteria').fill('The PDF lists the total.')
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
-  while (!sent) await page.waitForTimeout(50)
+  await until(() => sent, 'the sprint to be sent')
   assert.equal(sent.merge_approved, null)
   await page.unroute('**/api/projects/*/runs')
   await page.keyboard.press('Escape')

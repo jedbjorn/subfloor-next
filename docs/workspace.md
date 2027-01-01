@@ -327,7 +327,7 @@ In an Ask, Build or Sprint the agent can update project records with your permis
 
 ### Flags
 
-A flag is a problem that outlives the task that met it. Its title says in plain words what goes wrong. It belongs to a stream, through its feature or on its own, and says who is next: you, an agent, or something outside the project. The **Flags** page opens on **For you**. Flags from before sit under **For agents**, those without a stream under **Unassigned**, and PLN files them as it meets them.
+A flag is a problem that outlives the task that met it. Its title says in plain words what goes wrong. It belongs to a stream, through its feature or on its own, and says who is next: you, an agent, or something outside the project. Choose **Raise flag** on a feature, or ask an agent. The **Flags** page opens on **For you**. Flags from before sit under **For agents**, those without a stream under **Unassigned**, and PLN files them as it meets them.
 
 - When PLN plans in a stream, it gets the open flags there and takes in what fits. DEV gets the flags of the feature it builds in. Each checks first that the flag is still true.
 - DEV, REV and ADM report a flag as fixed or as a duplicate, with the proof. PLN closes it, and at the end of a sprint settles what the review raised and what is left in the stream. You can close or reopen any flag yourself.

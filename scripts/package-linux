@@ -66,10 +66,9 @@ install -m 644 "$web"/help/{admin,delivery,jobs,models,tailscale,workspace}.html
 install -m 644 "$web"/servers/{index.html,style.css,servers.js} "$web_dest/servers/"
 install -m 644 "$web"/licenses/{md-converter,inter,jetbrains-mono}.txt "$web_dest/licenses/"
 install -m 644 web/public/mark.svg "$base/web/public/"
-mkdir -p "$base/docs"/{preview,research,brand}
+mkdir -p "$base/docs"/{preview,brand}
 install -m 644 docs/brand/readme-banner.png "$base/docs/brand/"
-install -m 644 docs/site-url.txt docs/{API,README,admin,capabilities,delivery,interaction-posture,jobs,models,requirements,start,verification,tailscale,workflows,workspace}.md docs/{feature-guide,sprint-sample,thinking}.html "$base/docs/"
-install -m 644 docs/research/{v1-feature-parity,role-posture}.md "$base/docs/research/"
+install -m 644 docs/site-url.txt docs/{API,README,admin,delivery,interaction-posture,jobs,models,requirements,start,tailscale,workflows,workspace}.md docs/{feature-guide,sprint-sample,thinking}.html "$base/docs/"
 install -m 644 docs/preview/*.png "$base/docs/preview/"
 # The two paths share identical PNGs inside the archive only.
 for image in "$web"/guide/preview/*.png; do

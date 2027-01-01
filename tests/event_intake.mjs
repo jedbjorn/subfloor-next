@@ -1,18 +1,14 @@
-// Driven by integration.py --event-intake-ui. Only the private fixtures receive requests.
+// Driven by integration.py --event-intake. Only the private fixtures receive requests.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { openHelp } from './help.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, phase, payload] = process.argv.slice(2)
 const { project, repo, owner, member, repository, repoId, installation, revision, run, conversation } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const admin = '/?project=' + project + '&tab=admin&admin=Maintenance'
 const endpoint = origin + '/api/projects/' + project + '/maintenance/events'
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu',
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] })
+const browser = await launch('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop, serviceWorkers: 'block' })

@@ -1,7 +1,6 @@
 """Public sprint records on integration.py's disposable server and fake providers."""
 import json
 import subprocess
-import sys
 import uuid
 
 from fixture_delivery import DOCS, SPEC
@@ -100,13 +99,9 @@ def exercise(h, project):
 
     # Fill all eight active slots and all 32 KiB. Historical specs must never
     # consume either limit, or appear among the linked inputs on future runs.
-    if "--planner-browser" in sys.argv:
-        subprocess.run(["node", "tests/planner-records.mjs", str(h.port), pid, feature, spec_id], check=True)
-        successor, = [d for d in plan()["docs"] if d["title"] == "Next addition spec"]
-        successor_id = successor["id"]
-    else:
-        successor_id = request(docs, {**draft, "title":"Next addition spec", "body":"New acceptance",
-                                      "frozen":True}, remote=h.USER)["id"]
+    subprocess.run(["node", "tests/planner-records.mjs", str(h.port), pid, feature, spec_id], check=True)
+    successor, = [d for d in plan()["docs"] if d["title"] == "Next addition spec"]
+    successor_id = successor["id"]
     successor = document(successor_id)
     assert not successor["frozen"] and successor["feature_id"] == feature and successor["kind"] == "spec"
     assert successor["body"] == "New acceptance" and document(spec_id) == spec

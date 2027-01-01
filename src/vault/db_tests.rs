@@ -409,21 +409,21 @@ async fn edits_are_audited_and_checked(c: Case) {
     let clash = v.edit(b, 1, rename("ALPHA"), true).await.err().unwrap();
     assert_eq!(routes::failure(clash).0, axum::http::StatusCode::CONFLICT);
     assert_eq!(revision(&c, b).await, 1);
-    // A stale revision is refused; the current one wins once.
+    // The last edit wins, whatever revision it was read at.
     let done = v.edit(a, 1, rename("Alpha 2"), true).await.ok().unwrap();
     assert_eq!(done["revision"], 2);
-    assert!(stale(v.edit(a, 1, rename("Alpha 3"), false).await));
-    let stale_err = v.edit(a, 1, rename("Alpha 3"), false).await.err().unwrap();
-    assert_eq!(
-        routes::failure(stale_err).0,
-        axum::http::StatusCode::CONFLICT
-    );
-    // A rotate also moves the revision, so an edit based on older data loses.
+    let done = v.edit(a, 1, rename("Alpha 3"), false).await.ok().unwrap();
+    assert_eq!(done["revision"], 3);
+    // Another base URL sends the key elsewhere: that needs what is there now.
+    let moved = Edit {
+        base_url: Some("https://two.example.test/v1".into()),
+        ..Edit::default()
+    };
+    assert!(stale(v.edit(a, 1, moved, false).await));
     v.rotate(a, 1, "sk-test-edit-a2", None, providers::find, false)
         .await
         .ok()
         .unwrap();
-    assert!(stale(v.edit(a, 2, rename("Alpha 3"), false).await));
     assert!(matches!(
         v.edit(Uuid::new_v4(), 1, rename("x"), false).await,
         Err(Failure::Refused(Refused::Missing))
@@ -433,7 +433,7 @@ async fn edits_are_audited_and_checked(c: Case) {
         .await;
     assert_eq!(
         events,
-        "create:false,create:false,create:false,edit:true,rotate:false"
+        "create:false,create:false,create:false,edit:true,edit:false,rotate:false"
     );
 }
 

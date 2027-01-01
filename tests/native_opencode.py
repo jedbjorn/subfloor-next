@@ -16,9 +16,9 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 
 import native_clean
+from waiting import until
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "office-8107"
@@ -110,7 +110,7 @@ def check(*, questions=False, continuity_only=False):
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
-                 "tests/integration.py", "tests/suites.py", "tests/scratch.py",
+                 "tests/integration.py", "tests/scenes.py", "tests/suites.py", "tests/scratch.py", "tests/waiting.py",
                  "tests/native_clean.py", "tests/live_opencode.py", "tests/live_support.py"]
         if questions:
             files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_marks.py", "tests/fixture_steps.py", "tests/fixture_questions.py"]
@@ -692,10 +692,7 @@ def vault_checks(h, repo):
     LIVE.set()
     streamed = h.wait_for(held, "complete")
     assert streamed["answer"] == FIRST_PART + " by region."
-    until = time.monotonic() + 5
-    while replay(h, token) != 401 or replay_tools(h, tools_token) != 401:
-        assert time.monotonic() < until, "a run token outlived its run"
-        time.sleep(.1)
+    until(lambda: not (replay(h, token) != 401 or replay_tools(h, tools_token) != 401), "a run token outlived its run", timeout=5)
     print("✓ OpenCode held only the run token and the forwarder URL, streamed incrementally; the token died with the run")
 
     # Rotation applies to the next request without a restart.
@@ -937,10 +934,7 @@ def continuity(h, repo):
         assert row["conversation_id"] == run["conversation_id"]
         assert len(requests) == count, ("unexpected provider request count", len(requests))
         assert all(private for _, _, private in requests), "ACP process missing or sharing the host temp mount"
-        until = time.monotonic() + 5
-        while opencode_processes():
-            assert time.monotonic() < until, "client stayed alive after the turn"
-            time.sleep(.05)
+        until(lambda: not (opencode_processes()), "client stayed alive after the turn", timeout=5)
         return row
 
     def activity():
@@ -986,10 +980,7 @@ def continuity(h, repo):
     assert activity() == quiet and binding(first) == original
     requests.clear()
     delegated = ask(ASSIGN, cid)
-    until = time.monotonic() + 20
-    while h.sql(f"SELECT running,outstanding FROM subagent_activity WHERE work_id='{delegated['id']}'") != "0|1":
-        assert time.monotonic() < until, "no queued assignment"
-        time.sleep(.1)
+    until(lambda: h.sql(f"SELECT running,outstanding FROM subagent_activity WHERE work_id='{delegated['id']}'") == "0|1", "no queued assignment", timeout=20)
     assert not any(COUNT in str(r["messages"]) and ASSIGN not in str(r["messages"]) for r, _, _ in requests)
     CAPACITY.write_text("1")
     second = finish(delegated, True, 4)

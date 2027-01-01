@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import time
 import uuid
 
 import communication
@@ -12,6 +11,7 @@ from doc_urls import docs_url, site_base
 import opencode
 import ops_admin
 import ops_server
+from waiting import ended
 
 SKILL = "subfloor-docs"
 MARKER = "$subfloor-docs · Public reference only"
@@ -39,7 +39,7 @@ def prompts(h):
     return communication.seen(h)
 
 
-def before_project(h):
+def before(h):
     # The binary should be equally useful with no repository, service or login.
     def cli(*args, valid=True):
         result = subprocess.run([h.ROOT / "scripts/subfloor", "cli", "docs", *args],
@@ -114,15 +114,10 @@ def before_project(h):
 
     def ops(prompt, **extra):
         run = h.request("ops/runs", {"prompt": prompt, "request_id": str(uuid.uuid4()), **extra})
-        for _ in range(250):
-            chat = h.request("ops?conversation_id=" + run["conversation_id"])
-            turn = next(t for t in chat["turns"] if t["id"] == run["id"])
-            if turn["status"] not in ("queued", "running"):
-                assert turn["status"] == "complete", turn
-                assert turn["skills"] == ["manage-fleet", SKILL]
-                return turn
-            time.sleep(.04)
-        raise AssertionError("DevOps fixture timed out")
+        turn = ended(lambda: next(t for t in h.request("ops?conversation_id=" + run["conversation_id"])["turns"]
+                                  if t["id"] == run["id"]), "complete")
+        assert turn["skills"] == ["manage-fleet", SKILL]
+        return turn
 
     goal = "Help me connect my first Linux dev VM."
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({goal: "Prepare a dedicated dev account."}))

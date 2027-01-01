@@ -112,11 +112,6 @@ kbd { font-size: .72rem; padding: 0 5px }
 .intro { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(315px,1fr); align-items: center; gap: var(--gap) }
 .intro p { font-size: 1.08rem; line-height: 1.55; max-width: 65ch }
 .browse { font-size: .92rem; margin-top: 17px }
-#linux-checks { margin-top: 18px; font-size: .94rem; scroll-margin-top: calc(var(--top) + 10px) }
-#linux-checks summary { width: fit-content; color: var(--accent); cursor: pointer; font-weight: 580; padding: 6px 0 }
-#linux-checks summary:hover { text-decoration: underline; text-underline-offset: 3px }
-#linux-checks p { margin: 8px 0 16px }
-#linux-checks th:first-child { width: 23% }
 .browse:hover, footer a:hover { text-decoration: underline; text-underline-offset: 4px }
 .examples, .example { display: none }
 .interactive .example { display: flex; align-items: center; color: var(--accent); font-size: .92rem; font-weight: 580 }
@@ -206,7 +201,7 @@ footer a { justify-self: end }
 .reset, #zoom { height: 38px; font-size: .85rem }
 output { text-align: right; min-width: 86px; color: var(--dim); font-size: .82rem; font-variant-numeric: tabular-nums }
 .empty { padding: 36px 0 }
-article, .group, #v1 section, #v1 h3 { scroll-margin-top: 57px }
+article, .group { scroll-margin-top: 57px }
 .group h2 { margin-bottom: 18px }
 article {
   border-top: 1px solid var(--line); padding: 18px 6px;
@@ -223,15 +218,6 @@ article h3 { font-size: .95rem; font-weight: 580 }
 .paths a { display: flex; align-items: center; gap: 5px; min-height: 30px }
 .paths svg { width: 14px; height: 14px; flex: none }
 .paths a:hover, .paths summary:hover { text-decoration: underline; text-underline-offset: 3px }
-.ref { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
-#v1 p, #v1 li { margin-top: 10px; max-width: 80ch }
-#v1 h3 { margin-top: 28px; font-size: 1.13rem }
-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-block: 20px; font-size: .895rem }
-th, td { padding: 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line) }
-th { background: var(--surface); font-size: .82rem }
-#v1-prioritized-path-to-general-parity th:first-child { width: 6rem }
-#v1-prioritized-path-to-general-parity th:nth-child(2) { width: 32% }
-td code { color: var(--dim) }
 
 body:has(dialog[open]) { overflow: hidden }
 dialog {
@@ -285,19 +271,10 @@ dialog h2 { flex: 1; font-size: 1rem }
   .filters select { flex: 1 }
   .filters input, .filters select { font-size: 16px }
   article, .group { scroll-margin-top: 92px }
-  #v1 section, #v1 h3 { scroll-margin-top: 76px }
-  #v1 .filters label { flex-basis: calc(100% - 78px) }
-  #v1 .filters output { min-width: 0 }
   article { grid-template-columns: minmax(0, 1fr); gap: 9px }
   article[hidden] { display: none }
   article div:first-child { display: flex; align-items: center; gap: 14px }
   article div > a { margin: 0 }
-  table, tbody, tr, td { display: block }
-  thead { position: absolute; clip-path: inset(100%); width: 1px; height: 1px; overflow: hidden }
-  tr { padding: 16px 0; border-top: 1px solid var(--line) }
-  tr[hidden], table[hidden] { display: none }
-  td { padding: 7px 0; border: 0 }
-  td::before { content: attr(data-label); display: block; color: var(--dim); font-size: .78rem; font-weight: 600 }
 }
 @media screen and (max-width: 370px) {
   .brand small, .bar nav small { display: none }
@@ -310,9 +287,6 @@ dialog h2 { flex: 1; font-size: 1rem }
   :root, :root[data-theme] { font-size: 11pt; color-scheme: light; --bg: white; --soft: black; --dim: #414141 }
   header, .page, .page[hidden], section.workflow, .group[hidden], footer { display: block; position: static; padding: 0; margin: 0 }
   .bar { display: block; min-height: 0; padding: 0 }
-  #v1 section[hidden], #v1 section :is(h3, p, ul, ol)[hidden] { display: block }
-  #v1 table[hidden] { display: table }
-  #v1 tr[hidden] { display: table-row }
   .intro { display: block }
   .skip, .bar nav, .interactive .actions, .interactive .filters, .contents, .jump, .browse, footer a,
   dialog, dialog[open], .interactive .examples, .interactive .example, .empty, figcaption, .shot span { display: none }
@@ -331,5 +305,4 @@ dialog h2 { flex: 1; font-size: 1rem }
   article, article[hidden] { display: grid; padding: 8pt 0; gap: 8pt }
   article:target { background: white; box-shadow: none }
   .badge::before { print-color-adjust: exact }
-  th, td { padding: 6pt }
 }

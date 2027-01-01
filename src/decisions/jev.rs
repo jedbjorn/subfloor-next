@@ -2,6 +2,7 @@
 //! and delivery review (https://docs.typesafe.ai/api). Jev answers with
 //! probabilities over options this file lists; it writes nothing and decides
 //! nothing. Everything sent passes the same check as text for GitHub first.
+use crate::loops::backoff;
 use crate::vault::{self, Error, detect, providers, proxy, scrub};
 use reqwest::{StatusCode, header};
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ pub(crate) const MODEL: &str = "jev-1.16.0";
 const UPSTREAM: &str = "https://api.typesafe.ai/v1/systemone";
 pub(super) const KIND: &str = "typesafe";
 /// The first pause after "too many requests" or "overloaded"; doubles.
-const BACKOFF: Duration = Duration::from_millis(300);
+const PAUSE: f64 = 0.3;
 /// The whole request. Jev reads 32k tokens for each question; this is under
 /// that even at two bytes a token.
 pub(crate) const MAX: usize = 48 * 1024;
@@ -150,7 +151,7 @@ async fn ask(request: &Value, until: Instant, limited: &mut bool) -> Result<Valu
         .ok_or(Unjudged::Unavailable)?;
     let client = client().ok_or(Unjudged::Unavailable)?;
     let _ = vault.touch(key.id).await;
-    let mut pause = BACKOFF;
+    let mut refused = 0;
     loop {
         let response = client
             .post(endpoint())
@@ -181,12 +182,14 @@ async fn ask(request: &Value, until: Instant, limited: &mut bool) -> Result<Valu
                     .get(header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok()?.trim().parse().ok())
                     .map(Duration::from_secs);
+                refused += 1;
+                let pause = backoff(refused, PAUSE, 60.0, None).unwrap_or(PAUSE);
+                let pause = Duration::from_secs_f64(pause);
                 let wait = asked.unwrap_or(pause).max(pause);
                 if wait >= until.saturating_duration_since(Instant::now()) {
                     return Err(Unjudged::Limited);
                 }
                 sleep(wait).await;
-                pause *= 2;
             }
             _ => return Err(Unjudged::Unavailable),
         }

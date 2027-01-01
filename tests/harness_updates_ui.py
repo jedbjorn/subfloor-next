@@ -3,6 +3,12 @@ import json
 from pathlib import Path
 import subprocess
 
+import harness_updates
+
+
+def install(h):
+    harness_updates.install(h, ui=True)
+
 
 def exercise(h, project, fresh):
     home = Path(h.tmp)

@@ -243,11 +243,6 @@ pub(crate) fn too_long(what: &str, size: usize, limit: usize) -> String {
         limit / 1024
     )
 }
-fn current(id: Option<Uuid>) -> Api<Uuid> {
-    id.ok_or_else(|| {
-        conflict("This item changed. Reopen it to see the latest version before saving.")
-    })
-}
 async fn check_feature(tx: &mut Tx<'_>, pid: Uuid, id: Option<Uuid>) -> Api<()> {
     if let Some(id) = id {
         sqlx::query("SELECT id FROM features WHERE project_id=$1 AND id=$2")
@@ -365,7 +360,6 @@ async fn check_destination(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<()> {
 #[derive(Deserialize)]
 pub(crate) struct Feature {
     pub id: Option<Uuid>,
-    pub revision: Option<i32>,
     pub title: String,
     pub stream_id: Option<Uuid>,
     #[serde(default)]
@@ -417,14 +411,14 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
     .bind(&f.status)
     .execute(&mut **tx)
     .await?;
-    let id=current(sqlx::query_scalar(if f.id.is_some(){
+    let id=sqlx::query_scalar(if f.id.is_some(){
         "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
-         WHERE project_id=$6 AND id=$7 AND revision=$8 RETURNING id"
+         WHERE project_id=$6 AND id=$7 RETURNING id"
     }else{
         "INSERT INTO features(stream_id,title,summary,criteria,status,project_id)
-         SELECT $1,$2,$3,$4,$5,$6 WHERE $7::uuid IS NULL AND $8::int IS NULL RETURNING id"
+         SELECT $1,$2,$3,$4,$5,$6 WHERE $7::uuid IS NULL RETURNING id"
     }).bind(f.stream_id).bind(text(&f.title,240)?).bind(f.summary).bind(f.criteria).bind(f.status)
-        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut **tx).await?)?;
+        .bind(pid).bind(f.id).fetch_one(&mut **tx).await?;
     if closed {
         settle_card(tx, id).await?;
     }
@@ -432,8 +426,10 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("DELETE FROM feature_decisions fd USING decisions d WHERE fd.feature_id=$1 AND d.id=fd.decision_id AND NOT d.memory")
+    // A decision retired meanwhile stays linked as long as nobody takes it off.
+    sqlx::query("DELETE FROM feature_decisions fd USING decisions d WHERE fd.feature_id=$1 AND d.id=fd.decision_id AND NOT d.memory AND d.id<>ALL($2)")
         .bind(id)
+        .bind(&f.decisions)
         .execute(&mut **tx)
         .await?;
     if !f.blockers.is_empty() {
@@ -461,10 +457,11 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
         // A card links longer records only. A line holds for its stream and is on no card.
         let valid: i64 = sqlx::query_scalar(
             "WITH selected AS (
-                SELECT id FROM decisions WHERE project_id=$2 AND id=ANY($3)
-                    AND status='active' AND NOT memory
+                SELECT id FROM decisions d WHERE project_id=$2 AND id=ANY($3) AND NOT memory
+                    AND (status='active' OR EXISTS(
+                        SELECT FROM feature_decisions WHERE feature_id=$1 AND decision_id=d.id))
              ), linked AS (
-                INSERT INTO feature_decisions SELECT $1,id FROM selected
+                INSERT INTO feature_decisions SELECT $1,id FROM selected ON CONFLICT DO NOTHING
              ) SELECT count(*) FROM selected",
         )
         .bind(id)
@@ -516,7 +513,6 @@ pub(crate) async fn move_feature(
 #[derive(Deserialize)]
 pub(crate) struct Document {
     pub id: Option<Uuid>,
-    pub revision: Option<i32>,
     pub title: String,
     pub body: String,
     pub kind: String,
@@ -549,8 +545,9 @@ async fn save_document(
         }
     }
 }
-/// Every check of a document save, inside the caller's `editing` lock: a
-/// stale revision or a frozen document is refused, a revision is archived.
+/// Every check of a document save, inside the caller's `editing` lock. The
+/// last save wins: what it replaces is archived as a revision. Only a frozen
+/// document is refused.
 pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) -> Api<Saved> {
     check_feature(tx, pid, d.feature_id).await?;
     if !matches!(d.kind.as_str(), "spec" | "doc") {
@@ -566,9 +563,18 @@ pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) ->
     let title = text(&d.title, 240)?;
     let id = if let Some(id) = d.id {
         let changed = sqlx::query_scalar::<_, bool>(include_str!("planning/save_document.sql"))
-            .bind(d.feature_id).bind(title).bind(d.body).bind(d.kind).bind(d.retired)
-            .bind(pid).bind(id).bind(d.revision).fetch_optional(&mut **tx).await?
-            .ok_or_else(|| conflict("This document changed or is frozen. Reopen it to see the latest version or start a new draft."))?;
+            .bind(d.feature_id)
+            .bind(title)
+            .bind(d.body)
+            .bind(d.kind)
+            .bind(d.retired)
+            .bind(pid)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| {
+                conflict("This document is frozen. Start a new draft to continue it.")
+            })?;
         if !changed {
             return Ok(Saved::Unchanged(id));
         }
@@ -587,21 +593,18 @@ pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) ->
         .await?;
         id
     } else {
-        current(
-            sqlx::query_scalar(
-                "INSERT INTO documents(feature_id,title,body,kind,retired,project_id)
-             SELECT $1,$2,$3,$4,$5,$6 WHERE $7::int IS NULL RETURNING id",
-            )
-            .bind(d.feature_id)
-            .bind(title)
-            .bind(d.body)
-            .bind(d.kind)
-            .bind(d.retired)
-            .bind(pid)
-            .bind(d.revision)
-            .fetch_optional(&mut **tx)
-            .await?,
-        )?
+        sqlx::query_scalar(
+            "INSERT INTO documents(feature_id,title,body,kind,retired,project_id)
+             VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+        )
+        .bind(d.feature_id)
+        .bind(title)
+        .bind(d.body)
+        .bind(d.kind)
+        .bind(d.retired)
+        .bind(pid)
+        .fetch_one(&mut **tx)
+        .await?
     };
     Ok(Saved::Changed(id))
 }
@@ -612,7 +615,6 @@ fn sent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Uuid>>, 
 #[derive(Deserialize, Default)]
 pub(crate) struct Flag {
     pub id: Option<Uuid>,
-    pub revision: Option<i32>,
     pub title: String,
     #[serde(default)]
     pub body: String,
@@ -668,21 +670,21 @@ pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uui
     ) {
         return Err(bad("Next on a flag is you, agent or outside."));
     }
-    let id=current(sqlx::query_scalar(if f.id.is_some(){
-        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,priority=coalesce($8,priority),
-            stream_id=CASE WHEN $9 THEN $10 ELSE stream_id END,next_up=coalesce($11,next_up),
-            reported=CASE WHEN resolved<>$4 THEN NULL WHEN $12 THEN $13 ELSE reported END,
+    let id=sqlx::query_scalar(if f.id.is_some(){
+        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,priority=coalesce($7,priority),
+            stream_id=CASE WHEN $8 THEN $9 ELSE stream_id END,next_up=coalesce($10,next_up),
+            reported=CASE WHEN resolved<>$4 THEN NULL WHEN $11 THEN $12 ELSE reported END,
             updated_at=now(),revision=revision+1
-         WHERE project_id=$5 AND id=$6 AND revision=$7 RETURNING id"
+         WHERE project_id=$5 AND id=$6 RETURNING id"
     }else{
         "INSERT INTO flags(feature_id,title,body,resolved,project_id,priority,stream_id,next_up,reported)
-         SELECT $1,$2,$3,$4,$5,coalesce($8,'medium'),CASE WHEN $9 THEN $10 END,coalesce($11,'agent'),CASE WHEN $12 THEN $13 END
-         WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
+         SELECT $1,$2,$3,$4,$5,coalesce($7,'medium'),CASE WHEN $8 THEN $9 END,coalesce($10,'agent'),CASE WHEN $11 THEN $12 END
+         WHERE $6::uuid IS NULL RETURNING id"
     }).bind(f.feature_id).bind(text(&f.title,240)?).bind(f.body).bind(f.resolved)
-        .bind(pid).bind(f.id).bind(f.revision).bind(f.priority)
+        .bind(pid).bind(f.id).bind(f.priority)
         .bind(f.stream_id.is_some()).bind(f.stream_id.flatten()).bind(f.next_up)
         .bind(f.reported.is_some()).bind(f.reported.flatten())
-        .fetch_optional(&mut **tx).await?)?;
+        .fetch_one(&mut **tx).await?;
     Ok(id)
 }
 

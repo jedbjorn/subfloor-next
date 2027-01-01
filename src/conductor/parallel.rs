@@ -23,6 +23,7 @@ use crate::{
     delivery::sync::Follow,
     delivery::{Plan, manage},
     github::{broker::Repository, sync, watch as pulls},
+    loops::{On, run_loop},
     runner,
     standstill::{self, HOST_FAILURE, STOPPED_UNIT},
 };
@@ -34,7 +35,7 @@ use std::{
     sync::{LazyLock, Mutex},
     time::Duration,
 };
-use tokio::sync::{Notify, broadcast::error::RecvError, watch};
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 /// Seconds before a start GitHub held up is tried again, and between looks
@@ -54,39 +55,34 @@ pub(crate) fn wake() {
     WAKE.notify_one();
 }
 
-pub(crate) async fn worker(app: App, mut stop: watch::Receiver<bool>) {
-    let mut changes = pulls::subscribe();
-    loop {
-        match sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM runs WHERE kind='sprint' AND status IN ('running','blocked')
+pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
+    run_loop(
+        &app,
+        stop,
+        On {
+            name: "Units and merges",
+            hears: &[],
+            wake: Some(&WAKE),
+        },
+        (),
+        |app, _, ()| {
+            Box::pin(async move {
+                let open = sqlx::query_scalar::<_, Uuid>(
+                    "SELECT id FROM runs WHERE kind='sprint' AND status IN ('running','blocked')
                AND delivery->>'parallel'='true' AND NOT cancel_requested
                AND (status='running' OR resume_at IS NOT NULL) ORDER BY created_at",
-        )
-        .fetch_all(&app.db)
-        .await
-        {
-            Ok(open) => {
+                )
+                .fetch_all(&app.db)
+                .await?;
                 for id in open {
-                    look_after(&app, id);
+                    look_after(app, id);
                 }
-            }
-            Err(error) => eprintln!("Sprint units paused: {error}"),
-        }
-        if let Err(error) = super::merging::look(&app).await {
-            eprintln!("Merges of finished work paused: {error:#}");
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs_f64(pulls::secs(RETRY).max(0.1))) => {}
-            _ = WAKE.notified() => {}
-            change = changes.recv() => if matches!(change, Err(RecvError::Closed)) {
-                changes = pulls::subscribe();
-            },
-            _ = stop.changed() => return,
-        }
-        if *stop.borrow() {
-            return;
-        }
-    }
+                super::merging::look(app).await?;
+                Ok(Duration::from_secs_f64(pulls::secs(RETRY).max(0.1)))
+            })
+        },
+    )
+    .await;
 }
 
 /// One look at a time per sprint, each beside the others.

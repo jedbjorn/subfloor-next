@@ -364,12 +364,24 @@ async fn feature_or_chat(
     }
 }
 
-fn revision_of(v: &Value) -> Result<i32, Stop> {
-    v.as_i64()
+/// An agent that names the revision it read does not write over what came
+/// after it: a person's own edit is the last word until the agent read it.
+fn unchanged(a: &Args, current: i32) -> Result<(), Stop> {
+    let Some(v) = &a.revision else {
+        return Ok(());
+    };
+    let read = v
+        .as_i64()
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
         .and_then(|n| i32::try_from(n).ok())
         .filter(|n| *n > 0)
-        .ok_or_else(|| Refused("Use the revision number you read.".to_owned()))
+        .ok_or_else(|| Refused("Use the revision number you read.".to_owned()))?;
+    if read != current {
+        return Err(Refused(format!(
+            "Not saved: this is at revision {current} now and you named revision {read}. Read the new text, apply your change to it again, then save with revision {current}."
+        )));
+    }
+    Ok(())
 }
 
 /// The feature a change names, or the chat's own, as it is now.
@@ -401,13 +413,9 @@ async fn feature_now(g: &Grant, tx: &mut Tx, a: &Args) -> Result<(Uuid, Feature)
         .fetch_one(&mut **tx)
         .await
         .map_err(crate::ApiError::from)?;
-    let revision = match &a.revision {
-        Some(v) => revision_of(v)?,
-        None => revision,
-    };
+    unchanged(a, revision)?;
     let feature = Feature {
         id: Some(id),
-        revision: Some(revision),
         title,
         stream_id,
         summary,
@@ -507,7 +515,6 @@ async fn add_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
         g.project,
         Feature {
             id: None,
-            revision: None,
             title: title.to_owned(),
             stream_id,
             summary: a.summary.clone().unwrap_or_default(),
@@ -546,7 +553,6 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             g.project,
             Document {
                 id: None,
-                revision: None,
                 title: title.to_owned(),
                 body: body.to_owned(),
                 kind: kind.to_owned(),
@@ -565,7 +571,7 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
     };
     let id = find(g, tx, "document", n).await?;
     type Row = (String, String, Option<Uuid>, bool, bool, i32);
-    let (title, current_kind, feature_id, retired, frozen, current) = sqlx::query_as::<_, Row>(
+    let (title, current_kind, feature_id, retired, frozen, revision) = sqlx::query_as::<_, Row>(
         "SELECT title,kind,feature_id,retired,frozen,revision FROM documents WHERE id=$1 AND project_id=$2",
     )
     .bind(id)
@@ -578,10 +584,7 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             "Spec #{n} is frozen and cannot change. Save a new draft (save_document without number) to continue it."
         )));
     }
-    let revision = match &a.revision {
-        Some(v) => revision_of(v)?,
-        None => current,
-    };
+    unchanged(a, revision)?;
     let feature_id = match number(a.feature.as_ref()).map_err(Refused)? {
         Some(f) => Some(find(g, tx, "feature", f).await?),
         None => feature_id,
@@ -591,7 +594,6 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
         g.project,
         Document {
             id: Some(id),
-            revision: Some(revision),
             title: a
                 .title
                 .as_deref()

@@ -10,7 +10,7 @@
   import { workspace as ws } from './workspace.svelte'
 
   type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null; key_page: KeyPage | null }
-  type Settings = { backend: Option['id']; revision: number; options: Option[]; ready: boolean; message?: string }
+  type Settings = { backend: Option['id']; options: Option[]; ready: boolean; message?: string }
 
   /** Opens the Vault add form for a client's kind. */
   let { addKey }: { addKey?: (kind: string) => void } = $props()
@@ -39,7 +39,7 @@
     busy = true
     error = ''
     try {
-      show(await api<Settings>('/research/settings', { revision: data.revision, backend: choice }, undefined, 'PUT'))
+      show(await api<Settings>('/research/settings', { backend: choice }, undefined, 'PUT'))
       attention.refresh(true)
     } catch (e) {
       error = message(e)

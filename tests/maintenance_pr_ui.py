@@ -1,4 +1,4 @@
-"""Private browser flows for the disposable --maintenance-pr-ui fixture."""
+"""Private browser flows for the disposable --maintenance-pr fixture."""
 import json
 import subprocess
 

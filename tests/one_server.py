@@ -5,8 +5,8 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
+from waiting import until
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "target/debug/subfloord"
@@ -41,10 +41,8 @@ def inside():
         first = subprocess.Popen([str(HOST)], env=env(tmp, "first", 41001, stall),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            until = time.monotonic() + 10
-            while not claimed():
-                assert first.poll() is None and time.monotonic() < until, "first server never claimed"
-                time.sleep(.02)
+            until(lambda: claimed() or first.poll() is not None, "the first server to claim")
+            assert first.poll() is None
             # Another state directory and port, or the same state: refused with one sentence.
             for refused in (run(env(tmp, "second", 41002, missing)), run(env(tmp, "first", 41003, missing))):
                 assert refused.returncode and refused.stderr.strip().endswith(RUNNING), refused

@@ -437,6 +437,22 @@ pub(super) async fn go(app: &App, login: &str, id: Uuid, round: usize) -> Api<()
     .map(drop)
 }
 
+/// The person ended it here: it stays as it is, and asks nothing more.
+async fn stopped(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    plan: &Plan,
+    line: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
+        .bind(id)
+        .bind(Json(plan))
+        .bind(line)
+        .execute(&mut **tx)
+        .await
+        .map(drop)
+}
+
 pub(crate) async fn answer(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -498,18 +514,10 @@ pub(crate) async fn answer(
             let line = plan.answer_step(&step, choice, accept)?;
             if choice == "stop" {
                 plan.liberties = ended(&mut tx, id, &plan).await?;
+                stopped(&mut tx, id, &plan, &line).await?;
+            } else {
+                sync::requeue(&mut tx, id, &plan, &line).await?;
             }
-            sqlx::query(
-                "UPDATE runs SET delivery=$2,question=NULL,progress=$3,
-                    status=CASE WHEN $4 THEN status ELSE 'queued' END,
-                    finished_at=CASE WHEN $4 THEN finished_at END WHERE id=$1",
-            )
-            .bind(id)
-            .bind(Json(&plan))
-            .bind(line)
-            .bind(choice == "stop")
-            .execute(&mut *tx)
-            .await?;
             json!({"ok":true})
         }
         "go" => {
@@ -518,15 +526,8 @@ pub(crate) async fn answer(
             }
             plan.continued_after = plan.counted(round - 1);
             plan.stage = "resuming".into();
-            sqlx::query(
-                "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,
-                    progress=$3 WHERE id=$1",
-            )
-            .bind(id)
-            .bind(Json(&plan))
-            .bind(format!("Queued to repair round {round} findings"))
-            .execute(&mut *tx)
-            .await?;
+            let line = format!("Queued to repair round {round} findings");
+            sync::requeue(&mut tx, id, &plan, &line).await?;
             json!({"ok":true})
         }
         // REV approved it; only checks on GitHub fail. The result stands.
@@ -535,14 +536,7 @@ pub(crate) async fn answer(
                 open.choice = Some("stop".into());
             }
             plan.stage = "resuming".into();
-            sqlx::query(
-                "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,
-                    progress='Keeping the approved result' WHERE id=$1",
-            )
-            .bind(id)
-            .bind(Json(&plan))
-            .execute(&mut *tx)
-            .await?;
+            sync::requeue(&mut tx, id, &plan, "Keeping the approved result").await?;
             json!({"ok":true})
         }
         "stop" => {
@@ -551,18 +545,12 @@ pub(crate) async fn answer(
             }
             plan.stage = "changes_requested".into();
             plan.liberties = ended(&mut tx, id, &plan).await?;
-            sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
-                .bind(id)
-                .bind(Json(&plan))
-                .bind(if plan.fell_through(round.saturating_sub(1)) {
-                    format!("You stopped after round {round}. It still fails when it is used.")
-                } else {
-                    format!(
-                        "You stopped after round {round} of review. REV still requests changes."
-                    )
-                })
-                .execute(&mut *tx)
-                .await?;
+            let line = if plan.fell_through(round.saturating_sub(1)) {
+                format!("You stopped after round {round}. It still fails when it is used.")
+            } else {
+                format!("You stopped after round {round} of review. REV still requests changes.")
+            };
+            stopped(&mut tx, id, &plan, &line).await?;
             json!({"ok":true})
         }
         "rewrite" if rewrite => {

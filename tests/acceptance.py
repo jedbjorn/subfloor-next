@@ -9,6 +9,7 @@ import time
 from git_handoff import git, snapshot
 import test_files
 import testbox
+from waiting import ended, until
 
 
 def approve(h, project):
@@ -41,20 +42,12 @@ def start(h, run, number=None, remote=None):
     h.sql(f"""INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
         SELECT run_id,project_id,login,machine_id,gen_random_uuid(),'',source,'{commit}',{number or 'NULL'}
         FROM acceptance_sources WHERE run_id='{run['id']}'""")
-    h.request("preferences", {}, remote=remote)  # The queue looks again at any event.
+    h.request("server/defaults", {})  # Changes nothing and tells the loops, which SQL does not.
     return h.request(endpoint(run), remote=remote)["checks"][0]
 
 
 def wait(h, run, expected="passed"):
-    end = time.monotonic() + 30
-    while time.monotonic() < end:
-        check = h.request(endpoint(run))["checks"][0]
-        if check["status"] == expected:
-            return check
-        if check["status"] not in ("queued", "running"):
-            break
-        time.sleep(.1)
-    raise AssertionError((expected, check))
+    return ended(lambda: h.request(endpoint(run))["checks"][0], expected)
 
 
 def settings(h, project, verify=None, drive="", packs=None, target=None, named=None):
@@ -74,17 +67,12 @@ def pause(h, project, value):
                                        "pause_revision": machine["pause_revision"]})
 
 
-def until(h, url, fn, remote=None):
-    for _ in range(160):
-        row = h.request(url, remote=remote)["checks"][0]
-        if fn(row):
-            return row
-        time.sleep(.05)
-    raise AssertionError(row)
+def reaches(h, url, fn, remote=None):
+    return until(lambda: fn(row := h.request(url, remote=remote)["checks"][0]) and row)
 
 
 def command(h, run):
-    return until(h, endpoint(run), lambda c: "Running the saved dev check" in c["detail"])
+    return reaches(h, endpoint(run), lambda c: "Running the saved dev check" in c["detail"])
 
 
 def check_git(h, project, run):
@@ -203,10 +191,7 @@ def check_queue(h, project, run):
         hold()
     ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
     wait(h, run, "cancelled")
-    for _ in range(160):
-        if ask("status")["running"] == 0:
-            break
-        time.sleep(.05)
+    until(lambda: ask("status")["running"] == 0)
     assert not list((h.state / "runner-scratch").iterdir())
     # A cancelled check or Live drive measured what it measured, from the
     # project's test files, which it reads and cannot change.
@@ -219,10 +204,7 @@ def check_queue(h, project, run):
     for name, verify, drive in (("integrated", measure("integrated"), ""), ("driven", h.CHECK, measure("driven"))):
         settings(h, project, verify, drive)
         start(h, run)
-        end = time.monotonic() + 30
-        while not list(h.state.rglob(name + ".md")):
-            assert time.monotonic() < end, "It wrote nothing: " + name
-            time.sleep(.1)
+        until(lambda: list(h.state.rglob(name + ".md")), lambda: "It wrote nothing: " + name)
         ask(url + "/cancel", {"id": ask(url)["checks"][0]["id"]})
         wait(h, run, "cancelled")
         body = h.sql(f"SELECT body FROM benchmark_current WHERE project_id='{project['id']}' AND name='{name}'")
@@ -431,10 +413,7 @@ def check_tagged(h, project, run):
     # The fixture keeps the same name but ceases advertising the peer ID.
     # Neither a past receipt nor the saved runner grants a new dispatch.
     guest.rename(guest.with_name("withdrawn"))
-    end = time.monotonic() + 15
-    while sql(f"SELECT live FROM test_boxes WHERE machine_id='{machine}'") == "t":
-        assert time.monotonic() < end, "The guest stayed eligible without its peer ID"
-        time.sleep(.2)
+    until(lambda: sql(f"SELECT live FROM test_boxes WHERE machine_id='{machine}'") != "t", "The guest stayed eligible without its peer ID", timeout=15)
     withdrawn = ask(url)["checks"][0]
     assert "Tailscale" in withdrawn["stale"] and not withdrawn["current"]
     assert sql("SELECT count(*) FROM runs") == before
@@ -452,10 +431,7 @@ def check_pending_position(h, url, sprint, queued):
         assert queued["id"] not in wire and sprint["id"] not in wire
         return next(r for r in state["runs"] if r["id"] == build["id"])
 
-    for _ in range(100):
-        if row()["status"] not in ("queued", "running"):
-            break
-        time.sleep(.1)
+    until(lambda: row()["status"] not in ("queued", "running"))
     assert row()["status"] == "complete"
 
     # It counts in nobody's queue position, so cancelling it concerns only its owner.
@@ -485,11 +461,7 @@ def check_sprint_and_member(h, project, run):
     profile = Path(ask("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
     guest = ask(url + "/runs", body | {"kind": "build"}, remote=h.USER)
-    for _ in range(160):
-        row = ask("state?review=" + guest["id"], remote=h.USER)["runs"][-1]
-        if row["status"] not in ("queued", "running"):
-            break
-        time.sleep(.1)
+    row = ended(lambda: ask("state?review=" + guest["id"], remote=h.USER)["runs"][-1])
     assert row["git_handoff"] and row["delivery"]["rounds"][-1]["tree"] == sprint["delivery"]["rounds"][-1]["tree"]
     integrate(h, project, sprint)
     start(h, sprint)
@@ -516,13 +488,13 @@ def check_sprint_and_member(h, project, run):
     guest_url = endpoint(guest)
     ask(guest_url, status=404)
     start(h, guest, remote=h.USER)
-    until(h, guest_url, lambda c: "Running the saved dev check" in c["detail"], h.USER)
+    reaches(h, guest_url, lambda c: "Running the saved dev check" in c["detail"], h.USER)
     ask(url + "/members", {"role": "remove", "login": h.USER})
     ask(guest_url, remote=h.USER, status=403)
     ask(url + "/members", {"role": "user", "login": h.USER})
     invitation = ask("state", remote=h.USER)["invitations"][0]
     ask("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
-    assert until(h, guest_url, lambda c: c["status"] == "blocked", h.USER)["passed"] is None
+    assert reaches(h, guest_url, lambda c: c["status"] == "blocked", h.USER)["passed"] is None
     settings(h, project)
     h.sql(f"UPDATE runs SET diff=diff||'drift' WHERE id='{sprint['id']}'")
     ask(endpoint(sprint), status=404)

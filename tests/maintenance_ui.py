@@ -5,6 +5,11 @@ import subprocess
 import dependabot as bot
 
 
+def before(h):
+    subprocess.run(["node", "tests/fresh_settings.mjs", str(h.port)], check=True)
+    assert not h.request("state")["projects"] and not h.request("maintenance/defaults")["projects"]
+
+
 def exercise(h, project):
     other = next(p for p in h.request("state")["projects"] if p["id"] != project["id"])
     h.request("projects/" + other["id"], {**other, "name": "Invoices"})

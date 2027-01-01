@@ -3,11 +3,9 @@ import json
 import subprocess
 
 
-def run(h, url):
-    pid = url.split("/")[-1]
-    projects = h.request("state")["projects"]
-    project = next(p for p in projects if p["id"] == pid)
-    other = next(p["id"] for p in projects if p["id"] != pid)
+def run(h, project, fresh):
+    url = "projects/" + project["id"]
+    pid, other = project["id"], fresh["id"]
     h.request(url, {**project, "mode": "small"})
     h.request("preferences", {"theme": "Light", "style": "Light"}, remote=h.USER)
     h.request(url + "/presets", {"role": "REV", "workload": "medium", "provider": "codex",

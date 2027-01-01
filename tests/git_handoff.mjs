@@ -1,15 +1,13 @@
 // Driven by integration.py --git-handoff-ui against a disposable loopback host.
 import { strict as assert } from 'node:assert'
-import { existsSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { writeFileSync } from 'node:fs'
 import { openHelp, helpUrl, serveDocs, githubMarkdown } from './help.mjs'
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, home, quick, later, stalled, run, tree, parent } = JSON.parse(payload)
 const url = 'http://127.0.0.1:' + port
 const projectURL = url + '/?project=' + project
-const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
+const browser = await launch()
 const desktop = { width: 1366, height: 900 }
 const phone = { width: 390, height: 844 }
 const page = await browser.newPage({ viewport: desktop })

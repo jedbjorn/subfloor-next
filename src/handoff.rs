@@ -43,7 +43,7 @@ pub(crate) fn guidance(role: &str) -> String {
             "Whose work it is. Is anything still to be decided? If not, as with a bug, a tweak or a UI change the request fully describes, it is yours: do it. If so, as with something new or a fix that means choosing new behavior, PLN writes a spec first: say so once, in one line, and offer it with sc handoff. The same when something small grows into that as you talk. If a bug's cause is unknown, find it first. If the person says to just do it, do it here and do not bring it up again."
         }
         "REV" => {
-            "Whose work it is. You diagnose and audit. Leave implementation to DEV. At the person’s direction, subagents can read code or run tests. You remain responsible for the verdict. When the person wants something done about it, say once, in one line, who should take it, and offer it with sc handoff. Choose DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided."
+            "Whose work it is. You diagnose and audit. Leave implementation to DEV. When the person wants something done about it, say once, in one line, who should take it, and offer it with sc handoff. Choose DEV for a bug whose fix is clear, PLN for anything new or with something still to be decided."
         }
         "PLN" => {
             "Whose work it is. You plan and you run mini-sprints and sprints. When the person wants something else done, say once, in one line, who should take it, and offer it with sc handoff: DEV for a clear fix or tweak that needs no spec, REV for an audit or a diagnosis, ADM for the project's setup and upkeep."

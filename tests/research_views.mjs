@@ -1,10 +1,8 @@
 // Run only through integration.py --research-views on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { launch, until } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, conversation, number } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
@@ -12,10 +10,7 @@ const QUESTION = 'What changed in the latest stable Rust release?'
 const TITLE = 'Research #' + number + ' · ' + QUESTION
 const HARNESS = 'The research harness stopped with an error.'
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' })
 page.setDefaultTimeout(7500)
@@ -175,11 +170,10 @@ try {
     { data: { kind: 'ask', prompt: 'RESEARCH_DETACH keep researching' } })
   assert(res.ok())
   const detached = (await res.json()).conversation_id
-  const live = (await api('/research?active=true')).runs
-  for (let tries = 0; !live.length && tries < 50; tries++) {
-    await page.waitForTimeout(200)
-    live.push(...(await api('/research?active=true')).runs)
-  }
+  const live = await until(async () => {
+    const { runs } = await api('/research?active=true')
+    return runs.length && runs
+  }, 'the detached research')
   assert.equal(live.length, 1, JSON.stringify(live))
   await page.goto(local + '/?project=' + project + '&conversation=' + detached)
   const running = receipt(live[0].number)

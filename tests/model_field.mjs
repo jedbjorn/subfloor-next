@@ -1,4 +1,6 @@
 // The lead editors offer each harness's list (web/src/LeadFields.svelte). Nobody types a model.
+import { until } from './page.mjs'
+
 export function modelField(scope, fallback = false) {
   return scope.getByLabel(fallback ? 'Fallback model' : 'Model', { exact: true })
 }
@@ -32,12 +34,10 @@ export async function modelValue(scope, { fallback = false } = {}) {
 // hover the full id with where it comes from and what stands behind it.
 export async function runsOn(control, expected, never) {
   let said = ''
-  for (let n = 0; n < 100; n++) {
+  await until(async () => {
     said = await control.getAttribute('aria-busy') === 'true' ? '' : await control.innerText() + '\n' + await control.getAttribute('title')
-    if (expected.test(said) && !never?.test(said)) return
-    await control.page().waitForTimeout(100)
-  }
-  throw new Error(`Expected ${expected}${never ? ' and not ' + never : ''}, but the control says: ${said}`)
+    return expected.test(said) && !never?.test(said)
+  }, () => `Expected ${expected}${never ? ' and not ' + never : ''}, but the control says: ${said}`)
 }
 
 // A model control opens one dialog: the four presets, and below them a specific model (web/src/ModelPicker.svelte).

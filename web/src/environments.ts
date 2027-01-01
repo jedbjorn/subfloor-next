@@ -27,8 +27,8 @@ export type Snapshot = {
 export type ComponentLine = {
   id: string; platform: string; name: string; program: string; pack: string; installed: string | null; pinned: string | null
   label: string; level: 'good' | 'warn' | 'accent'; message: string
-  /** Owner only: a newer minor or major release waiting for Use, and the pin's revision. */
-  newer?: string | null; revision?: number
+  /** Owner only: a newer minor or major release waiting for Use. */
+  newer?: string | null
   /** Owner only: a download problem the line does not already say. */
   download?: string
   /** Owner only: how an adopted version was checked when nothing upstream signs it. */

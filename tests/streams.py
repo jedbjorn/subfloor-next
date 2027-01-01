@@ -2,8 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
-import time
 import uuid
+from waiting import ended
 
 
 def key():
@@ -205,11 +205,7 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{queued['id']}'") == "0"
     # The invited operator has no provider connection in this fixture.
     failed = api(runs, launch(outsider), remote=guest)
-    for _ in range(100):
-        result = api("state?conversation=" + failed["conversation_id"], remote=guest)["runs"][0]
-        if result["status"] not in ("queued", "running"):
-            break
-        time.sleep(.05)
+    result = ended(lambda: api("state?conversation=" + failed["conversation_id"], remote=guest)["runs"][0])
     assert result["status"] == "failed" and api(detail(failed), remote=guest)["children"] is None
     api(url + "/members", {"login": guest, "role": "remove"})
     api(detail(failed), remote=guest, status=403)
@@ -237,8 +233,9 @@ def exercise(h, project, fresh):
     print("✓ Alternate provider, stale queued scope, disconnected login and revoked access", flush=True)
 
 
-def native(h, root):
+def native(h):
     """Check the installed CLIs at the loopback-only fake provider boundary."""
+    root = h.repo
     api = h.request
     project = api("projects", {"name": "Example", "path": str(root), "verify": h.CHECK})
     url = "projects/" + project["id"]

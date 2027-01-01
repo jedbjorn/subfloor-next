@@ -491,9 +491,9 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!(status(store::one(&c.app, MEMBER, here.id).await), 404);
     let seen = store::one(&c.app, MEMBER, whole.id).await.unwrap();
     assert!(seen["entry"]["mine"] == false && seen.get("evidence").is_none(), "{seen}");
-    assert_eq!(status(store::edit(&c.app, MEMBER, whole.id, store::Edit { revision: 1, lift_mark: true, ..Default::default() }).await), 403);
-    assert_eq!(status(store::retire_own(&c.app, MEMBER, whole.id, 1).await), 403);
-    assert_eq!(status(store::retire_own(&c.app, MEMBER, here.id, 1).await), 404);
+    assert_eq!(status(store::edit(&c.app, MEMBER, whole.id, store::Edit { lift_mark: true, ..Default::default() }).await), 403);
+    assert_eq!(status(store::retire_own(&c.app, MEMBER, whole.id).await), 403);
+    assert_eq!(status(store::retire_own(&c.app, MEMBER, here.id).await), 404);
 
     // Reworded, its refusal when the entry changed, and its Undo.
     let first = c.file(OWNER, "Prices in euros.", false, false).await;
@@ -538,7 +538,7 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     // Replaced whole, with the person winning a race: an edit between the
     // engine's read and its save drops the engine's result.
     let (old, new) = (c.file(OWNER, "Store reports in Postgres.", false, true).await, c.file(OWNER, "Store reports in SQLite.", false, true).await);
-    let edited = store::edit(&c.app, OWNER, old.id, store::Edit { revision: old.revision, body: Some("Store reports in Postgres 18.".into()), ..Default::default() }).await.unwrap();
+    let edited = store::edit(&c.app, OWNER, old.id, store::Edit { body: Some("Store reports in Postgres 18.".into()), ..Default::default() }).await.unwrap();
     assert!(store::replaced(&c.app, &pass, old.seen(), new.seen()).await.unwrap().is_none());
     assert_eq!((c.state(old.id).await, c.state(edited).await, c.state(new.id).await), ("edited".into(), "current hand".into(), "current".into()));
     let edited = c.entry(edited).await;
@@ -585,13 +585,13 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!(c.state(loose.id).await, "current hand");
     // The person places one themselves: nothing is left to ask. An edit of
     // the text alone leaves the question open.
-    let asked = store::edit(&c.app, OWNER, cardless.id, store::Edit { revision: cardless.revision, body: Some("Names are lower case, always.".into()), ..Default::default() }).await.unwrap();
+    let asked = store::edit(&c.app, OWNER, cardless.id, store::Edit { body: Some("Names are lower case, always.".into()), ..Default::default() }).await.unwrap();
     assert_eq!(c.waits(asked).await, "edited text unplaced");
     let asked = c.entry(asked).await;
-    let chosen = store::Edit { revision: asked.revision, place: Some("stream".into()), stream: Some(id(S2)), ..Default::default() };
+    let chosen = store::Edit { place: Some("stream".into()), stream: Some(id(S2)), ..Default::default() };
     store::edit(&c.app, OWNER, asked.id, chosen).await.unwrap();
     assert_eq!((c.state(asked.id).await, c.waits(asked.id).await), ("current hand 52".into(), "edited text".into()));
-    let far = store::Edit { revision: asked.revision + 1, place: Some("stream".into()), stream: Some(id(SQ)), ..Default::default() };
+    let far = store::Edit { place: Some("stream".into()), stream: Some(id(SQ)), ..Default::default() };
     assert_eq!(status(store::edit(&c.app, OWNER, asked.id, far).await), 400);
 
     // Related: Jev's marks with their scores. A mark the person removed, by
@@ -716,11 +716,10 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     // The person's own changes: kind and place in place, each in force at
     // once, and one pass queued however often they edit.
     let moving = c.file(OWNER, "Answer in tables.", false, false).await;
-    let change = |id: Uuid, revision: i32, kind: &'static str, place: &'static str| {
+    let change = |id: Uuid, kind: &'static str, place: &'static str| {
         let app = &c.app;
         async move {
             let edit = store::Edit {
-                revision,
                 kind: Some(kind.into()),
                 place: Some(place.into()),
                 project: Some(self::id(P)),
@@ -731,18 +730,20 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
             Ok::<_, crate::ApiError>(store::entry(&app.db, now).await.unwrap().unwrap())
         }
     };
-    assert_eq!(status(change(moving.id, moving.revision, "decision", "global").await), 400);
-    let pref = change(moving.id, moving.revision, "preference", "project").await.unwrap();
+    assert_eq!(status(change(moving.id, "decision", "global").await), 400);
+    let pref = change(moving.id, "preference", "project").await.unwrap();
     assert_eq!((pref.kind.as_str(), pref.project_id, pref.current, pref.by_hand), ("preference", Some(id(P)), true, true));
     assert_eq!(c.state(moving.id).await, "edited 51");
-    let global = change(pref.id, pref.revision, "preference", "global").await.unwrap();
+    let global = change(pref.id, "preference", "global").await.unwrap();
     assert_eq!((global.id, global.project_id), (pref.id, None));
-    assert_eq!(status(change(pref.id, pref.revision, "preference", "project").await), 409);
-    let back = change(global.id, global.revision, "decision", "stream").await.unwrap();
+    // The last edit wins, also from a screen that showed the earlier place.
+    let again = change(pref.id, "preference", "project").await.unwrap();
+    assert_eq!((again.id, again.project_id), (pref.id, Some(id(P))));
+    let back = change(global.id, "decision", "stream").await.unwrap();
     assert_eq!((back.kind.as_str(), back.stream_id, back.current), ("decision", Some(id(S1)), true));
-    let wide = change(back.id, back.revision, "decision", "project").await.unwrap();
+    let wide = change(back.id, "decision", "project").await.unwrap();
     assert_eq!((wide.id, wide.stream_id), (back.id, None));
-    assert_eq!(status(change(wide.id, wide.revision, "preference", "stream").await), 400);
+    assert_eq!(status(change(wide.id, "preference", "stream").await), 400);
     assert_eq!(
         c.text(&format!("SELECT count(*)::text||' '||string_agg(why,',') FROM entry_jobs WHERE entry_id='{}' AND finished_at IS NULL", wide.id)).await,
         "1 edited"
@@ -750,16 +751,16 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!(c.text(&format!("SELECT string_agg(ended,',') FROM entry_jobs WHERE entry_id='{}'", moving.id)).await, "edited");
     assert_eq!(c.log(moving.id).await, "moved");
     // Related streams by hand, and Retire.
-    assert_eq!(status(store::edit(&c.app, OWNER, wide.id, store::Edit { revision: wide.revision, relate: vec![id(S2)], ..Default::default() }).await), 400);
-    let home = change(wide.id, wide.revision, "decision", "stream").await.unwrap();
-    let related = store::Edit { revision: home.revision, relate: vec![id(S2)], ..Default::default() };
+    assert_eq!(status(store::edit(&c.app, OWNER, wide.id, store::Edit { relate: vec![id(S2)], ..Default::default() }).await), 400);
+    let home = change(wide.id, "decision", "stream").await.unwrap();
+    let related = store::Edit { relate: vec![id(S2)], ..Default::default() };
     store::edit(&c.app, OWNER, home.id, related).await.unwrap();
     assert_eq!(marks(home.id).await, "52 person");
     let home = c.entry(home.id).await;
     for not_related in [S1, SQ] {
-        assert_eq!(status(store::edit(&c.app, OWNER, home.id, store::Edit { revision: home.revision, relate: vec![id(not_related)], ..Default::default() }).await), 400);
+        assert_eq!(status(store::edit(&c.app, OWNER, home.id, store::Edit { relate: vec![id(not_related)], ..Default::default() }).await), 400);
     }
-    store::retire_own(&c.app, OWNER, home.id, home.revision).await.unwrap();
+    store::retire_own(&c.app, OWNER, home.id).await.unwrap();
     assert_eq!(c.state(home.id).await, "retired hand 51");
     assert_eq!(c.text(&format!("SELECT count(*)::text FROM entry_jobs WHERE entry_id='{}' AND finished_at IS NULL", home.id)).await, "0");
     let listed = store::retired(&c.app, OWNER, id(P)).await.unwrap();
@@ -798,7 +799,7 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
         long.id, long.id
     ))
     .await;
-    let longer = store::edit(&c.app, MEMBER, long.id, store::Edit { revision: long.revision, body: Some("A longer record.\nIn two lines.".into()), ..Default::default() }).await.unwrap();
+    let longer = store::edit(&c.app, MEMBER, long.id, store::Edit { body: Some("A longer record.\nIn two lines.".into()), ..Default::default() }).await.unwrap();
     assert_eq!((c.cards(long.id).await, c.cards(longer).await, c.state(longer).await), ("".into(), "f2".into(), "current hand 52".into()));
     let longer = c.entry(longer).await;
     assert!(!longer.line && longer.long());
@@ -828,14 +829,14 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     let shown = store::one(&c.app, MEMBER, longer.id).await.unwrap();
     assert_eq!((&shown["entry"]["distil"], &shown["entry"]["distil_why"]), (&json!("rests"), &json!("separate")));
     assert_eq!(status(store::distilled(&c.app, &pass, longer.seen(), &three).await), 400);
-    assert_eq!(status(store::again(&c.app, OWNER, longer.id, longer.revision).await), 403);
-    store::again(&c.app, MEMBER, longer.id, longer.revision).await.unwrap();
+    assert_eq!(status(store::again(&c.app, OWNER, longer.id).await), 403);
+    store::again(&c.app, MEMBER, longer.id).await.unwrap();
     assert_eq!(pass_of(longer.id).await, "waits now");
-    assert_eq!(status(store::again(&c.app, MEMBER, longer.id, longer.revision).await), 409);
+    assert_eq!(status(store::again(&c.app, MEMBER, longer.id).await), 409);
     assert_eq!(c.log(longer.id).await, "refused:distilled:separate,again:distilled");
     // The person wins a race: an edit while the pass runs drops its result,
     // stands, and starts one more pass after the wait.
-    store::edit(&c.app, MEMBER, longer.id, store::Edit { revision: longer.revision, relate: vec![id(S1)], ..Default::default() }).await.unwrap();
+    store::edit(&c.app, MEMBER, longer.id, store::Edit { relate: vec![id(S1)], ..Default::default() }).await.unwrap();
     assert!(store::distilled(&c.app, &pass, longer.seen(), &three).await.unwrap().is_none());
     assert_eq!((c.state(longer.id).await, pass_of(longer.id).await), ("current hand 52".into(), "waits in five minutes".into()));
     assert!(c.log(longer.id).await.ends_with("related_added,refused:distilled:changed"));
@@ -871,7 +872,7 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     // so it is not distilled again. Its lines in force leave for it. One the
     // person had retired meanwhile stays as they left it.
     let gone = c.entry(made[2]).await;
-    store::retire_own(&c.app, MEMBER, gone.id, gone.revision).await.unwrap();
+    store::retire_own(&c.app, MEMBER, gone.id).await.unwrap();
     assert_eq!(status(store::undo(&c.app, OWNER, done.receipt.unwrap()).await), 404);
     store::undo(&c.app, MEMBER, done.receipt.unwrap()).await.unwrap();
     assert_eq!((c.state(longer.id).await, c.cards(longer.id).await, pass_of(longer.id).await), ("current hand 52".into(), "f2".into(), "rests undone".into()));

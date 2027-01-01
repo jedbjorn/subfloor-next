@@ -3,11 +3,13 @@ import json
 import subprocess
 
 import testbox
+from waiting import until
 
 
 def check(h, project, fresh):
     h.request("projects/" + fresh["id"], {**fresh, "name": "Invoices"})
-    box = testbox.exercise(h, project, fresh)
+    box = testbox.Box(h, testbox.discovered(h, testbox.BOX), project["id"], fresh["id"])
+    testbox.dirtied(box)
 
     def browser(phase, **options):
         fixture = {"project": project["id"], "missingSandbox": str(box.root / ".missing-sandbox"), **options}
@@ -59,7 +61,7 @@ def check(h, project, fresh):
                       gen_random_uuid(),now()+interval '1 hour')""")
     browser("in-use")
     h.sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id IN ('{holder}','{waiter}')")
-    box.until(lambda: not box.lease(), "release of the fixture holder")
+    until(lambda: not box.lease(), "release of the fixture holder")
     print("✓ Test box block on Server machines and Environments, light, dark and phone", flush=True)
 
     # Snapshot mode: adopt through the form, then an unknown reset.

@@ -22,7 +22,7 @@ def check(ctx, project, other):
         assert not request("state", remote=ctx.USER)["presets"]
     assert request(fill, body, remote=ctx.USER)["added"] == 16
     assert request(fill, body, remote=ctx.USER)["added"] == 0
-    request(presets, {**batch[0], "model": "other", "preview": preview}, remote=ctx.USER, status=409)
+    request(presets, {**batch[0], "model": "other", "preview": {**preview, "user": "local"}}, remote=ctx.USER, status=409)
     assert not request("state")["presets"]
 
     # Queue a host-default request before setup to exercise captured choices.

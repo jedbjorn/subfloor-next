@@ -9,13 +9,13 @@ import secrets
 import socket
 import subprocess
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import git_push
 import github_pr
 from vault_upstream import route
+from waiting import ended, until
 
 SECOND = "second@example.test"
 OUTSIDER = "outsider@example.test"
@@ -125,15 +125,8 @@ def exercise(h, project, fresh):
                    "prompt": f"{prompt} {h.port} now", **extra}, remote=login, status=status)
 
     def done(run, status="complete", login=None):
-        until = time.monotonic() + 40
-        while time.monotonic() < until:
-            state = api("state?conversation=" + run["conversation_id"], remote=login)
-            found = next(r for r in state["runs"] if r["id"] == run["id"])
-            if found["status"] == status:
-                return found
-            assert found["status"] in ("queued", "running"), found
-            time.sleep(.1)
-        raise AssertionError(found)
+        return ended(lambda: next(r for r in api("state?conversation=" + run["conversation_id"], remote=login)["runs"]
+                                  if r["id"] == run["id"]), status)
 
     def reached(login=None, where=pid):
         """The key the provider got from one turn of this person."""
@@ -256,11 +249,7 @@ def exercise(h, project, fresh):
 
     def research(login, status):
         run = api("research", {"question": "What is the latest stable Rust release?"}, remote=login)
-        until = time.monotonic() + 40
-        while (found := api(f"research/{run['id']}?wait=3", remote=login))["status"] in ("queued", "running"):
-            assert time.monotonic() < until, found
-        assert found["status"] == status, found
-        return found
+        return ended(lambda: api(f"research/{run['id']}?wait=3", remote=login), status)
 
     assert research(h.USER, "failed")["message"] == KEY_MISSING and fake.searches == []
     add("search", "My Brave", "brave", h.USER)
@@ -274,10 +263,7 @@ def exercise(h, project, fresh):
     codex = {"workload": "quick", "provider": "codex"}
     echo = done(api(url + "/runs", {"kind": "ask", "prompt": "VAULT_ECHO", "selection": codex}))
     assert echo["answer"].count(MARK) == 3, echo["answer"]
-    until = time.monotonic() + 15
-    while not (seen := [f for f in api("exposure", remote=h.USER)["findings"] if f.get("entry_id") == entries["one"]]):
-        assert time.monotonic() < until, "no finding for the key's owner"
-        time.sleep(.2)
+    seen = until(lambda: (seen := [f for f in api("exposure", remote=h.USER)["findings"] if f.get("entry_id") == entries["one"]]) and seen, "no finding for the key's owner", timeout=15)
     # The key's owner is told and can rotate; where it happened is not theirs.
     assert seen[0]["entry_name"] == "My DeepSeek" and not seen[0]["places"], seen
     for login in (None, SECOND):
@@ -329,17 +315,11 @@ def exercise(h, project, fresh):
 
     # ---- removed from the project, then from the last one
     run = ask("hold for steering leave the token", login=h.USER)
-    until = time.monotonic() + 20
-    while not (found := [t for t in left() if replay(h, t) == 200]):
-        assert time.monotonic() < until, "no live run token"
-        time.sleep(.1)
+    found = until(lambda: (found := [t for t in left() if replay(h, t) == 200]) and found, "no live run token", timeout=20)
     before = len(fake.seen)
     api(url + "/members", {"login": h.USER, "role": "remove"})
     assert replay(h, found[0]) == 401 and len(fake.seen) == before
-    until = time.monotonic() + 20
-    while h.sql(f"SELECT status FROM runs WHERE id='{run['id']}'") != "cancelled":
-        assert time.monotonic() < until
-        time.sleep(.1)
+    until(lambda: h.sql(f"SELECT status FROM runs WHERE id='{run['id']}'") == "cancelled", timeout=20)
     assert reached(h.USER, fresh["id"]) == values["one"]
     api("vault?project=" + pid, remote=h.USER, status=404)
     api(f"vault/entries/{entries['here']}/rotate", {"version": 2, "value": made("late")}, remote=h.USER, status=404)

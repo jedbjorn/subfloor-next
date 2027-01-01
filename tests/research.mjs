@@ -1,21 +1,16 @@
 // Run only through integration.py --research-ui on the disposable local host.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { launch } from './page.mjs'
 
-const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
 const { project, socket, host, member, brave: BRAVE, missing: MISSING } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const servers = []
 const SENTENCE = 'Research uses each harness\'s own web tools unless you pick a client.'
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined),
-  args: ['--disable-dev-shm-usage', '--disable-gpu'],
-})
+const browser = await launch()
 const issues = []
 const pending = []
 async function open(origin, path) {

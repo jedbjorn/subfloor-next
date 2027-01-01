@@ -2,6 +2,7 @@
 import json
 import time
 from pathlib import Path
+from waiting import until
 
 FIRST = "sk-test-redact-1a2b3c4d5e6f"
 SECOND = "sk-test-redact-9z8y7x6w5v4u"
@@ -32,15 +33,13 @@ def check(h, project, key):
 
     # A turn that echoes the value in live commentary, its answer and a progress line.
     turn = api(url + "/runs", {"kind": "build", "prompt": "hold for steering VAULT_ECHO"})
-    live = None
-    for _ in range(120):
+
+    def spoken():
         feed = api(f"state?conversation={turn['conversation_id']}")["runs"][-1]
         absent(json.dumps(feed), FIRST, where="live feed")
-        if FIXED in feed["live_message"]:
-            live = feed
-            break
-        time.sleep(0.05)
-    assert live and live["live_message"] == f"Using key {FIXED}", live
+        return FIXED in feed["live_message"] and feed
+    live = until(spoken)
+    assert live["live_message"] == f"Using key {FIXED}", live
     done = h.wait_for(turn, "verified")
     absent(json.dumps(api("state?conversation=" + turn["conversation_id"])), FIRST, where="state")
     absent(rows(done), FIRST, where="runs row")

@@ -1,4 +1,4 @@
-"""Browser fixtures for --checks-ui on integration.py's disposable calculator."""
+"""Browser fixtures for --checks on integration.py's disposable calculator."""
 import json
 import subprocess
 
