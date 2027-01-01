@@ -57,8 +57,8 @@ def private_directory(info):
 
 
 def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=False):
-    if command[:4] == ["pwsh", "-NoProfile", "-NonInteractive", "-File"]:
-        assert end and "echo check" in Path(command[4]).read_text(encoding="utf-8-sig")
+    if command[:6] == ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]:
+        assert end and "echo check" in Path(command[6]).read_text(encoding="utf-8-sig")
         assert (Path(cwd) / "calculator.py").is_file()
         assert (Path(env["SF_TEST_FILES"]) / "private.rfa").read_bytes() == b"private sample"
         (home / "checking").touch()

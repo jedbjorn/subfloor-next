@@ -197,6 +197,7 @@ def synthetic_targets(runner, home, status):
             assert argv[1:-1] == ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
             assert request["script"] in Path(argv[-1]).read_text(encoding="utf-8-sig")
             assert env["HOME"] == str(home) and env["EXAMPLE"] == "example"
+            assert env["GIT_CONFIG_GLOBAL"] == "example" and env["GIT_CONFIG_NOSYSTEM"] == "0"
             return 0, "example"
 
         tree = "1" * 40
@@ -205,10 +206,13 @@ def synthetic_targets(runner, home, status):
         with tempfile.TemporaryDirectory(dir=scratch) as root, \
                 patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"x"))), \
                 patch.object(subprocess, "run") as git, \
+                patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": "example", "GIT_CONFIG_NOSYSTEM": "0"}), \
                 patch.dict(main.__globals__, {"check_log": verify_log, "end_leftovers": lambda _: None}):
             git.return_value.stdout = tree.encode()
             checked = real_verify(header, None, Path(root))
             assert checked["passed"] and "example" in checked["log"]
+            assert all(call.kwargs["env"]["GIT_CONFIG_GLOBAL"] == os.devnull
+                       and call.kwargs["env"]["GIT_CONFIG_NOSYSTEM"] == "1" for call in git.call_args_list)
 
         main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
         info = invoke(status)
@@ -259,7 +263,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.4" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.7.5" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")
