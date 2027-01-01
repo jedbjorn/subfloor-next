@@ -101,6 +101,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Resu
                 SELECT FROM box_aliases x JOIN test_boxes b ON b.machine_id=x.box_id
                 JOIN box_pool p ON p.machine_id=b.machine_id
                 WHERE x.machine_id=a.machine_id AND b.live AND b.state='needs_look'
+                  AND NOT (b.platform='windows' AND b.reset='rolling')
                   AND NOT p.paused AND box_in_hand(b.look,p.paused))
             ORDER BY a.created_at,a.id LIMIT 1 FOR UPDATE SKIP LOCKED)
         AND status='queued' RETURNING *",
@@ -158,6 +159,62 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Resu
     }
     super::queue_changed(app, &check.login, None).await?;
     Ok(AGAIN)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn acceptance_admits_marked_rolling_windows() -> Result<()> {
+    let Some(cluster) = crate::test_db::Cluster::start() else {
+        eprintln!("Acceptance queue test skipped: PostgreSQL server tools are not installed");
+        return Ok(());
+    };
+    let app = crate::test_db::app(cluster.pool("postgres").await);
+    sqlx::migrate!().run(&app.db).await?;
+    sqlx::raw_sql(
+        "INSERT INTO operators(login) VALUES('local') ON CONFLICT DO NOTHING;
+         INSERT INTO dev_machines(name,kind,address,platform) VALUES
+            ('example-linux','tailscale','linux.example','linux'),
+            ('example-windows','tailscale','windows.example','windows');
+         INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines ON CONFLICT DO NOTHING;
+         INSERT INTO test_boxes(machine_id,platform,reset,peer_id,live,online,state,look)
+            SELECT id,platform,'rolling',name,true,true,'needs_look',jsonb_build_object('reason','access')
+            FROM dev_machines WHERE name LIKE 'example-%';
+         INSERT INTO box_aliases SELECT machine_id,machine_id FROM test_boxes;
+         INSERT INTO projects(path,name,mode,dev,verify)
+            VALUES('/nonexistent','example','small','Local','');
+         INSERT INTO project_environments(project_id,machine_id)
+            SELECT id,machine_id FROM projects WHERE name='example';
+         WITH p AS (
+            SELECT id FROM projects WHERE name='example'
+         ), c AS (
+            INSERT INTO conversations(project_id,owner_login,title,role)
+            SELECT id,'local','example','DEV' FROM p RETURNING id,project_id
+         ), r AS (
+            INSERT INTO runs(conversation_id,kind,prompt,dev,verify,machine_id,status,finished_at)
+            SELECT c.id,'ask','example','Local','',b.machine_id,'complete',now() FROM c CROSS JOIN test_boxes b
+            RETURNING id,machine_id
+         )
+         INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,created_at)
+         SELECT r.id,p.id,'local',r.machine_id,gen_random_uuid(),'example','{}','example',
+            CASE WHEN b.platform='linux' THEN now()-interval '1 minute' ELSE now() END
+         FROM r CROSS JOIN p JOIN test_boxes b ON b.machine_id=r.machine_id",
+    )
+    .execute(&app.db)
+    .await?;
+    // Stop after claiming a row, before any work on a checkout or machine.
+    let (_shutdown, stop) = watch::channel(true);
+    assert_eq!(next(&app, stop).await?, AGAIN);
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT b.platform,a.status FROM acceptance_checks a
+         JOIN test_boxes b USING(machine_id) ORDER BY b.platform",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    assert_eq!(
+        statuses,
+        [("linux".into(), "queued".into()), ("windows".into(), "running".into())],
+    );
+    Ok(())
 }
 
 impl Check {

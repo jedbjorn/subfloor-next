@@ -53,6 +53,14 @@ if command == ["dos-win-mcp attach"]:
               {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
 if alias == "studio-ssh":
     if command == ["subfloor-dev-runner"]:
+        if Path("example-hang-clear").exists():
+            header = json.loads(sys.stdin.buffer.readline())
+            assert header["operation"] == "files"
+            body = json.loads(sys.stdin.buffer.read(header["bytes"]))
+            assert body == {"files": [], "send": [], "checking": True}
+            Path("example-cleanup-pid").write_text(str(os.getpid()))
+            time.sleep(180)
+            sys.exit(1)
         os.execv(sys.executable, [sys.executable, "-I", "-B", str(HERE / "windows-runner.py"),
                                 str(HERE / "subfloor-dev-runner"), str(home), str(home / "runner.log")])
     encoded = command[0].removeprefix("powershell -NoProfile -NonInteractive -EncodedCommand ")

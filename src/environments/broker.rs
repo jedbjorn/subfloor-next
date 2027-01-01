@@ -71,6 +71,7 @@ const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
 const WINDOWS_WAIT: Duration = Duration::from_secs(30);
+const WINDOWS_CLEANUP: Duration = Duration::from_secs(60);
 /// What a releasing agent reads when the host finds changes on a box.
 const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
 
@@ -106,6 +107,12 @@ struct Usable {
 impl Usable {
     fn pool_windows(&self) -> bool {
         self.test_box && self.machine.platform == "windows"
+    }
+
+    fn approved_windows(&self, state: &std::path::Path) -> Option<Machine> {
+        let mut machine = self.machine.clone();
+        machine.granted(state)?.bind(&mut machine).ok()?;
+        Some(machine)
     }
 
     fn uses_loan(&self) -> bool {
@@ -192,7 +199,7 @@ impl Grant {
     /// The paired machine gets the project's test files before the command
     /// and reads them through `SF_TEST_FILES`. When it cannot, the command's
     /// output says so first.
-    async fn test_files(&self, target: &Usable) -> String {
+    async fn test_files(&self, target: &Usable, machine: &Machine) -> String {
         let windows = target.machine.platform == "windows";
         let given = async {
             let repo: String = sqlx::query_scalar(
@@ -205,7 +212,7 @@ impl Grant {
             .await?;
             crate::test_files::to_runner(
                 &self.app.cfg.state,
-                &target.machine,
+                machine,
                 &target.name,
                 &crate::test_files::Project::of(&self.app, self.project),
                 std::path::Path::new(&repo),
@@ -427,23 +434,10 @@ struct State {
 }
 
 struct WindowsReservation {
-    app: App,
-    machine: Machine,
-    check: Option<exclusion::Check>,
+    _check: exclusion::Check,
+    cleanup_done: OnceCell<()>,
+    cleanup_deadline: tokio::time::Instant,
     desktop: tokio::sync::Mutex<()>,
-}
-
-impl Drop for WindowsReservation {
-    fn drop(&mut self) {
-        let Some(check) = self.check.take() else { return };
-        let (app, machine) = (self.app.clone(), self.machine.clone());
-        tokio::spawn(async move {
-            let _check = check;
-            if crate::test_files::clear_windows(&app, &machine).await.is_err() {
-                eprintln!("Windows runner cleanup still needs verification.");
-            }
-        });
-    }
 }
 
 async fn windows_reservation(
@@ -463,30 +457,48 @@ async fn windows_reservation(
             cell
         })
     };
-    tokio::time::timeout(WINDOWS_WAIT, reservation.get_or_try_init(|| async {
-        loop {
-            if !grant.still(target).await {
-                return Err(ENDED.to_owned());
-            }
-            if let Ok(check) = exclusion::begin(&grant.app.db, target.machine.id).await {
-                if !check.shared() {
+    let held = tokio::time::timeout(
+        WINDOWS_WAIT,
+        reservation.get_or_try_init(|| async {
+            loop {
+                if !grant.still(target).await {
                     return Err(ENDED.to_owned());
                 }
-                return Ok(WindowsReservation {
-                    app: grant.app.clone(),
-                    machine: target.machine.clone(),
-                    check: Some(check),
-                    desktop: Default::default(),
-                });
+                if let Ok(check) = exclusion::begin(&grant.app.db, target.machine.id).await {
+                    if !check.shared() {
+                        return Err(ENDED.to_owned());
+                    }
+                    return Ok(WindowsReservation {
+                        _check: check,
+                        cleanup_done: OnceCell::new(),
+                        cleanup_deadline: tokio::time::Instant::now() + WINDOWS_CLEANUP,
+                        desktop: Default::default(),
+                    });
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }))
+        }),
+    )
     .await
-    .map_err(|_| format!(
-        "Another run or check is using {} right now. Try again in a moment, or use another machine.",
-        target.name
-    ))??;
+    .map_err(|_| {
+        format!(
+            "Another run or check is using {} right now. Try again in a moment, or use another machine.",
+            target.name
+        )
+    })??;
+    held.cleanup_done
+        .get_or_init(|| async {
+            if let Some(machine) = target.approved_windows(&grant.app.cfg.state) {
+                let cleanup =
+                    crate::test_files::clear_windows(&grant.app, &machine, Some(grant.project));
+                match tokio::time::timeout_at(held.cleanup_deadline, cleanup).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => eprintln!("Windows Test files cleanup failed."),
+                    Err(_) => eprintln!("Windows Test files cleanup timed out."),
+                }
+            }
+        })
+        .await;
     Ok(Some(reservation))
 }
 
@@ -846,19 +858,24 @@ async fn connect(
     if !grant.still(target).await {
         return Err(ENDED.into());
     }
-    let cmd = target
-        .machine
-        .connect(&grant.app.cfg.state)
+    let state = &grant.app.cfg.state;
+    let approved;
+    let machine = if target.pool_windows() {
+        approved = target.approved_windows(state).ok_or_else(|| {
+            format!("{name} needs a connection the owner approves; DevOps proposes it.")
+        })?;
+        &approved
+    } else {
+        &target.machine
+    };
+    let cmd = machine
+        .connect(state)
         .await
         .map_err(|e| format!("The host cannot use {name} now. {e}"))?;
-    let prefix = grant.test_files(target).await;
+    let prefix = grant.test_files(target, machine).await;
     if !grant.still(target).await
         || (!prefix.is_empty()
-            && target
-                .machine
-                .preflight(&grant.app.cfg.state)
-                .await
-                .is_err())
+            && machine.preflight(state).await.is_err())
     {
         return Err(ENDED.into());
     }

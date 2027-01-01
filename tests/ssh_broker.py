@@ -309,7 +309,8 @@ def check(h, project, fresh):
                      example, desktop("observe")])
     direct = "Use run_on_machine and windows_desktop directly on Windows pool machines."
     assert answers[:2] == [[False, direct]] * 2, answers
-    assert all(not ok and "dev runner is not set up" in text for ok, text in answers[2:]), answers
+    unapproved = "Studio needs a connection the owner approves; DevOps proposes it."
+    assert answers[2:] == [[False, unapproved]] * 2, answers
     assert not (studio / "attached").exists()
     assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
     assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{machine}'")
@@ -357,12 +358,19 @@ def check(h, project, fresh):
     # Commands and desktop calls share the turn's reservation and its Test files.
     import test_files
     test_files.put(h, pid, "example.txt", b"example")
+    _, serial = go([example, example, desktop("observe")])
+    assert all(ok for ok, _ in serial), serial
+    trace = [json.loads(line)["op"] for line in (studio / "runner.log").read_text().splitlines()]
+    # One manifest and one upload. Reacquiring in the same project sends neither again.
+    assert trace == ["files", "files"], trace
+    copy = studio / ".sf-tests" / pid[:8]
+    assert (copy / "files/example.txt").read_bytes() == b"example"
+
     holder = start([run("Studio", "Write-Output 'example hold'", pause=1),
                     example, desktop("observe"), {"await": "example-finish"}])
     answers = seen(3)
     assert all(ok for ok, _ in answers), answers
     assert "still running" in answers[0][1]
-    copy = studio / ".sf-tests" / pid[:8]
     assert (copy / "files/example.txt").read_bytes() == b"example"
     second_out = out.with_name("example-steps")
     waiting = start([example], target=other, folder=second_out, kind="ask")
@@ -375,8 +383,27 @@ def check(h, project, fresh):
     assert sql(f"SELECT status FROM runs WHERE id='{holder['id']}'") == "running"
     (out / "example-finish").touch()
     wait(holder, "verified")
+    print("✓ Same-project Windows calls reuse Test files, and the next project clears the old copy as it acquires the machine",
+          flush=True)
+
+    _, (sent,) = go([example])
+    assert sent[0] and copy.exists()
+    hang = studio / "example-hang-clear"
+    hang.touch()
+    try:
+        started = time.monotonic()
+        _, (ran,) = other_project([example])
+        assert ran[0] and "exit code 0" in ran[1] and time.monotonic() - started >= 59, ran
+        assert copy.exists() and sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}' AND project_id='{pid}'")
+        cleanup_pid = (studio / "example-cleanup-pid").read_text()
+        until(lambda: not Path(f"/proc/{cleanup_pid}").exists(), "the timed-out cleanup process to exit")
+    finally:
+        hang.unlink()
+    _, (ran,) = other_project([example])
+    assert ran[0] and not copy.exists()
+    assert not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
     api(f"projects/{pid}/test-files?path=example.txt", method="DELETE")
-    print("✓ Parallel calls share a Windows reservation and the next turn waits through Test files cleanup", flush=True)
+    print("✓ A hanging Windows cleanup times out, the command runs, and the next reservation can clear the copy", flush=True)
 
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
     turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
