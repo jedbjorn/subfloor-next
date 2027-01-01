@@ -6,7 +6,10 @@
 //!
 //! A desktop has one mouse and one keyboard, so one run holds it at a time:
 //! from its first call until its turn ends or it leaves the desktop alone.
-use super::{Grant, State, UNAVAILABLE, Usable, WATCH, connect, finish, listing, no, yes};
+use super::{
+    Grant, State, UNAVAILABLE, Usable, WATCH, WindowsReservation, connect, finish, listing, no,
+    windows_reservation, yes,
+};
 use crate::{
     environments::boxes::{exclusion, lease},
     relay::{self, Relay},
@@ -21,6 +24,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub(crate) const DESKTOP: &str = "windows_desktop";
@@ -123,8 +127,18 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     let home = &grant.app.cfg.state;
-    // Pool Windows desktops release their check reservation after each call.
-    // Attached private dev sessions retain their guard.
+    let pool = match windows_reservation(grant, state, &target).await {
+        Ok(pool) => pool,
+        Err(why) => {
+            close("refused").await;
+            return no(why);
+        }
+    };
+    // Calls can share their turn's reservation. Desktop input is still serial.
+    let _desktop = match pool.as_ref().and_then(|pool| pool.get()) {
+        Some(reservation) => Some(reservation.desktop.lock().await),
+        None => None,
+    };
     let using_loan = target.uses_loan();
     let _using = if using_loan {
         Some(lease::using(machine).await)
@@ -150,7 +164,7 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     }
     let mut session = match open {
         Some(session) => session,
-        None => match start(grant, &target).await {
+        None => match start(grant, &target, pool.as_deref()).await {
             Ok(session) => session,
             Err(why) => {
                 close("refused").await;
@@ -223,7 +237,11 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
 }
 
 /// Hold the desktop and connect. Err is the agent's answer.
-async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
+async fn start(
+    grant: &Grant,
+    target: &Usable,
+    pool: Option<&OnceCell<WindowsReservation>>,
+) -> Result<Session, String> {
     let name = &target.name;
     let Some(hold) = Hold::take(target.machine.id, grant.run) else {
         return Err(format!(
@@ -233,7 +251,7 @@ async fn start(grant: &Grant, target: &Usable) -> Result<Session, String> {
     let granted = (!target.uses_loan())
         .then(|| target.machine.granted(&grant.app.cfg.state))
         .flatten();
-    let (mut cmd, _, _check) = connect(grant, target, String::new()).await?;
+    let (mut cmd, _, _check) = connect(grant, target, String::new(), pool).await?;
     cmd.arg(ATTACH);
     match tokio::time::timeout(START, Relay::open(&mut cmd)).await {
         Ok(Ok(relay)) => Ok(Session {

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 args = sys.argv[1:]
@@ -51,14 +52,27 @@ if command == ["dos-win-mcp attach"]:
     os.execve(sys.executable, [sys.executable, "-I", "-B", str(HERE / "desktop.py")],
               {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
 if alias == "studio-ssh":
+    if command == ["subfloor-dev-runner"]:
+        os.execv(sys.executable, [sys.executable, "-I", "-B", str(HERE / "windows-runner.py"),
+                                str(HERE / "subfloor-dev-runner"), str(home), str(home / "runner.log")])
     encoded = command[0].removeprefix("powershell -NoProfile -NonInteractive -EncodedCommand ")
     bootstrap = base64.b64decode(encoded).decode("utf-16le")
     assert "-ExecutionPolicy Bypass -File" in bootstrap and "$i.UseShellExecute = $false" in bootstrap
     assert "$i.Environment" not in bootstrap
     mark = re.search(r"^\$m = '(SF-[0-9a-f]+)'", bootstrap).group(1)
     print(f"{mark} start", flush=True)
-    assert sys.stdin.readline().rstrip() == "Write-Output $env:EXAMPLE"
+    line = sys.stdin.readline().rstrip()
+    if line.startswith("$env:SF_TEST_FILES = "):
+        folder = Path(line.split(" = ", 1)[1].strip("'"))
+        assert (folder / "example.txt").read_bytes() == b"example"
+        line = sys.stdin.readline().rstrip()
+    assert line in ("Write-Output $env:EXAMPLE", "Write-Output 'example hold'")
     assert sys.stdin.readline().rstrip() == mark
+    if line.endswith("'example hold'"):
+        deadline = time.monotonic() + 25
+        while not Path("example-release").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.025)
     print(f"example\n\n{mark} 0", flush=True)
     sys.exit(0)
 os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command[0]],

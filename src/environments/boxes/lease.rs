@@ -42,7 +42,7 @@ pub const NO_CLIENT: &str =
     "The server could not start its connection to the test box. The server log has the reason.";
 pub const NOT_LET_IN: &str =
     "The test box refused the connection. Check its Tailscale SSH rule and account.";
-pub(crate) const NOT_LENT: &str = "Windows machines are for dev checks only and are never lent as test boxes. Use one as this project's dev target.";
+pub(crate) const NOT_LENT: &str = super::manage::WINDOWS_TOOLS;
 
 /// What people and agents read when a box could not be used. `silent` is for
 /// a box that did not answer at all.

@@ -152,7 +152,7 @@ impl Choice {
             // every use, including preparation before the first loan.
             data["shared_test_box"] = json!(true);
             if self.platform() == "windows" {
-                data["dev_only"] = json!(true);
+                data["guidance"] = json!(manage::WINDOWS_TOOLS);
             }
         }
         if matches!(who, Who::Server | Who::Adm { owner: true }) {
@@ -190,7 +190,9 @@ impl Choice {
         }
         if self.recheck_box.is_some() {
             data["test_box_recheck"] = json!(true);
-            data["box_command"] = json!(true);
+            if self.platform() != "windows" {
+                data["box_command"] = json!(true);
+            }
         }
         data
     }

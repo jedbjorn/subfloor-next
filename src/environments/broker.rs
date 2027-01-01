@@ -17,7 +17,7 @@
 //!
 //! A command belongs to its turn and ends with it. Each one is recorded in
 //! `machine_commands`, without its output.
-use super::boxes::{self, Caller, Request, rules};
+use super::boxes::{self, Caller, Request, exclusion, manage::WINDOWS_TOOLS, rules};
 use crate::{
     App,
     research::tool::{Pending, Reply},
@@ -34,12 +34,12 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 use uuid::Uuid;
 
 mod desktop;
@@ -70,7 +70,7 @@ const ENDED: &str = "This turn has ended, or access to the project was removed."
 const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
-const WINDOWS_TOOLS: &str = "Use run_on_machine and windows_desktop directly on Windows pool machines.";
+const WINDOWS_WAIT: Duration = Duration::from_secs(30);
 /// What a releasing agent reads when the host finds changes on a box.
 const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
 
@@ -104,6 +104,10 @@ struct Usable {
 }
 
 impl Usable {
+    fn pool_windows(&self) -> bool {
+        self.test_box && self.machine.platform == "windows"
+    }
+
     fn uses_loan(&self) -> bool {
         self.test_box && self.machine.platform != "windows"
     }
@@ -418,6 +422,72 @@ struct State {
     beating: bool,
     /// Open desktops by machine.
     desktops: HashMap<Uuid, desktop::Session>,
+    /// Calls own the strong references, including while they wait for the guest.
+    windows: HashMap<Uuid, Weak<OnceCell<WindowsReservation>>>,
+}
+
+struct WindowsReservation {
+    app: App,
+    machine: Machine,
+    check: Option<exclusion::Check>,
+    desktop: tokio::sync::Mutex<()>,
+}
+
+impl Drop for WindowsReservation {
+    fn drop(&mut self) {
+        let Some(check) = self.check.take() else { return };
+        let (app, machine) = (self.app.clone(), self.machine.clone());
+        tokio::spawn(async move {
+            let _check = check;
+            if crate::test_files::clear_windows(&app, &machine).await.is_err() {
+                eprintln!("Windows runner cleanup still needs verification.");
+            }
+        });
+    }
+}
+
+async fn windows_reservation(
+    grant: &Grant,
+    state: &Mutex<State>,
+    target: &Usable,
+) -> Result<Option<Arc<OnceCell<WindowsReservation>>>, String> {
+    if !target.pool_windows() || target.paused || target.setup {
+        return Ok(None);
+    }
+    let reservation = {
+        let mut state = state.lock().unwrap();
+        let slot = state.windows.entry(target.machine.id).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let cell = Arc::new(OnceCell::new());
+            *slot = Arc::downgrade(&cell);
+            cell
+        })
+    };
+    tokio::time::timeout(WINDOWS_WAIT, reservation.get_or_try_init(|| async {
+        loop {
+            if !grant.still(target).await {
+                return Err(ENDED.to_owned());
+            }
+            if let Ok(check) = exclusion::begin(&grant.app.db, target.machine.id).await {
+                if !check.shared() {
+                    return Err(ENDED.to_owned());
+                }
+                return Ok(WindowsReservation {
+                    app: grant.app.clone(),
+                    machine: target.machine.clone(),
+                    check: Some(check),
+                    desktop: Default::default(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }))
+    .await
+    .map_err(|_| format!(
+        "Another run or check is using {} right now. Try again in a moment, or use another machine.",
+        target.name
+    ))??;
+    Ok(Some(reservation))
 }
 
 /// The machine tools of one lead turn. Its commands end when it is dropped.
@@ -585,7 +655,7 @@ fn listing(all: &[Usable]) -> String {
 
 async fn run(
     grant: &Grant,
-    state: &Mutex<State>,
+    state: &Arc<Mutex<State>>,
     alive: watch::Receiver<()>,
     args: Value,
 ) -> Reply {
@@ -641,6 +711,7 @@ async fn run(
     });
     state.lock().unwrap().started.push(started.clone());
     let task = (grant.clone(), started.clone());
+    let turn = state.clone();
     // From here the command has a life of its own: a harness that gives up
     // on this call still finds it with `machine_output`.
     tokio::spawn(async move {
@@ -650,7 +721,22 @@ async fn run(
         } else {
             None
         };
-        let (cmd, script, _held) = match connect(&grant, &target, command).await {
+        let ready = async {
+            let pool = windows_reservation(&grant, &turn, &target).await?;
+            let connection = connect(&grant, &target, command, pool.as_deref()).await?;
+            Ok::<_, String>((connection, pool))
+        };
+        let ready = if target.pool_windows() {
+            tokio::select! {
+                done = ready => done,
+                _ = stopped.wait_for(|s| *s) => Err("The command was stopped.".into()),
+                () = gone(alive.clone()) => Err(ENDED.into()),
+            }
+        } else {
+            ready.await
+        };
+        drop(turn);
+        let ((cmd, script, _held), pool) = match ready {
             Ok(ready) => ready,
             Err(why) => {
                 started.log.finish();
@@ -694,6 +780,7 @@ async fn run(
         if started.test_box && matches!(how, End::Lost | End::Stopped) {
             grant.caller().unseen(machine).await;
         }
+        drop(pool);
         let _ = end.send(Some(Ending::Ran {
             how,
             revoked: revoked.into_inner(),
@@ -708,6 +795,7 @@ async fn connect(
     grant: &Grant,
     target: &Usable,
     command: String,
+    pool: Option<&OnceCell<WindowsReservation>>,
 ) -> Result<
     (
         tokio::process::Command,
@@ -740,11 +828,22 @@ async fn connect(
         }
         return Ok((cmd, layer + &command, None));
     }
-    let held = boxes::exclusion::begin(&grant.app.db, target.machine.id)
-        .await
-        .map_err(str::to_owned)?;
-    // The guest must still be in the same inventory when the reservation starts.
-    if held.shared() != target.test_box || !grant.still(target).await {
+    let held = if target.pool_windows() {
+        if pool.and_then(OnceCell::get).is_none() {
+            return Err(ENDED.into());
+        }
+        None
+    } else {
+        let held = exclusion::begin(&grant.app.db, target.machine.id)
+            .await
+            .map_err(str::to_owned)?;
+        // A private target may have joined the pool since lookup.
+        if held.shared() {
+            return Err(ENDED.into());
+        }
+        Some(held)
+    };
+    if !grant.still(target).await {
         return Err(ENDED.into());
     }
     let cmd = target
@@ -763,7 +862,7 @@ async fn connect(
     {
         return Err(ENDED.into());
     }
-    Ok((cmd, prefix + &command, Some(held)))
+    Ok((cmd, prefix + &command, held))
 }
 
 async fn output(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
@@ -946,7 +1045,6 @@ async fn test_box(
             }
             yes(scrub::scrub_owned(value.to_string()))
         }
-        Err(e) if e.1 == boxes::lease::NOT_LENT => no(WINDOWS_TOOLS),
         Err(e) if e.0.is_client_error() => no(e.1),
         Err(_) => no(UNAVAILABLE),
     }

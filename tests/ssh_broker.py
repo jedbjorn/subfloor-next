@@ -62,6 +62,8 @@ def install(h):
         {alias: "elsewhere.example.ts.net" if name == "Detour" else address
          for name, (address, alias) in MACHINES.items()}))
     (hosts / "desktop.py").write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
+    shutil.copyfile(h.ROOT / "tests/fixture_windows_runner.py", hosts / "windows-runner.py")
+    shutil.copyfile(h.ROOT / "scripts/subfloor-dev-runner", hosts / "subfloor-dev-runner")
     script = hosts / "ssh"
     script.write_text((h.ROOT / "tests/ssh_broker_transport.py").read_text())
     script.chmod(0o700)
@@ -318,6 +320,9 @@ def check(h, project, fresh):
                      f"Host {alias}\n    HostName {address}\n    User example\n"
                      f"    IdentityFile {h.state / 'example'}\n    IdentitiesOnly yes\n")
     sql(f"UPDATE dev_machines SET runner='{alias}',revision=revision+1 WHERE id='{machine}'")
+    pair = studio / ".config/subfloor-next/dev-machine"
+    pair.parent.mkdir(parents=True)
+    pair.write_text(machine + "\n")
     second = Path(fresh["path"])
     for file in (".test-repository", "calculator.py"):
         shutil.copyfile(h.repo / file, second / file)
@@ -349,6 +354,30 @@ def check(h, project, fresh):
         until(lambda: not any(Path(f"/proc/{p}").exists() for p in pids), "the desktop client to go")
     print("✓ On all three harnesses a build sees the pool Windows desktop directly and types into it", flush=True)
 
+    # Commands and desktop calls share the turn's reservation and its Test files.
+    import test_files
+    test_files.put(h, pid, "example.txt", b"example")
+    holder = start([run("Studio", "Write-Output 'example hold'", pause=1),
+                    example, desktop("observe"), {"await": "example-finish"}])
+    answers = seen(3)
+    assert all(ok for ok, _ in answers), answers
+    assert "still running" in answers[0][1]
+    copy = studio / ".sf-tests" / pid[:8]
+    assert (copy / "files/example.txt").read_bytes() == b"example"
+    second_out = out.with_name("example-steps")
+    waiting = start([example], target=other, folder=second_out, kind="ask")
+    until(lambda: rows(waiting), "the second command to request the machine")
+    assert rows(waiting)[0][4] == "running"
+    (studio / "example-release").touch()
+    waited = wait(waiting, "complete", project=other)
+    assert results(waited)[0][0], waited
+    assert not copy.exists() and not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
+    assert sql(f"SELECT status FROM runs WHERE id='{holder['id']}'") == "running"
+    (out / "example-finish").touch()
+    wait(holder, "verified")
+    api(f"projects/{pid}/test-files?path=example.txt", method="DELETE")
+    print("✓ Parallel calls share a Windows reservation and the next turn waits through Test files cleanup", flush=True)
+
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
     turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
                         desktop("observe")])
@@ -359,7 +388,7 @@ def check(h, project, fresh):
     turn = start([desktop("wait", until="settled")])
     until(lambda: (studio / "waiting").exists())
     _, (busy,) = other_project([example])
-    assert busy == [False, "This machine is in use as a test box. Try again after it is released."], busy
+    assert busy == [False, "Another run or check is using Studio right now. Try again in a moment, or use another machine."], busy
     tag("Studio", False)
     assert seen(1)[0] == [False, "Stopped: this run may no longer use Studio."], seen(1)
     wait(turn, "verified", timeout=60)

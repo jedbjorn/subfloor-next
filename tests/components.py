@@ -410,7 +410,7 @@ def windows_check(h, pid, previous, win, home):
                            ("/recheck", {"revision": revision}), ("/accept", {"revision": revision}),
                            ("", {"revision": machine})):
             said = h.request(f"machines/{win}/test-box{path}", body, status=409)["error"]
-            assert said.startswith("This Windows machine is for dev checks only"), (path, said)
+            assert said == "Use run_on_machine and windows_desktop directly on Windows pool machines.", (path, said)
         assert state() == before
 
     try:
@@ -422,7 +422,8 @@ def windows_check(h, pid, previous, win, home):
         assert state().startswith("idle|")
         mark(reason="changes", residue=["path added: /tmp/example"], credentials=[])
         asked()
-        h.request(check, {}, status=409)
+        assert h.request(check, {})["observation"]["runner"] is True
+        assert state().startswith("needs_look|")
         h.sql(f"UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1 WHERE machine_id='{win}'")
         mark(reason="setup", upkeep="prepare", at=1, repair="blocked")
         hold.touch()
