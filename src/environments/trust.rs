@@ -70,7 +70,7 @@ pub(super) async fn pending(tx: &mut Tx<'_>) -> sqlx::Result<Vec<String>> {
 async fn reach(address: &str) -> Api<String> {
     let status = tailnet::status()
         .await
-        .map_err(|_| conflict("Check Tailscale on the server."))?;
+        .map_err(|_| conflict(tailnet::STATUS_FAILED))?;
     if !tailnet::tagged(&status, address).map_err(conflict)? {
         return Err(conflict("The machine is offline. Start it and try again."));
     }

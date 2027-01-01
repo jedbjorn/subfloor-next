@@ -90,6 +90,8 @@ if [[ -e $state/serve.json ]] || "$routed"; then
     fi
 fi
 scripts/subfloor stop
+# The keeper of the vault's key ends within 30 seconds without its socket.
+rm -f -- "$state/keeper/key.sock"
 launcher="${XDG_DATA_HOME:-$HOME/.local/share}/applications/dev.subfloor.next.local.desktop"
 if [[ -f $launcher ]] && grep -qxF "Exec=\"$PWD/scripts/subfloor\" desktop" "$launcher"; then
     rm -f -- "$launcher"

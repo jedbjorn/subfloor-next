@@ -46,7 +46,9 @@ fn codex() -> String {
 
 impl Preset {
     fn validate(&self) -> Api<()> {
-        if !matches!(self.role.as_str(), "DEV" | "ADM" | "REV" | "PLN") {
+        // The Release audit's row (src/audit.rs) has one size.
+        let audit = self.role == "AUD" && self.workload == "medium";
+        if !audit && !matches!(self.role.as_str(), "DEV" | "ADM" | "REV" | "PLN") {
             return Err(bad("Unknown role."));
         }
         validate_workload(&self.workload)?;
@@ -291,7 +293,8 @@ pub(super) async fn fill(
         .filter(|p| taken.insert((&p.role, &p.workload)))
         .collect();
     taken.extend(slots);
-    if taken.len() != 16 {
+    // The four roles' sizes. The Release audit's row is never suggested.
+    if taken.iter().filter(|(role, _)| *role != "AUD").count() != 16 {
         return Err(bad("Include every missing preset."));
     }
     for p in &missing {

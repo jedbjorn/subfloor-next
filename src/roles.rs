@@ -38,9 +38,19 @@ fn joined(parts: &[&str]) -> String {
     parts.join("\n")
 }
 
-/// DEV where it edits: a Build, a sprint, a unit and a repair.
-pub(crate) fn developer() -> String {
-    let own = include_str!("roles/developer.md");
+/// DEV's pointer to the rule on asking (`questions`), at `{look}` in its text
+/// where the turn can ask. The place matters: a real model that read it beside
+/// that rule settled the choice itself.
+const LOOK: &str = " Before you build, look for a choice that is a question for the person.";
+
+fn look(text: &str, asks: bool) -> String {
+    text.replace("{look}", if asks { LOOK } else { "" })
+}
+
+/// DEV where it edits: a Build, a sprint, a unit and a repair. `asks`: the
+/// turn has `sf_question`.
+pub(crate) fn developer(asks: bool) -> String {
+    let own = &look(include_str!("roles/developer.md"), asks);
     joined(&[own, FILES, TESTS, WAY_OUT, LAST_WRITER, MADE_UP])
 }
 
@@ -77,7 +87,7 @@ pub(crate) fn driver() -> String {
 }
 
 /// What a role answers for in a chat that only asks.
-pub(crate) fn asked(role: &str) -> String {
+pub(crate) fn asked(role: &str, asks: bool) -> String {
     match role {
         "ADM" => joined(&[
             "You own the project's floor: its environment, checks and repository health. Your question is what went wrong. Recovery comes before cleanup. Never disturb another worktree or unrelated changes; the server clears away worktrees of merged work itself. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. Other shared host work belongs to DevOps.",
@@ -92,7 +102,7 @@ pub(crate) fn asked(role: &str) -> String {
             DEPTH,
             DESIGN,
         ]),
-        _ => "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. When a change is wanted, work out the smallest complete one and say which trade-off you picked.\n".into(),
+        _ => look("You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain.{look} When a change is wanted, work out the smallest complete one and say which trade-off you picked.\n", asks),
     }
 }
 
@@ -105,17 +115,26 @@ mod tests {
         let told = |text: String| {
             text.contains("ask a research subagent") && text.contains("needs no go from the person")
         };
-        assert!(told(planner()) && told(asked("PLN")));
+        assert!(told(planner()) && told(asked("PLN", true)));
         for text in [
-            developer(),
+            developer(true),
             reviewer(),
             driver(),
-            asked("DEV"),
-            asked("REV"),
-            asked("ADM"),
+            asked("DEV", true),
+            asked("REV", true),
+            asked("ADM", true),
         ] {
             assert!(!text.contains("research subagent"), "{text}");
         }
+    }
+
+    #[test]
+    fn only_dev_that_can_ask_looks_for_a_question() {
+        for text in [developer, |asks| asked("DEV", asks)] {
+            assert_eq!(text(true).matches(LOOK).count(), 1);
+            assert!(!text(false).contains(LOOK) && !text(false).contains("{look}"));
+        }
+        assert!(!asked("PLN", true).contains(LOOK));
     }
 
     /// The general rule comes with PLN's exception, for everyone else whole.
@@ -127,7 +146,7 @@ mod tests {
             "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed. A model preference alone is not a go. Honor explicit delegation of model choice. Keep your model unless the person directs otherwise. Use delegate_subagent for a scoped assignment, including research in project records. Only DEV in an authorized Build or sprint can delegate edits, in the same candidate. Give separate files to concurrent editors. Ask and review stay read-only. Wait for each result by id, check it and integrate the work yourself. Never send credentials or private logs. Subagents cannot delegate or approve work.\n"
         );
         assert!(guidance(false).starts_with(direction(false)));
-        let planner = planner() + &asked("PLN") + direction(true) + &guidance(true);
+        let planner = planner() + &asked("PLN", true) + direction(true) + &guidance(true);
         for always in [
             direction(false),
             "Ask once",

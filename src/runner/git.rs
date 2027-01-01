@@ -18,7 +18,7 @@ pub(super) const AUTHOR: [&str; 4] = [
     "user.email=server@subfloornext.local",
 ];
 
-pub(super) fn git(path: &Path) -> Command {
+pub(crate) fn git(path: &Path) -> Command {
     let mut cmd = process::command(Path::new("/usr/bin/git"), path);
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

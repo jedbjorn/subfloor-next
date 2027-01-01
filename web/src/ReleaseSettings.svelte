@@ -5,6 +5,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { allow, releaseStates, type Release, type Releases } from './releases'
   import ReleaseActions from './ReleaseActions.svelte'
+  import ReleaseAudit from './ReleaseAudit.svelte'
   import { Button, Card, Checkbox, Status } from './lib/ui'
 
   let data = $state<Releases>()
@@ -49,14 +50,26 @@
     finally { busy = false }
   }
   const deploys = (on: boolean) => run(async () => { data = await api<Releases>(path, { deploys: on }) })
+  const audit = () => run(async () => {
+    const audits = await api<Releases['audits']>('/projects/' + ws.project!.id + '/audits', {})
+    data = { ...data!, audits }
+  })
+  let byHand = $derived(data?.audits.list.find(a => !a.release))
   const permit = (id: string, key: string) => run(async () => { await allow(id, key); await ws.refresh() })
 </script>
 
 <div class="panels page-columns" style:--columns="minmax(0, 2fr) minmax(0, 1fr)">
   <Card as="section" pad aria-label="Releases">
-    <h2 class="row"><Package size={18} class="accent"/> Releases</h2>
+    <div class="row wrap">
+      <h2 class="row grow"><Package size={18} class="accent"/> Releases</h2>
+      {#if data?.can_edit && data.github}
+        <Button size="sm" disabled={busy || ws.stale || !data.audits.ready} onclick={audit}
+          title="Look for leaks in everything this repository shows since the last audit">Audit now</Button>
+      {/if}
+    </div>
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {#if data}
+      {#if byHand}<article class="release"><ReleaseAudit audit={byHand}/></article>{/if}
       {#each data.releases as release (release.id)}
         <article class="release">
           <p class="row wrap">
@@ -81,6 +94,8 @@
             <ReleaseActions {release}/>
           </p>
           {#if open === release.id}<pre class="log">{log ?? 'Reading…'}</pre>{/if}
+          {const audited = $derived(data.audits.list.find(a => a.release === release.id))}
+          {#if audited}<ReleaseAudit audit={audited}/>{/if}
         </article>
       {:else}
         <p class="dim">{data.github ? 'None yet. Ask DEV or PLN for a release.' : 'Connect this project to GitHub first.'}</p>
@@ -119,9 +134,9 @@
   .panels > :global(.record + .record) { margin-top: 0 }
   h2, h3 { color: var(--ink) }
   .release { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 0; border-top: 1px solid var(--line) }
-  .release p { margin: 0; gap: 6px 10px; overflow-wrap: anywhere }
+  .release > p { margin: 0; gap: 6px 10px; overflow-wrap: anywhere }
   .release strong { color: var(--ink) }
-  .release a { display: inline-flex; align-items: center; gap: 4px; color: var(--ink) }
+  .release > p a { display: inline-flex; align-items: center; gap: 4px; color: var(--ink) }
   ol { margin: 0; padding-left: 18px }
   code { color: var(--ink); overflow-wrap: anywhere }
   pre { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink) }

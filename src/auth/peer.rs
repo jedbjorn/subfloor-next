@@ -91,6 +91,11 @@ fn row(table: &str, local: SocketAddr, remote: SocketAddr) -> Option<(u32, u64)>
 /// The account tailscaled runs as, from its control socket.
 fn tailscaled() -> Option<u32> {
     let socket = UnixStream::connect(Path::new(TAILSCALED).join("tailscaled.sock")).ok()?;
+    account(&socket)
+}
+
+/// The account of the program on the other end of a Unix socket.
+pub(crate) fn account(socket: &UnixStream) -> Option<u32> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,

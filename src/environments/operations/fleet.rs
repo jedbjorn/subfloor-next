@@ -87,7 +87,7 @@ impl Session<'_> {
         }
         let status = crate::runner::boxes::status()
             .await
-            .map_err(|_| conflict("Check Tailscale on the server."))?;
+            .map_err(|_| conflict(crate::runner::boxes::STATUS_FAILED))?;
         crate::runner::boxes::tagged(&status, &device.address).map_err(conflict)?;
         let registration = super::super::Registration {
             name: device.name.clone(),

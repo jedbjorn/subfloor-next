@@ -26,15 +26,14 @@ use std::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
-/// How long the person has to allow a command, or to answer what reviewed
-/// work asked (`questions`). Each one gets its own.
+/// How long the person has to allow a command. Each one gets its own.
 const WAIT: Duration = Duration::from_secs(600);
 
-/// `WAIT`, or the seconds a test on a scratch server gives instead.
-pub(crate) fn patience() -> Duration {
+/// `most`, or the seconds a test on a scratch server gives instead.
+pub(crate) fn patience(most: Duration) -> Duration {
     crate::scheduler::memory::test_override("SF_QUESTION_WAIT")
         .and_then(|s| s.trim().parse().ok())
-        .map_or(WAIT, Duration::from_secs)
+        .map_or(most, Duration::from_secs)
 }
 
 /// The header of a stopped command (`runner::approval`). Only the person can
@@ -366,7 +365,7 @@ pub async fn open<'a>(
     .bind(&job.provider)
     .fetch_one(&mut *tx)
     .await?;
-    let ttl = patience().saturating_sub(now.elapsed());
+    let ttl = patience(WAIT).saturating_sub(now.elapsed());
     // Each question waits its own ten minutes, however many came before. The
     // wait does not count toward a turn's own clock (`Grant::waited`).
     let opened = sqlx::query_as::<_, (Uuid, i64)>(

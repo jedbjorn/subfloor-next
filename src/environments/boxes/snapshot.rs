@@ -40,6 +40,10 @@ pub const OFFLINE: &str = "Pick a snapshot taken with the VM shut off.";
 pub const DOMAIN_TAKEN: &str = "Another test box uses this VM.";
 pub const SHUT_DOWN: &str = "Shut down the VM first.";
 pub const NO_VMS: &str = "The server could not read its VMs.";
+pub(super) const START_MEMORY: &str =
+    "The server has too little free memory to start this machine now.";
+pub(super) const START_NO_ANSWER: &str = "The machine started but did not answer in time.";
+pub(super) const START_FAILED: &str = "The machine did not start.";
 pub const RESET_UNKNOWN: &str = "The host could not confirm the VM reset. Check the VM.";
 pub const RESET_REFUSED: &str = "The VM refused the reset. Check the VM.";
 pub const NO_ANSWER: &str =
@@ -182,11 +186,9 @@ impl Stop {
     /// Why a start failed, for whoever waits for the machine.
     pub fn message(&self) -> &'static str {
         match self {
-            Self::Memory => "The server has too little free memory to start this machine now.",
-            Self::Unreached(fault) => {
-                lease::unreached(*fault, "The machine started but did not answer in time.")
-            }
-            _ => "The machine did not start.",
+            Self::Memory => START_MEMORY,
+            Self::Unreached(fault) => lease::unreached(*fault, START_NO_ANSWER),
+            _ => START_FAILED,
         }
     }
 }
@@ -557,7 +559,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     }
     let status = transport::status()
         .await
-        .map_err(|_| bad("Check Tailscale on the server."))?;
+        .map_err(|_| bad(transport::STATUS_FAILED))?;
     transport::authorize(&status, &a.target).map_err(bad)?;
     // Before the VM's power is read: a check that goes on after its page was
     // closed runs the VM itself, and nobody should shut it down then.

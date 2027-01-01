@@ -4,6 +4,7 @@ SSH and boxes only. Access is tested with other people's own requests."""
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -16,6 +17,7 @@ import testbox
 from waiting import ended, until
 
 BENCH = "bench.example.ts.net"
+STUDIO = "studio.example.ts.net"
 APPROVED = 'I approved the connection to "bench". Enroll it, check it, and go on with what it was for.'
 THIRD = "third@example.test"
 KEYS = ["ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + bytes([n]) * 32).decode() for n in (1, 2)]
@@ -47,6 +49,9 @@ if known[1].strip() != (here / "hostkey").read_text().strip():
     sys.exit("Host key verification failed.")
 identity = Path(option("IdentityFile"))
 assert identity.stat().st_mode & 0o077 == 0 and option("User") == "sfdev"
+if known[0] == "STUDIO":
+    os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "@ROOT@/tests/fixture_windows_runner.py",
+                                  "@ROOT@/scripts/subfloor-dev-runner", str(here / "studio"), str(here / "studio.log")])
 os.environ.update(HOME=str(here / "guest"), PATH="/usr/bin:/bin")
 os.execv("/bin/sh", ["/bin/sh", "-c", args[-1]])
 '''
@@ -65,7 +70,7 @@ def install(h):
     folder = h.state.parent / "bench"
     (folder / "guest").mkdir(parents=True, mode=0o700)
     for name, body in (("ssh", SSH), ("scan", SCAN)):
-        (folder / name).write_text(body)
+        (folder / name).write_text(body.replace("STUDIO", STUDIO).replace("@ROOT@", str(h.ROOT)))
         (folder / name).chmod(0o700)
     (folder / "hostkey").write_text(KEYS[0])
     status = h.state.parent / "testbox/status.json"
@@ -142,6 +147,7 @@ def exercise(h):
     ops = Ops(h)
     fallback(h, ops)
     trust(h, ops)
+    windows(h, ops)
     project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})
     path = root.parent / "fresh"
     fresh = api("projects", {"path": str(path), "create": True})
@@ -296,6 +302,51 @@ def trust(h, ops):
         assert turn["status"] == "complete" and turn["answer"].endswith("bench is ready."), turn
         assert sql("SELECT string_agg(id::text,',') FROM dev_machines WHERE lower(address)='%s'" % BENCH) == machine
     print("✓ DevOps proposes a machine, only the owner's tap on the shown host key connects it, then it is set up by itself",
+          flush=True)
+
+
+def windows(h, ops):
+    """A tagged Windows machine has no shared route. The owner's approval is its only way in."""
+    api, sql = h.request, h.sql
+    status = h.state.parent / "testbox/status.json"
+    before = status.read_text()
+    net = json.loads(before)
+    net["Peer"]["studio"] = {"ID": "node-studio", "HostName": "studio", "DNSName": STUDIO + ".", "OS": "windows",
+                             "Tags": ["tag:sf-test"], "Online": True, "TailscaleIPs": ["100.64.0.10"]}
+    status.write_text(json.dumps(net))
+    machine = testbox.discovered(h, STUDIO)
+    subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
+                   env={"PATH": os.environ["PATH"], "HOME": str(h.state.parent / "bench/studio")})
+    record = lambda: sql(f"SELECT state,revision,look,upkeep FROM test_boxes WHERE machine_id='{machine}'")
+    seen = record()
+    for task in ("prepare", "check", "recheck"):
+        said = ops.ask("Studio: " + task, {"action": "test_box", "target": "@studio", "do": task}, expected="refused")
+        assert "needs a connection the owner approved" in said["answer"], said
+    assert record() == seen and seen.startswith("idle|")
+
+    approved = APPROVED.replace("bench", "studio")
+    ops.plan(approved, {"action": "enroll", "target": "@studio"}, {"action": "check", "target": "@studio"}, "studio is ready.")
+    # First with what a prepare over the shared route once left, then blank.
+    for left in ("marked", "blank"):
+        if left == "marked":
+            sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,look='{{"reason":"setup","upkeep":"prepare",
+                    "at":1,"repair":"blocked","login_refused":true,"note":"The test box refused the connection. Check its Tailscale SSH rule and account."}}'
+                    WHERE machine_id='{machine}'""")
+        done = ops.ask(f"Set up Studio, {left}", {"action": "trust_device", "device": "#studio", "account": "sfdev"}, "Approve it.")
+        ops.forget(approved)
+        device = next(d for d in api("trust")["devices"] if d["name"] == "studio")
+        api("trust/" + device["id"], {"action": "approve", "fingerprint": device["fingerprint"]})
+        turn = ops.after(done)
+        assert turn["status"] == "complete" and turn["answer"].endswith("studio is ready."), turn
+        assert sql(f"SELECT runner<>'' FROM dev_machines WHERE id='{machine}'") == "t" and record().startswith("idle|")
+        assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
+        said = ops.ask(f"Prepare Studio, {left}", {"action": "test_box", "target": "@studio", "do": "prepare"}, expected="refused")
+        assert "for dev checks only" in said["answer"], said
+        api("trust/" + device["id"], {"action": "remove"})
+        sql(f"UPDATE dev_machines SET runner='',revision=revision+1 WHERE id='{machine}'")
+    status.write_text(before)
+    until(lambda: sql(f"SELECT live FROM test_boxes WHERE machine_id='{machine}'") == "f", "Studio to leave the tailnet")
+    print("✓ A Windows machine is enrolled over the approved connection, marked or blank, and never over the shared route",
           flush=True)
 
 

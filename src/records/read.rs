@@ -61,6 +61,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         }
         ("", _) if words.is_empty() => return Err(FIELDS.to_owned()),
         ("", _) => search(g, &words).await,
+        ("clean_up", stream) => super::clean_up::list(g, stream, page).await,
         ("stream", Some(n)) => stream(g, n, page).await,
         ("feature", Some(n)) => feature(g, n, page).await,
         ("document", Some(n)) => document(g, n, page).await,
@@ -79,7 +80,8 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     match text {
         Ok(Some(text)) => Ok(format!("{HEAD}{text}")),
         Ok(None) => Err(format!(
-            "No {kind} numbered {} in this project.",
+            "No {} numbered {} in this project.",
+            if kind == "clean_up" { "stream" } else { kind },
             item.unwrap_or_default()
         )),
         Err(Missing::Page(text)) => Err(text),
@@ -909,6 +911,7 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
         .await?,
     );
     out.push_str(&body);
+    out.push_str(&super::clean_up::said(g, id).await?);
     whole(&out, page)
 }
 

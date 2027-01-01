@@ -391,6 +391,16 @@ impl Machine {
         self.target(state).ok().flatten()
     }
 
+    /// Whether the owner approved a connection to this machine that is valid
+    /// now, or set one up by hand.
+    pub(crate) fn connected(&self, state: &Path) -> bool {
+        trusted_targets(state).is_ok_and(|all| {
+            all.iter().any(|t| {
+                t.platform == self.platform && t.address.eq_ignore_ascii_case(&self.address)
+            })
+        }) || !self.runner.is_empty() && self.runner != approved::alias(&self.address)
+    }
+
     pub fn bound(&self) -> bool {
         self.kind == "local" || self.target.as_ref().is_some_and(|t| t.matches(self))
     }

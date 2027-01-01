@@ -1,16 +1,23 @@
 //! Token vault: sealed values, one rotate spot, stash and reveal. An entry
 //! belongs to one person: the server owner, or a member with a key for their
 //! own runs. Nobody lists, uses or changes another person's entry.
-//! Values are sealed with a key file outside the database. No response, log
-//! line, error or Debug output carries a value except the explicit reveal route.
+//! Values are sealed with a key file outside the database, which a password
+//! locks (`password`). No response, log line, error or Debug output carries a
+//! value except the explicit reveal route, and none a password or key.
 pub(crate) mod accounts;
+#[allow(dead_code)] // The command line makes them, the server reads them.
+mod code;
 mod crypto;
 #[cfg(test)]
 mod db_tests;
 pub(crate) mod detect;
 pub(crate) mod import;
+pub(crate) mod keeper;
 pub(crate) mod key_pages;
+pub(crate) mod memory;
+mod password;
 mod probe;
+mod protected;
 pub(crate) mod providers;
 pub(crate) mod proxy;
 mod routes;
@@ -23,8 +30,11 @@ pub(crate) use routes::routes;
 use crate::auth::LOCAL;
 use sqlx::PgPool;
 use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::{RwLock, RwLockReadGuard};
 use uuid::Uuid;
@@ -34,13 +44,37 @@ pub(crate) const KEY_FILE: &str =
     "The vault key file is not private. Keep vault.key at mode 0600 in a private directory.";
 pub(crate) const UNREADABLE: &str = "This value could not be opened. Rotate it.";
 pub(crate) const NO_VALUE: &str = "This entry needs a value. Paste it again with Rotate.";
-pub(crate) const RESET_FAILED: &str = "The new vault key could not be saved. The previous key file is kept beside it as vault.key.<time>.old: restore it and restart, or reset again.";
+pub(crate) const UNSAVED: &str =
+    "The new vault key could not be saved, so nothing changed. Check the free disk space.";
+
+/// What waits for the password says so, to the owner and to a member.
+pub(crate) const WAITS: &str = "Waits for the vault password";
+pub(crate) const MEMBER_WAITS: &str =
+    "The vault is closed until the server owner opens it. Your work then goes on by itself.";
+
+pub(crate) fn wait_line(login: &str) -> &'static str {
+    if login == crate::auth::LOCAL {
+        WAITS
+    } else {
+        MEMBER_WAITS
+    }
+}
 
 static VAULT: OnceLock<Arc<Vault>> = OnceLock::new();
 
 /// The process-wide vault, set once in `main` before any listener starts.
 pub(crate) fn get() -> Option<&'static Arc<Vault>> {
     VAULT.get()
+}
+
+/// The vault waits for its password after a start of the computer. Whatever
+/// needs a vault value asks this before it takes work, and waits: nothing
+/// starts, fails or counts as a try.
+pub(crate) async fn closed() -> bool {
+    match get() {
+        Some(vault) => vault.lock().await == Some(Lock::Password),
+        None => false,
+    }
 }
 
 /// A decrypted value, zeroized on drop. Deliberately has no Debug, Display,
@@ -86,6 +120,10 @@ pub(crate) enum Lock {
     /// A private file that is not this database's key, or sealed values
     /// without any key record.
     DifferentKey,
+    /// Nobody entered the password since this computer started.
+    Password,
+    /// A later version wrote the file.
+    Newer,
 }
 
 impl Lock {
@@ -98,13 +136,15 @@ impl Lock {
             Lock::DifferentKey => {
                 "vault.key does not match this database. Restore the right file and restart, or reset the vault key."
             }
+            Lock::Password => "The vault is closed. Open it with the password on the Vault page.",
+            Lock::Newer => "A newer Subfloor wrote vault.key. Update Subfloor.",
         }
     }
 }
 
 enum Keyring {
     Empty,
-    Ready(Box<crypto::Key>),
+    Ready(memory::Own<crypto::Key>),
     Locked(Lock),
 }
 
@@ -114,8 +154,8 @@ pub(crate) enum Error {
     /// The value was dropped by a key reset and has not been entered again.
     NoValue,
     KeyFile,
-    /// A reset moved the new key into place but could not finish.
-    Reset,
+    /// The next key file or its values could not be saved: all is as it was.
+    Unsaved,
     Unreadable,
     Db(sqlx::Error),
 }
@@ -160,20 +200,30 @@ pub(super) struct Target {
 }
 
 /// Startup state: no key record is empty unless sealed values exist (a
-/// partial restore); a record needs the matching key file.
+/// partial restore); a record needs the matching key file. A file locked with
+/// a password is closed until `held`, the keeper's key, or the password opens it.
 fn keyring(
     row: Option<&[u8]>,
     sealed: bool,
-    file: impl FnOnce() -> Result<crypto::Key, Lock>,
+    file: Result<crypto::Found, Lock>,
+    held: impl FnOnce(&[u8]) -> Option<memory::Own<crypto::Key>>,
 ) -> Keyring {
-    match row {
-        None if sealed => Keyring::Locked(Lock::DifferentKey),
-        None => Keyring::Empty,
-        Some(id) => match file() {
-            Ok(key) if key.id() == id => Keyring::Ready(Box::new(key)),
-            Ok(_) => Keyring::Locked(Lock::DifferentKey),
-            Err(lock) => Keyring::Locked(lock),
+    use crypto::Found;
+    match (row, file) {
+        (None, _) if sealed => Keyring::Locked(Lock::DifferentKey),
+        // Without the password nobody can tell whether it is the right one.
+        (None, Ok(Found::Protected(file))) => match held(file.id()) {
+            Some(key) => Keyring::Ready(key),
+            None => Keyring::Locked(Lock::Password),
         },
+        (None, _) => Keyring::Empty,
+        (Some(id), Ok(found)) if found.id() != id => Keyring::Locked(Lock::DifferentKey),
+        (Some(_), Ok(Found::Readable(key))) => Keyring::Ready(key),
+        (Some(id), Ok(Found::Protected(_))) => match held(id) {
+            Some(key) => Keyring::Ready(key),
+            None => Keyring::Locked(Lock::Password),
+        },
+        (Some(_), Err(lock)) => Keyring::Locked(lock),
     }
 }
 
@@ -182,13 +232,27 @@ type Hook = Arc<dyn Fn() + Send + Sync>;
 pub(crate) struct Vault {
     db: PgPool,
     path: PathBuf,
+    /// The state folder, where the last update left a copy of the database.
+    state: PathBuf,
     key: RwLock<Keyring>,
+    /// The key file is locked with a password.
+    protected: AtomicBool,
+    /// One password at a time, and how many were wrong.
+    tries: tokio::sync::Mutex<password::Tries>,
+    keeper: OnceLock<keeper::Keeper>,
     hooks: Mutex<Vec<Hook>>,
+    #[cfg(test)]
+    stop: Mutex<Option<password::Step>>,
+    #[cfg(test)]
+    stopped: tokio::sync::Notify,
+    /// The commit's answer is lost: after it took effect, or before.
+    #[cfg(test)]
+    lost: Mutex<Option<bool>>,
 }
 
 impl Vault {
     /// The key file, so harness sandboxes can hide it and its kept copies.
-    pub(crate) fn key_path(&self) -> &std::path::Path {
+    pub(crate) fn key_path(&self) -> &Path {
         &self.path
     }
 }
@@ -205,39 +269,92 @@ fn canonical(path: PathBuf) -> PathBuf {
 }
 
 /// Load the key state and publish the process-wide vault.
-pub(crate) async fn init(db: PgPool, path: PathBuf) -> anyhow::Result<Arc<Vault>> {
+pub(crate) async fn init(db: PgPool, path: PathBuf, state: &Path) -> anyhow::Result<Arc<Vault>> {
     anyhow::ensure!(
         path.is_absolute(),
         "Set SF_VAULT_KEY_FILE to an absolute path"
     );
-    let vault = Arc::new(Vault::open(db, canonical(path)).await?);
+    let keeper = keeper::Keeper::new(keeper::prepare(state)?);
+    let vault = Vault::open(db, canonical(path), state.to_owned(), Some(keeper)).await?;
+    let vault = Arc::new(vault);
     if let Some(lock) = vault.lock().await {
         eprintln!("Token vault locked. {}", lock.message());
     }
     VAULT
         .set(vault.clone())
         .map_err(|_| anyhow::anyhow!("vault already initialised"))?;
+    let watched = vault.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            if watched.keeper.get().is_some_and(keeper::Keeper::lost) {
+                watched.hand_over().await;
+            }
+        }
+    });
     Ok(vault)
 }
 
 impl Vault {
-    async fn open(db: PgPool, path: PathBuf) -> sqlx::Result<Self> {
+    async fn open(
+        db: PgPool,
+        path: PathBuf,
+        state: PathBuf,
+        keeper: Option<keeper::Keeper>,
+    ) -> sqlx::Result<Self> {
+        let vault = Self {
+            db,
+            path,
+            state,
+            key: RwLock::new(Keyring::Empty),
+            protected: AtomicBool::default(),
+            tries: Default::default(),
+            keeper: OnceLock::new(),
+            hooks: Mutex::default(),
+            #[cfg(test)]
+            stop: Mutex::default(),
+            #[cfg(test)]
+            stopped: Default::default(),
+            #[cfg(test)]
+            lost: Mutex::default(),
+        };
+        let held = match &keeper {
+            Some(keeper) => keeper.take().await,
+            None => None,
+        };
+        if let Some(keeper) = keeper {
+            let _ = vault.keeper.set(keeper);
+        }
+        vault.load(held).await?;
+        Ok(vault)
+    }
+
+    /// The key state at a start, after the files of a cut-off change are in
+    /// order.
+    async fn load(&self, held: Option<keeper::Handed>) -> sqlx::Result<()> {
+        let _ = self.finish(false).await;
         let id = sqlx::query_scalar::<_, Vec<u8>>("SELECT key_id FROM vault_keys WHERE id=1")
-            .fetch_optional(&db)
+            .fetch_optional(&self.db)
             .await?;
         let sealed = sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT FROM vault_entries WHERE sealed IS NOT NULL OR previous IS NOT NULL)
                 OR EXISTS (SELECT FROM vault_signing_keys WHERE sealed IS NOT NULL)",
         )
-        .fetch_one(&db)
+        .fetch_one(&self.db)
         .await?;
-        let key = keyring(id.as_deref(), sealed, || crypto::load(&path));
-        Ok(Self {
-            db,
-            path,
-            key: RwLock::new(key),
-            hooks: Mutex::default(),
-        })
+        let file = crypto::load(&self.path);
+        let protected = matches!(file, Ok(crypto::Found::Protected(_)));
+        let key = keyring(id.as_deref(), sealed, file, |id| held?.key(id));
+        if let (None, Keyring::Ready(key)) = (&id, &key) {
+            // As the first write or the password adopts it.
+            sqlx::query("INSERT INTO vault_keys(id,key_id) VALUES (1,$1)")
+                .bind(key.id())
+                .execute(&self.db)
+                .await?;
+        }
+        self.protected.store(protected, Ordering::SeqCst);
+        *self.key.write().await = key;
+        Ok(())
     }
 
     pub(crate) async fn state(&self) -> State {
@@ -302,8 +419,9 @@ impl Vault {
             // A valid key file without a database row is adopted (for example
             // after restoring an empty database next to an existing key).
             let (made, created) = match crypto::load(&self.path) {
-                Ok(found) => (found, false),
+                Ok(crypto::Found::Readable(found)) => (found, false),
                 Err(Lock::Missing) => (crypto::create(&self.path).ok_or(Error::KeyFile)?, true),
+                Ok(crypto::Found::Protected(_)) => return Err(Error::Locked(Lock::Password)),
                 Err(_) => return Err(Error::KeyFile),
             };
             let saved = sqlx::query("INSERT INTO vault_keys(id,key_id) VALUES (1,$1)")
@@ -316,7 +434,7 @@ impl Vault {
                 }
                 return Err(e.into());
             }
-            *key = Keyring::Ready(Box::new(made));
+            *key = Keyring::Ready(made);
         }
         let key = key.downgrade();
         match *key {
@@ -490,11 +608,35 @@ pub(crate) struct Notice {
     pub unreadable: bool,
 }
 
-/// Whether the vault is locked, plus every entry of `login` that has an expiry, a rotation
+/// The vault as a whole, for the server owner.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Standing {
+    Fine,
+    /// Its key lies readable on the disk, and the owner has not said so be it.
+    Unprotected,
+    /// It waits for the password.
+    Closed,
+    /// Something is wrong with the key file.
+    Locked,
+}
+
+/// How the vault stands, plus every entry of `login` that has an expiry, a rotation
 /// reminder, a failed check or a lost value. `None` when there is no vault or the read fails.
-pub(crate) async fn notices(login: &str) -> Option<(bool, Vec<Notice>)> {
+pub(crate) async fn notices(login: &str) -> Option<(Standing, Vec<Notice>)> {
     let vault = get()?;
-    let locked = vault.state().await == State::Locked;
+    let standing = match vault.lock().await {
+        Some(Lock::Password) => Standing::Closed,
+        Some(_) => Standing::Locked,
+        None if !vault.protected()
+            && sqlx::query_scalar("SELECT EXISTS(SELECT FROM vault_keys WHERE NOT go_without)")
+                .fetch_one(&vault.db)
+                .await
+                .ok()? =>
+        {
+            Standing::Unprotected
+        }
+        None => Standing::Fine,
+    };
     let rows = sqlx::query_as::<_, (Option<Uuid>, Option<i64>, bool, bool, bool)>(
         "SELECT project_id, extract(epoch FROM expires_at)::bigint,
                 coalesce(check_status = 'rejected', false), sealed IS NULL,
@@ -521,7 +663,7 @@ pub(crate) async fn notices(login: &str) -> Option<(bool, Vec<Notice>)> {
             },
         )
         .collect();
-    Some((locked, notices))
+    Some((standing, notices))
 }
 
 #[cfg(test)]
@@ -540,51 +682,29 @@ mod tests {
         };
         let ready = (State::Ready, None);
         let locked = |lock| (State::Locked, Some(lock));
-        // No row: empty, and the key file is not even read.
-        assert_eq!(
-            state(&keyring(None, false, || unreachable!())),
-            (State::Empty, None)
-        );
+        let keyring =
+            |row: Option<&[u8]>, sealed| keyring(row, sealed, crypto::load(&path), |_| None);
+        // No row: empty, whether or not a readable key file is there.
+        assert_eq!(state(&keyring(None, false)), (State::Empty, None));
         // No row but sealed values: someone restored part of a database.
-        assert_eq!(
-            state(&keyring(None, true, || unreachable!())),
-            locked(Lock::DifferentKey)
-        );
+        assert_eq!(state(&keyring(None, true)), locked(Lock::DifferentKey));
         let key = crypto::create(&path).unwrap();
         let id = key.id().to_vec();
-        let load = || crypto::load(&path);
-        assert_eq!(state(&keyring(Some(&id), true, load)), ready);
+        assert_eq!(state(&keyring(None, false)), (State::Empty, None));
+        assert_eq!(state(&keyring(Some(&id), true)), ready);
         // Key file missing.
         let aside = path.with_file_name("aside.key");
         std::fs::rename(&path, &aside).unwrap();
-        assert_eq!(
-            state(&keyring(Some(&id), true, load)),
-            locked(Lock::Missing)
-        );
+        assert_eq!(state(&keyring(Some(&id), true)), locked(Lock::Missing));
         // A different key file in its place.
         crypto::create(&path).unwrap();
-        assert_eq!(
-            state(&keyring(Some(&id), true, load)),
-            locked(Lock::DifferentKey)
-        );
+        assert_eq!(state(&keyring(Some(&id), true)), locked(Lock::DifferentKey));
         // Restored original, first with loose permissions.
         std::fs::rename(&aside, &path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(
-            state(&keyring(Some(&id), true, load)),
-            locked(Lock::NotPrivate)
-        );
+        assert_eq!(state(&keyring(Some(&id), true)), locked(Lock::NotPrivate));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(state(&keyring(Some(&id), true, load)), ready);
-        // Reset: a committed replacement matches only the new id.
-        let next = crypto::Pending::new(&path).unwrap();
-        let fresh = next.id().to_vec();
-        next.replace().unwrap();
-        assert_eq!(
-            state(&keyring(Some(&id), true, load)),
-            locked(Lock::DifferentKey)
-        );
-        assert_eq!(state(&keyring(Some(&fresh), true, load)), ready);
+        assert_eq!(state(&keyring(Some(&id), true)), ready);
         // Every lock reason names its own remedy; only a loose file omits reset.
         assert!(Lock::NotPrivate.message().contains("chmod 600"));
         assert!(!Lock::NotPrivate.message().contains("reset"));

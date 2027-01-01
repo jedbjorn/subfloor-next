@@ -15,16 +15,38 @@ use zeroize::Zeroizing;
 
 pub(crate) const SIGNED_OUT: &str = "GitHub isn't signed in on this server. Run gh auth login on the server, or add a GitHub token to this project's vault.";
 
-/// The project's `github` vault entry (the server owner's), if the vault can open one. A locked
-/// vault, an emptied entry or any other vault error falls back to the gh
-/// login without a message: the call then behaves exactly as before.
-pub(crate) async fn project_token(project: Uuid) -> Option<(Uuid, Secret)> {
-    let found = vault::get()?
-        .resolve(LOCAL, "github", None, Some(project))
-        .await
-        .ok()??;
-    // github entries are project-scoped only; never use another scope.
-    (found.project_id == Some(project)).then_some((found.id, found.value))
+const CLOSED: &str = "This project's GitHub token is in the closed vault. This goes on once the server owner opened it.";
+
+/// The project's `github` vault entry (the server owner's), if the vault can
+/// open one. A vault that waits for its password opens it again soon: the
+/// owner's `gh` login never stands in for it. Any other locked vault, an
+/// emptied entry or another vault error falls back to that login without a
+/// message: the call then behaves exactly as before.
+pub(crate) async fn project_token(project: Uuid) -> Result<Option<(Uuid, Secret)>, &'static str> {
+    let Some(vault) = vault::get() else {
+        return Ok(None);
+    };
+    match vault.resolve(LOCAL, "github", None, Some(project)).await {
+        // github entries are project-scoped only; never use another scope.
+        Ok(Some(found)) if found.project_id == Some(project) => Ok(Some((found.id, found.value))),
+        Err(vault::Error::Locked(vault::Lock::Password)) => Err(CLOSED),
+        _ => Ok(None),
+    }
+}
+
+/// The projects whose own token waits for the vault password. What reads
+/// GitHub by itself leaves them alone until then; the others go on.
+pub(crate) async fn waiting<'e>(db: impl sqlx::PgExecutor<'e>) -> sqlx::Result<Vec<Uuid>> {
+    if !vault::closed().await {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "SELECT project_id FROM vault_entries
+         WHERE kind='github' AND project_id IS NOT NULL AND owner_login=$1 AND sealed IS NOT NULL",
+    )
+    .bind(LOCAL)
+    .fetch_all(db)
+    .await
 }
 
 /// A token and the vault entry it came from, if any. No Debug or Display.
@@ -45,7 +67,7 @@ impl Token {
 }
 
 pub(crate) async fn token(project: Uuid) -> Result<Token, &'static str> {
-    if let Some((id, value)) = project_token(project).await {
+    if let Some((id, value)) = project_token(project).await? {
         return plausible(value.expose())
             .then_some(Token {
                 value,

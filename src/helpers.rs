@@ -852,6 +852,10 @@ impl Grant {
                 }
             }
         };
+        if lead.provider == "opencode" && crate::vault::closed().await {
+            call.stop("held", "This subagent is not available until the vault is opened. Go on without it.");
+            return Ok(None);
+        }
         let mut launch = None;
         let ready = if lead.provider == "opencode" {
             let model = lead.model.as_deref();

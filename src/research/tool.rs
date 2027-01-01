@@ -42,6 +42,7 @@ const UNKNOWN: &str = "That research was not found.";
 const UNAVAILABLE: &str = "Research is unavailable now. Continue without it.";
 const DUPLICATE: &str = "Duplicate research request refused.";
 const RUNNING: &str = "Call research_result with this id to wait for the report.";
+const HELD: &str = "The research will resume when the vault opens. Continue without the report.";
 const WRAP_OPEN: &str = "<untrusted-research-output>";
 const WRAP_CLOSE: &str = "</untrusted-research-output>";
 
@@ -407,6 +408,7 @@ pub(crate) fn render(view: &Value, page: usize) -> String {
     });
     let mut out = format!("{head}\n");
     match status {
+        "queued" if view["held"].is_string() => out.push_str(HELD),
         "queued" | "running" => out.push_str(RUNNING),
         "complete" => {
             out.push_str(&report(view, page));
@@ -473,6 +475,7 @@ pub(crate) const MESSAGES: &[&str] = &[
     UNAVAILABLE,
     DUPLICATE,
     RUNNING,
+    HELD,
 ];
 
 #[cfg(test)]

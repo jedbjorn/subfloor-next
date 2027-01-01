@@ -5,9 +5,11 @@
   import Plus from '@lucide/svelte/icons/plus'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import KeyLink from './KeyLink.svelte'
+  import VaultPassword from './VaultPassword.svelte'
   import { api, message, type KeyPage } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { COPIED, copySecret } from './vaultPassword'
 
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean; key_page: KeyPage | null }
   type Entry = {
@@ -18,9 +20,14 @@
     rotate_days: number | null; rotate_due: boolean
     check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
     key_page: KeyPage | null
+    /** Its value lay readable on the disk before the password. */
+    was_readable: boolean
   }
   type Listing = {
-    state: 'empty' | 'ready' | 'locked'; lock: 'missing' | 'not_private' | 'different_key' | null; message: string | null
+    state: 'empty' | 'ready' | 'locked'; message: string | null
+    lock: 'missing' | 'not_private' | 'different_key' | 'password' | 'newer' | null
+    /** The key file is locked with a password. The server owner alone is told. */
+    protected?: boolean
     /** `manage`: may delete an entry or add their own endpoint from here. */
     local: boolean; manage: boolean; entries: Entry[]; kinds: Kind[]
   }
@@ -37,8 +44,12 @@
   let testing = $state<Record<string, boolean>>({})
   let clock = $state(Date.now())
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
-  let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry } | { mode: 'reset' }>()
-  let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '', remind: '0' })
+  let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry }>()
+  /** Set, change, recover or start over. `add`: the first token waits behind it. */
+  let securing = $state<{ mode: 'set' | 'change' | 'recover' | 'reset'; add?: string }>()
+  let password = $state('')
+  let openError = $state('')
+  let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', remind: '0' })
   let formError = $state('')
   let notice = $state('')
   let legacy = $state(false)
@@ -47,6 +58,7 @@
 
   let kinds = $derived((data?.kinds ?? []).filter(k =>
     (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.manage)))
+  let reminded = $derived(attention.items.some(i => i.source === 'vault-unprotected'))
   let chosen = $derived(kinds.find(k => k.kind === form.kind))
 
   async function load() {
@@ -98,7 +110,7 @@
   }
   function open(next: NonNullable<typeof dialog>) {
     const first = kinds[0]?.kind ?? ''
-    form = { kind: first, name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '',
+    form = { kind: first, name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '',
       remind: String(next.mode === 'rotate' ? next.entry.rotate_days ?? 0 : 0) }
     formError = ''
     dialog = next
@@ -139,10 +151,47 @@
       await api('/vault/entries/' + current.entry.id + '/delete', { version: current.entry.version })
       hide(current.entry.id)
     })
-    return run(async () => {
-      const done = await api<{ kept: string | null }>('/vault/reset', { confirm: form.confirm })
-      notice = done.kept ? 'New vault key started. The previous key file was kept as ' + done.kept + ' beside it.' : ''
-    })
+  }
+  /** The first token of a new vault: the password comes before it. */
+  function addToken(kind?: string) {
+    if (data?.state === 'empty' && owner) securing = { mode: 'set', add: kind ?? '' }
+    else addForm(kind)
+  }
+  function addForm(kind?: string) {
+    securing = undefined
+    open({ mode: 'add' })
+    if (kind) form.kind = kind
+  }
+  async function secured(kept: string | null, keptReadable: boolean) {
+    const was = securing
+    securing = undefined
+    password = ''
+    notice = was?.mode === 'reset'
+      ? 'New vault key started.' + (kept ? ' The previous key file was kept as ' + kept + ' beside it.' : '')
+        + (keptReadable ? ' The kept file is readable without a password. Replace the keys it could open.' : '')
+      : was?.mode === 'set' ? 'Password set.' : 'Password changed. Only the new recovery code works from now on.'
+    await load()
+    attention.refresh(true)
+    if (was?.add !== undefined) addForm(was.add)
+  }
+  async function unlock(e: SubmitEvent) {
+    e.preventDefault()
+    busy = true
+    openError = ''
+    try {
+      await api('/vault/open', { password })
+      password = ''
+      await load()
+      attention.refresh(true)
+    } catch (e) { openError = message(e) } finally { busy = false }
+  }
+  async function without() {
+    busy = true
+    error = ''
+    try {
+      await api('/vault/without', {})
+      attention.refresh(true)
+    } catch (e) { error = message(e) } finally { busy = false }
   }
   async function value(entry: Entry) {
     return (await api<{ value: string }>('/vault/entries/' + entry.id + '/reveal', {})).value
@@ -163,24 +212,14 @@
   async function copy(entry: Entry) {
     error = ''
     try {
-      const text = revealed[entry.id] ?? await value(entry)
-      await navigator.clipboard.writeText(text)
-      notice = 'Copied. The clipboard is cleared after 30 seconds if it still holds the value.'
-      // Best effort: browsers may refuse to read the clipboard back.
-      clearTimeout(timers.get('clipboard'))
-      timers.set('clipboard', setTimeout(async () => {
-        timers.delete('clipboard')
-        try { if (await navigator.clipboard.readText() === text) await navigator.clipboard.writeText('') } catch { /* keep */ }
-      }, 30_000))
+      await copySecret(revealed[entry.id] ?? await value(entry))
+      notice = COPIED
     } catch (e) { error = message(e) }
   }
   const tick = setInterval(() => { clock = Date.now() }, 30_000)
   onMount(async () => {
     await load()
-    if (add && data?.state !== 'locked' && kinds.some(k => k.kind === add)) {
-      open({ mode: 'add' })
-      form.kind = add
-    }
+    if (add && data && data.state !== 'locked' && kinds.some(k => k.kind === add)) addToken(add)
   })
   $effect(() => {
     const entry = rotate && rotate !== rotated ? data?.entries.find(e => e.id === rotate) : undefined
@@ -189,7 +228,7 @@
       open({ mode: 'rotate', entry })
     }
   })
-  onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) if (id !== 'clipboard') hide(id) })
+  onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) hide(id) })
 </script>
 
 {#snippet remind()}
@@ -204,7 +243,8 @@
 <div class="row wrap heading">
   <h2 class="row grow"><KeyRound size={18} class="accent"/> {project ? 'Project tokens' : 'Token vault'}</h2>
   {#if data && data.state !== 'locked'}
-    <Button onclick={() => open({ mode: 'add' })} disabled={busy}><Plus size={14}/>Add token</Button>
+    {#if data.protected && !project}<Button onclick={() => securing = { mode: 'change' }} disabled={busy}>Change password</Button>{/if}
+    <Button onclick={() => addToken()} disabled={busy}><Plus size={14}/>Add token</Button>
   {/if}
 </div>
 {#if error}<p role="alert" class="alert">{error}</p>{/if}
@@ -214,12 +254,36 @@
     {#if owner}{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'} Integrated keys are write-only.
     {:else}{project ? 'Your runs in this project only. Replaces your global key of the same kind.' : 'Your runs only, in every project. Keys are write-only.'}{/if}
   </p>
-  {#if data.state === 'locked'}
+  {#if data.lock === 'password' && owner}
+    <Card as="section" pad class="vault" aria-label="Vault closed">
+      <form class="fields" onsubmit={unlock}>
+        <h3>Vault closed</h3>
+        <p>This computer has started again. Your agents go on with what needs no key; the rest waits and goes on by itself once you open it.</p>
+        <!-- Password managers want a name beside the password. -->
+        <input type="text" name="username" autocomplete="username" value="Subfloor vault" readonly class="name"/>
+        <Field label="Password"><input bind:value={password} type="password" name="password" required autocomplete="current-password" spellcheck="false"/></Field>
+        {#if openError}<p role="alert" class="alert">{openError}</p>{/if}
+        <div class="actions">
+          {#if data.local && !project}<Button type="button" variant="danger" disabled={busy} onclick={() => securing = { mode: 'reset' }}>Reset vault key</Button>{/if}
+          <Button type="button" disabled={busy} onclick={() => securing = { mode: 'recover' }}>Use recovery code</Button>
+          <Button type="submit" variant="primary" disabled={busy || !password}>{busy ? 'Opening…' : 'Open'}</Button>
+        </div>
+      </form>
+    </Card>
+  {:else if data.state === 'locked'}
     <Card as="section" pad class="vault" aria-label="Vault locked">
       <p class="warn">{data.message}</p>
-      {#if data.local && !project && data.lock !== 'not_private'}
-        <div class="actions"><Button variant="danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</Button></div>
+      {#if data.local && !project && (data.lock === 'missing' || data.lock === 'different_key')}
+        <div class="actions"><Button variant="danger" onclick={() => securing = { mode: 'reset' }}>Reset vault key</Button></div>
       {/if}
+    </Card>
+  {:else if data.state === 'ready' && data.protected === false && !project}
+    <Card as="section" pad class="vault" aria-label="Protect your keys">
+      <div class="row wrap">
+        <p class="warn grow">Your keys can be read from this computer's disk.</p>
+        {#if reminded}<Button onclick={without} disabled={busy}>Go without</Button>{/if}
+        <Button variant="primary" onclick={() => securing = { mode: 'set' }} disabled={busy}>Set a password</Button>
+      </div>
     </Card>
   {/if}
   {#if legacy && !project}
@@ -244,6 +308,7 @@
             <h3>{entry.name}</h3>
             <p>{label(entry.kind)}{entry.alias ? ' · ' + entry.alias : ''} · {entry.integrated ? 'Integrated' : 'Stash'}{entry.hint ? ' · ••' + entry.hint : ''}</p>
             {#if entry.note}<small>{entry.note}</small>{/if}
+            {#if entry.was_readable && !entry.locked}<small class="warn">Replace to be sure: an old copy of the disk can still hold it.</small>{/if}
             {#if revealed[entry.id] !== undefined}<code class="secret" aria-label="Revealed value">{revealed[entry.id]}</code>{/if}
             {#if reminder?.id === entry.id}<small class="warn" role="status">Old key ••{reminder.hint}: delete it at {#if entry.key_page}<KeyLink page={entry.key_page} inline>the provider</KeyLink>{:else}the provider{/if}.</small>{/if}
           </div>
@@ -290,8 +355,13 @@
   {/if}
 {/if}
 
+{#if securing}
+  {const first = $derived(securing.add)}
+  <VaultPassword mode={securing.mode} later={first === undefined ? undefined : () => addForm(first)}
+    close={() => securing = undefined} done={secured}/>
+{/if}
 {#if dialog}
-  <Dialog title={dialog.mode === 'add' ? 'Add token' : dialog.mode === 'reset' ? 'Reset vault key' : (dialog.mode === 'rotate' ? 'Rotate ' : 'Delete ') + dialog.entry.name} {close}>
+  <Dialog title={dialog.mode === 'add' ? 'Add token' : (dialog.mode === 'rotate' ? 'Rotate ' : 'Delete ') + dialog.entry.name} {close}>
     <form class="fields" onsubmit={submit}>
       {#if dialog.mode === 'add'}
         <Field label="Kind">
@@ -326,18 +396,15 @@
           {#if dialog.entry.key_page}<KeyLink page={dialog.entry.key_page}>New key at {dialog.entry.key_page.at}</KeyLink>{/if}
         </div>
         {@render remind()}
-      {:else if dialog.mode === 'delete'}
-        <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
       {:else}
-        <p>Start a new key and drop every stored value. Names and notes stay; paste each value again with Rotate. The current key file is kept beside the new one.</p>
-        <Field label="Type reset to confirm"><input bind:value={form.confirm} autocomplete="off" data-focus/></Field>
+        <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
       {/if}
       {#if formError}<p role="alert" class="alert">{formError}</p>{/if}
       <div class="actions">
         <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
-        <Button type="submit" variant={dialog.mode === 'delete' || dialog.mode === 'reset' ? 'danger' : 'primary'}
-          disabled={busy || (dialog.mode === 'reset' && form.confirm !== 'reset')}>
-          {dialog.mode === 'add' ? 'Save token' : dialog.mode === 'rotate' ? 'Rotate' : dialog.mode === 'delete' ? 'Delete' : 'Reset key'}
+        <Button type="submit" variant={dialog.mode === 'delete' ? 'danger' : 'primary'}
+          disabled={busy}>
+          {dialog.mode === 'add' ? 'Save token' : dialog.mode === 'rotate' ? 'Rotate' : 'Delete'}
         </Button>
       </div>
     </form>
@@ -355,6 +422,7 @@
   :global(.empty) p + p { margin-top: 6px }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
   .state { display: inline-flex }
+  .name { display: none }
   .key { display: grid; gap: 6px; justify-items: start }
   .key > :global(.field) { width: 100% }
   @media (max-width: 630px) { article > .grow { flex-basis: max-content } }

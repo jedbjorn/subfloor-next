@@ -12,6 +12,15 @@ fn account(kind: &'static str, id: &str) -> Account {
     }
 }
 
+fn native() -> Child {
+    Child::native(Limits::default())
+}
+
+fn client() -> Child {
+    let run = web::Run::new(None, Default::default()).unwrap();
+    Child::client(run, Default::default())
+}
+
 fn progress() -> Progress {
     Progress::new(tokio::sync::mpsc::channel(64).0, Default::default())
 }
@@ -41,7 +50,7 @@ fn server() -> Value {
 #[test]
 fn native_config_allows_only_the_web_tools_through_the_host() {
     let a = account("deepseek", "deepseek");
-    let cfg = config(&a, "deepseek/deepseek-flash", true).unwrap();
+    let cfg = config(&a, "deepseek/deepseek-flash", &native()).unwrap();
     assert_eq!(
         allowed(&cfg),
         [
@@ -79,14 +88,14 @@ fn native_config_allows_only_the_web_tools_through_the_host() {
     ] {
         assert!(!text.contains(&format!("\"action\":\"{tool}\"")), "{tool}");
     }
-    assert!(confirm_config(&cfg, true));
-    assert!(!confirm_config(&cfg, false));
+    assert!(confirm_config(&cfg, &native()));
+    assert!(!confirm_config(&cfg, &client()));
 }
 
 #[test]
 fn client_config_is_offline_with_one_mcp_server() {
     let a = account("ollama-cloud", "ollama-cloud");
-    let cfg = config(&a, "ollama-cloud/deepseek-v4.1-flash:cloud", false).unwrap();
+    let cfg = config(&a, "ollama-cloud/deepseek-v4.1-flash:cloud", &client()).unwrap();
     assert_eq!(cfg["websearch"], false);
     assert_eq!(cfg["mcp"], server());
     let rules = allowed(&cfg);
@@ -103,13 +112,13 @@ fn client_config_is_offline_with_one_mcp_server() {
     for tool in ["webfetch", "websearch", "execute"] {
         assert!(rules.contains(&(tool.into(), "deny".into())), "{tool}");
     }
-    assert!(confirm_config(&cfg, false));
-    assert!(!confirm_config(&cfg, true));
+    assert!(confirm_config(&cfg, &client()));
+    assert!(!confirm_config(&cfg, &native()));
     // Anything beyond the posture is refused before OpenCode starts.
     let mutate = |f: &dyn Fn(&mut Value)| {
         let mut c = cfg.clone();
         f(&mut c);
-        confirm_config(&c, false)
+        confirm_config(&c, &client())
     };
     assert!(!mutate(&|c| c["permissions"]
         .as_array_mut()
@@ -131,9 +140,53 @@ fn client_config_is_offline_with_one_mcp_server() {
     assert!(!mutate(
         &|c| c["mcp"]["servers"]["research"]["url"] = json!("http://127.0.0.1:4320/x")
     ));
-    let mut native = config(&a, "ollama-cloud/deepseek-v4.1-flash:cloud", true).unwrap();
-    native["websearch"] = json!({"provider":"tavily"});
-    assert!(!confirm_config(&native, true));
+    let mut changed = config(&a, "ollama-cloud/deepseek-v4.1-flash:cloud", &native()).unwrap();
+    changed["websearch"] = json!({"provider":"tavily"});
+    assert!(!confirm_config(&changed, &native()));
+}
+
+#[test]
+fn a_desk_gives_exactly_its_own_tools() {
+    let a = account("ollama-cloud", "ollama-cloud");
+    let child = Child::desk(crate::audit::tools::desk_for_tests());
+    let cfg = config(&a, "ollama-cloud/kimi-k3.2-flash", &child).unwrap();
+    assert_eq!((&cfg["websearch"], &cfg["mcp"]), (&json!(false), &server()));
+    let own = ["research_look", "research_search", "research_finding"];
+    let open: Vec<_> = allowed(&cfg)
+        .into_iter()
+        .filter(|(_, e)| e != "deny")
+        .collect();
+    assert_eq!(open, own.map(|t| (t.to_owned(), "allow".to_owned())));
+    assert!(confirm_config(&cfg, &child));
+    // Neither kind of research has these tools, nor this one theirs.
+    for other in [native(), client()] {
+        assert!(!confirm_config(&cfg, &other));
+        assert!(offered(&other).iter().all(|t| !own.contains(&t.as_str())));
+    }
+    let mut s = Session {
+        child: &child,
+        native: false,
+        offered: offered(&child),
+        pending: HashMap::new(),
+        names: HashMap::new(),
+        refused: Vec::new(),
+        message: None,
+        text: String::new(),
+    };
+    for (tool, ok) in [
+        ("research_look", true),
+        ("research_finding", true),
+        ("research_source", false),
+        ("research_web_fetch", false),
+        ("webfetch", false),
+        ("read", false),
+        ("bash", false),
+    ] {
+        let call = update("tool_call", json!({"toolCallId":"c","name":tool}));
+        assert_eq!(s.update(&call, "ses_1", "m").is_ok(), ok, "{tool}");
+    }
+    let ask = request("webfetch", json!({"url":"https://example.com/"}), "c2");
+    assert!(s.permission(&ask, "ses_1", &progress()).is_err());
 }
 
 #[test]
@@ -220,6 +273,7 @@ fn permission_requests_are_counted_checked_and_refused() {
     let mut s = Session {
         child: &child,
         native: true,
+        offered: offered(&child),
         pending: HashMap::new(),
         names: HashMap::new(),
         refused: Vec::new(),
@@ -349,13 +403,11 @@ fn permission_requests_are_counted_checked_and_refused() {
 #[test]
 fn client_mode_asks_nothing_and_offers_only_the_daemon_tools() {
     let p = progress();
-    let client = Child::client(
-        web::Run::new(None, Default::default()).unwrap(),
-        Default::default(),
-    );
+    let client = client();
     let mut c = Session {
         child: &client,
         native: false,
+        offered: offered(&client),
         pending: HashMap::new(),
         names: HashMap::new(),
         refused: Vec::new(),

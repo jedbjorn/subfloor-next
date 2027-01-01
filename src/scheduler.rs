@@ -342,6 +342,12 @@ pub(crate) enum Wait {
     Paused,
     /// Its agent ended its turn with a background job at work.
     Jobs,
+    /// A live drive goes on with its release.
+    Release,
+    /// Its AI key is in the closed vault, which only the owner opens.
+    Vault {
+        owner: bool,
+    },
 }
 
 fn cli_name(provider: &str) -> &str {
@@ -372,6 +378,9 @@ impl Wait {
             Self::Server => "Waiting for the server update".into(),
             Self::Paused => "Paused".into(),
             Self::Jobs => "Waiting for background jobs".into(),
+            Self::Release => "Waiting for its release".into(),
+            Self::Vault { owner: true } => crate::vault::WAITS.into(),
+            Self::Vault { owner: false } => crate::vault::MEMBER_WAITS.into(),
         }
     }
 }
@@ -505,6 +514,43 @@ fn admit_with(
 // ---------- Running turns ----------
 
 static RUNNING: LazyLock<Mutex<HashMap<Uuid, watch::Sender<bool>>>> = LazyLock::new(Mutex::default);
+
+/// Routing found a model that can go on when the vault opens.
+#[derive(Debug)]
+pub(crate) struct VaultWait(pub(crate) crate::models::Lead);
+
+impl std::fmt::Display for VaultWait {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::vault::WAITS)
+    }
+}
+
+impl std::error::Error for VaultWait {}
+
+/// Send a late route back through the same admission check as an OpenCode row.
+pub(crate) async fn park_for_vault<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    lead: &crate::models::Lead,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE runs r SET status='queued',provider=$2,model=$3,effort=$4,
+            held=CASE WHEN c.owner_login='local' THEN $5 ELSE $6 END,
+            progress=CASE WHEN c.owner_login='local' THEN $5 ELSE $6 END
+         FROM runs e JOIN conversations c ON c.id=e.conversation_id
+         WHERE r.id=$1 AND e.id=coalesce(r.parent_run,r.id)
+           AND r.status='running' AND NOT r.cancel_requested AND NOT e.cancel_requested",
+    )
+    .bind(id)
+    .bind(&lead.provider)
+    .bind(&lead.model)
+    .bind(&lead.effort)
+    .bind(Wait::Vault { owner: true }.text())
+    .bind(Wait::Vault { owner: false }.text())
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
 static WAKE: Notify = Notify::const_new();
 
 /// Look at the queue again soon.
@@ -554,6 +600,10 @@ struct Row {
     previous: Option<i32>,
     lane: Option<i32>,
     provider: String,
+    member: bool,
+    /// A live drive whose release does not go on yet.
+    release_waits: bool,
+    maintenance: bool,
     class: i32,
     step: bool,
     on_hold: bool,
@@ -579,8 +629,10 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
         coalesce(p.mode,'') AS mode,c.id AS conversation_id,
         CASE WHEN r.parent_run IS NULL THEN c.role ELSE coalesce(r.seat,'') END AS role,
         assignment_lane(r,e,c) AS previous,
-        r.lane,r.provider,
-        CASE WHEN e.job_parent IS NOT NULL OR e.release_news IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
+        r.lane,r.provider,c.owner_login<>'local' AS member,
+        EXISTS(SELECT FROM releases v WHERE v.test_batch=r.live_drive AND v.status='waiting') AS release_waits,
+        m.maintenance,
+        CASE WHEN e.job_parent IS NOT NULL OR e.release_news IS NOT NULL OR m.maintenance THEN 2
              WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL
                  OR EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id AND q.started_by IN ('box','request')) THEN 1
              ELSE 0 END AS class,
@@ -595,6 +647,7 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
              WHEN e.temporary_mini AND r.step IN ('develop','repair','review','verify','liberties')
              THEN subagent_shell(e.id) END AS origin
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
+    CROSS JOIN LATERAL (SELECT EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) AS maintenance) m
     LEFT JOIN projects p ON p.id=c.project_id
     WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)) AND NOT r.conducted
     ORDER BY e.created_at,e.id,r.created_at,r.id";
@@ -668,6 +721,13 @@ async fn pass(
     // An update waiting for idle gets its gap between steps: no new step
     // starts until it has gone ahead (or was cancelled).
     let server_update = crate::server_update::waiting(app);
+    let closed = crate::vault::closed().await;
+    let maintenance_waits = if closed && rows.iter().any(|r| r.maintenance && r.status == "queued")
+    {
+        crate::github::credential::waiting(&app.db).await?
+    } else {
+        Vec::new()
+    };
     let mut paused = Vec::new();
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     let mut temporary = HashMap::new();
@@ -707,6 +767,21 @@ async fn pass(
             // No model runs in a check, so it is not in the update's way.
             if !host && !row.beside_jobs && updating_requested.contains(&row.provider) {
                 paused.push((row.id, Wait::Update(row.provider.clone())));
+                continue;
+            }
+        }
+        if row.status == "queued" && !winding.contains(&row.id) {
+            let own_token = row.maintenance
+                && row
+                    .project_id
+                    .is_some_and(|id| maintenance_waits.contains(&id));
+            if closed && (own_token || (!host && (row.provider == "opencode" || row.release_waits)))
+            {
+                paused.push((row.id, Wait::Vault { owner: !row.member }));
+                continue;
+            }
+            if !host && row.release_waits {
+                paused.push((row.id, Wait::Release));
                 continue;
             }
         }
@@ -760,7 +835,7 @@ async fn pass(
                 host: false,
                 class,
             });
-        } else {
+        } else if !closed || c.provider != "opencode" {
             compacting.insert(c.id);
             queued.push(Queued {
                 id: c.id,

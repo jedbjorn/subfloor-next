@@ -10,6 +10,7 @@ fn row(id: &str, efforts: &[&str]) -> Row {
 
 fn ready() -> Facts {
     Facts {
+        closed: false,
         native: true,
         sandbox: true,
         opencode: OpenCode::Found,
@@ -165,6 +166,10 @@ fn availability_reasons_are_fixed() {
     assert_eq!(reason(&f, Pick::Flash), Some(AI_KEY_REJECTED));
     f.flash = FlashKey::Present(vec!["deepseek/deepseek-chat".into()]);
     assert_eq!(reason(&f, Pick::Flash), Some(NO_FLASH));
+    f = base.clone();
+    f.closed = true;
+    assert_eq!(reason(&f, Pick::Flash), Some(AI_KEY_CLOSED));
+    assert_eq!(reason(&f, Pick::Sol), None);
     f = base.clone();
     f.codex.models.retain(|r| r.id != "gpt-6.2-sol");
     assert_eq!(reason(&f, Pick::Sol), Some(NO_SOL));

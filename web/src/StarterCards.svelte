@@ -10,7 +10,7 @@
   let { role, chosen, choose, disabled = false }: {
     role: Role; chosen?: StarterKey; choose: (card: StarterCard) => void; disabled?: boolean
   } = $props()
-  let choices = $derived(starterCards(role, ws.project!.role === 'admin', ws.project!.mode !== 'solo'))
+  let choices = $derived(starterCards(role, ws.project!.role === 'admin', ws.project!.mode !== 'solo', ws.data!.decision_clean_up))
   // The model that will really run, as under the message box.
   const next = nextLeads(() => choices.map(card => {
     const { expected, alternate, issue } = models.resolve(role, { workload: card.workload })

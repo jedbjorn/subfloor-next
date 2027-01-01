@@ -33,12 +33,14 @@ import time
 
 from scratch import folder
 from suites import needs_history
+import vault_password
 
 ROOT = Path(__file__).resolve().parents[1]
 needs_history()
 OWNER = "admin@example.test"
 USER = "operator@example.test"
 HOST = "subfloor.example.ts.net"
+STASHED = "sk-example-update-0000000000000000"
 VERSION = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.M)[1]
 REPO = re.search(r'^repository = "https://github.com/([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
 # The newest migration in this checkout, and the probe an update adds after it.
@@ -97,7 +99,7 @@ class Install:
     """One install: its folder, state, ports and the environment it starts with."""
 
     def __init__(self, tree, base, port, upstream, extra=None):
-        self.tree, self.state, self.port = tree, base / "state", port
+        self.tree, self.state, self.port, self.entry = tree, base / "state", port, None
         home = base / "home"
         home.mkdir(parents=True, exist_ok=True)
         self.env = {
@@ -178,10 +180,21 @@ class Install:
         decision = self.request(f"projects/{project}/decisions", {"body": "Keep this rule"})["id"]
         return project, decision
 
+    def protect(self):
+        """The vault behind a password. From now on every start opens it without asking."""
+        self.entry = self.request("vault/entries", {"name": "Example stash", "kind": "custom", "value": STASHED})["id"]
+        assert self.request("vault/password", {"password": vault_password.PASSWORD, "code": vault_password.CODE}) == {"state": "ready"}
+        self.locked = (self.state / "vault.key").read_bytes()
+        assert self.locked[:4] == b"SFVK", "The vault's key is readable"
+
     def intact(self, project, decision):
         state = self.request("state?project=" + project)
         assert any(p["id"] == project for p in state["projects"])
         assert any(d["id"] == decision for d in state["decisions"]), state["decisions"]
+        if self.entry:
+            assert self.request(f"vault/entries/{self.entry}/reveal", {})["value"] == STASHED
+            assert (self.state / "vault.key").read_bytes() == self.locked
+            assert len(vault_password.keepers(self)) == 1
 
 
 def last(lines):
@@ -703,13 +716,13 @@ exec {shutil.which('curl')} "$@"
     print("✓ Release: a slow start and unanswered requests are waited for, and the command says so", flush=True)
 
 
-def archive_suite(scratch, port, upstream_port, new_server):
+def archive_suite(scratch, base, port, upstream_port, new_server):
     upstream = Releases(upstream_port)
     upstream.start()
     apps = scratch / "apps"
     root = release_tree(apps / f"subfloor-next-{VERSION}-linux-{ARCH}", VERSION, ROOT / "target/debug/subfloord",
                         ROOT / "web/dist" / VERSION)
-    install = Install(root, scratch / "archive-run", port, upstream.origin)
+    install = Install(root, base, port, upstream.origin)
     crash = scratch / "crash"
     # A build that changes the database, then never answers.
     crash.write_text("#!/bin/sh\npsql -X -q -d postgres -c 'CREATE TABLE update_damage (id integer)' >/dev/null 2>&1\nexit 1\n")
@@ -732,6 +745,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         browser(install, "fresh", "", FINAL)
         assert ("server", "server-update", "amber") not in install.attention()
         project, decision = install.seed(install.state.parent)
+        install.protect()
         server = install.pid()
         code, lines = install.run("update", "--yes")
         assert code == 1 and last(lines) == "Issue: " + CHECKSUM, lines
@@ -856,7 +870,11 @@ def ours(scratch):
         try:
             if proc.stat().st_uid != os.getuid():
                 continue
-            text = (proc / "cmdline").read_bytes() + (proc / "environ").read_bytes()
+            text = (proc / "cmdline").read_bytes()
+            try:
+                text += (proc / "environ").read_bytes()
+            except PermissionError:
+                pass  # The vault's keeper shows nobody its memory.
         except OSError:
             continue
         if str(scratch).encode() in text:
@@ -888,7 +906,10 @@ def check():
                 new_server = clone_suite(scratch, server, listed)
             finally:
                 listed.stop()
-            archive_suite(scratch, server, releases, new_server)
+            # In the suites' user namespace /tmp is the one shared folder that the
+            # vault's key file may lie below (`private_file`).
+            with folder("sf-archive-") as base:
+                archive_suite(scratch, Path(base), server, releases, new_server)
         finally:
             for sign in (signal.SIGTERM, signal.SIGKILL):
                 for pid in ours(scratch):

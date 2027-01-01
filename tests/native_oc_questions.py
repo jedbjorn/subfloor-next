@@ -173,7 +173,7 @@ def exercise(h, repo):
     assert done["asked"] == {"count":1,"open":1} and "question" not in done
     last = calls(MISSED)[-1]
     assert last["tools"] == continuation
-    assert "Host receipt" in str(last["messages"][-1]) and "active decisions" in str(last["messages"][-1])
+    assert "Host receipt" in str(last["messages"][-1]) and "a decision in force" in str(last["messages"][-1])
     print("✓ A missed question went back as the host's receipt; the session decided and finished, and the question stays open", flush=True)
 
 

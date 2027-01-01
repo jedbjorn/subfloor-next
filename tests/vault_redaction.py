@@ -1,7 +1,9 @@
 """Vault redaction on the disposable vault fixture: made-up values only."""
 import json
 import time
+import uuid
 from pathlib import Path
+from vault_password import reboot, unlock
 from waiting import until
 
 FIRST = "sk-test-redact-1a2b3c4d5e6f"
@@ -86,17 +88,50 @@ def check(h, project, key):
     assert lapsed["answer"].endswith(f"Key {FIRST} and {FIXED}"), lapsed["answer"]
     print("✓ A lapsed grace window stops matching the previous value", flush=True)
 
-    # Locked vault: no needles and no errors.
+    # Locked vault: no needles and no errors, and the turn says so.
+    def unscanned(run):
+        return run["id"] in api("exposure")["unscanned_runs"]
+
+    def found(run, kind):
+        """The findings of one kind in this turn."""
+        return [f for f in api("exposure")["findings"] if f["kind"] == kind and run["id"] in [p["run"] for p in f["places"]]]
+
+    def ask(prompt="VAULT_ECHO"):
+        return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": prompt}), "complete")
+
+    assert not unscanned(lapsed)
+    # Nothing but the vault can tell that this is a secret.
+    plain = "quiet-harbour-" + uuid.uuid4().hex[:12]
+    entry = api("vault/entries", {"name": "Without a format", "kind": "custom", "value": plain})["id"]
     h.stop()
     aside = key.with_name("vault.key.redaction")
     key.rename(aside)
     h.launch()
     assert api("vault")["state"] == "locked"
-    say(SECOND)
-    unlocked = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "VAULT_ECHO"}), "complete")
-    assert unlocked["answer"].endswith(f"Key {SECOND}")
+    say(plain)
+    unlocked = ask()
+    assert unlocked["answer"].endswith(f"Key {plain}")
+    until(lambda: unscanned(unlocked), "the mark of a partly unscanned turn")
     h.stop()
     aside.rename(key)
     h.launch()
     assert api("vault")["state"] == "ready"
-    print("✓ A locked vault redacts nothing and breaks nothing", flush=True)
+    time.sleep(6)
+    assert unscanned(unlocked) and not found(unlocked, "vault")
+    print("✓ A locked vault redacts nothing and breaks nothing; what the server could not compare before it ended stays marked", flush=True)
+
+    # Closed: the same text is compared once the password is given.
+    reboot(h)
+    token = "ghp" + "_" + uuid.uuid4().hex + uuid.uuid4().hex[:12]
+    say(plain, token)
+    closed = ask()
+    until(lambda: unscanned(closed) and found(closed, "shape"), "the mark and the known key format")
+    assert not found(closed, "vault")
+    unlock(h)
+    [hit] = until(lambda: found(closed, "vault"), "the finding")
+    assert hit["entry_id"] == entry and hit["status"] == "open" and plain not in json.dumps(hit), hit
+    until(lambda: not unscanned(closed), "the mark to go")
+    assert unscanned(unlocked)
+    after = ask()
+    assert after["answer"].endswith(f"Key {FIXED} and {token}"), after["answer"]
+    print("✓ Known key formats are found while the vault is closed; its own values as soon as it opens, and the mark goes", flush=True)

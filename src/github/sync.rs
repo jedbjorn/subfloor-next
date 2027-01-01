@@ -30,6 +30,40 @@ fn slot(project: Uuid) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+/// Everything the repository shows, into an empty folder of the caller's: every
+/// branch, tag and head of a pull request, which also keeps the commits of a
+/// deleted branch. For the Release audit.
+pub(crate) async fn mirror(project: Uuid, repository: &str, into: &Path) -> Result<()> {
+    const LIMIT: u64 = 30 * 60;
+    let remote = push::remote(repository).context("Invalid repository")?;
+    // The script's own objects, of which there are none here.
+    let none = process::scratch()?;
+    std::fs::create_dir(none.path().join("info"))?;
+    let token = credential::token(project)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let pipe = push::token_pipe(&token.value)?;
+    let mut cmd = push::child(&pipe, LIMIT);
+    let mut binds = vec![into];
+    binds.extend(remote.bind.as_deref());
+    cmd.args(push::sandbox_with(none.path(), &binds))
+        .args(["--", "/bin/sh", "-eu", "-c"])
+        .args([include_str!("../runner/fetch.sh"), "fetch"])
+        .arg(into)
+        .args(["*", "", &remote.url, remote.protocol]);
+    let run = process::execute(&mut cmd, &[], |pipe| process::capture(pipe, 4096));
+    let result = timeout(Duration::from_secs(LIMIT), run).await;
+    drop(cmd);
+    drop(pipe);
+    token.used().await;
+    let (status, ..) = result.context("The fetch timed out")??;
+    ensure!(
+        status.success(),
+        "Couldn't fetch the repository from GitHub"
+    );
+    Ok(())
+}
+
 /// Fetch `default` from the bound repository into its `refs/subfloor/base/` ref.
 /// `have` is a commit the project already has. Returns the fetched commit.
 pub(crate) async fn fetch(
@@ -58,7 +92,7 @@ pub(crate) async fn fetch(
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     let pipe = push::token_pipe(&token.value)?;
-    let mut cmd = push::child(&pipe);
+    let mut cmd = push::child(&pipe, process::PROCESSOR);
     let mut binds = vec![scratch.path()];
     binds.extend(remote.bind.as_deref());
     cmd.args(push::sandbox_with(&objects, &binds))

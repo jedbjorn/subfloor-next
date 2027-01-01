@@ -5,16 +5,16 @@
 //! vault change and every 15 seconds (so a lapsed grace window stops matching).
 //! Only exact occurrences are found: base64, reversed, split or partial values
 //! pass. Values under eight bytes are never scrubbed (too many false hits).
-use super::State;
+use super::{State, memory::Pages};
 use std::{
     borrow::Cow,
+    ops::Range,
     sync::{
         Arc, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 pub(crate) const REDACTED: &str = "[redacted secret]";
 /// Shown when a candidate (diff or kept file) contains a vault value.
@@ -29,9 +29,15 @@ pub(crate) struct Tag {
     pub previous: bool,
 }
 
-/// A set of secret strings, zeroized when dropped. Each may name its entry.
+/// A set of secret strings in locked pages of their own, wiped when dropped.
+/// Each may name its entry.
 #[derive(Default)]
-pub(crate) struct Needles(Vec<(Zeroizing<String>, Option<Tag>)>);
+pub(crate) struct Needles {
+    text: Option<Pages>,
+    parts: Vec<(Range<usize>, Option<Tag>)>,
+    /// A locked vault holds values this set does not know.
+    unknown: bool,
+}
 
 impl Needles {
     #[cfg(test)]
@@ -44,26 +50,57 @@ impl Needles {
     pub(crate) fn tagged<S: AsRef<str>>(
         values: impl IntoIterator<Item = (S, Option<Tag>)>,
     ) -> Self {
-        let mut list: Vec<(Zeroizing<String>, Option<Tag>)> = Vec::new();
-        for (value, tag) in values {
+        let values: Vec<(S, Option<Tag>)> = values.into_iter().collect();
+        let mut list: Vec<(&str, Option<Tag>)> = Vec::new();
+        for (value, tag) in &values {
             let value = value.as_ref();
             // A value stored with padding is also redacted without it.
             for form in [value, value.trim()] {
-                if form.len() >= MIN && !list.iter().any(|(n, _)| n.as_str() == form) {
-                    list.push((Zeroizing::new(form.to_owned()), tag));
+                if form.len() >= MIN && !list.iter().any(|(n, _)| *n == form) {
+                    list.push((form, *tag));
                 }
             }
         }
-        Self(list)
+        if list.is_empty() {
+            return Self::default();
+        }
+        let size = list.iter().map(|(n, _)| n.len()).sum();
+        let mut text = Pages::locked(size).expect("memory for the redaction list");
+        let (mut parts, mut at) = (Vec::with_capacity(list.len()), 0);
+        for (needle, tag) in list {
+            let part = at..at + needle.len();
+            text.bytes_mut()[part.clone()].copy_from_slice(needle.as_bytes());
+            at = part.end;
+            parts.push((part, tag));
+        }
+        Self {
+            text: Some(text),
+            parts,
+            unknown: false,
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = (&str, Option<Tag>)> {
+        let text = self.text.as_ref().map_or(&[][..], Pages::bytes);
+        self.parts.iter().map(|(part, tag)| {
+            let needle = std::str::from_utf8(&text[part.clone()]).expect("copied as text");
+            (needle, *tag)
+        })
+    }
+
+    /// Text compared with this set has to be compared again once the vault
+    /// is open.
+    pub(crate) fn unknown(&self) -> bool {
+        self.unknown
     }
 
     fn tagged_ranges(&self, text: &str) -> Vec<(usize, usize, Option<Tag>)> {
         let mut found = Vec::new();
-        for (needle, tag) in &self.0 {
+        for (needle, tag) in self.all() {
             let mut at = 0;
-            while let Some(i) = text[at..].find(needle.as_str()) {
+            while let Some(i) = text[at..].find(needle) {
                 let start = at + i;
-                found.push((start, start + needle.len(), *tag));
+                found.push((start, start + needle.len(), tag));
                 // Overlapping occurrences of one value must not leave a tail.
                 at = start + text[start..].chars().next().map_or(1, char::len_utf8);
             }
@@ -82,7 +119,7 @@ impl Needles {
     /// Every exact occurrence with the entry it belongs to, sorted by start.
     /// Byte ranges only: the caller decides what, if anything, to keep.
     pub(crate) fn hits(&self, text: &str) -> Vec<(std::ops::Range<usize>, Option<Tag>)> {
-        if self.0.is_empty() || text.len() < MIN {
+        if self.parts.is_empty() || text.len() < MIN {
             return Vec::new();
         }
         self.tagged_ranges(text)
@@ -93,20 +130,20 @@ impl Needles {
 
     /// The longest value, for text that comes in pieces.
     pub(crate) fn longest(&self) -> usize {
-        self.0.iter().map(|(n, _)| n.len()).max().unwrap_or(0)
+        self.parts.iter().map(|(n, _)| n.len()).max().unwrap_or(0)
     }
 
     /// Whether `test` holds for any value. It must not keep one.
     pub(crate) fn any(&self, mut test: impl FnMut(&str) -> bool) -> bool {
-        self.0.iter().any(|(n, _)| test(n.as_str()))
+        self.all().any(|(n, _)| test(n))
     }
 
     pub(crate) fn contains(&self, text: &str) -> bool {
-        self.0.iter().any(|(n, _)| text.contains(n.as_str()))
+        self.all().any(|(n, _)| text.contains(n))
     }
 
     pub(crate) fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if self.0.is_empty() || text.len() < MIN {
+        if self.parts.is_empty() || text.len() < MIN {
             return Cow::Borrowed(text);
         }
         let found = self.ranges(text);
@@ -153,7 +190,11 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 
 fn shared() -> &'static Shared {
     SHARED.get_or_init(|| Shared {
-        needles: RwLock::default(),
+        // Until the first rebuild nothing is known of the vault.
+        needles: RwLock::new(Arc::new(Needles {
+            unknown: true,
+            ..Needles::default()
+        })),
         wanted: AtomicU64::new(0),
         built: AtomicU64::new(0),
         gate: tokio::sync::Mutex::new(()),
@@ -231,7 +272,15 @@ pub(crate) async fn complete() -> Result<Arc<Needles>, String> {
             return Err("The vault couldn't be read.".into());
         }
     }
-    Ok(current())
+    require_known(current())
+}
+
+fn require_known(needles: Arc<Needles>) -> Result<Arc<Needles>, String> {
+    // The key can be ready just before unlock asks for the first rebuild.
+    if needles.unknown() {
+        return Err("The vault couldn't be read.".into());
+    }
+    Ok(needles)
 }
 
 /// Wait for a rebuild that a committed change has already requested. Runs call
@@ -255,10 +304,9 @@ async fn rebuild() {
     let Some(vault) = super::get() else {
         return;
     };
-    let values = if vault.state().await == State::Ready {
-        vault.scrub_values().await
-    } else {
-        Ok(Vec::new())
+    let values = match vault.state().await {
+        State::Empty => Ok(Vec::new()),
+        State::Ready | State::Locked => vault.scrub_values().await,
     };
     match values {
         Ok(values) => {
@@ -274,7 +322,10 @@ async fn rebuild() {
         // Keep the previous set (never fewer needles on a transient failure);
         // `built` stays behind so the next tick or `settle` retries.
         Err(super::Error::Locked(_) | super::Error::NoValue) => {
-            replace(Needles::default());
+            replace(Needles {
+                unknown: true,
+                ..Needles::default()
+            });
             state.built.store(target, Ordering::SeqCst);
         }
         Err(_) => eprintln!("Vault redaction list could not be refreshed"),
@@ -304,11 +355,25 @@ mod tests {
         let none = Needles::new(Vec::<String>::new());
         assert!(matches!(none.scrub("anything goes"), Cow::Borrowed(_)));
         let short = Needles::new(["1234567", "  abc  "]);
-        assert!(short.0.is_empty());
+        assert!(short.parts.is_empty());
         assert!(matches!(short.scrub("1234567 abc"), Cow::Borrowed(_)));
         assert!(!short.contains("1234567"));
         // Padding does not count toward the minimum, but the bare value is kept.
-        assert_eq!(Needles::new(["  12345678  "]).0.len(), 2);
+        assert_eq!(Needles::new(["  12345678  "]).parts.len(), 2);
+    }
+
+    #[test]
+    fn a_list_from_the_closed_vault_is_incomplete_until_rebuilt() {
+        let empty = Arc::new(Needles::default());
+        assert!(require_known(empty).is_ok());
+        let unknown = Arc::new(Needles {
+            unknown: true,
+            ..Needles::default()
+        });
+        assert_eq!(
+            require_known(unknown).err().as_deref(),
+            Some("The vault couldn't be read.")
+        );
     }
 
     #[test]

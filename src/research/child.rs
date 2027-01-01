@@ -9,6 +9,9 @@
 //! daemon's `web_search` and `web_fetch`, answered through `web::call` with
 //! the client's key, which also enforces the budget. In both the agent gives
 //! its sources with the daemon's `source` tool, one at a time.
+//!
+//! A release audit runs the same closed way with another set of tools, its
+//! `Desk`, and no web at all.
 use super::{
     egress::{Hit, Lease},
     report::{self, Listed, Seen},
@@ -17,7 +20,11 @@ use super::{
 use crate::vault::scrub;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 use zeroize::Zeroizing;
 
 /// Stopped: the agent went past the run's search or page budget.
@@ -61,6 +68,8 @@ struct Observed {
     opens: u32,
     /// Permission requests refused for the budget.
     over: u32,
+    /// Calls at a desk.
+    asked: u64,
     calls: Vec<Call>,
     seen: Vec<Seen>,
     /// What the agent gave as its sources.
@@ -100,8 +109,26 @@ pub(crate) struct Summary {
     pub egress_bytes: u64,
 }
 
+/// Tools of the daemon that are not about the web: all a child of this kind
+/// has.
+pub(crate) trait Desk: Send + Sync {
+    /// Name, description and input schema of each.
+    fn tools(&self) -> Value;
+    fn call<'a>(
+        &'a self,
+        tool: &'a str,
+        args: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = web::ToolResult> + Send + 'a>>;
+}
+
+enum Tools {
+    Native,
+    Web(Box<web::Run>),
+    Desk(Arc<dyn Desk>),
+}
+
 pub(crate) struct Child {
-    web: Option<web::Run>,
+    tools: Tools,
     limits: Limits,
     observed: Mutex<Observed>,
     egress: Mutex<Egress>,
@@ -114,6 +141,11 @@ const SOURCE_DESCRIPTION: &str = "List one source of your report under the numbe
 const MAX_TARGET: usize = 512;
 const MAX_SEEN: usize = 2000;
 const MAX_CALLS: usize = 2000;
+/// Model turns beyond the calls: thinking and the report, or closing words.
+const SPARE_TURNS: u64 = 20;
+/// Tool calls at a desk.
+const DESK_TURNS: u64 = 200;
+const DESK_OVER: &str = "That was the last call of this session. End it now.";
 /// Budget refusals after which a harness that keeps asking is stopped.
 const MAX_OVER: u32 = 10;
 
@@ -127,24 +159,34 @@ fn clip(s: &str) -> String {
 }
 
 impl Child {
-    /// One for each search and page the run may make.
+    /// The model turns the run may take. A desk allows more turns than tool
+    /// calls, so the model can end after the last call instead of hitting its
+    /// turn limit first.
     pub(crate) fn turns(&self) -> u64 {
-        u64::from(self.limits.searches) + u64::from(self.limits.fetches)
+        if matches!(self.tools, Tools::Desk(_)) {
+            return DESK_TURNS + SPARE_TURNS;
+        }
+        u64::from(self.limits.searches) + u64::from(self.limits.fetches) + SPARE_TURNS
     }
 
     /// Native mode: the harness's own web tools, counted by the host.
     pub(crate) fn native(limits: Limits) -> Self {
-        Self::with(None, limits)
+        Self::with(Tools::Native, limits)
     }
 
     /// Client mode: only the daemon's tools, through `run`.
     pub(crate) fn client(run: web::Run, limits: Limits) -> Self {
-        Self::with(Some(run), limits)
+        Self::with(Tools::Web(Box::new(run)), limits)
     }
 
-    fn with(web: Option<web::Run>, limits: Limits) -> Self {
+    /// Only the tools of this desk, and no web.
+    pub(crate) fn desk(desk: Arc<dyn Desk>) -> Self {
+        Self::with(Tools::Desk(desk), Limits::default())
+    }
+
+    fn with(tools: Tools, limits: Limits) -> Self {
         Self {
-            web,
+            tools,
             limits,
             observed: Mutex::default(),
             egress: Mutex::default(),
@@ -176,9 +218,10 @@ impl Child {
 
     /// The daemon tools this run offers.
     pub(crate) fn tools(&self) -> Value {
-        let mut tools = match &self.web {
-            Some(_) => web::tools(),
-            None => json!([]),
+        let mut tools = match &self.tools {
+            Tools::Web(_) => web::tools(),
+            Tools::Native => json!([]),
+            Tools::Desk(desk) => return desk.tools(),
         };
         tools.as_array_mut().expect("tools").push(
             json!({"name":SOURCE,"description":SOURCE_DESCRIPTION,"inputSchema":{
@@ -398,11 +441,16 @@ impl Child {
 
     #[cfg(test)]
     pub(crate) fn native_with(limits: Limits) -> Self {
-        Self::with(None, limits)
+        Self::with(Tools::Native, limits)
+    }
+
+    /// Its tools are a desk's: what it reads and says is nobody else's.
+    pub(crate) fn at_desk(&self) -> bool {
+        matches!(self.tools, Tools::Desk(_))
     }
 
     pub(crate) fn native_mode(&self) -> bool {
-        self.web.is_none()
+        matches!(self.tools, Tools::Native)
     }
 
     pub(crate) fn limits(&self) -> &Limits {
@@ -428,11 +476,36 @@ impl Child {
 
     /// Whether `tool` is one of the daemon tools this run offers.
     pub(crate) fn offers(&self, tool: &str) -> bool {
-        tool == SOURCE || self.web.is_some() && matches!(tool, web::WEB_SEARCH | web::WEB_FETCH)
+        self.names().iter().any(|name| name == tool)
+    }
+
+    /// The names of the daemon tools this run offers, as the daemon says them.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.tools()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str().map(String::from))
+            .collect()
     }
 
     /// Answer one daemon tool call.
     pub(crate) async fn call(&self, tool: &str, args: &Value) -> web::ToolResult {
+        if let Tools::Desk(desk) = &self.tools {
+            let last = {
+                let mut s = self.state();
+                s.asked += 1;
+                s.asked > DESK_TURNS
+            };
+            if last {
+                return web::ToolResult {
+                    text: DESK_OVER.to_owned(),
+                    is_error: true,
+                    images: Vec::new(),
+                };
+            }
+            return desk.call(tool, args).await;
+        }
         if tool == SOURCE {
             let done = self.source(args);
             return web::ToolResult {
@@ -441,9 +514,9 @@ impl Child {
                 images: Vec::new(),
             };
         }
-        match &self.web {
-            Some(run) => web::call(run, tool, args).await,
-            None => web::ToolResult {
+        match &self.tools {
+            Tools::Web(run) => web::call(run, tool, args).await,
+            _ => web::ToolResult {
                 text: web::UNKNOWN_TOOL.to_owned(),
                 is_error: true,
                 images: Vec::new(),
@@ -525,7 +598,7 @@ impl Child {
 
     /// Counts, audit and observed URLs so far.
     pub(crate) fn summary(&self) -> Summary {
-        if let Some(run) = &self.web {
+        if let Tools::Web(run) = &self.tools {
             let (searches, fetches, text_bytes) = run.counts();
             let calls: Vec<Call> = run
                 .calls()
@@ -847,6 +920,25 @@ mod tests {
             ("secret", web::WITHHELD)
         );
         assert!(s.seen.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_desk_has_more_turns_than_tool_calls() {
+        let child = Child::desk(crate::audit::tools::desk_for_tests());
+        assert_eq!(child.turns(), 220);
+        for n in 1..=DESK_TURNS {
+            let out = child.call("look", &json!({})).await;
+            assert!(!out.is_error, "call {n}: {}", out.text);
+        }
+        let over = child.call("look", &json!({})).await;
+        assert!(over.is_error && over.text == DESK_OVER, "{}", over.text);
+        // Research keeps its turns from its search and page budget.
+        let research = Child::native(Limits {
+            searches: 3,
+            fetches: 2,
+            ..Limits::default()
+        });
+        assert_eq!(research.turns(), 3 + 2 + SPARE_TURNS);
     }
 
     #[test]

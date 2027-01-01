@@ -8,6 +8,7 @@ export type MergeView = {
   grant: { id: string; kind: 'pr' | 'sprint'; by: string; by_owner: boolean; via: 'button' | 'cli' | 'chat' | 'launch'; at: number } | null
   wait: Wait | null
   reason: string | null
+  held?: string
   merge: {
     state: 'merging' | 'merged'
     sha: string | null
@@ -65,6 +66,7 @@ export function grantedBy(view: MergeView): string | undefined {
 /** What a granted merge waits on, in a few words. */
 export function waitLine(view: MergeView): Line | undefined {
   if (view.merge?.state === 'merged') return
+  if (view.held) return { state: 'waiting', label: view.held }
   if (view.merge?.state === 'merging') return { state: 'working', label: 'Merging' }
   const named = view.reason ? ' · ' + view.reason : ''
   switch (view.wait) {
@@ -126,6 +128,7 @@ export function mergedLine(view: MergeView): { parts: Line[]; note?: string } | 
 export function mergeChip(view: MergeView | null | undefined): Line | undefined {
   if (!view) return
   if (view.merge?.state === 'merged') return { state: 'done', label: 'Merged' }
+  if (view.held) return { state: 'waiting', label: view.held }
   if (view.merge?.state === 'merging') return { state: 'working', label: 'Merging' }
   if (!view.grant) return
   if (view.wait === 'approval' || view.wait === 'blocked') return { state: 'you', label: 'Approve on GitHub' }

@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import helpers
+from vault_password import protect, reboot, unlock
 from vault_upstream import Upstream, route
 from waiting import ended, until
 
@@ -824,6 +825,38 @@ def opencode(h, api, fakes, project):
     print("✓ Client-mode OpenCode research: offline, only the daemon's tools over the key proxy's research "
           "route with a per-run token; tokenless and cross-kind requests refused; no fallback to native",
           flush=True)
+
+    # ---- a closed vault: what needs its key waits, the rest goes on ----
+    api("research/leads", {"choice": {"lead": "flash"}}, method="PUT")
+    settings = api("research/settings")
+    protect(h)
+    reboot(h)
+    chosen = start(api, "What is new in Rust, for the chosen lead?")
+    until(lambda: api(f"research/{chosen['id']}")["held"] == "Waits for the vault password", "what it waits for")
+    time.sleep(3)
+    row = api(f"research/{chosen['id']}")
+    assert row["status"] == "queued" and row["failure"] is None and row["restarts"] == 0, row
+    api("research/leads", {"choice": None}, method="PUT")
+    # Automatic takes the next lead that needs no key, also for what waited for the chosen one.
+    for run in (chosen, start(api, "What is new in Rust, by whoever can?")):
+        done = finish(api, run, "complete")
+        assert done["lead"]["id"] in ("sol", "sonnet") and done["held"] is None, done["lead"]
+    unlock(h)
+    api("research/settings", {"revision": settings["revision"], "backend": "brave"}, method="PUT")
+    reboot(h)
+    notices = [i["source"] for i in api("attention")["items"] if i["area"] in ("vault", "research")]
+    assert "vault-closed" in notices and "research-not-ready" not in notices, notices
+    client = start(api, f"Summarise {fakes.page} for me.")
+    until(lambda: api(f"research/{client['id']}")["held"], "what it waits for")
+    time.sleep(3)
+    assert api(f"research/{client['id']}")["status"] == "queued"
+    unlock(h)
+    done = finish(api, client, "complete")
+    assert done["lead"]["id"] == "flash" and done["mode"] == "client" and done["held"] is None, done
+    settings = api("research/settings")
+    api("research/settings", {"revision": settings["revision"], "backend": "native"}, method="PUT")
+    print("✓ A closed vault holds research with its keys and fails none; Automatic takes another lead; the rest goes "
+          "on after opening", flush=True)
 
 
 def readers(h, api, project):

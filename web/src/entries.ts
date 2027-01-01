@@ -28,6 +28,7 @@ export function entryName(entry: Pick<EntryBrief, 'kind' | 'number' | 'body'>) {
 const actionNames: Record<EntryReceipt['action'], string> = {
   reworded: 'Reworded', combined: 'Combined', replaced: 'Replaced', repeat: 'Already recorded', widened: 'Widened',
   placed: 'Placed', related: 'Related', distilled: 'Distilled', left: 'Left a list', mark: 'Mark',
+  retired: 'Retired', preference: 'Preference', moved: 'Moved', mark_lifted: 'Mark lifted',
 }
 const readAs: Record<EntryMark, string> = { one_case: 'for one case', later: 'put off', taken_back: 'taken back' }
 
@@ -35,7 +36,7 @@ function streamsOf(receipt: EntryReceipt) {
   return and(receipt.streams.map(stream => stream ? streamLabel(stream) : 'a stream that is gone'))
 }
 
-/** What the engine did, in plain words. `line` is the entry's current text where the words do not hold it. */
+/** What was done, in plain words. `line` is the entry's current text where the words do not hold it. */
 export function receiptReads(receipt: EntryReceipt): { reads: string; line?: string } {
   const line = receipt.entry?.body ?? 'No longer available'
   switch (receipt.action) {
@@ -56,6 +57,10 @@ export function receiptReads(receipt: EntryReceipt): { reads: string; line?: str
         ' at ' + (receipt.limit ?? 'the limit') + ': ' + quote(line),
     }
     case 'mark': return { reads: 'Read as ' + (receipt.mark ? readAs[receipt.mark] : 'marked') + ': ' + quote(line) + '. It replaces nothing.' }
+    case 'retired': return { reads: 'Retired', line }
+    case 'preference': return { reads: 'A preference now' + (receipt.entry?.global ? ', for all your projects' : ''), line }
+    case 'moved': return { reads: 'Moved to ' + (receipt.streams.length ? streamsOf(receipt) : 'the whole project'), line }
+    case 'mark_lifted': return { reads: 'No longer ' + (receipt.mark ? readAs[receipt.mark] : 'marked'), line }
   }
 }
 
@@ -65,20 +70,28 @@ export function receiptActions(receipt: EntryReceipt): { edit: EntryBrief[]; und
   return { edit, undo: receipt.undone ? null : receipt.action === 'mark' ? 'It stands' : 'Undo' }
 }
 
-/** The closed line under a reply: "Decision updated" or "Preference updated", with a count when there are several. */
+/** The closed line under a reply: "Decision updated" or "Preference updated", with a count when there are several.
+    A clean-up says how many decisions its list held before and after. */
 export function receiptsTitle(receipts: EntryReceipt[]) {
+  const cleaned = receipts[0]?.clean_up
+  if (cleaned) return 'Decisions cleaned up · ' + cleaned.before + ' → ' + cleaned.after
   const preferences = receipts.filter(r => r.entry?.kind === 'preference').length
   const decisions = receipts.length - preferences
   const part = (n: number, one: string) => n === 1 ? one + ' updated' : n + ' ' + one.toLowerCase() + 's updated'
   return [decisions && part(decisions, 'Decision'), preferences && part(preferences, 'Preference')].filter(Boolean).join(' · ')
 }
 
-/** The receipts that show under each reply. One that is held shows once the person's next turn exists. */
+/** The receipts that show under each reply, a list for each closed line: what the engine did, and each clean-up.
+    One that is held shows once the person's next turn exists. */
 export function receiptsByRun(receipts: EntryReceipt[]) {
-  const found = new Map<string, EntryReceipt[]>()
+  const found = new Map<string, EntryReceipt[][]>()
   for (const receipt of receipts) {
     if (!receipt.run_id) continue
-    found.set(receipt.run_id, [...found.get(receipt.run_id) ?? [], receipt])
+    const lines = found.get(receipt.run_id) ?? []
+    const line = lines.find(([first]) => first.clean_up?.id === receipt.clean_up?.id)
+    if (line) line.push(receipt)
+    else lines.push([receipt])
+    found.set(receipt.run_id, lines)
   }
   return found
 }

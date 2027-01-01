@@ -123,7 +123,7 @@ if sys.argv[1] == "-G":
     hosts = {{"runner-fixture": "linux-dev", "windows-fixture": "win-dev"}}
     print("hostname " + hosts[sys.argv[-1]] + ".example.ts.net")
     sys.exit(0)
-state = Path(sys.argv[2]).parent
+state = Path({str(h.state)!r})
 if sys.argv[-2] == "windows-fixture":
     child = ["/usr/bin/python3", "-I", {str(h.ROOT / "tests/fixture_windows_runner.py")!r},
              {str(h.ROOT / "scripts/subfloor-dev-runner")!r}, str(state / "windows-home"), {str(log)!r}]
@@ -388,8 +388,44 @@ def windows_check(h, pid, previous, win, home):
     root = h.state / "fixture-boxes"
     hold = home / "hold-check"
     (root / "no-ssh").touch()
-    hold.touch()
+    # From here on over a connection the owner approved.
+    h.sql(f"UPDATE dev_machines SET address='win-dev.example.ts.net' WHERE id='{win}'")
+    (h.state / "dev_ssh_config").write_text(
+        "# subfloor-dev windows-fixture tailscale windows win-dev.example.ts.net name=Studio\n"
+        "Host windows-fixture\n    HostName win-dev.example.ts.net\n    User sfdev\n    IdentityFile ~/.ssh/example\n")
+    check = f"projects/{pid}/environments/{win}/check"
+    state = lambda: h.sql(f"SELECT state,revision,look,upkeep FROM test_boxes WHERE machine_id='{win}'")
+
+    def mark(**look):
+        h.sql(f"""UPDATE test_boxes SET state='needs_look',revision=revision+1,look='{json.dumps(look)}'
+                  WHERE machine_id='{win}'""")
+
+    def asked():
+        """Every shared operation answers with one sentence and changes nothing."""
+        before = state()
+        revision = int(before.split("|")[1])
+        machine = int(h.sql(f"SELECT revision FROM dev_machines WHERE id='{win}'"))
+        for path, body in (("/upkeep", {"revision": revision, "task": "prepare"}),
+                           ("/upkeep", {"revision": revision, "task": "update"}),
+                           ("/recheck", {"revision": revision}), ("/accept", {"revision": revision}),
+                           ("", {"revision": machine})):
+            said = h.request(f"machines/{win}/test-box{path}", body, status=409)["error"]
+            assert said.startswith("This Windows machine is for dev checks only"), (path, said)
+        assert state() == before
+
     try:
+        # What a prepare over the shared route left behind, then the owner's check.
+        asked()
+        mark(reason="setup", upkeep="prepare", at=1, repair="blocked", login_refused=True,
+             note="The test box refused the connection. Check its Tailscale SSH rule and account.")
+        assert h.request(check, {})["observation"]["runner"] is True
+        assert state().startswith("idle|")
+        mark(reason="changes", residue=["path added: /tmp/example"], credentials=[])
+        asked()
+        h.request(check, {}, status=409)
+        h.sql(f"UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1 WHERE machine_id='{win}'")
+        mark(reason="setup", upkeep="prepare", at=1, repair="blocked")
+        hold.touch()
         job = h.request(f"projects/{pid}/runs", {"kind": "build", "prompt": "Correct the arithmetic",
                                               "selection": {"provider": "codex", "workload": "medium"}})
         until((home / "checking").exists)

@@ -389,11 +389,18 @@ pub(crate) fn reader_limits(cmd: &mut Command) {
 
 /// Git reading or packing a project's objects for the host.
 pub(crate) fn push_limits(cmd: &mut Command) {
+    git_limits(cmd, PROCESSOR);
+}
+
+/// Seconds of processor time for such a step.
+pub(crate) const PROCESSOR: u64 = 300;
+
+pub(crate) fn git_limits(cmd: &mut Command, processor: u64) {
     // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             limit(libc::RLIMIT_AS, 2048 * 1024 * 1024)?;
-            limit(libc::RLIMIT_CPU, 300)
+            limit(libc::RLIMIT_CPU, processor)
         });
     }
 }
@@ -632,6 +639,8 @@ struct Trail {
     events: usize,
     kinds: VecDeque<String>,
     stderr: VecDeque<u8>,
+    /// What it wrote stays out of the log (`Interactive::discreet`).
+    discreet: bool,
 }
 
 /// Bytes of stderr kept for the log.
@@ -670,7 +679,9 @@ impl Trail {
             Ok(home) if home.len() > 1 => stderr.replace(&home, "~"),
             _ => stderr,
         };
-        let stderr = if stderr.trim().is_empty() {
+        let stderr = if self.discreet {
+            "its own words are not logged".into()
+        } else if stderr.trim().is_empty() {
             "nothing on stderr".into()
         } else {
             format!("stderr: {}", crate::labels::single_line(&stderr))
@@ -680,6 +691,12 @@ impl Trail {
 }
 
 impl Interactive {
+    /// Keep what the harness itself writes out of the log: it may quote what
+    /// it read.
+    pub(super) fn discreet(&self) {
+        self.trail.lock().expect("provider trail").discreet = true;
+    }
+
     pub fn spawn(cmd: &mut Command) -> Result<Self> {
         let mut child = cmd
             .stdin(Stdio::piped())

@@ -307,3 +307,40 @@ Open flags (1):
     assert after.startswith("Task type ask.") and not any(text in after for text in (NOTE, START, "decisions:", "Decision #")), after
     assert told("And then", chat, "DEV") == ""
     print("✓ Reviewed work in a compacted chat has the decision lists and the packet again, once", flush=True)
+
+    # A clean-up of a list: a running chat that has the list is told once, in
+    # its session, and one that does not hears nothing. Work goes on.
+    def entry(made):
+        return dict(zip(("number", "revision"), map(int, sql(
+            f"SELECT n.number||' '||d.revision FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id='{made['id']}'").split())))
+
+    def clean(changes, **which):
+        call = {"tool": "update_project_record", "args": {"action": "clean_up_decisions", "changes": changes, **which}}
+        row = turn("MACHINES " + json.dumps({"steps": [call]}) + " END", role="PLN", request_id=str(uuid.uuid4()))
+        (ok, text), = answers(row)
+        assert ok, text
+
+    lines = [decide(f"Packets rule {i}", memory) for i in range(3)]
+    fridays = sql("SELECT id FROM decisions WHERE body='Everything ships on Fridays'")
+    has, has_not = (asked(None, which, role="DEV")[0]["conversation_id"] for which in (n, other["number"]))
+    for chat in (has, has_not):
+        assert told("Nothing yet", chat, "DEV") == ""
+    session = lambda chat: sql(f"SELECT string_agg(DISTINCT session_id::text,',') FROM runs WHERE conversation_id='{chat}'")
+    before = session(has)
+    work = api(url + "/runs", {"kind": "build", "prompt": "Correct addition", "role": "DEV", "selection": CODEX, "feature_id": first["id"]})
+    clean([{"change": "combine", "entries": [entry(lines[0]), entry(lines[1])], "body": "Packets rule as one"},
+           {"change": "retire", "entries": [entry(lines[2])]}], stream=n)
+    note = told("After the clean-up", has, "DEV").splitlines()
+    assert note[0] == NOTE and sum("Packets rule as one" in line for line in note) == 1, note
+    a, b, c = (made["number"] for made in lines)
+    assert note[1].startswith(f"- In place of Decision #{a} and Decision #{b}, Stream #{n} decision: "), note
+    assert note[2:] == [f"- No longer in force: Decision #{c} · Packets rule 2"], note
+    assert told("And no more", has, "DEV") == "" and session(has) == before
+    assert told("Elsewhere", has_not, "DEV") == ""
+    clean([{"change": "reword", "entries": [entry({"id": fridays})], "body": "Everything ships on Mondays"}], project=True)
+    for chat in (has, has_not):
+        note = told("After the whole project", chat, "DEV").splitlines()
+        assert note[0] == NOTE and sum("Everything ships on Mondays" in line for line in note) == 1, note
+        assert told("Not again", chat, "DEV") == ""
+    assert h.wait_for(work, "verified")
+    print("✓ After a clean-up each running chat that has the list gets one note in its session, the others none, and a build goes on", flush=True)

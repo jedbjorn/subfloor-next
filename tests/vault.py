@@ -7,6 +7,7 @@ import stat
 import subprocess
 from datetime import date, timedelta
 
+import vault_password
 import vault_redaction
 from vault_redaction import VALUES as REDACTION
 from vault_upstream import PROVIDER_TEXT, Upstream, route
@@ -51,6 +52,7 @@ NEEDS_KEY = "Add this client's key in the Vault first."
 KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."
 GLOBAL_ONLY = "Add this kind in Global settings."
+RESET = {"confirm": "reset", "password": vault_password.PASSWORD, "code": vault_password.CODE}
 
 
 def clean(text, where):
@@ -85,7 +87,7 @@ def check(h, project, fresh):
     assert not key.exists()
     assert not get(remote=h.OWNER)["local"]
     # Members keep their own provider keys (member_keys.py), nothing else.
-    api("vault/reset", {"confirm": "reset"}, remote=h.USER, status=403)
+    api("vault/reset", RESET, remote=h.USER, status=403)
     api("vault/entries", {"name": "x", "kind": "custom", "value": STASH}, remote=h.USER, status=400)
     assert get(remote=h.USER)["entries"] == [] and not key.exists()
     print("✓ Empty vault, listing and kinds", flush=True)
@@ -339,13 +341,17 @@ def check(h, project, fresh):
     assert api(f"vault/entries/{stash['id']}/reveal", {})["value"] == STASH
     print("✓ Missing, foreign or loose key file locks the vault with its own remedy; restoring it unlocks", flush=True)
 
+    vault_password.check(h, stash["id"], STASH, clean)
+
     # Reset: new key, values gone, metadata kept, re-entry through rotate. The
-    # old key file, here loose but correct, is kept beside the new one.
+    # old key file is kept beside the new one.
     old = key.read_bytes()
-    error("vault/reset", {"confirm": "reset"}, 403, remote=h.OWNER)
-    error("vault/reset", {"confirm": "yes"}, 400)
-    key.chmod(0o640)
-    done = api("vault/reset", {"confirm": "reset"})
+    error("vault/reset", RESET, 403, remote=h.OWNER)
+    error("vault/reset", {**RESET, "confirm": "yes"}, 400)
+    error("vault/reset", {"confirm": "reset"}, 400)
+    assert key.read_bytes() == old
+    vault_password.reboot(h)
+    done = api("vault/reset", RESET, timeout=30)
     assert done["state"] == "ready" and done["kept"].startswith("vault.key.") and done["kept"].endswith("Z.old")
     kept = h.state / done["kept"]
     assert kept.read_bytes() == old and kept.stat().st_mode & 0o777 == 0o600 and kept.stat().st_nlink == 1

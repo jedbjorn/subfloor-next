@@ -52,7 +52,7 @@ A new chat shows the tasks of its role. A card of PLN or DEV opens a small dialo
 
 | Role | Cards |
 | --- | --- |
-| PLN | **Start a spec**: agree on what to build. **Start a mini-sprint**: something small, from a short spec to finished work once you say go. **Start a sprint**: choose a spec that is ready; without one, PLN writes it with you first. Solo has no sprint card. |
+| PLN | **Start a spec**: agree on what to build. **Start a mini-sprint**: something small, from a short spec to finished work once you say go. **Start a sprint**: choose a spec that is ready; without one, PLN writes it with you first. Solo has no sprint card. **Review 14 decisions for Billing** comes first when one of your lists is long: a [clean-up](workspace.md#clean-up-a-list) with PLN. |
 | DEV | **UI fix or bug**: a Build. A screenshot says most of it. |
 | REV | **Data Leak Audit**, **RAM Audit** and **Test Audit**. One click starts the [audit](workspace.md#audits-and-the-flag-sweep). |
 | ADM | **Flag sweep**: what went wrong. ADM hands the open flags about memory and data to PLN for one polish spec. **Add a machine**, **Set up this project** and **Admin work** are for project admins and fill the message box. |
@@ -247,7 +247,7 @@ Automatic repair is on by default for reviewed work; turn it off to stop at the 
 
 Turn on **YOLO** in **Start sprint** or a Build's review options when you want the work done rather than discussed. It needs independent review and is off by default. Cards and the run show a **YOLO** mark.
 
-Under YOLO each step decides open points itself, picks the most reasonable option within the project's rules and keeps going, and notes each choice as a liberty: what it assumed or changed, where and why. Steps run with Full access whatever the project's command setting. Some things do not move: no step asks for, reads or handles a credential, so a sign-in or key only you can enter still waits in **Check in** while the rest is finished. Merge approval, published decisions and REV's bar stay as they are, and the spec changes only as described below. YOLO removes the stopping, not the review.
+Under YOLO each step keeps going. It still [asks](#answer-questions) about a choice you would notice, but never waits: it goes on at once with the option it recommends, decides the other open points within the project's rules, and notes each choice as a liberty: what it assumed or changed, where and why. Steps run with Full access whatever the project's command setting. Some things do not move: no step asks for, reads or handles a credential, so a sign-in or key only you can enter still waits in **Check in** while the rest is finished. Merge approval, published decisions and REV's bar stay as they are, and the spec changes only as described below. YOLO removes the stopping, not the review.
 
 YOLO counts as your **Keep going** at the round-5 check-in, and each automatic go is listed as a liberty. From round 8 the spec is the likely problem: PLN corrects it, DEV goes on from there and REV judges against the corrected spec. This also applies if REV approves each round but the live check keeps finding repairable defects. That repeats after every 3 more rounds and is listed as a liberty with what changed. The run stops and asks only when PLN finds that no spec can help, or when nothing but a check on GitHub fails.
 
@@ -311,7 +311,7 @@ The person running the work sees the card while they belong to the project. Wher
 
 ## Answer questions
 
-An agent asks what is yours to decide and goes on without waiting. Its questions open in a panel to the right of the chat, and the chat stays usable: answer some now, talk one over, come back later. Up to five questions are one list; more come in pages of ten.
+An agent asks when two things hold: the choice changes what the finished thing does in a way you would notice, and the request, the spec and your decisions leave it open or contradict each other. The rest it decides and lists. It goes on without waiting, and the question says with what. Its questions open in a panel to the right of the chat, and the chat stays usable: answer some now, talk one over, come back later. Up to five questions are one list; more come in pages of ten.
 
 - Pick one of the choices, write a comment, or both. Your own words win where they differ.
 - **You decide** hands the question back. The agent takes the choice it recommends and says so at the end.
@@ -323,9 +323,11 @@ The control at the panel's left edge folds it away. Folded, the number of open q
 
 Nothing expires. Your open questions follow you into the next chat with the same role under **From earlier chats**, and **Check in** shows them for every role. Each answer goes back to the chat and agent that asked, even if you answer from another agent’s chat. An eligible turn receives it live. Otherwise it wakes the original chat, including a closed one. Answering leaves your open chat and **Current** in place. If the original chat was deleted, a fresh chat with that role receives the answer.
 
-In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits up to ten minutes at the end of its step. If you miss it, the agent follows the applicable current decisions and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction. In a sprint it also reaches the units. If the finished work still waits for its merge, REV looks at it again with your answer first.
+In a sprint or mini-sprint, DEV finishes what does not depend on the answer, then waits at the end of its step, until twenty minutes after the question at most. If you miss it, DEV builds the choice it recommended, unless a current decision says otherwise, and the work goes on. Reviewed work lists that under **Liberties taken**. The question stays open, and your later answer counts as a correction.
 
-A planner, a reviewer and a YOLO sprint do not wait. A step that needs a sign-in from you still stops and stays in **Check in**.
+An answer never interrupts a step or restarts work. The agent finishes what it is doing and then changes the part your answer changes. In a sprint the answer also reaches the units. If the finished work still waits for its merge, REV looks at it again with your answer first. After that the agent says what your answer would change and offers it as a follow-up.
+
+A planner, a reviewer and [YOLO](#yolo-deliver-without-stopping-to-ask) work ask too and never wait. Automatic maintenance and Dependabot work do not ask. A step that needs a sign-in from you still stops and stays in **Check in**.
 
 **From a terminal**, run `./scripts/subfloor cli questions` on your server, then answer by number:
 
@@ -537,6 +539,17 @@ Once a release is published, the server cleans up after the work in the backgrou
 Publishing never deploys to a server. If it does in your project, say so under **Settings → Releases → Publishing deploys to a server**. Then everything is made ready and waits for an admin's **Publish**. Until someone answers, the answer for merging counts. A release started by a member who is no admin waits as well.
 
 Tags and releases need a GitHub sign-in that can write Contents, and Workflows when the release changes files in `.github/workflows`. The server says so when yours cannot. With the server's `gh` sign-in, its owner runs `gh auth refresh -h github.com -s repo,workflow`.
+
+### The release audit
+
+After each release of a public repository, a model looks for leaks in everything the repository shows since the last audit: commits on every branch and pull request with their messages and authors, titles, descriptions and comments, release notes, release files and pictures. It looks for keys, addresses and machine names, people, customers, private projects and wrong attribution. The release is over by then and never waits for it.
+
+- **Settings → Releases** shows how far it is, with **Stop audit**, and then the **Report**: who read what, what nobody read and why, and the findings. Nothing found is a green mark until you open the report. A finding needs attention and is in **Check in** for the project's admins and whoever made the release.
+- Each finding says where it is and what to do, never the value. An admin chooses **Done**, or **Not a leak**, which later audits and the check before GitHub both respect. A vault value closes when you rotate its entry.
+- The model never gets a value the server knows or recognizes: your vault, **Never post**, this server's own details and anything shaped like a key are hidden from it. It has no shell, files or web. A vault value or a private detail stays a finding whatever the model says.
+- **Audit now** looks without a release, for one made elsewhere or a project that just turned public. The first audit reads the whole history, which can take many turns; later ones read only what is new.
+- It runs on [its own row of models](models.md#the-default-models), paid by whoever made the release or clicked. At a usage limit the next model takes over, and with all at their limit it waits.
+- It does not cover pictures in comments, earlier versions of edited texts, the wiki, discussions and Actions logs.
 
 To check a download, take `SHA256SUMS`, `SHA256SUMS.sig` and `allowed_signers` from the release too:
 

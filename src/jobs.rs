@@ -276,6 +276,9 @@ async fn goes_on(app: &App, id: Uuid, error: &anyhow::Error, awake: resume::Awak
     if resume::stopping() {
         return Ok(!was_cancelled(app, id).await?);
     }
+    if let Some(wait) = error.downcast_ref::<crate::scheduler::VaultWait>() {
+        return Ok(crate::scheduler::park_for_vault(&app.db, id, &wait.0).await?);
+    }
     if let Some(limit) = error.downcast_ref::<runner::limits::Limited>() {
         return resume::limited(app, id, limit).await;
     }
@@ -537,7 +540,7 @@ async fn context(
     }
     let duty_start = instructions.len();
     if a.kind == "ask" {
-        instructions += &roles::asked(&a.role);
+        instructions += &roles::asked(&a.role, a.questions.is_some());
         instructions += ASK;
         if advice_grant.is_some() {
             instructions += &if a.admin {
@@ -552,7 +555,7 @@ async fn context(
     } else {
         // Keep the same native DEV session across reviewed and direct work.
         // Only this turn's verification inputs and spec belong in the delta.
-        instructions += &roles::developer();
+        instructions += &roles::developer(a.questions.is_some());
         instructions += "Work in this checkout only. Do not commit; leave edits on disk. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
             instructions += "This Sprint has separate DEV turns. Do only the assigned work unit, on top of the earlier ones.\n";
@@ -1108,7 +1111,7 @@ async fn execute(
         tree.to_string_lossy().to_string()
     };
     let profile = crate::connections::profile(app, &a.owner_login).await?;
-    let opencode = if a.provider == "opencode" {
+    let opencode = if a.provider == "opencode" && !crate::vault::closed().await {
         let open = async {
             let launch = launch(app, &a).await?;
             // Check before an independent planner can spend a turn. Ordinary
@@ -1243,10 +1246,9 @@ async fn execute(
             );
             a.browser = job.browser.clone();
         }
-        // YOLO work decides by itself, and automatic maintenance has nobody
-        // who follows it (`force_full` is the YOLO flag). A live drive that
+        // Automatic maintenance has nobody who follows it. A live drive that
         // can't say leaves its release to the person.
-        job.questions = (!force_full && !a.maintenance && !a.live_drive).then(|| {
+        job.questions = (!a.maintenance && !a.live_drive).then(|| {
             crate::questions::Grant::new(
                 app,
                 &a.owner_login,
@@ -1347,11 +1349,23 @@ async fn execute(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
         );
-        let Some(lead) =
-            crate::models::reserve::route(app, id, &a.owner_login, profile.as_deref(), policy.0)
-                .await?
-        else {
-            return Ok(());
+        let lead = match crate::models::reserve::route(
+            app,
+            id,
+            &a.owner_login,
+            profile.as_deref(),
+            policy.0,
+        )
+        .await
+        {
+            Ok(Some(lead)) => lead,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                return match delivery.as_mut() {
+                    Some(sprint) => sprint.settle(&job, Err(error)).await,
+                    None => Err(error),
+                };
+            }
         };
         a.provider = lead.provider;
         a.model = lead.model;

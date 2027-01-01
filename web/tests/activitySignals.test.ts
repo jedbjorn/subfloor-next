@@ -30,3 +30,10 @@ test('projects keep all groups and distinct deliveries, even from the same agent
   assert.equal(describe('paused', { detail:'mini', stage:'repair' }), 'Mini-sprint · Repair · Paused')
   assert.deepEqual(groups(undefined, []), [])
 })
+
+test('an audit is one signal: good news, a failure or a leak', () => {
+  const audit = (level: 'green' | 'amber' | 'red') => groups(undefined, [{ area: 'audit', source: 'x', level, project: 'a' }])
+  assert.deepEqual(audit('green'), [{ state: 'audit', label: 'Audit found nothing', total: 1, lines: ['Audit found nothing'], good: true }])
+  assert.equal(audit('amber')[0].label, 'Audit failed')
+  assert.equal(audit('red')[0].urgent, true)
+})

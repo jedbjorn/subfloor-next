@@ -261,19 +261,30 @@ pub(crate) async fn tidy(db: &PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// Note texts the scanner skipped because it was busy.
-pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Result<()> {
+/// Note texts the scanner skipped because it was busy, or could not compare
+/// with a locked vault's values. Returns the note.
+pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Result<i64> {
     let place = resolve(&app.db, scope).await?;
-    sqlx::query(
+    sqlx::query_scalar(
         "INSERT INTO exposure_gaps(run_id,conversation_id,project_id,skipped)
-         SELECT $1,$2,p.id,$4 FROM (SELECT $3::uuid) x LEFT JOIN projects p ON p.id=$3",
+         SELECT $1,$2,p.id,$4 FROM (SELECT $3::uuid) x LEFT JOIN projects p ON p.id=$3
+         RETURNING id",
     )
     .bind(place.run)
     .bind(place.chat)
     .bind(place.project)
     .bind(skipped.min(i32::MAX as u32) as i32)
-    .execute(&app.db)
-    .await?;
+    .fetch_one(&app.db)
+    .await
+}
+
+/// These notes are settled: their text was compared with the open vault.
+pub(crate) async fn compared(app: &App, notes: &[i64]) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM exposure_gaps WHERE id=ANY($1)")
+        .bind(notes)
+        .execute(&app.db)
+        .await?;
+    app.changed_in(What::about(About::Attention));
     Ok(())
 }
 

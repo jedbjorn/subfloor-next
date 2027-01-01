@@ -26,6 +26,8 @@ export type ResearchReceipt = {
   restarts?: number
   /** Queued until a usage limit resets, in seconds. */
   wait_until?: number | null
+  /** What else it waits for, in the server's words. */
+  held?: string | null
   mode: 'native' | 'client'
 }
 
@@ -69,8 +71,9 @@ export const statusLabels: Record<ResearchStatus, string> = {
   queued: 'Waiting', running: 'Researching', complete: 'Complete', failed: 'Failed', cancelled: 'Cancelled',
 }
 
-export function researchLabel(run: { status: ResearchStatus; restarts?: number; wait_until?: number | null }) {
+export function researchLabel(run: { status: ResearchStatus; restarts?: number; wait_until?: number | null; held?: string | null }) {
   if (run.status === 'queued' && run.wait_until) return 'Paused · usage limit'
+  if (run.status === 'queued' && run.held) return run.held
   return statusLabels[run.status] + (run.restarts && activeResearch(run.status) ? ' · Restarted' : '')
 }
 

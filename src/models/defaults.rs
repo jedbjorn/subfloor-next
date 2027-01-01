@@ -27,25 +27,32 @@ enum Family {
     Astra,
     Sol,
     KimiPro,
+    KimiFlash,
     DeepSeekFlash,
     Glm,
 }
 use Family::*;
 
 /// Every role's models in order, and their effort. This is the only copy.
-const TABLE: [(&str, &str, &[Family]); 5] = [
+const TABLE: [(&str, &str, &[Family]); 6] = [
     ("PLN", "high", &[Fable, Astra, Opus, KimiPro]),
     ("DEV", "high", &[Sol, Opus, DeepSeekFlash]),
     ("REV", "medium", &[Opus, KimiPro, Astra]),
     ("OPS", "medium", &[Opus, Astra, KimiPro]),
     ("ADM", "high", &[Sol, Sonnet, DeepSeekFlash]),
+    // The Release audit (src/audit.rs), not a role of a chat.
+    ("AUD", "medium", &[Sonnet, Sol, DeepSeekFlash, KimiFlash]),
 ];
+
+/// Every family that is read from keys.
+const KEYED: [Family; 4] = [KimiPro, KimiFlash, DeepSeekFlash, Glm];
 
 /// The open-weight families an audit's attackers come from.
 const OPEN: [Family; 3] = [KimiPro, DeepSeekFlash, Glm];
 
-/// The oldest Kimi Pro, DeepSeek Flash and GLM these rows accept.
+/// The oldest Kimi Pro, Kimi Flash, DeepSeek Flash and GLM these rows accept.
 const KIMI_PRO: (u32, u32) = (3, 1);
+const KIMI_FLASH: (u32, u32) = (3, 2);
 const DEEPSEEK_FLASH: (u32, u32) = (4, 1);
 const GLM: (u32, u32) = (5, 0);
 /// An id that always means the newest release.
@@ -95,18 +102,20 @@ fn effort(offer: &Offer, wanted: &str, provider: &str) -> Option<String> {
         .map(|(_, l)| l.clone())
 }
 
-/// The version in a Kimi Pro name (`kimi-k3.1-pro`, a dated build or tag of
-/// it, or the moving `kimi-pro`).
-fn kimi_pro(name: &str) -> Option<(u32, u32)> {
+/// The version in the name of a Kimi `line`, "pro" or "flash"
+/// (`kimi-k3.1-pro`, a dated build or tag of it, or the moving `kimi-pro`).
+fn kimi(name: &str, line: &str) -> Option<(u32, u32)> {
     let head = name.split_once(':').map_or(name, |(head, _)| head);
+    let of_line = |name: &str| name.strip_suffix(line).is_some_and(|n| n.ends_with('-'));
     let head = match head.rsplit_once('-') {
-        Some((rest, build)) if rest.ends_with("-pro") && number(build).is_some() => rest,
+        Some((rest, build)) if of_line(rest) && number(build).is_some() => rest,
         _ => head,
     };
-    if head == "kimi-pro" {
+    let rest = head.strip_suffix(line)?.strip_suffix('-')?;
+    if rest == "kimi" {
         return Some(NEWEST);
     }
-    let version = head.strip_prefix("kimi-k")?.strip_suffix("-pro")?;
+    let version = rest.strip_prefix("kimi-k")?;
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     Some((number(major)?, number(minor)?))
 }
@@ -141,7 +150,8 @@ fn version(family: Family, id: &str) -> Option<(u32, u32)> {
     let name = name.strip_suffix("-latest").unwrap_or(name);
     let full = tag.map_or(name.to_owned(), |tag| format!("{name}:{tag}"));
     let (found, floor) = match family {
-        KimiPro => (kimi_pro(&full)?, KIMI_PRO),
+        KimiPro => (kimi(&full, "pro")?, KIMI_PRO),
+        KimiFlash => (kimi(&full, "flash")?, KIMI_FLASH),
         DeepSeekFlash => (crate::research::lead::flash_rank(&full)?, DEEPSEEK_FLASH),
         Glm => (glm(&full)?, GLM),
         _ => return None,
@@ -191,7 +201,7 @@ impl Have {
                 })?;
                 lead("claude", offer, wanted)
             }
-            KimiPro | DeepSeekFlash | Glm => {
+            KimiPro | KimiFlash | DeepSeekFlash | Glm => {
                 let mut offers: Vec<_> = self
                     .opencode
                     .iter()
@@ -322,7 +332,7 @@ async fn keys(app: &App, login: &str) -> Vec<(u8, Offer)> {
     let Ok(accounts) = accounts::list(login, None).await else {
         return Vec::new();
     };
-    let wanted = |id: &String| OPEN.iter().any(|f| version(*f, id).is_some());
+    let wanted = |id: &String| KEYED.iter().any(|f| version(*f, id).is_some());
     let found: Vec<(u8, String)> = accounts
         .iter()
         .filter(|a| !a.refused)
@@ -430,11 +440,22 @@ pub(crate) async fn seen(app: &App, login: &str, role: &str) -> Option<(Lead, Op
 /// Whether `lead`'s CLI is signed in, or a key serves it.
 pub(crate) async fn reachable(app: &App, login: &str, home: Option<&Path>, lead: &Lead) -> bool {
     if lead.provider == "opencode" {
-        return opencode::check(&app.cfg, login, None, lead.model.as_deref())
-            .await
-            .is_ok();
+        return !crate::vault::closed().await && opencode_configured(app, login, lead).await;
     }
     connections::provider_status(app, &lead.provider, home).await == "connected"
+}
+
+/// OpenCode's executable and key metadata can be checked even while closed.
+pub(super) async fn opencode_configured(app: &App, login: &str, lead: &Lead) -> bool {
+    opencode::check(&app.cfg, login, None, lead.model.as_deref())
+        .await
+        .is_ok()
+}
+
+pub(crate) async fn vault_waits(app: &App, login: &str, lead: &Lead) -> bool {
+    lead.provider == "opencode"
+        && crate::vault::closed().await
+        && opencode_configured(app, login, lead).await
 }
 
 /// The same, and the model is still in its CLI's list.
@@ -582,6 +603,48 @@ mod tests {
         }
     }
 
+    /// Sonnet, Sol, DeepSeek Flash, Kimi Flash on medium, or the nearest level
+    /// above. A Kimi Flash never attacks.
+    #[test]
+    fn the_release_audit_has_its_own_row() {
+        let mut have = everything();
+        have.opencode = vec![
+            (0, offer("ollama-cloud/kimi-k3.2-flash", Some(&LEVELS))),
+            (
+                0,
+                offer(
+                    "ollama-cloud/deepseek-v4.1-flash",
+                    Some(&["low", "high", "max"]),
+                ),
+            ),
+        ];
+        assert_eq!(
+            models(&have, "AUD"),
+            [
+                "sonnet medium",
+                "gpt-6.2-sol medium",
+                "ollama-cloud/deepseek-v4.1-flash high",
+                "ollama-cloud/kimi-k3.2-flash medium"
+            ]
+        );
+        let attackers: Vec<_> = OPEN.iter().filter_map(|f| have.find(*f, "high")).collect();
+        assert_eq!(attackers.len(), 1);
+        assert_eq!(
+            attackers[0].model.as_deref(),
+            Some("ollama-cloud/deepseek-v4.1-flash")
+        );
+        for (id, found) in [
+            ("ollama-cloud/kimi-k3.2-flash:1214", Some((3, 2))),
+            ("openrouter/moonshotai/kimi-k3.3-flash", Some((3, 3))),
+            ("moonshot/kimi-flash-latest", Some(NEWEST)),
+            ("ollama-cloud/kimi-k3.1-flash", None),
+            ("ollama-cloud/kimi-k3.2-pro", None),
+            ("openrouter/moonshotai/kimi-k3.2-flash:free", None),
+        ] {
+            assert_eq!(version(KimiFlash, id), found, "{id}");
+        }
+    }
+
     /// One of each open family, in the version its key lists newest. Small,
     /// vision and free variants do not count.
     #[test]
@@ -671,7 +734,7 @@ mod tests {
     fn a_role_takes_the_next_model_it_can_use() {
         // Every subset of what is connected keeps the row's order.
         let all = everything();
-        for role in ["PLN", "DEV", "REV", "OPS", "ADM"] {
+        for role in ["PLN", "DEV", "REV", "OPS", "ADM", "AUD"] {
             for mask in 0..8 {
                 let mut have = all.clone();
                 let mut gone = Vec::new();

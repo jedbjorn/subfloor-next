@@ -46,6 +46,7 @@ const BUILTINS: &[&str] = &[
     include_str!("../skills/ram-audit/SKILL.md"),
     include_str!("../skills/test-audit/SKILL.md"),
     include_str!("../skills/flag-sweep/SKILL.md"),
+    include_str!("../skills/decisions-maintenance/SKILL.md"),
     include_str!("../skills/make-presentation/SKILL.md"),
     include_str!("../skills/make-video/SKILL.md"),
     include_str!("../skills/sf-question/SKILL.md"),
@@ -58,7 +59,7 @@ const ROLES: [&str; 4] = ["PLN", "DEV", "REV", "ADM"];
 /// what its own work needs. A person can still name any of them in a request.
 fn roles(name: &str) -> &'static [&'static str] {
     match name {
-        "plan-feature" => &["PLN"],
+        "plan-feature" | "decisions-maintenance" => &["PLN"],
         "deliver-sprint" | "delegate-work" | "make-presentation" | "make-video" => &["DEV"],
         "review-change" | "data-leak-audit" | "ram-audit" | "test-audit" => &["REV"],
         "configure-dev" | "flag-sweep" => &["ADM"],
@@ -74,7 +75,7 @@ fn roles(name: &str) -> &'static [&'static str] {
 pub(crate) fn on_request(name: &str) -> bool {
     matches!(
         name,
-        "data-leak-audit" | "ram-audit" | "test-audit" | "flag-sweep"
+        "data-leak-audit" | "ram-audit" | "test-audit" | "flag-sweep" | "decisions-maintenance"
     )
 }
 

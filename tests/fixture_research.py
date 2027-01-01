@@ -10,6 +10,8 @@ import time
 import uuid
 from pathlib import Path
 
+import fixture_audit
+
 ON = ("code_mode", "code_mode_host")
 OFF = ("shell_tool", "unified_exec", "shell_snapshot", "multi_agent", "multi_agent_v2",
        "default_mode_request_user_input", "request_permissions_tool", "hooks", "apps", "plugins",
@@ -82,7 +84,8 @@ def run():
     assert params["config"]["permissions"][policy] == {"filesystem": {":root": "none"},
                                                       "network": {"enabled": False}}
     names = [t["name"] for t in params["dynamicTools"]]
-    assert names == [*([] if native else ["web_search", "web_fetch"]), "source"], names
+    audit = names == fixture_audit.TOOLS and not native
+    assert audit or names == [*([] if native else ["web_search", "web_fetch"]), "source"], names
     for tool in params["dynamicTools"]:
         assert tool["type"] == "function" and tool["deferLoading"] is False
     session = str(uuid.uuid4())
@@ -97,12 +100,33 @@ def run():
     turn = str(uuid.uuid4())
     (home / "research-prompt").write_text(prompt)
     reply(frame, turn={"id": turn})
-    question = prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
+    question = "" if audit else prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
 
     def emit(method, **p):
         print(json.dumps({"method": method, "params": {"threadId": session, "turnId": turn, **p}}),
               flush=True)
 
+    if audit:
+        calls = iter(range(50, 10_000))
+
+        def call(tool, args):
+            n = next(calls)
+            print(json.dumps({"id": n, "method": "item/tool/call", "params": {
+                "threadId": session, "turnId": turn, "callId": f"audit-{n}", "namespace": None,
+                "tool": tool, "arguments": args}}), flush=True)
+            answer = read()
+            assert answer["id"] == n, answer
+            items = answer["result"]["contentItems"]
+            return answer["result"]["success"], items[0]["text"], items[1:]
+
+        if fixture_audit.steer(home).get("limit"):
+            emit("turn/completed", turn={"id": turn, "status": "failed", "error": {
+                "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}})
+            sys.exit(1)
+        text = fixture_audit.read(home, "codex", prompt, call)
+        emit("item/completed", item={"type": "agentMessage", "phase": "final_answer", "text": text})
+        emit("turn/completed", turn={"id": turn, "status": "completed"})
+        return
     if "HOLD" in question:
         # Held until cancelled, stopped by a restart or released by the test.
         until = time.monotonic() + 30

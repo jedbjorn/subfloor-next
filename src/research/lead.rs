@@ -26,6 +26,7 @@ const OPENCODE_MISSING: &str = crate::runner::opencode::MISSING;
 const OPENCODE_UNTRUSTED: &str = crate::runner::opencode::UNTRUSTED;
 const NO_OPENCODE_SANDBOX: &str = "This server cannot sandbox OpenCode for web research.";
 const NO_AI_KEY: &str = "Add a DeepSeek or Ollama Cloud key in the Vault.";
+const AI_KEY_CLOSED: &str = "The vault is closed until the server owner opens it.";
 const AI_KEY_REJECTED: &str = "The provider rejected the DeepSeek or Ollama Cloud key.";
 const NO_FLASH: &str = "No DeepSeek Flash model is listed on that key.";
 const CODEX_OFF: &str = "Sign in to Codex under Connections.";
@@ -150,6 +151,8 @@ pub(crate) struct Facts {
     pub sandbox: bool,
     pub opencode: OpenCode,
     pub flash: FlashKey,
+    /// The vault with that key waits for its password.
+    pub closed: bool,
     pub codex: Harness,
     pub claude: Harness,
 }
@@ -267,6 +270,9 @@ pub(crate) fn resolve(
             };
             if facts.native && !facts.sandbox {
                 return Err(NO_OPENCODE_SANDBOX);
+            }
+            if facts.closed {
+                return Err(AI_KEY_CLOSED);
             }
             Ok(found)
         }
@@ -488,6 +494,7 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
         sandbox,
         opencode,
         flash: flash?,
+        closed: crate::vault::closed().await,
         codex,
         claude,
     })
@@ -606,6 +613,19 @@ pub(crate) async fn dispatch(app: &App, login: &str) -> sqlx::Result<Result<Lead
     let choice = choice(app, login).await?;
     let statuses = current(app, login, choice.as_ref()).await?;
     Ok(select(&statuses, choice.as_ref()))
+}
+
+/// Whether only the closed vault keeps a research run for `login` from a
+/// lead: it waits then. Automatic goes on with the next one that can.
+pub(super) async fn waits(app: &App, login: &str, own: Option<&Choice>) -> sqlx::Result<bool> {
+    let saved = match own {
+        Some(_) => None,
+        None => choice(app, login).await?,
+    };
+    let choice = own.or(saved.as_ref());
+    let statuses = current(app, login, choice).await?;
+    Ok(select(&statuses, choice).is_err()
+        && statuses.iter().any(|s| s.reason == Some(AI_KEY_CLOSED)))
 }
 
 /// The same route for a planner's question about the code. Its subagent runs

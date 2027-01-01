@@ -1,6 +1,6 @@
 """YOLO cases for the disposable calculator adapters: liberties of
 the steps and REV's marks for them. Markers in the request choose a case:
-YOLO_ASK (a step that would ask decides instead), YOLO_MISSING (a declared
+YOLO_ASK (a step that would stop to ask decides instead), YOLO_MISSING (a declared
 liberty the code does not show), YOLO_UNDECLARED (a change nobody declared),
 YOLO_CRED (a key only the person can enter), YOLO_CHECK_HOLD (REV waits
 on holds/yolo-check), YOLO_HASTY (REV approves before it marked them)."""
@@ -26,7 +26,7 @@ def dev(prompt, answer):
     if ON not in prompt:
         # Without YOLO the same work stops to ask, as it always has.
         return answer + "\n" + QUESTION if "YOLO_ASK" in prompt else answer
-    assert "Use it for nothing else" not in prompt
+    assert "Asking them does not stop the work" in prompt
     assert "never ask for, read or handle a credential" in prompt
     items = []
     if "YOLO_ASK" in prompt:

@@ -269,6 +269,22 @@ impl Given {
         (short(own), short(related), all)
     }
 
+    /// The stream's own decisions, or those of the whole project where these
+    /// are the lists of no stream: each entry with its short line. One that
+    /// is no long record is whole, also where its title is cut.
+    pub(crate) fn own(&self) -> Vec<(Uuid, String)> {
+        let list = if self.of.is_some() { "stream" } else { "project" };
+        let own = self.rows.iter().filter(|r| r.list == list);
+        own.map(|r| {
+            let mut r = r.clone();
+            if super::store::one_line(&r.body) {
+                r.title = r.body.trim().to_owned();
+            }
+            (r.id, r.line(true))
+        })
+        .collect()
+    }
+
     /// The three lists of decisions under `heading`, and the decisions in
     /// them. Empty when the person has none here.
     pub(crate) fn decisions(&self, heading: &str) -> (String, Vec<Uuid>) {

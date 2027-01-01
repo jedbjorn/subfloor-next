@@ -660,7 +660,7 @@ async fn a_failed_start_uses_the_next_machine_then_waits() {
     let reply = caller.handle(take(Some("Pool"))).await.unwrap();
     assert_eq!(
         (&reply["state"], &reply["message"]),
-        (&json!("waiting"), &json!("The machine did not start."))
+        (&json!("waiting"), &json!(snapshot::START_FAILED))
     );
     let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM ops_requests")
         .fetch_one(&app.db)

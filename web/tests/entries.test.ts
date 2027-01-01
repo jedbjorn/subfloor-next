@@ -9,10 +9,10 @@ import type { Decision, EntryBrief, EntryLog, EntryReceipt, Preference } from '.
 const billing = { id: 's1', number: 5, name: 'Screens and chat' }
 const agents = { id: 's2', number: 2, name: 'Agents and sprints' }
 const brief = (id: string, body: string, more: Partial<EntryBrief> = {}): EntryBrief =>
-  ({ id, kind: 'decision', body, current: true, revision: 2, number: 7, stream: null, ...more })
+  ({ id, kind: 'decision', body, current: true, revision: 2, number: 7, global: false, stream: null, ...more })
 const receipt = (action: EntryReceipt['action'], entry: EntryBrief, more: Partial<EntryReceipt> = {}): EntryReceipt => ({
   id: 'r-' + action, action, at: '2026-12-30T10:00:00Z', undone: false, held: false, project_id: 'p',
-  conversation_id: 'c', run_id: 'run', entry, others: [], streams: [], mark: null, limit: null, ...more,
+  conversation_id: 'c', run_id: 'run', entry, others: [], streams: [], mark: null, limit: null, clean_up: null, ...more,
 })
 const decision = (id: string, more: Partial<Decision> = {}): Decision => ({
   id, kind: 'decision', number: 3, title: 'Prices in euros', body: 'Prices in euros', project_id: 'p', status: 'active',
@@ -84,7 +84,26 @@ test('the closed line names the kind with a count, and each receipt shows under 
   const held = { ...one, id: 'r4', held: true, run_id: null }
   const byRun = receiptsByRun([one, pref, held])
   assert.deepEqual([...byRun.keys()], ['run', 'later'])
-  assert.deepEqual(byRun.get('run'), [one])
+  assert.deepEqual(byRun.get('run'), [[one]])
+})
+
+test('a clean-up is one line of its own, with each change in it', () => {
+  const clean_up = { id: 'u', before: 14, after: 9 }
+  const of = (action: EntryReceipt['action'], more: Partial<EntryReceipt> = {}) => receipt(action, brief('a', 'Prices in euros'), { clean_up, ...more })
+  const engine = receipt('reworded', brief('b', 'B'))
+  const all = [of('retired'), engine, of('moved')]
+  const lines = receiptsByRun(all).get('run')!
+  assert.deepEqual(lines, [[all[0], all[2]], [engine]])
+  assert.deepEqual(lines.map(receiptsTitle), ['Decisions cleaned up · 14 → 9', 'Decision updated'])
+  const line = 'Prices in euros'
+  assert.deepEqual(receiptReads(of('retired')), { reads: 'Retired', line })
+  assert.deepEqual(receiptReads(of('moved')), { reads: 'Moved to the whole project', line })
+  assert.deepEqual(receiptReads(of('moved', { streams: [agents] })), { reads: 'Moved to Stream #2 · Agents and sprints', line })
+  assert.deepEqual(receiptReads(of('mark_lifted', { mark: 'later' })), { reads: 'No longer put off', line })
+  const preference = (global: boolean) => of('preference', { entry: brief('p', line, { kind: 'preference', number: null, global }) })
+  assert.deepEqual(receiptReads(preference(false)), { reads: 'A preference now', line })
+  assert.deepEqual(receiptReads(preference(true)), { reads: 'A preference now, for all your projects', line })
+  assert.equal(receiptActions(of('retired')).undo, 'Undo')
 })
 
 test('one control holds the four places, and an edit sends only what changed', () => {

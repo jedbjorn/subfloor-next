@@ -113,7 +113,7 @@ impl Session<'_> {
         }
         // A pool record can outlive its tag. Confirm the current peer
         // before taking the guest route. Preserve explicit SSH bindings.
-        if choice.pooled && choice.trust.is_none() {
+        if choice.pooled && choice.trust.is_none() && choice.platform() != "windows" {
             let registered = choice.registration()?;
             if registered.paused && !inspect_only {
                 return Err(conflict("This test machine is paused for maintenance."));

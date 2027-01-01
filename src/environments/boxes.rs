@@ -755,7 +755,7 @@ impl Caller {
         .ok_or_else(|| conflict("This run does not hold a test box."))?;
         let status = transport::status()
             .await
-            .map_err(|_| conflict("Check Tailscale on the server."))?;
+            .map_err(|_| conflict(transport::STATUS_FAILED))?;
         let target = Target {
             account: row.1,
             address: row.2,

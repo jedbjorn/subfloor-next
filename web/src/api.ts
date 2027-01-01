@@ -11,6 +11,7 @@ import type { RecordWrite } from './records'
 import type { Options } from './converter/options'
 import type { LaunchProposal } from './launchOptions'
 import type { AnswerCard } from './questions'
+import type { Leak } from './releaseAudit'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 export type Kind = 'ask' | 'build' | 'sprint'
@@ -190,6 +191,8 @@ export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   /** Everything that waits for the person, as the header counts it. */
   waiting?: number
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
+  /** What an audit found in a public repository. */
+  leaks?: Leak[]
   exposures?: Exposure[]; refusals?: Refusal[]; cards?: WaitingCard[]
   /** Open questions, by the chat that asked. */
   asked?: AskedGroup[]
@@ -757,10 +760,11 @@ export interface EntryLog {
   long_waiting: { count: number; since: string | null }
 }
 
-/** What the engine did to a person's entries, with the current text of each. */
+/** What the engine did to a person's entries, or a clean-up with the planner, with the current text of each. */
 export interface EntryReceipt {
   id: string
   action: 'reworded' | 'combined' | 'replaced' | 'repeat' | 'widened' | 'placed' | 'related' | 'distilled' | 'left' | 'mark'
+    | 'retired' | 'preference' | 'moved' | 'mark_lifted'
   at: string
   undone: boolean
   held: boolean
@@ -770,10 +774,12 @@ export interface EntryReceipt {
   run_id: string | null
   entry: EntryBrief | null
   others: EntryBrief[]
-  /** The stream it was widened from, placed in, or is or was related to. */
+  /** The stream it was widened from, placed in, moved to, or is or was related to. */
   streams: (StreamRef | null)[]
   mark: EntryMark | null
   limit: number | null
+  /** The clean-up it is part of, with how many decisions its list held before and after. */
+  clean_up: { id: string; before: number; after: number } | null
 }
 export interface StreamRef {
   id: string
@@ -787,6 +793,8 @@ export interface EntryBrief {
   current: boolean
   revision: number
   number: number | null
+  /** A preference for all their projects. */
+  global: boolean
   /** The stream of a decision. None: the whole project, or a preference. */
   stream: StreamRef | null
 }
@@ -877,7 +885,7 @@ export type OpenCodeProfile = {
 /** What each role runs on without a saved preset. Null where the server uses the host default. */
 export interface RoleDefaults {
   ready: boolean
-  roles: Partial<Record<Role | 'OPS', { lead: Lead | null; fallback: Fallback | null }>>
+  roles: Partial<Record<Role | 'OPS' | 'AUD', { lead: Lead | null; fallback: Fallback | null }>>
   /** What to connect while a role has no usable model. */
   connect?: string
 }
@@ -922,6 +930,8 @@ export interface State {
   personal_preferences: Preference[]
   /** The owner's receipts of the last 30 days, the newest first. */
   entry_receipts: EntryReceipt[]
+  /** The reader's list of decisions that a clean-up is offered for. */
+  decision_clean_up: import('./starters').CleanUp | null
   /** Teammates' open Builds and Sprints. */
   team_work: TeamWork[]
   /** The project's release that is under way or did not finish. */

@@ -178,10 +178,14 @@ pub(crate) async fn pass(
     }
     let waiting = sqlx::query_as::<_, (Uuid, bool)>(&format!(
         "SELECT k.id,k.cause='idle' FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
+         LEFT JOIN LATERAL (SELECT t.provider FROM runs t WHERE {RESUMABLE}
+             ORDER BY t.created_at DESC,t.id DESC LIMIT 1) t ON $2
          WHERE k.status='queued' AND NOT {BUSY}
+           AND t.provider IS DISTINCT FROM 'opencode'
          ORDER BY k.cause='idle',k.created_at,k.id LIMIT $1"
     ))
     .bind(AT_ONCE)
+    .bind(crate::vault::closed().await)
     .fetch_all(&app.db)
     .await?;
     for (id, idle) in waiting {

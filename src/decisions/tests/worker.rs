@@ -5,7 +5,7 @@
 use super::*;
 use crate::decisions::{packets, worker};
 
-async fn start() -> Option<(Cluster, Case)> {
+pub(super) async fn start() -> Option<(Cluster, Case)> {
     let Some(cluster) = Cluster::start() else {
         eprintln!("worker tests skipped: PostgreSQL server tools are not installed");
         return None;
@@ -34,7 +34,7 @@ async fn start() -> Option<(Cluster, Case)> {
 impl Case {
     /// A turn the person started in a chat of theirs, `ago` seconds ago. It
     /// finished a second later, or is still running.
-    async fn said(&self, chat: u128, ago: i64, running: bool, said: &str) -> Uuid {
+    pub(super) async fn said(&self, chat: u128, ago: i64, running: bool, said: &str) -> Uuid {
         let n = self.turns.get() + 1;
         self.turns.set(n);
         let (run, chat) = (
@@ -84,7 +84,7 @@ impl Case {
     }
 
     /// The decisions of the owner in force in one stream, or with none in the whole project.
-    async fn in_force(&self, stream: Option<&str>) -> Vec<String> {
+    pub(super) async fn in_force(&self, stream: Option<&str>) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT body FROM entries WHERE kind='decision' AND owner=$1 AND current AND project_id=$2
                 AND stream_id IS NOT DISTINCT FROM $3 ORDER BY created_at,body",
@@ -98,7 +98,7 @@ impl Case {
     }
 
     /// Decisions as lines in force in a stream of the owner, each with a score.
-    async fn seed(&self, stream: &str, lines: &[(&str, Option<f64>)]) {
+    pub(super) async fn seed(&self, stream: &str, lines: &[(&str, Option<f64>)]) {
         for (n, (body, impact)) in lines.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO decisions(project_id,author,body,status,memory,stream_id,impact,created_at)

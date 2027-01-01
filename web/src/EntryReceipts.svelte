@@ -8,8 +8,8 @@
   import { workspace as ws } from './workspace.svelte'
   import EntryOpen from './EntryOpen.svelte'
 
-  // What the engine did to the person's entries, for them to ignore, view or edit. Under a reply
-  // it is one closed line; Decisions lists every one of the last 30 days. Each action is named in
+  // What the engine did to the person's entries, or a clean-up with the planner, for them to
+  // ignore, view or edit. Under a reply it is one closed line; Decisions lists every one of the last 30 days. Each action is named in
   // plain words with the current text, Edit and Undo. Undo is the person's own edit in one click.
   let { receipts, listed = false, stream, show }: {
     receipts: EntryReceipt[]
@@ -41,7 +41,7 @@
   <button class="link" aria-expanded={editing.has(id)} onclick={() => toggle(id)}>{label}</button>
 {/snippet}
 
-<div class="small changes" role="group" aria-label={listed ? 'Recent changes' : 'Engine changes'}>
+<div class="small changes" role="group" aria-label={listed ? 'Recent changes' : receipts[0].clean_up ? 'Clean-up' : 'Engine changes'}>
   {#if !listed}
     <button class="link head" aria-expanded={open} onclick={() => open = !open}>
       {receiptsTitle(receipts)}<ChevronDown size={13} class={{ turned: open }}/>

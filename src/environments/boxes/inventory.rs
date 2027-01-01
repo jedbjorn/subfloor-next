@@ -1,6 +1,6 @@
 //! Live designation is the authority. These records keep a stable machine
 //! for leases, existing settings and images, even while the tag is absent.
-use super::{exclusion, lease};
+use super::{exclusion, lease, repair, snapshot};
 use crate::{
     App,
     changes::{About, What},
@@ -186,8 +186,46 @@ async fn reconcile(db: &sqlx::PgPool, status: &Value) -> sqlx::Result<bool> {
     .await?
     .rows_affected()
         != 0;
+    changed |= lift_unreached(&mut *tx).await?;
     tx.commit().await?;
     Ok(changed)
+}
+
+/// Lift old Windows setup and access marks from failures before guest access.
+/// A repair can reach the guest and leave the same fields with no recorded
+/// command outcome, so require a known pre-access note when a note is present.
+pub(super) async fn lift_unreached(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE test_boxes b SET state='idle',look=NULL,revision=revision+1
+         WHERE b.live AND b.platform='windows' AND b.reset='rolling' AND b.state='needs_look' AND b.operation IS NULL
+           AND b.look->>'reason' IN ('access','setup')
+           AND b.look-ARRAY['reason','note','at','upkeep','repair','login_refused']='{}'
+           AND (b.look->>'note' IS NULL OR b.look->>'note'=ANY($1))
+           AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+           AND NOT EXISTS(SELECT FROM box_repairs r WHERE r.machine_id=b.machine_id AND r.revision=b.revision
+                          AND r.outcome<>'refused')",
+    )
+    .bind([
+        lease::NOT_LET_IN,
+        lease::NO_CLIENT,
+        lease::NO_ANSWER,
+        transport::OFFLINE,
+        repair::OFFLINE,
+        transport::STATUS_FAILED,
+        transport::NOT_CONNECTED,
+        transport::MISSING,
+        transport::AMBIGUOUS,
+        transport::WRONG_ID,
+        transport::PRODUCTION,
+        transport::MISSING_TAG,
+        snapshot::START_MEMORY,
+        snapshot::START_NO_ANSWER,
+        snapshot::START_FAILED,
+    ])
+    .execute(db)
+    .await?
+    .rows_affected()
+        != 0)
 }
 
 #[derive(Debug, PartialEq)]

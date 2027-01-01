@@ -232,6 +232,15 @@ pub(super) async fn import(
             .ok_or_else(denied)?;
     let p = Project::lock(&mut tx, id, LOCAL).await?;
     let auth = event.authorize(&mut tx, &p, &profile.pin).await?;
+    if crate::github::credential::waiting(&mut *tx)
+        .await?
+        .contains(&id)
+    {
+        return Err(crate::ApiError(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "The vault is closed. Send the delivery again after the vault is opened, or use Sync in Maintenance if it is older than ten minutes.".into(),
+        ));
+    }
     let Some(receipt) = event.claim(&mut tx, id, &auth).await? else {
         tx.commit().await?;
         return Ok(Json(

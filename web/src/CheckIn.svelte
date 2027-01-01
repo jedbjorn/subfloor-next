@@ -31,6 +31,7 @@
   import ExposureExceptions from './ExposureExceptions.svelte'
   import ExposureCard from './ExposureCard.svelte'
   import { handledHistory } from './exposure'
+  import LeakCard from './LeakCard.svelte'
   import RefusalDetail from './RefusalDetail.svelte'
   import { refusalLine } from './refusal'
   import { mergeWords } from './merge'
@@ -39,6 +40,7 @@
   import { opsQuestions, projectQuestions, unsentAmong } from './questions.svelte'
   import { ops } from './ops.svelte'
   import { attention } from './attention.svelte'
+  import { vaultNotice } from './attention'
   import { fileDate, fileSize } from './output'
 
   let { visit, research, leave }: {
@@ -63,6 +65,7 @@
   let waiting = $derived(items?.waiting ?? 0)
   let saving = $state('')
   let failure = $state('')
+  let vault = $derived(vaultNotice(attention.items))
   // Feature files three days or less from deletion: the reminders.
   let going = $derived(attention.items.filter(i => i.area === 'evidence'))
 
@@ -227,6 +230,14 @@
       {/each}
     </section>
   {/if}
+  {#if vault?.level === 'red'}
+    <section aria-label={vault.text}>
+      <Card pad class="row">
+        <p class="grow">{vault.text}. Work that needs a key waits.</p>
+        <Button size="sm" variant="primary" onclick={() => { leave?.(); ws.navigate({ global: 'vault' }) }}>Open</Button>
+      </Card>
+    </section>
+  {/if}
   {#if openExposures.length}
     <section aria-label="Exposed secrets">
       <h3 class="row"><Status state="blocked" size="heading" decorative written label=""/>
@@ -234,6 +245,13 @@
       {#each openExposures as finding (finding.id)}
         <ExposureCard {finding} {leave} onchange={updateExposure}/>
       {/each}
+    </section>
+  {/if}
+  {#if items.leaks?.length}
+    <section aria-label="Public leaks">
+      <h3 class="row"><Status state="blocked" size="heading" decorative written label=""/>
+        Public leaks <span class="mono dim">{items.leaks.length}</span></h3>
+      {#each items.leaks as leak (leak.id)}<LeakCard {leak} project/>{/each}
     </section>
   {/if}
   {#if going.length}

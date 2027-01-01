@@ -8,6 +8,7 @@
   import KeyRound from '@lucide/svelte/icons/key-round'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
+  import ScanSearch from '@lucide/svelte/icons/scan-search'
   import { Working } from './lib/ui'
   import { followLayout } from './lib/ui/followLayout'
   import { groups, type Signal } from './activitySignals'
@@ -21,7 +22,7 @@
   } = $props()
   const icons = {
     needs: MessageCircleQuestionMark, failed: CircleAlert, result: PackageCheck, paused: CirclePause,
-    queued: Clock, files: Files, tokens: KeyRound, github: GitPullRequest, exposure: ShieldAlert,
+    queued: Clock, files: Files, tokens: KeyRound, github: GitPullRequest, exposure: ShieldAlert, audit: ScanSearch,
   }
   let signals = $derived(groups(attention.activity[project], attention.items.filter(i => i.project === project)))
   let position = $state('')
@@ -74,7 +75,7 @@
 
 {#each signals as item (item.state)}
   {const key = $derived(project + '-' + item.state)}
-  <button class={['signal', item.state, { urgent: item.urgent }]} aria-label={label(item)}
+  <button class={['signal', item.state, { urgent: item.urgent, good: item.good }]} aria-label={label(item)}
     aria-expanded={inspected === key} aria-describedby={inspected === key ? key : undefined}
     onpointerenter={e => { if (e.pointerType === 'mouse') show(e.currentTarget, key) }}
     onpointerleave={e => { if (e.pointerType === 'mouse') hide(key) }}
@@ -114,7 +115,7 @@
   .signal[aria-expanded=true] { box-shadow: inset 0 0 0 1px currentColor }
   .signal span { display: inline-flex }
   .failed, .urgent { color: var(--danger) }
-  .result { color: var(--ok) }
+  .result, .good { color: var(--ok) }
   .paused { color: var(--purple-text) }
   .running { color: var(--blue-text) }
   .queued { color: var(--dim) }

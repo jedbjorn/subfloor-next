@@ -70,7 +70,7 @@ pub async fn status() -> Result<Value> {
 #[cfg(test)]
 pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
     if !tagged(overview, address)? {
-        return Err("The test box is offline.");
+        return Err(OFFLINE);
     }
     Ok(())
 }
@@ -81,9 +81,14 @@ pub fn tagged(overview: &Value, address: &str) -> Result<bool, &'static str> {
     Ok(peer(overview, address)?["Online"] == true)
 }
 
-const MISSING: &str = "The test box is not on the tailnet.";
-const AMBIGUOUS: &str = "Several devices match this test box.";
-const WRONG_ID: &str = "The test box identity could not be verified.";
+pub const OFFLINE: &str = "The test box is offline.";
+pub(crate) const STATUS_FAILED: &str = "Check Tailscale on the server.";
+pub(crate) const NOT_CONNECTED: &str = "Connect the server to Tailscale first.";
+pub(crate) const PRODUCTION: &str = "Production devices cannot be test boxes.";
+pub(crate) const MISSING_TAG: &str = "The device must carry tag:sf-test.";
+pub(crate) const MISSING: &str = "The test box is not on the tailnet.";
+pub(crate) const AMBIGUOUS: &str = "Several devices match this test box.";
+pub(crate) const WRONG_ID: &str = "The test box identity could not be verified.";
 
 fn names(device: &Value, wanted: &str) -> bool {
     let dns = device["DNSName"]
@@ -107,7 +112,7 @@ fn names(device: &Value, wanted: &str) -> bool {
 /// namesake is ambiguous too. Never use a peer-map key as the node ID.
 fn peer<'a>(overview: &'a Value, address: &str) -> Result<&'a Value, &'static str> {
     if overview["BackendState"] != "Running" {
-        return Err("Connect the server to Tailscale first.");
+        return Err(NOT_CONNECTED);
     }
     let wanted = address.trim_end_matches('.');
     let peers = overview["Peer"].as_object().ok_or(MISSING)?;
@@ -117,13 +122,13 @@ fn peer<'a>(overview: &'a Value, address: &str) -> Result<&'a Value, &'static st
         return Err(AMBIGUOUS);
     }
     if super::dev::production(found) {
-        return Err("Production devices cannot be test boxes.");
+        return Err(PRODUCTION);
     }
     if !found["Tags"]
         .as_array()
         .is_some_and(|tags| tags.iter().all(Value::is_string) && tags.iter().any(|t| t == TEST_TAG))
     {
-        return Err("The device must carry tag:sf-test.");
+        return Err(MISSING_TAG);
     }
     let server = &overview["Self"];
     let valid_id = |v: &Value| v["ID"].as_str().is_some_and(|s| !s.is_empty());
@@ -1531,11 +1536,11 @@ mod tests {
                 &status(json!(["tag:sf-test", "tag:prod-db"]), true),
                 "box.example.ts.net"
             ),
-            Err("Production devices cannot be test boxes.")
+            Err(PRODUCTION)
         );
         assert_eq!(
             device(&status(json!(["tag:sf-dev"]), true), "box.example.ts.net"),
-            Err("The device must carry tag:sf-test.")
+            Err(MISSING_TAG)
         );
         assert_eq!(
             device(&status(json!(["tag:sf-test"]), false), "box"),
@@ -1543,7 +1548,7 @@ mod tests {
         );
         assert_eq!(
             device(&status(json!(["tag:sf-test"]), true), "other"),
-            Err("The test box is not on the tailnet.")
+            Err(MISSING)
         );
     }
 

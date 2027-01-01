@@ -532,8 +532,7 @@ def repair(prompt):
 
 def repaired(prompt):
     assert prompt.startswith("Subfloor. Role DEV. One authorized repair.")
-    assert "Dependabot PR #" in prompt or "sc work tested" in prompt and (
-        ("Use it for nothing else" in prompt) != ("YOLO is on for this work" in prompt))
+    assert "Dependabot PR #" in prompt or "sc work tested" in prompt and "Use it for nothing else" in prompt
     if "Dependabot PR #" in prompt:
         assert "Restore addition" in prompt and "private candidate" in prompt
         assert not any(name.startswith("SF_JOB") for name in os.environ)

@@ -390,7 +390,7 @@
           {#if run.records?.length}
             <RecordReceipts writes={run.records} {stream}/>
           {/if}
-          {#if engine.get(run.id)}<EntryReceipts receipts={engine.get(run.id)!} {stream}/>{/if}
+          {#each engine.get(run.id) as receipts (receipts[0].clean_up?.id)}<EntryReceipts {receipts} {stream}/>{/each}
           {#if run.card && !pending}<CardOutcome run={run.id} card={run.card} name={featureLabel(run.feature_ref ?? run.card.feature)}/>{/if}
           {#if run.launch && !pending}<LaunchCard turn={run.id} proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
           {#if run.handoff && !run.handoff.replaced && !pending}<HandoffCard {run} offer={run.handoff}/>{/if}

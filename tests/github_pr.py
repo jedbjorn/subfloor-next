@@ -67,9 +67,32 @@ def fixture():
     assert os.environ["GH_PROMPT_DISABLED"] == os.environ["GH_NO_UPDATE_NOTIFIER"] == "1"
     with calls.open("a") as out:
         print(method, args[-1], file=out)
+    if (root / "texts.json").exists() and written(root, method, args[-1]):
+        return
     if host_pull(root, method, args[-1]):
         return
     raise AssertionError(args[-1])
+
+
+def written(root, method, route):
+    """What people wrote on GitHub (release_audit.py): texts.json has the rows
+    of each list, and each gives what changed since the time it is asked for."""
+    lists = {"issues?state=all&": "issues", "issues/comments?": "comments", "pulls/comments?": "remarks"}
+    api, query = f"/repos/{REPO}/", "per_page=30&sort=created&direction=asc"
+    texts = json.loads((root / "texts.json").read_text())
+    reviews = re.fullmatch(re.escape(api) + r"pulls/(\d+)/reviews\?per_page=30", route)
+    if reviews:
+        assert method == "GET"
+        answer(200, {}, texts["reviews"].get(reviews.group(1), []))
+        return True
+    for start, name in lists.items():
+        if route.startswith(api + start + query):
+            assert method == "GET"
+            since = route[len(api + start + query):].removeprefix("&since=")
+            assert re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)?", since), route
+            answer(200, {}, [row for row in texts[name] if row["updated_at"] >= since])
+            return True
+    return False
 
 
 def releasing(root, args, calls):
@@ -139,7 +162,7 @@ def releasing(root, args, calls):
         id = found.group(1) if found.groups() else None
         release = next((r for r in releases if str(r["id"]) == id), None)
         own = [a for a in assets if a["release"] == (release or {}).get("id")]
-        shown = lambda a: {k: a[k] for k in ("id", "name", "size", "state", "digest")}
+        shown = lambda a: {k: a[k] for k in ("id", "name", "size", "state", "digest", "updated_at") if k in a}
         files = root / "release-files"
         status, data, head = 200, None, ""
         if kind == "list":
@@ -249,6 +272,10 @@ def host_pull(root, method, route):
         else:
             answer(200, {}, {"id": 1, "full_name": name or named.group(1), "default_branch": "main", "private": True,
                              "url": f"https://api.github.com/repos/{name}", "permissions": {"push": bool(name), "pull": True}})
+        return True
+    reads = root / "maintenance-reads.json"
+    if method == "GET" and reads.exists() and route in (responses := json.loads(reads.read_text())):
+        answer(200, {}, responses[route])
         return True
     listed = json.loads(pulls.read_text()) if pulls.exists() else []
     for pull in listed:

@@ -1,6 +1,6 @@
 //! YOLO: a sprint or mini-sprint the person launched to be delivered without
-//! stopping to discuss. Every model step is told to decide open points itself
-//! and to declare each choice as a liberty; the host stores them per step.
+//! stopping to discuss. A step asks like any other (`questions`) and never holds
+//! for the answer: it goes on with its own choice and declares it as a liberty; the host stores them per step.
 //! REV marks the declared liberties against the diff in its review, and the
 //! person sees one "Liberties taken" section. A sprint with one branch marks
 //! what its units declared together with its own, once.
@@ -22,16 +22,13 @@ use super::*;
 use crate::marks::{Args, Grant, Mark};
 
 /// Every model step of YOLO work starts with this.
-pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before and continue. Mark each such choice as a liberty: sc liberty took \"WHAT YOU ASSUMED OR CHANGED BEYOND THE REQUEST\" --where FILE --why \"WHY\" --decision \"THE DECISION YOU LEANED ON\" --variance \"none, small or large, and how it varies from the spec\". These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are.\n";
+pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Commands are not held for approval. Asking them does not stop the work: go on at once with the choice you recommend. In this work nothing stays open for an answer: build the part that depends on it too. When something else is unclear, blocked or missing, decide the way the person has decided before and continue. Mark each choice you go on with as a liberty: sc liberty took \"WHAT YOU ASSUMED OR CHANGED BEYOND THE REQUEST\" --where FILE --why \"WHY\" --decision \"THE DECISION YOU LEANED ON\" --variance \"none, small or large, and how it varies from the spec\". These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are.\n";
 
-/// The one thing YOLO work stops for: a credential the person must enter.
-const STOP: &str = "Do not stop to ask the person. Only if the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then run sc work stop \"WHAT THEY MUST ENTER\". Never ask them to paste it to you.\n";
-
-/// The same for work that can ask (`questions`).
+/// The one thing reviewed work stops for: a credential the person must enter.
 const SIGN_IN: &str = "If the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then run sc work stop \"WHAT THEY MUST ENTER\". Use it for nothing else, and never ask them to paste it to you.\n";
 
 /// REV's note: YOLO removes the stopping, not the bar.
-pub(crate) const REVIEW: &str = "YOLO is on for this work: the team decides open points itself and lists the liberties it took. That does not lower your bar.\n";
+pub(crate) const REVIEW: &str = "YOLO is on for this work: the team goes on with its own choice on open points and lists the liberties it took. That does not lower your bar.\n";
 
 /// HOOK (launch by agent): a role that launches a sprint or mini-sprint for
 /// the person from chat adds this to its launch guidance. Today no role
@@ -380,7 +377,7 @@ impl Plan {
     pub(crate) fn marking(&self) -> String {
         match self.bot_pr {
             Some(_) => String::new(),
-            None => format!("{}{}", work::TESTED, if self.yolo { STOP } else { SIGN_IN }),
+            None => format!("{}{}", work::TESTED, SIGN_IN),
         }
     }
 

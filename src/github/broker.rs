@@ -63,6 +63,30 @@ pub(crate) enum Read<'a> {
     Release(i64),
     /// Its files.
     Assets(i64),
+    /// What people wrote, open and closed, for the Release audit: what is new
+    /// or edited since this time (`2026-12-31T00:00:00Z`), or all of it. The
+    /// list of issues has the pull requests too.
+    Issues(Option<&'a str>),
+    IssueComments(Option<&'a str>),
+    ReviewComments(Option<&'a str>),
+    /// The reviews of one pull request.
+    Reviews(i64),
+}
+
+/// The query of a list that grows while it is read: oldest first, and pages
+/// small enough for long texts.
+fn since(at: Option<&str>) -> Result<String> {
+    let mut query = "per_page=30&sort=created&direction=asc".to_owned();
+    if let Some(at) = at {
+        ensure!(
+            at.len() == 20
+                && at
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || b"-:TZ".contains(&b))
+        );
+        query += &format!("&since={at}");
+    }
+    Ok(query)
 }
 
 /// The only changes the host makes on GitHub. Each is a fixed endpoint in
@@ -226,6 +250,13 @@ fn read_path(read: &Read<'_>, repository: &str) -> Result<String> {
         Read::Assets(id) => {
             ensure!(id > 0);
             format!("releases/{id}/assets?per_page=100")
+        }
+        Read::Issues(at) => format!("issues?state=all&{}", since(at)?),
+        Read::IssueComments(at) => format!("issues/comments?{}", since(at)?),
+        Read::ReviewComments(at) => format!("pulls/comments?{}", since(at)?),
+        Read::Reviews(number) => {
+            ensure!(number > 0);
+            format!("pulls/{number}/reviews?per_page=30")
         }
         Read::Commit(id)
         | Read::Checks(id)
@@ -600,7 +631,7 @@ impl Repository<'_> {
         self.guard(&write, &mut body).await?;
         let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         ensure!(self.bound(None).await?, "binding changed");
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0
             .args(arguments(method, input.is_some(), &self.target(&target)));
         let raw = timeout(
@@ -643,7 +674,7 @@ impl Repository<'_> {
         wait: Duration,
     ) -> Result<Reply> {
         ensure!(self.bound(None).await?, "binding changed");
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args(args);
         let raw = timeout(
             wait,
@@ -694,12 +725,18 @@ impl Repository<'_> {
         self.answer(args, None, transfer(size)).await
     }
 
-    /// What GitHub serves for one file: its SHA-256 and size.
-    pub(crate) async fn fetch_asset(&self, asset: i64, size: u64) -> Result<(String, u64)> {
+    /// What GitHub serves for one file: its SHA-256 and size. The file itself
+    /// is kept only where `into` says.
+    pub(crate) async fn fetch_asset(
+        &self,
+        asset: i64,
+        size: u64,
+        into: Option<&Path>,
+    ) -> Result<(String, u64)> {
         ensure!(asset > 0);
         ensure!(self.bound(None).await?, "binding changed");
         let route = self.route(&format!("releases/assets/{asset}"));
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args([
             "api",
             "--hostname",
@@ -714,7 +751,11 @@ impl Repository<'_> {
         ]);
         let run = process::execute(&mut cmd.0, &[], |mut pipe| async move {
             use sha2::Digest;
-            use tokio::io::AsyncReadExt;
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut file = match into {
+                Some(path) => Some(tokio::fs::File::create(path).await?),
+                None => None,
+            };
             let (mut sum, mut total) = (sha2::Sha256::new(), 0u64);
             let mut buf = vec![0; 256 * 1024];
             loop {
@@ -724,6 +765,12 @@ impl Repository<'_> {
                 }
                 total += n as u64;
                 sum.update(&buf[..n]);
+                if let Some(file) = &mut file {
+                    file.write_all(&buf[..n]).await?;
+                }
+            }
+            if let Some(mut file) = file {
+                file.flush().await?;
             }
             Ok((format!("{:x}", sum.finalize()), total))
         });
@@ -748,7 +795,7 @@ impl Repository<'_> {
     pub(crate) async fn job_log_tail(&self, job: i64) -> Result<String> {
         ensure!(job > 0);
         let route = self.route(&format!("actions/jobs/{job}/logs"));
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args(arguments("GET", false, &route));
         let (status, (head, tail), _) = timeout(
             Duration::from_secs(20),
@@ -819,7 +866,7 @@ impl Repository<'_> {
         if !valid_repository(self.name) {
             return Ok(Access::NoPush);
         }
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args(arguments("GET", false, &self.route("")));
         let raw = timeout(
             Duration::from_secs(8),
@@ -847,7 +894,7 @@ impl Repository<'_> {
             Ok(false) => return Err(Failure::AccessLost),
             Err(_) => return Err(Failure::Unreachable),
         }
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args(args);
         let raw = timeout(
             wait,
@@ -900,7 +947,7 @@ impl Repository<'_> {
     ) -> Result<String> {
         // Recheck the binding before each call, including after a slow read.
         ensure!(self.bound(maintenance).await?, "binding changed");
-        let mut cmd = self.command().await;
+        let mut cmd = self.command().await?;
         cmd.0.args(args);
         let raw = timeout(Duration::from_secs(8), async {
             let (status, out, err) =
@@ -920,7 +967,7 @@ impl Repository<'_> {
         raw.map_err(|_| Failure::Unreachable)?
     }
 
-    async fn command(&self) -> Gh {
+    async fn command(&self) -> Result<Gh, Failure> {
         let bin = program("SF_GH", "/usr/bin/gh");
         let mut cmd = process::command(&bin, Path::new("/"));
         for key in ["HOME", "GH_CONFIG_DIR"] {
@@ -931,14 +978,16 @@ impl Repository<'_> {
         // Every broker call runs as the server owner's GitHub identity,
         // whoever asked for it. A project's own vault token, when there is
         // one, replaces that identity for this one short-lived child only.
-        let token = super::credential::project_token(self.project).await;
+        let token = super::credential::project_token(self.project)
+            .await
+            .map_err(|_| Failure::Unreachable)?;
         if let Some((_, value)) = &token {
             cmd.env("GH_TOKEN", value.expose());
         }
         cmd.env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1");
-        Gh(cmd, token.map(|(id, _)| id))
+        Ok(Gh(cmd, token.map(|(id, _)| id)))
     }
 }
 
@@ -1055,6 +1104,10 @@ fn listed(read: &Read<'_>) -> bool {
             | Read::OpenPulls(_)
             | Read::Releases
             | Read::Assets(_)
+            | Read::Issues(_)
+            | Read::IssueComments(_)
+            | Read::ReviewComments(_)
+            | Read::Reviews(_)
     )
 }
 

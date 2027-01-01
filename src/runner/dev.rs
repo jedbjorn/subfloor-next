@@ -391,7 +391,7 @@ fn tailnet(
         .as_array()
         .is_some_and(|tags| tags.iter().any(|tag| tag == super::boxes::TEST_TAG))
     {
-        return (Some(false), "The device must carry tag:sf-test.");
+        return (Some(false), super::boxes::MISSING_TAG);
     }
     if let Some(os) = required_os {
         let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
@@ -445,7 +445,7 @@ impl Machine {
         // A shared dev target may be a DNS or IP alias of a different box
         // row. The same name on another node is not the reserved guest.
         let Ok(peer) = super::boxes::identity(status, &self.address) else {
-            return (Some(false), "The test box identity could not be verified.");
+            return (Some(false), super::boxes::WRONG_ID);
         };
         if boxes::exclusion::peer(self.id).as_deref() != Some(peer) {
             return (Some(false), "The host has not reserved this test box.");
@@ -468,7 +468,7 @@ impl Machine {
             });
             return match route {
                 Some(address) => tailnet(status, address, None),
-                None => (Some(false), "The test box identity could not be verified."),
+                None => (Some(false), super::boxes::WRONG_ID),
             };
         }
         self.route(status, trusted)
@@ -1482,7 +1482,7 @@ mod tests {
         for name in ["untagged", "retired"] {
             assert_eq!(
                 tailnet(&state, name, None),
-                (Some(false), "The device must carry tag:sf-test.")
+                (Some(false), crate::runner::boxes::MISSING_TAG)
             );
         }
         assert_eq!(tailnet(&state, "100.64.0.8", None).0, Some(true));
@@ -1530,7 +1530,7 @@ mod tests {
                 "box.example.ts.net",
                 Some("linux")
             ),
-            (refused, "The device must carry tag:sf-test.")
+            (refused, crate::runner::boxes::MISSING_TAG)
         );
         assert_eq!(
             tailnet(

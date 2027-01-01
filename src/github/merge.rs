@@ -221,11 +221,24 @@ fn subject(title: &str, number: i32) -> String {
 // ---------------------------------------------------------------- grants
 
 /// The merge state of one pull request, as the screens show it.
-async fn view(db: &PgPool, pr: Uuid) -> sqlx::Result<Value> {
-    sqlx::query_scalar("SELECT merge_view($1)")
-        .bind(pr)
-        .fetch_one(db)
-        .await
+pub(super) const DISPLAY: &str = "merge_view(p.id) || CASE
+    WHEN $1::text IS NOT NULL AND p.state='open' AND (
+        EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id AND m.state='merging')
+        OR (p.merge_next_at IS NOT NULL AND EXISTS(SELECT FROM merge_word(p))))
+    THEN jsonb_build_object('held',$1) ELSE '{}'::jsonb END";
+
+async fn view(db: &PgPool, pr: Uuid, login: &str) -> sqlx::Result<Value> {
+    sqlx::query_scalar(&format!(
+        "SELECT {DISPLAY} FROM pull_requests p WHERE p.id=$2"
+    ))
+    .bind(
+        crate::vault::closed()
+            .await
+            .then(|| crate::vault::wait_line(login)),
+    )
+    .bind(pr)
+    .fetch_one(db)
+    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -331,7 +344,7 @@ async fn give(
     tx.commit().await?;
     WAKE.notify_one();
     changed(app, project);
-    Ok(json!({"number": number, "merge": view(&app.db, target.id).await?}))
+    Ok(json!({"number": number, "merge": view(&app.db, target.id, login).await?}))
 }
 
 /// Tell every member's screens that merge state changed in this project.
@@ -435,7 +448,7 @@ pub(crate) async fn revoke(
     tx.commit().await?;
     changed(&app, project);
     Ok(Json(
-        json!({"number": number, "merge": view(&app.db, id).await?}),
+        json!({"number": number, "merge": view(&app.db, id, &login).await?}),
     ))
 }
 
@@ -1471,6 +1484,10 @@ pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
 
 /// Passes and follow-ups that are due. Returns seconds until the next one.
 async fn tick(app: &App, stop: &tokio::sync::watch::Receiver<bool>) -> sqlx::Result<f64> {
+    // The secret check compares with the vault's values.
+    if crate::vault::closed().await {
+        return Ok(f64::MAX);
+    }
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM pull_requests WHERE merge_next_at<=now() ORDER BY merge_next_at LIMIT 16",
     )

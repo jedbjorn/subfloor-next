@@ -352,7 +352,7 @@ impl Work {
                 .find(|a| a["name"] == file.name.as_str())
                 .and_then(|a| a["id"].as_i64())
                 .ok_or_else(|| stop(format!("{} is missing on GitHub.", file.name)))?;
-            let (sum, size) = self.repo().fetch_asset(asset, file.size).await?;
+            let (sum, size) = self.repo().fetch_asset(asset, file.size, None).await?;
             if sum != file.sha256 || size != file.size {
                 return Err(stop(format!(
                     "Published, but {} downloads as another file than was sent.",

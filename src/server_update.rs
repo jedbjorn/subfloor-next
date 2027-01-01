@@ -235,6 +235,30 @@ pub(crate) fn waiting(app: &App) -> bool {
         .is_some_and(|p| matches!(p.state.as_str(), "waiting" | "preparing") && alive(p.pid))
 }
 
+/// An update runs, from its first step to its last: it may still put the
+/// database back as it was.
+pub(crate) fn in_flight(state: &Path) -> bool {
+    let lock = std::fs::File::open(state.join("update/lock"));
+    lock.is_ok_and(|lock| lock.try_lock().is_err())
+}
+
+/// Delete the database copy of the last update. False while an update runs,
+/// which may need it.
+pub(crate) fn drop_copy(state: &Path) -> std::io::Result<bool> {
+    let folder = state.join("update");
+    let lock = std::fs::File::open(folder.join("lock"));
+    if lock.as_ref().is_ok_and(|lock| lock.try_lock().is_err()) {
+        return Ok(false);
+    }
+    for name in ["database", "database.new"] {
+        match std::fs::remove_dir_all(folder.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
 /// Remove copies that a failed or cut-off update left beside the newest, which
 /// is `previous` with its `database`. Only names the updater itself uses: a
 /// backup someone put here stays. Returns the bytes that went.

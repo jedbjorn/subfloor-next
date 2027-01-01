@@ -203,7 +203,7 @@ def exercise(h, project, fresh):
             kind="mini-sprint", request=spec, criteria="2.005 + 1 shows 3.01.", presets={"DEV": "medium"}),
         say["after"]: "It rounds to cents, and REV passed it.",
     }))
-    data = {"project": pid, "solo": solo, "feature": totals, "say": say, "spec": spec, "user": h.USER, "path": project["path"]}
+    data = {"project": pid, "solo": solo, "feature": totals, "say": say, "spec": spec, "user": h.USER, "path": project["path"], "codex": h.env["CODEX_HOME"]}
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--role-starters", json.dumps(data)], check=True)
     started = json.loads(sql("""SELECT coalesce(jsonb_agg(jsonb_build_object('kind',r.kind,'prompt',r.prompt,
         'review',r.delivery IS NOT NULL,'starter',c.starter) ORDER BY r.created_at),'[]')
@@ -217,4 +217,7 @@ def exercise(h, project, fresh):
     asks = [r["prompt"] for r in rows if r["prompt"].endswith((say["opening"], say["goal"], say["agreed"], say["after"]))]
     assert len(asks) == 4 and [p.count(text) for p in asks] == [1, 0, 0, 0], [p.count(text) for p in asks]
     assert not any(text in r["prompt"] for r in rows if r["prompt"] not in asks)
+    # Each click on the clean-up card, for a stream and for the whole project, gave its turn the skill.
+    cleaned = [r["prompt"] for r in rows if "$decisions-maintenance" in r["prompt"].split(REQUEST)[-1]]
+    assert [p.count(procedure(h, "decisions-maintenance")) for p in cleaned] == [1, 1], cleaned
     print("✓ The browser took a mini-sprint from its card to work the person said go to; its task ended there", flush=True)

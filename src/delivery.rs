@@ -719,6 +719,9 @@ impl Sprint<'_> {
             "The operator profile changed. Check Settings → Connections."
         );
         let Some(policy) = policy else {
+            if models::defaults::vault_waits(self.app, self.login, selected).await {
+                return Err(crate::scheduler::VaultWait(selected.clone()).into());
+            }
             return Ok((selected.clone(), None));
         };
         ensure!(
@@ -767,7 +770,7 @@ impl Sprint<'_> {
 
     /// Whether this work's steps carry `sf_question` (`jobs::execute`).
     fn asks(&self) -> bool {
-        !self.plan.yolo && self.plan.bot_pr.is_none() && self.plan.maintenance_base.is_none()
+        self.plan.bot_pr.is_none() && self.plan.maintenance_base.is_none()
     }
 
     /// The same for a delivery's own repair turn, with both records tools.
@@ -1050,7 +1053,7 @@ impl Sprint<'_> {
     /// so REV reads what is pushed.
     async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
         if let Some(questions) = &job.questions {
-            questions.waits(true);
+            questions.waits(!self.plan.yolo);
         }
         self.work_marks(job).await?;
         if job.marks.is_some() && !self.told && crate::decisions::review_enabled(&self.app.db).await
@@ -1058,8 +1061,8 @@ impl Sprint<'_> {
             job.prompt += work::ADDED;
         }
         let mut first = self.open(job, stop).await?;
-        // What it asked and still waits for: the answers, or after ten
-        // minutes the host's word to decide, in the same session.
+        // What it asked and still waits for: the answers, or after a while
+        // the host's word to go on, in the same session.
         while job.questions.is_some()
             && first.question.is_none()
             && first.session.is_some()
@@ -1210,7 +1213,7 @@ Agreed requirements: {scope}
 {found}Host dev evidence: {evidence}
 "#,
             scope = self.scope(job).await?,
-            guidance = crate::roles::developer(),
+            guidance = crate::roles::developer(self.asks()),
             communication = self.dev_communication(),
             chat = jobs::CHAT,
             yolo = self.plan.yolo_guidance(),
@@ -1284,6 +1287,9 @@ Agreed requirements: {scope}
 async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> Result<()> {
     let (app, run, login) = (sprint.app, sprint.id, sprint.login);
     if lead.provider == "opencode" {
+        if crate::vault::closed().await {
+            return Err(crate::scheduler::VaultWait(lead).into());
+        }
         // It has no authentication probe: recheck the profile and model
         // against the vault.
         if job.opencode.is_none() {

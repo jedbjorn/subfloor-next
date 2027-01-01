@@ -106,6 +106,46 @@ pub(crate) async fn saved(
         .collect())
 }
 
+/// The models of a row for work without a chat: the preset of `login` in
+/// `project`, else the role's default row, else the host's own model. None:
+/// nothing in the row is connected.
+pub(crate) async fn standing(
+    app: &App,
+    project: Uuid,
+    login: &str,
+    role: &str,
+) -> sqlx::Result<Option<Policy>> {
+    let preset = sqlx::query_as::<_, Stored>(
+        "SELECT provider,model,effort,fallback FROM effective_presets
+         WHERE project_id=$1 AND login=$2 AND role=$3 AND workload='medium'",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(role)
+    .fetch_optional(&app.db)
+    .await?;
+    let (lead, fallback) = match preset {
+        Some(preset) => (preset.lead, preset.fallback.map(|f| f.0)),
+        None if app.cfg.role_defaults() => match defaults::choice(app, login, role).await {
+            Some(choice) => choice,
+            None => return Ok(None),
+        },
+        None => {
+            let host = Lead {
+                provider: "codex".into(),
+                model: app.cfg.model.clone(),
+                effort: app.cfg.effort.clone(),
+            };
+            (host, None)
+        }
+    };
+    Ok(Policy::of(
+        std::iter::once(lead.clone()).chain(fallback.iter().flat_map(|f| f.leads().cloned())),
+        fallback.as_ref().is_some_and(|f| f.allow_unknown),
+        fallback.as_ref().is_some_and(|f| f.standard),
+    ))
+}
+
 /// Whether this model takes pictures, as its harness says. Claude Code takes
 /// them on every model it runs and lists no exception. None: not said.
 pub(crate) async fn sees(
@@ -354,6 +394,25 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
+    /// These models in order. One alone stands behind itself.
+    pub(crate) fn of(
+        leads: impl IntoIterator<Item = Lead>,
+        allow_unknown: bool,
+        standard: bool,
+    ) -> Option<Self> {
+        let mut leads = leads.into_iter();
+        let primary = leads.next()?;
+        Some(Self {
+            fallback: Fallback {
+                lead: leads.next().unwrap_or_else(|| primary.clone()),
+                allow_unknown,
+                more: leads.collect(),
+                standard,
+            },
+            primary,
+        })
+    }
+
     /// All of them in order, the first one included.
     pub(crate) fn leads(&self) -> impl Iterator<Item = &Lead> {
         std::iter::once(&self.primary).chain(self.fallback.leads())

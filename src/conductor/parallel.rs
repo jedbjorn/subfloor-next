@@ -56,7 +56,8 @@ pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
                 let open = sqlx::query_scalar::<_, Uuid>(
                     "SELECT id FROM runs WHERE kind='sprint' AND status IN ('running','blocked')
                AND delivery->>'parallel'='true' AND NOT cancel_requested
-               AND (status='running' OR resume_at IS NOT NULL) ORDER BY created_at",
+               AND (status='running' OR resume_at IS NOT NULL)
+               ORDER BY created_at",
                 )
                 .fetch_all(&app.db)
                 .await?;

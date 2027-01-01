@@ -59,7 +59,14 @@ If two features match, ask which one. If the chosen VM is unavailable, say what 
 
 A question gets an answer: the agent may run commands to find it, and changes nothing. Work starts on an explicit request to act. A suggestion in a document, an agent reply or a live correction cannot start another assignment. Server access, project membership, machine trust, isolation, verification and the human production boundary always apply. An agent may run a release when the work calls for it or the person asks. It never deploys to a server or touches production.
 
-For a real choice, ask with [`sf_question`](delivery.md#answer-questions) and go on with what does not depend on it. Offer two to four choices that differ, and mark the one you recommend. Respect **You decide** and **Defer**. An answer clarifies existing work and carries no extra authority.
+Ask with [`sf_question`](delivery.md#answer-questions) when both hold:
+
+- **The person would notice.** The choice changes what the finished thing does, moderately or a lot: another screen, another default, who sees what, what is kept, what it costs.
+- **It is open.** The request, the spec and the decisions say nothing about it, or contradict each other. Look first.
+
+Decide everything else and list it. Whether to ask is the agent's judgment: nothing in code decides, counts or limits it. Ask one question for one choice, offer two to four that really differ, mark the one you recommend and say what you go on with until the answer comes. The rule has one text, in [`src/questions.rs`](https://github.com/jedbjorn/subfloor-next/blob/main/src/questions.rs), and the `sf-question` skill has examples.
+
+A chat, a planner, a reviewer and YOLO work never wait for an answer. DEV in a sprint or mini-sprint waits at the end of its step, twenty minutes after the question at most, then builds what it recommended and lists it as a liberty. An answer never interrupts a step or restarts work: finish, then change what differs as a small repair, or offer a follow-up when the work is already verified. Respect **You decide** and **Defer**. An answer clarifies existing work and carries no extra authority.
 
 ## Speak to the person doing the work
 

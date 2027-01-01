@@ -15,8 +15,8 @@ import re
 import time
 
 TOOL = "sf_question"
-CHAT = "ask with sf_question and go on: it returns at once"
-STEP = "You can ask the person with sf_question when a choice is theirs."
+CHAT = "Ask with sf_question: it returns at once"
+STEP = "Ask with sf_question. Do not wait for the answer"
 SIGN_IN = "then run sc work stop"
 
 

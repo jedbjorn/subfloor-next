@@ -4,9 +4,9 @@
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
   import Pencil from '@lucide/svelte/icons/pencil'
-  import { api, message, allRoles, type Role, type Source } from './api'
+  import { api, message, allRoles, type Source } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
+  import { behind, models, initialSelection, workloads, providers, type PresetRole, type Provider, type Workload } from './models.svelte'
   import { chosenOver } from './lastSave'
   import { asFallback, asLead, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
   import DeliveryDefaults from './DeliveryDefaults.svelte'
@@ -21,22 +21,25 @@
   let { global = false }: { global?: boolean } = $props()
   let presets = $derived(global ? ws.data!.global_presets : ws.data!.presets)
   /** The preset this screen itself saved, not one it inherits. */
-  function own(role: Role, workload: Workload) {
+  function own(role: PresetRole, workload: Workload) {
     const preset = models.saved(role, workload, presets)
     return preset && (global || preset.source !== 'global') ? preset : undefined
   }
-  function source(role: Role, workload: Workload): Source {
+  function source(role: PresetRole, workload: Workload): Source {
     if (own(role, workload)) return global ? 'global' : 'project'
     return models.saved(role, workload, presets) ? 'global' : 'suggested'
   }
 
-  const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
+  const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin', AUD: 'Release audit' }
+  const rows: PresetRole[] = [...allRoles, 'AUD']
+  // The Release audit has one row for every size.
+  const size = (role: PresetRole) => role === 'AUD' ? 'medium' : workload
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
     ? ws.route.preset as Workload : untrack(() => initialSelection(ws.role, ws.previous).workload))
   let delivery = $state(untrack(() => !global && !!devSetup.paused?.defaults))
   let suggesting = $state(false)
   let result = $state('')
-  let editing = $state.raw<{ role: Role; workload: Workload; preview?: ReturnType<typeof snapshot> }>()
+  let editing = $state.raw<{ role: PresetRole; workload: Workload; preview?: ReturnType<typeof snapshot> }>()
   let provider = $state<Provider>('codex')
   let model = $state('')
   let effort = $state('')
@@ -54,7 +57,7 @@
   $effect(() => { if (!canFollow) following = false })
   let busy = $state(false)
   // The row just saved says so for a moment, beside where its value is from.
-  let saved = $state<Role>()
+  let saved = $state<PresetRole>()
   let error = $state('')
   $effect(() => {
     if (!saved) return
@@ -73,7 +76,7 @@
   }
 
   /** A preset as the form holds it. Without a saved one it starts from the role's default models. */
-  function form(role: Role, workload: Workload) {
+  function form(role: PresetRole, workload: Workload) {
     const preset = models.preset(role, workload, presets)
     const fallback = preset?.fallback
     return {
@@ -85,7 +88,8 @@
   }
   let opened: ReturnType<typeof form>
 
-  function edit(role: Role) {
+  function edit(role: PresetRole) {
+    const workload = size(role)
     opened = form(role, workload)
     ;({ provider, model, effort } = opened.lead)
     fallbacks = opened.behind.leads.map(lead => ({ ...lead }))
@@ -136,7 +140,7 @@
     <div class="row heading wrap">
       <h2 class="grow">Model presets</h2>
       <Button onclick={() => delivery = true}>Delivery defaults</Button>
-      {#if !global && ws.data!.presets.length < 16}
+      {#if !global && ws.data!.presets.filter(p => p.role !== 'AUD').length < 16}
         <Button onclick={() => { saved = undefined; suggesting = true }}>
           <ListChecks size={15}/> Suggested presets
         </Button>
@@ -148,16 +152,17 @@
     {:else}
       <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
     {/if}
-    {#if allRoles.some(role => models.missing(role, workload, presets)) && ws.data?.role_defaults?.ready}
+    {#if rows.some(role => models.missing(role, size(role), presets)) && ws.data?.role_defaults?.ready}
       <p class="small warn" role="status">{ws.data.role_defaults.connect}</p>
     {/if}
     <PresetChoices selected={workload} {choose}/>
     <Card class="roles">
-      {#each allRoles as role}
+      {#each rows as role}
+        {const workload = $derived(size(role))}
         {const lead = $derived(models.resolve(role, { workload }, presets))}
         {const preset = $derived(models.preset(role, workload, presets))}
         <div class="role">
-          <div class="row"><b class="mono accent">{role}</b><h3>{names[role]}</h3>
+          <div class="row">{#if role !== 'AUD'}<b class="mono accent">{role}</b>{/if}<h3>{names[role]}</h3>
           </div>
           <div class="lead">
             {#if models.missing(role, workload, presets)}
@@ -184,7 +189,7 @@
               <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
             {/if}
             <SourceLine source={source(role, workload)}/>
-            <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
+            <Button aria-label={'Edit ' + (role === 'AUD' ? names.AUD : role) + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>
         </div>
       {/each}
@@ -208,7 +213,7 @@
   </div>
 {/snippet}
 {#if editing}
-  <Dialog title={editing.role + ' · ' + workloads[editing.workload]} close={() => { if (!busy) editing = undefined }}>
+  <Dialog title={editing.role === 'AUD' ? names.AUD : editing.role + ' · ' + workloads[editing.workload]} close={() => { if (!busy) editing = undefined }}>
     <form class="fields" onsubmit={e => { e.preventDefault(); void save(false) }}>
       <LeadFields bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
       {#if !global && provider === 'codex'}{@render follow()}{/if}

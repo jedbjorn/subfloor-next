@@ -545,6 +545,8 @@ def exercise(h, project, fresh):
     assert order.count("review") == 2 and "repair" not in order, order
     seen = told("CLAUDE_CONFIG_DIR", "The person answered a question after your approval")
     assert len(seen) == 1 and "Green after all." in seen[0], len(seen)
+    # What an answer does to finished work is for who asked, never a reason to approve.
+    assert "Never throw away or restart work" not in seen[0]
     assert sql(f"SELECT place FROM question_answers WHERE '{qid}'=ANY(questions)") == "read"
     assert merged()[before:] == [n] and git("show", "main:docs/CLAUDE.md") == "Asked for."
     time.sleep(1)

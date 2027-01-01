@@ -165,8 +165,7 @@ fn input(reader: impl Read, raw: bool) -> Option<Envelope> {
     Some(packet)
 }
 
-// Keep even a misdirected or rejected import out of terminal logs. Only
-// display a known status. Held reasons are available in Maintenance.
+// Print the known receipt status. Held reasons are available in Maintenance.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
@@ -188,8 +187,9 @@ async fn import(req: RequestBuilder) -> Result<()> {
     let mut response = super::send(req)
         .await
         .map_err(|_| anyhow::anyhow!(UNKNOWN))?;
-    match response.status().as_u16() {
-        200 => {}
+    let status = response.status().as_u16();
+    match status {
+        200 | 503 => {}
         400 | 413 => bail!("Delivery rejected. Check the signed input and event profile."),
         403 => bail!("Import requires the local server owner."),
         409 => bail!("Check project event settings and recent activity in Maintenance."),
@@ -203,6 +203,14 @@ async fn import(req: RequestBuilder) -> Result<()> {
     {
         ensure!(bytes.len() + chunk.len() <= 4096, UNKNOWN);
         bytes.extend_from_slice(&chunk);
+    }
+    if status == 503 {
+        let body: Value = serde_json::from_slice(&bytes).ok().context(UNKNOWN)?;
+        let message = body["error"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty() && !text.chars().any(char::is_control))
+            .context(UNKNOWN)?;
+        bail!("{message}");
     }
     let receipt: Receipt = serde_json::from_slice(&bytes).ok().context(UNKNOWN)?;
     println!("{}", serde_json::to_string(&receipt)?);

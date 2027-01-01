@@ -9,13 +9,15 @@
 //! Scope is the run's project under its owner's membership, checked on every
 //! call: numbers resolve inside that project only and every answer is
 //! scrubbed of vault values. Chat text is never read, but for the person's
-//! own sprints and quick fixes: what was asked and reported (`work`). The
+//! own sprints and quick fixes: what was asked and reported (`work`), and for
+//! their planner what they said behind their own decisions (`clean_up`). The
 //! context of a stream comes in one call, once per chat (`context`). Writes
 //! carry the owner's authority through the app's own cores
 //! (`planning::save_*_in`, `decisions`), so validation, numbering, revisions
 //! and conflicts are the app's; each leaves a
 //! receipt on the turn (`run_record_writes`). A harness only carries the calls (`lead_tools`).
 mod benchmarks;
+mod clean_up;
 pub(crate) mod context;
 mod read;
 pub(crate) use read::{cut, page};
@@ -138,6 +140,12 @@ impl Grant {
     /// The role of the chat this turn belongs to.
     pub(crate) fn role(&self) -> &str {
         &self.role
+    }
+
+    /// A planner in a chat turn of its person: it reads what they said behind
+    /// their decisions, and writes a clean-up of a list with them.
+    fn plans_in_chat(&self) -> bool {
+        self.role == "PLN" && !self.step
     }
 
     /// Whose records these are, for the live facts of a new chat.
@@ -292,7 +300,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
             "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, benchmarks (current results of what was tested or measured), project rules, this person's own work (sprints, mini-sprints and quick fixes: state, result and patch), and skills you can load. kind context, once per chat: a stream's decisions, features and open flags in short lines, for the stream with that number or of this chat's card. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
-            "kind":{"type":"string","enum":["context","stream","feature","document","decision","flag","report","rule","work","skill","benchmark"]},
+            "kind":{"type":"string","enum":["context","clean_up","stream","feature","document","decision","flag","report","rule","work","skill","benchmark"]},
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
@@ -304,10 +312,10 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise; redlines attaches this chat's redline pictures to a spec), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one). For flags and documents feature defaults to this chat's feature. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise; redlines attaches this chat's redline pictures to a spec), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body: one absolute rule for an admin to save, only when the person asks for one or an instruction file states one), clean_up_decisions (only as the skill decisions-maintenance says). For flags and documents feature defaults to this chat's feature. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","record_preference","propose_rule"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision","record_preference","propose_rule","clean_up_decisions"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
                 "body":{"type":"string","description":"Flag details, the whole document in Markdown, or one decision or preference as one line of at most 280 characters."},
@@ -325,7 +333,8 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "redlines":{"type":"array","items":{"type":"string"},"description":"File names, as in your files folder, of redline pictures that belong with this spec."},
                 "revision":{"type":"integer","description":"The revision you read, when you revise a document or a card."},
                 "project":{"type":"boolean","description":"With record_decision: it is about the whole project."},
-                "global":{"type":"boolean","description":"With record_preference: it holds in all their projects."}
+                "global":{"type":"boolean","description":"With record_preference: it holds in all their projects."},
+                "changes":clean_up::schema()
             },"required":["action"],"additionalProperties":false}),
         });
     }

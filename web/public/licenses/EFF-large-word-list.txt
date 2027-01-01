@@ -1,0 +1,11 @@
+EFF's Long Wordlist for passphrases (eff_large_wordlist.txt)
+Copyright (c) 2016 Electronic Frontier Foundation
+https://www.eff.org/dice
+https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+
+Licensed under the Creative Commons Attribution 3.0 United States License
+(CC BY 3.0 US): https://creativecommons.org/licenses/by/3.0/us/
+See https://www.eff.org/copyright
+
+Changes: the dice numbers before the words are left out. Subfloor Next
+suggests passwords of five words from this list.

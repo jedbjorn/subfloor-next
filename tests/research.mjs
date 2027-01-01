@@ -63,7 +63,9 @@ try {
   console.log('✓ Research section: one sentence, no docs link, Native first and ready, clients without a key disabled')
 
   // Add key opens the Vault add form for that kind (global only).
+  // The first token of all is asked for after the offer of a password.
   await section.getByRole('button', { name: 'Add Brave key', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Set a password' }).getByRole('button', { name: 'Not now', exact: true }).click()
   const form = page.getByRole('dialog', { name: 'Add token', exact: true })
   await form.waitFor()
   assert.equal(await form.getByLabel('Kind').inputValue(), 'brave')
@@ -75,6 +77,9 @@ try {
   const row = page.getByRole('article', { name: 'Brave Search', exact: true })
   await row.waitFor()
   assert.match(await row.innerText(), /Brave Search · Integrated · ••9a1b/)
+  // From here on only the research badges count.
+  await page.getByRole('button', { name: 'Go without', exact: true }).click()
+  await page.getByRole('button', { name: 'Go without', exact: true }).waitFor({ state: 'detached' })
   console.log('✓ Add key opens the Vault form on Brave Search; the key is write-only with its hint')
 
   // Pick the client.

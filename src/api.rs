@@ -274,6 +274,7 @@ pub async fn state(
                 "personal_preferences": crate::decisions::store::preferences(db, &login, pid).await?,
                 "decisions": crate::decisions::store::decisions(&app, &login, pid).await?,
                 "entry_receipts": crate::decisions::store::receipts(db, &login, pid).await?,
+                "decision_clean_up": crate::decisions::store::fullest(db, &login, pid).await?,
             }),
         );
     }
@@ -1368,7 +1369,12 @@ pub(crate) async fn enqueue(
         } else {
             None
         };
-        let silent = silent.or(start.filter(|_| unspoken).map(|s| s.title.to_owned()));
+        let silent = silent.or(start.and_then(|s| match unspoken {
+            true => Some(s.title.to_owned()),
+            // The command a card sent goes by the card's name.
+            false => (prompt.strip_prefix('$')?.strip_prefix(s.key)?.strip_prefix(' '))
+                .map(|rest| format!("{} · {rest}", s.title)),
+        }));
         let title = source.as_ref().map_or_else(
             || {
                 silent

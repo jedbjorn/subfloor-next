@@ -16,6 +16,7 @@ draft-pr
 releases
 limits
 parallel
+release-audit
 decision-learning
 decision-review
 joined-pass
@@ -42,6 +43,7 @@ maintenance-pr
 notify
 research
 vault
+vault-closed
 ops-ui
 ops-limits
 helpers

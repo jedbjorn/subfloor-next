@@ -13,6 +13,10 @@ export const quickIcons = {
   'mini-sprint': `<ellipse class="shade" cx="20" cy="27.4" rx="6.4" ry="1.5"/>
     <g class="hop"><path class="b1" d="${rh(20, 13.5, 8.5)}"/><path class="b3" d="${band(20, 17.75, 8.5, 3.4)}"/></g>
     <path class="lines" d="M3.5 12.5h4.5M2 17h5.5M5 21.5h3.5"/>`,
+  // a broom over the plates
+  'decisions-maintenance': `${base}
+    <g transform="translate(18.6 9.6) rotate(33)"><g class="broom"><path d="M0-9V0"/><path class="b3 edge" d="M-2.200 0H2.200L4.400 8.400H-4.400Z"/><path class="dark-line" d="M-1.300 4.200L-1.900 8M1.300 4.200L1.900 8"/></g></g>
+    <path class="lines" d="M3.500 11.500h3.500M2 15.500h3"/>`,
   // the whole stack, running: the mark itself with speed lines
   'start-sprint': `<g class="run"><path class="b1" d="${rh(20, 9.5, 10.5)}"/><path class="b2" d="${band(20, 14.75, 10.5, 3.6)}"/><path class="b3" d="${band(20, 20, 10.5, 3.6)}"/></g>
     <path class="lines" d="M3 9.5h4M1.5 15h5.500M3.500 20.500h3.500"/>`,

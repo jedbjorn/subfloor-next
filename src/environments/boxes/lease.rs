@@ -2,9 +2,7 @@
 //! holder, end leases whose run, heartbeat or time is gone, and release with
 //! the cleanup check. One driver per server; restart resumes host work.
 use super::{
-    exclusion,
-    exclusion::WINDOWS_RUNNER,
-    images, inventory, power,
+    exclusion, images, inventory, power,
     release::{Readiness, Requirements},
     rules::{self, Ending, Phase, Settle},
     snapshot::{self, Stop, Vm},
@@ -44,6 +42,7 @@ pub const NO_CLIENT: &str =
     "The server could not start its connection to the test box. The server log has the reason.";
 pub const NOT_LET_IN: &str =
     "The test box refused the connection. Check its Tailscale SSH rule and account.";
+pub(crate) const NOT_LENT: &str = "Windows machines are for dev checks only and are never lent as test boxes. Use one as this project's dev target.";
 
 /// What people and agents read when a box could not be used. `silent` is for
 /// a box that did not answer at all.
@@ -237,6 +236,18 @@ async fn tick(app: &App) -> sqlx::Result<bool> {
     if invalid.rows_affected() > 0 {
         app.changed_in(What::about(About::Machines));
     }
+    // Only a Windows machine could meet these, and none is ever lent.
+    let unmet = sqlx::query(
+        "UPDATE box_queue q SET status='cancelled',finished_at=now(),problem=$1,end_reason=$1
+         WHERE status IN ('waiting','blocked') AND (platform='windows'
+            OR EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=q.machine_id AND b.platform='windows'))",
+    )
+    .bind(NOT_LENT)
+    .execute(&app.db)
+    .await?;
+    if unmet.rows_affected() > 0 {
+        app.changed_in(What::about(About::Machines));
+    }
     // Collect idle upkeep under the same reservation before a new borrower.
     super::repair::poll(app).await?;
     for (queued, machine) in candidates(&app.db).await? {
@@ -260,7 +271,7 @@ pub(super) async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uui
         "SELECT t.queue_id,t.machine_id FROM box_turns t JOIN box_queue x ON x.id=t.queue_id
          JOIN test_boxes b ON b.machine_id=t.machine_id JOIN dev_machines d ON d.id=t.machine_id
          WHERE t.position=1 AND b.state='idle' AND b.operation IS NULL AND b.start_after<=now() AND {LIVE}
-           AND NOT ({WINDOWS_RUNNER})
+           AND b.platform<>'windows'
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=t.machine_id)
          ORDER BY x.lane,x.created_at,x.id,(t.reachable OR b.domain IS NOT NULL) DESC,t.equipped DESC,
             coalesce(b.reset='rolling' AND b.power='off',false),lower(d.name)"
@@ -303,7 +314,7 @@ pub(super) async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> s
          FROM box_queue x JOIN box_turns m ON m.queue_id=x.id
          JOIN test_boxes b ON b.machine_id=m.machine_id
          WHERE x.id=$1 AND m.machine_id=$3 AND m.position=1 AND b.state='idle' AND b.operation IS NULL
-           AND b.start_after<=now() AND NOT ({WINDOWS_RUNNER}) AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
+           AND b.start_after<=now() AND b.platform<>'windows' AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
     ))
     .bind(queued)
     .bind(rules::HEARTBEAT_SECONDS as f64)
@@ -535,7 +546,7 @@ pub(crate) async fn clear(app: &App, project: Uuid) -> sqlx::Result<(u64, Vec<St
     let boxes: Vec<Idle> = sqlx::query_as(
         "SELECT p.machine_id,p.name,b.peer_id,m.address,b.account FROM box_pool p
          JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=p.machine_id
-         WHERE p.live AND p.online AND p.state='idle' AND p.reset='rolling'",
+         WHERE p.live AND p.online AND p.state='idle' AND p.reset='rolling' AND b.platform<>'windows'",
     )
     .fetch_all(&app.db)
     .await?;
@@ -613,14 +624,14 @@ pub(super) async fn prepare(
             }
             other => other.map(|up| online |= up),
         },
-        Err(_) => Err("Check Tailscale on the server."),
+        Err(_) => Err(transport::STATUS_FAILED),
     };
     if let Err(message) = checked {
         return Ok(refuse(app, machine, &w, message).await?);
     }
     match power::wake(app, machine, &w.target).await? {
         Ok(started) if online || started => {}
-        Ok(_) => return Ok(refuse(app, machine, &w, "The test box is offline.").await?),
+        Ok(_) => return Ok(refuse(app, machine, &w, transport::OFFLINE).await?),
         // It runs and does not let the server in: a repair, not a start.
         Err(Stop::Unreached(fault)) if fault != Fault::NoAnswer => {
             return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?);
@@ -1114,7 +1125,7 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
     let mut tx = app.db.begin().await?;
     sqlx::query("UPDATE test_boxes SET state='needs_look',revision=revision+1,
             look=jsonb_build_object('reason','access','note',$2::text,'at',extract(epoch FROM now())::bigint)
-        WHERE machine_id=$1 AND state='idle'")
+        WHERE machine_id=$1 AND state='idle' AND platform<>'windows'")
         .bind(machine).bind(message).execute(&mut *tx).await?;
     sqlx::query("WITH receipt AS (
             INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login,detail)
@@ -1169,7 +1180,8 @@ pub(super) fn findings(reason: &str, residue: &[String], credentials: &[String])
 }
 
 /// Withhold the box for host repair or owner review. Preserve any active
-/// legacy cleanup turn. Residue lines are bounded and omit values.
+/// legacy cleanup turn. Residue lines are bounded and omit values. On
+/// Windows nothing was seen, only the shared route failed: no mark.
 async fn look(
     app: &App,
     machine: Uuid,
@@ -1190,7 +1202,7 @@ async fn look(
         "UPDATE test_boxes SET state='needs_look',look=$2||jsonb_build_object('at',extract(epoch FROM now())::bigint)
                 ||CASE WHEN state='needs_look' AND look ? 'devops' THEN jsonb_build_object('devops',look->'devops') ELSE '{}' END,
             cleanup=jsonb_build_object('result',$3::text,'at',extract(epoch FROM now())::bigint),revision=revision+1
-         WHERE machine_id=$1",
+         WHERE machine_id=$1 AND platform<>'windows'",
     )
     .bind(machine)
     .bind(look)
