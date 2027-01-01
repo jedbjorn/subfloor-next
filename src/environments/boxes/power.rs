@@ -228,8 +228,7 @@ pub(crate) async fn wake(
     machine: Uuid,
     target: &Target,
 ) -> sqlx::Result<Result<bool, Stop>> {
-    let vm = Vm::load(app, machine).await?;
-    let Some(vm) = vm.filter(|vm| !vm.managed && !vm.paused) else {
+    let Some(vm) = restartable(app, machine).await? else {
         return Ok(Ok(false));
     };
     let up = match vm.provider.state(&vm.domain).await {
@@ -256,6 +255,27 @@ pub(crate) async fn wake(
         }
     }
     Ok(up)
+}
+
+/// The VM of a machine the server may shut down and start again: one of its
+/// own that has no images and is not paused.
+pub(super) async fn restartable(app: &App, machine: Uuid) -> sqlx::Result<Option<Vm>> {
+    let vm = Vm::load(app, machine).await?;
+    Ok(vm.filter(|vm| !vm.managed && !vm.paused))
+}
+
+/// Under the caller's claim. None when the guest did not go off.
+pub(super) async fn restart(
+    app: &App,
+    vm: &Vm,
+    target: &Target,
+) -> sqlx::Result<Option<Result<(), Stop>>> {
+    let asked = vm.provider.shutdown(&vm.domain, SHUTDOWN_WAIT);
+    if vm.change(app, asked).await != Outcome::Done(true) {
+        return Ok(None);
+    }
+    snapshot::power(app, vm.machine, Power::Off).await?;
+    Ok(Some(wake(app, vm.machine, target).await?.map(drop)))
 }
 
 /// For a person or an agent who asked for one look at the machine.

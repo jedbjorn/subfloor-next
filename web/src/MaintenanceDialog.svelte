@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import DevSetup from './DevSetup.svelte'
   import { devSetup } from './devSetup.svelte'
-  import Dialog from './Dialog.svelte'
   import LeadFields from './LeadFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { modes as ciModes } from './github'
@@ -10,7 +9,7 @@
   import { asFallback, asLead, chosen, type ChosenLead } from './leadChoices'
   import { behind, describeLead, models, type Provider } from './models.svelte'
   import { active, github, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
-  import { Button, Checkbox, Field } from './lib/ui'
+  import { Button, Checkbox, Dialog, Field, Picker } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled, changedElsewhere = false }: {
     changedElsewhere?: boolean
@@ -35,7 +34,7 @@
   let title = $derived(choice.kind === 'lead' ? 'Your maintenance lead' : choice.kind === 'mode'
     ? 'Project maintenance' : !item ? 'Pick up one fix' : pr ? 'Verify PR' : item.state === 'blocked' ? 'Retry fix' : 'Prepare fix')
   let valid = $derived([{ provider, model, effort }, ...fallbacks].every(l =>
-    /^[a-z0-9][a-z0-9_.:/~-]{0,127}$/i.test(l.model.trim()) && (l.effort || l.provider === 'opencode') && !models.issue(l.provider, l.model)))
+    l.model && (l.effort || l.provider === 'opencode') && !models.issue(l.provider, l.model)))
   let next = $derived({ ...asLead({ provider, model, effort }), fallback: asFallback(fallbacks, unknown) })
   let latest = $derived(current.projects.find(p => p.id === project?.id))
   let stale = $derived.by(() => {
@@ -96,16 +95,13 @@
       {/if}
       <LeadFields bind:provider bind:model bind:effort/>
       <Fallbacks bind:leads={fallbacks} bind:unknown first={provider}/>
-      {#if model && !/^[a-z0-9][^\s]*$/i.test(model.trim())}
-        <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
-      {/if}
     {:else if choice.kind === 'mode' && project}
       <Field label="Maintenance mode">
-        <select bind:value={mode}>
+        <Picker bind:value={mode}>
           {#each Object.entries(modes) as [key, name]}
             <option value={key} disabled={(key === 'prepare' && !canFix) || (key === 'drive' && !canDrive)}>{name}</option>
           {/each}
-        </select>
+        </Picker>
       </Field>
       <p>
         {#if mode === 'off'}Stop syncing and hide items.
@@ -165,7 +161,7 @@
 </Dialog>
 
 <style>
-  .fields { font-size: 13px; overflow-wrap: anywhere; color: var(--soft); gap: 14px }
+  .fields { font-size: 13px; color: var(--soft); gap: 14px }
   .facts { background: var(--canvas); border-radius: 8px; padding: 12px; line-height: 1.75 }
   h3 { color: var(--ink) }
 </style>

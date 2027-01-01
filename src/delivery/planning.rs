@@ -32,7 +32,9 @@ struct Feasibility {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Conclusion {
-    planner: Lead,
+    /// Who wrote it. None: a mini-sprint, which ends without a turn of PLN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) planner: Option<Lead>,
     route_reason: Option<String>,
     summary: String,
     /// What of the Roadmap card this did not deliver.
@@ -46,12 +48,26 @@ pub(super) struct Conclusion {
 }
 
 pub(super) struct Publication {
-    planner: Lead,
+    planner: Option<Lead>,
     route_reason: Option<String>,
     closing: Closing,
 }
 
 impl Publication {
+    /// What a mini-sprint ends with: DEV's account, what REV said of the card
+    /// and the flags its merge closes.
+    pub(super) fn of_mini(
+        summary: String,
+        left: Option<String>,
+        flags: Vec<flags::Settled>,
+    ) -> Self {
+        Self {
+            planner: None,
+            route_reason: None,
+            closing: Closing::of_mini(summary, left, flags),
+        }
+    }
+
     pub(super) async fn publish(
         mut self,
         tx: &mut Transaction<'_, Postgres>,
@@ -234,12 +250,12 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let turn = marked::Turn {
             seat: "PLN",
             usage: "plan",
-            again: 0,
             candidate: &initial,
             repair: None,
             round: None,
             reason: route_reason.as_deref(),
             accept: Some(|draft: &Draft| !draft.spec.is_empty()),
+            beside: Default::default(),
         };
         let draft = Draft::new(self.plan.max_units);
         let Some((_, mut draft, planner)) = self.marked(job, &turn, draft, stop).await? else {
@@ -351,11 +367,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             closing,
             route_reason,
             stop,
-            if self.plan.agreed {
-                "PLN concluded the mini-sprint and saved the spec and documentation."
-            } else {
-                "PLN concluded the sprint and saved the spec and documentation."
-            },
+            "PLN concluded the sprint and saved the spec and documentation.",
         )
         .await
     }
@@ -375,13 +387,8 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let speaks = card.is_some();
         let card = card.unwrap_or_default();
         let (flags, open) = flags::to_settle(self.app, self.id).await?;
-        let of = if self.plan.agreed {
-            " of a mini-sprint. Its size is small: keep the guide as short as the change"
-        } else {
-            ""
-        };
         job.prompt = format!(
-            r#"Subfloor. Role PLN. Conclusion{of}.
+            r#"Subfloor. Role PLN. Conclusion.
 {guidance}
 {yolo}{communication}
 {bounds}
@@ -415,12 +422,12 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
         let turn = marked::Turn {
             seat: "PLN",
             usage: "conclusion",
-            again: 0,
             candidate,
             repair: None,
             round,
             reason: route_reason.as_deref(),
             accept: Some(Closing::acceptable),
+            beside: Default::default(),
         };
         let Some((_, closing, planner)) = self.marked(job, &turn, closing, stop).await? else {
             return Ok(());
@@ -436,7 +443,7 @@ Write the operator narrative as plain text, and a standalone Markdown guide that
             "verified",
             &message,
             Some(Publication {
-                planner,
+                planner: Some(planner),
                 route_reason,
                 closing: closing.accepted(),
             }),

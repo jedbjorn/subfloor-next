@@ -538,7 +538,7 @@ async fn context(
                 "You own the project's floor: its environment, checks and repository health. Your question is what went wrong. Recovery comes before cleanup. Never disturb another worktree or unrelated changes; the server clears away worktrees of merged work itself. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. When asked to recheck a shared guest, use the listed host operation. Other shared host work belongs to DevOps."
             }
             "REV" => {
-                "You are the independent quality judge. Your question is what could go wrong. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
+                "You are the independent quality judge. Your question is what could go wrong. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Two people saving at once is no defect either: last writer wins, and people are accountable for what they do. Approve with a note when more hardening is out of proportion. Look for overlapping services, even under different names: follow one operation across its callers, cite both paths and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking. Made-up data is the word example as a whole value (server.example, name@example.com, ghp_example0000): that is no leak."
             }
             "PLN" => {
                 "You think before the team builds. Ask the question that could delete or shrink the work. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
@@ -586,11 +586,11 @@ async fn context(
             );
         }
     }
+    instructions += OUTPUTS;
     let duty = instructions[duty_start..].to_owned();
     let yolo = plan.map_or("", |plan| plan.yolo_guidance());
     instructions += yolo;
     dynamic += opened.note();
-    dynamic += OUTPUTS;
     if let Some(snapshot) = &a.spec_review {
         // This is the first turn's private, bounded input. It must not be
         // excerpted by chat history or used to select manual skills.
@@ -1302,6 +1302,7 @@ async fn execute(
         step: None,
         restarted: false,
         broke_off: false,
+        told: false,
         restarts: 0,
         waited: None,
         opening: false,

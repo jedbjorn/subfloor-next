@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Button, Segmented, Status } from './lib/ui'
+  import { Button, Dialog, Empty, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import { active, api, message, timestamp } from './api'
   import { reviewStatus, type SpecReview } from './planning'
   import { workspace as ws } from './workspace.svelte'
   import { documentLabel, featureLabel, reference } from './references'
   import { featureFor, openDoc } from './planView'
-  import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
 
   type Report = SpecReview & { body: string; current_revision: number | null; answer: string }
@@ -24,7 +23,7 @@
 
 <Dialog title="Private spec review" {close} large>
   {#await reading}
-    <p class="empty" role="status">Opening review…</p>
+    <Empty role="status">Opening review…</Empty>
   {:then report}
     {const doc = $derived(ws.plan.docs.find(d => d.id === report.document_id))}
     {const current = $derived(doc && report.current_revision && Math.max(doc.revision, report.current_revision))}
@@ -64,12 +63,12 @@
           {:else if report.status === 'complete' && report.answered}
             <MarkdownReader text={report.answer}/>
           {:else}
-            <p class="empty" role="status">{active(report.status) ? 'Waiting for REV…' : 'No completed reply. Check the original chat for details.'}</p>
+            <Empty role="status">{active(report.status) ? 'Waiting for REV…' : 'No completed reply. Check the original chat for details.'}</Empty>
           {/if}
         </div>
       {/key}
     </div>
-  {:catch e}<p class="empty bad" role="alert">{message(e)}</p>{/await}
+  {:catch e}<Empty class="bad" role="alert">{message(e)}</Empty>{/await}
 </Dialog>
 
 <style>

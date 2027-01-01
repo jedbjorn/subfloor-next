@@ -1,5 +1,6 @@
 // The Flags page: who is next, where a flag belongs, and what a role reported.
 // Run with python3 -B tests/integration.py --flags
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -44,6 +45,7 @@ try {
   await tab('For you · 1').waitFor()
   assert.equal(await tab('For you').getAttribute('aria-pressed'), 'true')
   assert.deepEqual(await titles(), ['Flag #5 · Nobody chose the currency'])
+  await controls(page)
   await shot('for-you')
 
   // Agents' flags read by stream, the urgent one first, and a report says who closes.
@@ -65,6 +67,7 @@ try {
   // File the old one, and hand it to the person.
   await page.getByRole('button', { name: 'Flag #4 · An old worry' }).click()
   await dialog.getByRole('group', { name: 'Who is next' }).getByRole('button', { name: 'You' }).click()
+  await controls(page)
   await dialog.getByLabel('Stream', { exact: true }).selectOption(search)
   await shot('edit-flag')
   await dialog.getByRole('button', { name: 'Save changes' }).click()

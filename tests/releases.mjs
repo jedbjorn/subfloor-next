@@ -1,6 +1,7 @@
 // Driven by integration.py --releases: the one line on the chat page and
 // Settings → Releases, in light, dark and on a phone, with screenshots when
 // SF_SCREENSHOTS is set. The last view presses `press` on the line.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -45,6 +46,7 @@ try {
     for (const text of settings) await page.getByText(text).first().waitFor()
     await panel.getByRole('button', { name: 'Log' }).first().click()
     await panel.locator('pre').getByText('building ').first().waitFor()
+    await controls(page)
     await shot('settings')
     if (press && suffix && theme === 'Light') {
       await page.goto(origin + '/?project=' + project)

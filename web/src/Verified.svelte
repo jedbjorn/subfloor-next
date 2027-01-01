@@ -10,7 +10,7 @@
 
 <section class="verified" aria-label="Verification">
   <h4>Verified{found.machines?.length ? ' on ' + found.machines.join(', ') : ''}</h4>
-  <p>{found.summary}</p>
+  {#if found.summary}<p>{found.summary}</p>{/if}
   <ul>
     {#each found.criteria as item}
       {const [state, label] = $derived(seenStates[item.result])}

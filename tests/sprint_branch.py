@@ -172,11 +172,11 @@ def exercise(h, project, fresh):
     record = done["delivery"]
     assert record["stage"] == "concluded" and "merged" not in record and len(record["rounds"]) == 1, record
     assert "Merged: nowhere. Verified: True. Left out: nothing. Files: one.txt shared.txt three.txt two.txt." in said(done), said(done)
-    assert steps(run) == ["plan", "sync", "check", "review", "verify", "conclude"], steps(run)
+    assert steps(run) == ["plan", "sync", "check", "review", "conclude"], steps(run)
     first = record["rounds"][0]
     assert first["verified"]["lead"] == first["reviewer"] != first["developer"]
-    assert sql(f"SELECT seat,provider,model FROM runs WHERE parent_run='{passed}' AND step='verify'") == "REV|claude|sonnet"
-    usage = next(u for u in request("models")["recent"] if u["step"] == "verification")
+    assert sql(f"SELECT seat,provider,model FROM runs WHERE parent_run='{passed}' AND step='review'") == "REV|claude|sonnet"
+    usage = next(u for u in request("models")["recent"] if u["step"] == "review")
     assert (usage["role"], usage["provider"], usage["requested_model"]) == ("REV", "claude", "sonnet")
     results = [(c["criterion"], c["result"]) for c in record["rounds"][0]["verified"]["criteria"]]
     assert results == [("It does what was asked", "seen"), ("Note two", "production")], results
@@ -222,9 +222,12 @@ def exercise(h, project, fresh):
     assert third[-2]["sync"]["conflicts"] == ["shared.txt"] and third[-1]["sync"]["resolved"], third
     opened = pulls()
     assert len(opened) == 1 and not merged(), opened
-    assert current(run)["delivery"]["stage"] == "verifying" and "conclusion" not in {k for k, v in current(run)["delivery"].items() if v}
-    browse("verifying", run)
-    # ---- A restart in the middle of it
+    assert current(run)["delivery"]["stage"] == "review" and "conclusion" not in {k for k, v in current(run)["delivery"].items() if v}
+    browse("trying", run)
+    # ---- A restart in the middle of it, as alpha.37 left it: REV had approved and had a step of its own to try it
+    sql(f"""UPDATE runs SET step='verify',marks=marks-'review'-'check' WHERE parent_run='{run['id']}' AND step='review';
+        UPDATE runs SET delivery=jsonb_set(delivery,'{{rounds,-1,assessment}}',
+            '{{"verdict":"approved","evidence":"I read it.","gaps":"","findings":[]}}') WHERE id='{run['id']}'""")
     h.stop()
     h.launch()
     until(lambda: started("used") == 2, 60, "the verification again")
@@ -236,7 +239,8 @@ def exercise(h, project, fresh):
     assert sorted(filter(None, names)) == [f"DEV {i} <dev{i}-calculator@subfloornext.local>" for i in (1, 2)], names
     assert done["delivery"]["merged"] == git("rev-parse", "main") and f"Merged: #{n}." in said(done), said(done)
     order = steps(run)
-    assert order.index("verify") < order.index("conclude") and order.count("review") == 1 and order[-1] == "conclude", order
+    assert order.count("verify") == 1 and "review" not in order and order[-1] == "conclude", order
+    assert done["delivery"]["rounds"][-1]["verified"]["criteria"], "tried live"
     pull, = pulls()
     assert all(f"Unit" in pull["body"] or title in pull["body"] for title in ("Second line", "Eighth line")), pull["body"]
     assert "line 8 of unit 2" in git("show", "main:shared.txt") and "<<<<" not in git("show", "main:shared.txt")
@@ -264,8 +268,8 @@ def exercise(h, project, fresh):
     report = request("runs/" + run["id"] + "/report", raw=True)[1].decode()
     assert all(t in report for t in ("Note · The preview fits on one line", "The field meets the standard.", "Flagged"))
     assert len(merged()) == before + 1 and "used.txt" in notes()
-    order = [s for s in steps(run) if s in ("review", "verify", "repair", "conclude")]
-    assert order == ["review", "verify", "repair", "review", "repair", "review", "verify", "conclude"], order
+    order = [s for s in steps(run) if s in ("review", "repair", "conclude")]
+    assert order == ["review", "repair", "review", "repair", "review", "conclude"], order
     print("✓ Live and review failures under a settled title both reached DEV. A repeated public flag was filed once.", flush=True)
 
     run = sprint(unit("Flags only", write={"flagged-note.txt": "ok\n"}),
@@ -311,12 +315,11 @@ def exercise(h, project, fresh):
     run = sprint(unit("Mute note", write={"mute.txt": "m\n"}), unit("Mute other", write={"mute2.txt": "m\n"}), says="VERIFY_MUTE")
     waits = until(lambda: (r := current(run))["status"] == "blocked" and r, what="the card")
     last = waits["delivery"]["escalations"][-1]
-    assert (last["step"], last["accept"]) == ("verify", True) and "It looks fine" not in waits["question"], waits["question"]
+    assert (last["step"], last["accept"]) == ("review", True) and "marked no result" in waits["question"], waits["question"]
     request("runs/" + run["id"] + "/escalation", {"choice": "accept", "round": last["round"]})
     done = finished(run)
-    seen = done["delivery"]["rounds"][0]["verified"]
-    assert not seen["criteria"] and seen["summary"] == "You went on without a finished live check."
-    assert steps(run).count("review") == 1 and len(done["delivery"]["rounds"]) == 1
+    only, = done["delivery"]["rounds"]
+    assert only["accepted"] and "verified" not in only, only
     assert "mute.txt" in notes()
 
     # ---- Merging deploys to a server: it waits for the click, through a restart and a moved default branch
@@ -345,14 +348,14 @@ def exercise(h, project, fresh):
     done = finished(run, 120)
     rounds = done["delivery"]["rounds"]
     assert len(rounds) == 2 and rounds[-1]["sync"]["both"] == ["shared.txt"] and rounds[-1]["verified"], rounds
-    assert steps(run).count("verify") == 2 and merged()[before:] == [n]
+    assert steps(run).count("review") == 2 and merged()[before:] == [n]
     shared = git("show", "main:shared.txt")
     assert "line 5 of the sprint" in shared and "line nine" in shared, shared
     # Closed on GitHub instead: the person decides what now.
     run = sprint(unit("Closed note", write={"closed.txt": "c\n"}), unit("Closed other", write={"closed2.txt": "c\n"}))
     stage(run, "merging")
     # Nobody asked for a live check: reviewed work goes straight to its merge.
-    assert "verify" not in steps(run) and "verified" not in current(run)["delivery"]["rounds"][-1]
+    assert "verified" not in current(run)["delivery"]["rounds"][-1]
     n = until(lambda: watch(run), what="its pull request")["number"]
     listed = pulls()
     next(p for p in listed if p["number"] == n)["state"] = "closed"
@@ -360,6 +363,30 @@ def exercise(h, project, fresh):
     sql(f"UPDATE pull_requests SET next_poll_at=now() WHERE number={n}")
     until(lambda: current(run)["status"] == "blocked", 60, "the closed pull request")
     assert current(run)["progress"] == f"#{n} was closed without merging. Reply here to go on with it."
+
+    # A flag DEV reports fixed in a mini-sprint closes with the merge, not before. Where a part is left it stays.
+    def mini(name, says=""):
+        flag = request(path + "/flags", {"title": name, "body": "Seen in the totals."})
+        run = request(path + "/runs", {"kind": "build", "prompt": "Add a note WRITE " + json.dumps({name + ".txt": "n\n"}) + says, "selection": codex,
+                                       "reviewer": claude, "planner": codex, "feature_id": card})
+        stage(run, "merging")
+        sql(f"""UPDATE flags SET reported='fixed' WHERE id='{flag['id']}';
+            INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,title)
+            VALUES('{run['id']}','{project['id']}','DEV','flag','{flag['id']}','reported','{name}')""")
+        n = until(lambda: watch(run), what="its pull request")["number"]
+        until(lambda: watch(run)["checks"]["state"] == "green", what="green")
+        assert sql(f"SELECT resolved FROM flags WHERE id='{flag['id']}'") == "f"
+        allow(n)
+        done = finished(run)
+        assert "conclude" not in steps(run) and done["delivery"]["stage"] == "concluded", steps(run)
+        return n, sql(f"SELECT resolved,coalesce(reported,''),body FROM flags WHERE id='{flag['id']}'")
+
+    card = request(path + "/features", {"title": "Totals", "status": "in_progress", "criteria": "Adds."})["id"]
+    n, flag = mini("Totals subtract")
+    assert flag.startswith("t||") and flag.endswith(f"Resolved: It is on the default branch, merged as pull request #{n}."), flag
+    _, flag = mini("Totals subtract again", " REV_LEFT")
+    assert flag.startswith("f|fixed|"), flag
+    print("✓ The merge of a mini-sprint closes the flags DEV reported fixed, unless a part is left.", flush=True)
     request(path + "/merge-settings", {"merge_deploys": False})
     print("✓ Where merging deploys to a server, not even the launch allows it: it waits for the click, also after a restart."
           " A file that moved meanwhile is reviewed and used again. A closed one asks.", flush=True)
@@ -431,7 +458,7 @@ def exercise(h, project, fresh):
     back = sprint(unit("Back note", write={"back.txt": "b\n"}), unit("Back other", write={"back2.txt": "b\n"}), says="VERIFY_STAY:back", lane=2)
     until(lambda: started("late") and started("back"), deadline - time.monotonic(), "both verifications")
     assert sql(f"""SELECT count(DISTINCT parent_run),count(DISTINCT lane) FROM runs
-                   WHERE parent_run IN ('{late['id']}','{back['id']}') AND step='verify'
+                   WHERE parent_run IN ('{late['id']}','{back['id']}') AND step='review'
                      AND seat='REV' AND status='running'""") == "2|2"
     assert all(request(f"runs/{r['id']}/merges")["allowed"] for r in (late, back))
     request(path + "/merge-settings", {"merge_deploys": True})
@@ -495,7 +522,7 @@ def exercise(h, project, fresh):
     assert told("CODEX_HOME", since, "Use blue everywhere.", "Colour note\n"), "DEV of the later unit"
     reviews = told("CLAUDE_CONFIG_DIR", "Use blue everywhere.", "accepted_updates_in_order")
     assert sum("Role REV. Fresh independent review." in p for p in reviews) == 3, "REV of both units and of the whole"
-    assert sum("Role REV. Verification." in p for p in reviews) == 1, "REV verifying the whole"
+    assert sum("sc check help says how" in p for p in reviews) == 1, "REV trying the whole"
     # Landed is done, whatever its row says yet.
     sql(f"UPDATE work_items SET state='active' WHERE run_id='{run['id']}' AND unit=1")
     request("runs/" + run["id"] + "/skip", {"unit": 1}, status=409)
@@ -511,7 +538,7 @@ def exercise(h, project, fresh):
     again = done["delivery"]["rounds"][1]
     assert again["sync"] == {"answered": True} and again["verdict"] == "approved", again
     order = steps(run)
-    assert order.count("review") == 2 and order.count("verify") == 1, order
+    assert order.count("review") == 2 and "repair" not in order, order
     seen = told("CLAUDE_CONFIG_DIR", "The person answered a question after your approval")
     assert len(seen) == 1 and "Green after all." in seen[0], len(seen)
     assert sql(f"SELECT place FROM question_answers WHERE '{qid}'=ANY(questions)") == "read"
@@ -595,11 +622,11 @@ def exercise(h, project, fresh):
 
     row = finished(sprint(unit("Asked", "YOLO_ASK", write={"y1.txt": "y\n"}), unit("Told", "YOLO_ASK", write={"y2.txt": "y\n"}),
                           yolo=True), 90)
-    assert "liberties" not in h.sql(
-        f"SELECT string_agg(step,',') FROM runs WHERE parent_run IN (SELECT unit_run FROM work_items WHERE run_id='{row['id']}')")
+    assert h.sql(f"""SELECT count(*) FROM runs WHERE step='review' AND marks ? 'liberties'
+                     AND parent_run IN (SELECT unit_run FROM work_items WHERE run_id='{row['id']}')""") == "0"
     taken = row["delivery"]["liberties"]
     assert taken["checked"] and sorted(i["by"][:6] for i in taken["items"] if i["by"].startswith("Unit")) == ["Unit 1", "Unit 2"], taken
-    print("✓ In YOLO one check lists the liberties of every unit.", flush=True)
+    print("✓ In YOLO the review of the whole lists the liberties of every unit.", flush=True)
 
     for line in calls.read_text().splitlines():
         assert any(rule.fullmatch(line) for rule in draft_pr.ALLOWED), line

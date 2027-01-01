@@ -124,7 +124,10 @@ try {
   assert.equal(await draft.inputValue(), 'Keep this draft')
   await api(local, 'preferences', {theme:'Light'})
   await phone.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
+  // Only activity reaches the phone until its read is held: a refresh cancels a read that has no answer yet.
+  await clients[1].pushes.hold()
   const releaseActivity = await hold(phone, '/activity', () => steer('Include tax in private samples'))
+  clients[1].pushes.release()
   await phone.getByLabel('Accepted by Codex', { exact: true }).nth(1).waitFor()
   for (const c of clients.slice(2)) assert.deepEqual(c.frames, [])
   await api(local, base + '/docs', {title:'Published calculation',kind:'doc',body:'Shared notes'})

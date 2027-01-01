@@ -5,8 +5,9 @@
 //! What counts comes from what the server already knows (`Known`) and from
 //! forms that cannot mean anything else, such as a tailnet name. A bare name
 //! never counts by itself, only in a path, a login or an address. Every
-//! detail has a stand-in that looks like a real example, and none of the
-//! stand-ins counts as a detail.
+//! detail has a stand-in in the one form for made-up data (`made_up`), which
+//! never counts as a detail.
+use crate::made_up;
 use sqlx::PgPool;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -66,18 +67,19 @@ impl StandIns {
         })
     }
 
-    fn person(&mut self, name: &str) -> String {
-        match self.number("person", name) {
-            1 => "you".into(),
-            n => format!("you{n}"),
+    fn nth(&mut self, family: &'static str, value: &str, stem: &str) -> String {
+        match self.number(family, value) {
+            1 => stem.into(),
+            n => format!("{stem}-{n}"),
         }
     }
 
+    fn person(&mut self, name: &str) -> String {
+        self.nth("person", name, "example")
+    }
+
     fn server(&mut self, name: &str) -> String {
-        match self.number("server", name) {
-            1 => "my-server".into(),
-            n => format!("my-server-{n}"),
-        }
+        self.nth("server", name, "server") + ".example"
     }
 
     fn address(&mut self, ip: IpAddr) -> String {
@@ -90,143 +92,6 @@ impl StandIns {
     }
 }
 
-/// Account names that say nothing about anyone: examples, and the users that
-/// systems, images and CI make.
-const NOBODY: &[&str] = &[
-    "admin",
-    "administrator",
-    "agent",
-    "all users",
-    "app",
-    "appuser",
-    "arch",
-    "azureuser",
-    "bar",
-    "baz",
-    "build",
-    "builder",
-    "centos",
-    "ci",
-    "circleci",
-    "codespace",
-    "coder",
-    "container",
-    "containeradministrator",
-    "containeruser",
-    "debian",
-    "default",
-    "default user",
-    "deploy",
-    "deployer",
-    "dev",
-    "developer",
-    "devuser",
-    "docker",
-    "ec2-user",
-    "fedora",
-    "fixture",
-    "foo",
-    "git",
-    "gitpod",
-    "guest",
-    "home",
-    "jenkins",
-    "jovyan",
-    "linuxbrew",
-    "me",
-    "myname",
-    "myuser",
-    "name",
-    "node",
-    "nonroot",
-    "op",
-    "opc",
-    "operator",
-    "owner",
-    "pi",
-    "public",
-    "root",
-    "runner",
-    "runneradmin",
-    "sandbox",
-    "sf-test",
-    "shared",
-    "somebody",
-    "someone",
-    "steam",
-    "test",
-    "tester",
-    "testuser",
-    "travis",
-    "ubuntu",
-    "user",
-    "username",
-    "vagrant",
-    "vscode",
-    "www-data",
-];
-/// People in everyone's examples, unless this server has that account.
-const EXAMPLES: &[&str] = &[
-    "alice", "bob", "carol", "dave", "eve", "jane", "janedoe", "jdoe", "joe", "john", "johndoe",
-    "mallory",
-];
-/// Host names that say nothing, also behind an `@` or in a URL.
-const NOWHERE: &[&str] = &[
-    "alpha",
-    "api",
-    "app",
-    "archlinux",
-    "beta",
-    "box",
-    "build",
-    "builder",
-    "ci",
-    "container",
-    "database",
-    "db",
-    "debian",
-    "desktop",
-    "dev",
-    "docker",
-    "example",
-    "fedora",
-    "gateway",
-    "github",
-    "gitlab",
-    "home",
-    "host",
-    "hostname",
-    "ip",
-    "laptop",
-    "latest",
-    "linux",
-    "local",
-    "localhost",
-    "mac",
-    "machine",
-    "main",
-    "my-server",
-    "myserver",
-    "mysql",
-    "next",
-    "office",
-    "pc",
-    "postgres",
-    "proxy",
-    "raspberrypi",
-    "redis",
-    "router",
-    "runner",
-    "server",
-    "stable",
-    "subfloornext",
-    "test",
-    "ubuntu",
-    "vm",
-    "web",
-    "windows",
-    "www",
-];
 /// What a home folder holds. After `/home/<name>/` it tells a path from a
 /// page of a web app.
 const INSIDE: &[&str] = &[
@@ -260,116 +125,13 @@ const INSIDE: &[&str] = &[
     "workspace",
     "workspaces",
 ];
-const MADE_UP: &[&str] = &[
-    "changeme",
-    "dummy",
-    "example",
-    "fake",
-    "placeholder",
-    "sample",
-    "xxxx",
-    "your",
-];
-
-fn numbered(name: &str, stem: &str) -> bool {
-    name.strip_prefix(stem).is_some_and(|n| {
-        n.trim_start_matches('-')
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-    })
-}
-
-fn made_up(name: &str) -> bool {
-    MADE_UP.iter().any(|w| name.contains(w))
-}
-
-fn nobody(name: &str) -> bool {
-    NOBODY.contains(&name) || numbered(name, "you") || numbered(name, "user") || made_up(name)
-}
-
-fn nowhere(name: &str) -> bool {
-    NOWHERE.contains(&name) || numbered(name, "my-server") || made_up(name)
-}
-
-fn made_up_tailnet(name: &str) -> bool {
-    made_up(name)
-        || name.len() == 1
-        || name.contains("tailnet")
-        || [
-            "another",
-            "bar",
-            "domain",
-            "evil",
-            "foo",
-            "name",
-            "other",
-            "tail0",
-            "tail0000",
-            "tail1234",
-            "tail12345",
-            "test",
-        ]
-        .contains(&name)
-}
-
-/// An address nobody can be reached at, or one meant to be public.
-fn public_mail(mail: &str) -> bool {
-    let Some((name, domain)) = mail.split_once('@') else {
-        return true;
-    };
-    let ends = |tail: &str| domain == tail || domain.ends_with(&format!(".{tail}"));
-    matches!(name, "noreply" | "no-reply" | "donotreply")
-        || domain.contains("noreply")
-        || [
-            "example",
-            "test",
-            "invalid",
-            "localhost",
-            "example.com",
-            "example.net",
-            "example.org",
-        ]
-        .iter()
-        .any(|tail| ends(tail))
-}
-
-/// An address that is an example, belongs to every computer or names a
-/// whole network.
-fn anyones(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, _, d] = v4.octets();
-            v4.is_loopback()
-                || v4.is_unspecified()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                // A computer's own bridges, the same everywhere.
-                || (v4.is_private() && d == 1)
-                || (a, b) == (172, 17)
-        }
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || (s[0] == 0x2001 && s[1] == 0xdb8)
-                || s[..7] == [0xfe80, 0, 0, 0, 0, 0, 0]
-        }
-    }
-}
 
 /// In Tailscale's ranges, and not one of its fixed or usual example addresses.
 fn tailnet(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
-            o[0] == 100
-                && (64..128).contains(&o[1])
-                && o[1..3] != [64, 0]
-                && o[1..3] != [127, 255]
-                && o != [100, 100, 100, 100]
-                && o != [100, 101, 102, 103]
-                && !(o[2] <= 1 && o[3] <= 9)
+            o[0] == 100 && (64..128).contains(&o[1]) && !made_up::tailnet_address(o)
         }
         IpAddr::V6(v6) => {
             let s = v6.segments();
@@ -532,10 +294,7 @@ impl Found<'_> {
                 {
                     continue;
                 }
-                let stand_in = match self.names.number("email", mail) {
-                    1 => "you@example.com".into(),
-                    n => format!("you{n}@example.com"),
-                };
+                let stand_in = self.names.nth("email", mail, "example") + "@example.com";
                 self.add(EMAIL, range, mail.clone(), stand_in);
             }
         }
@@ -550,7 +309,7 @@ impl Found<'_> {
         }
         let stand_in = if start < range.start {
             let user = &self.lower[start..range.start - 1];
-            if nobody(user) {
+            if made_up::nobody(user) {
                 format!("{}@{stand_in}", &self.text[start..range.start - 1])
             } else {
                 format!("{}@{stand_in}", self.names.person(user))
@@ -573,14 +332,11 @@ impl Found<'_> {
             let name = self.lower[head..at].trim_start_matches(['.', '-']);
             let start = at - name.len();
             let last = name.rsplit('.').next().unwrap_or_default();
-            if last.is_empty() || made_up_tailnet(last) || !ends(self.text, end) {
+            if last.is_empty() || made_up::tailnet(last) || !ends(self.text, end) {
                 continue;
             }
             let stand_in = match name.split_once('.') {
-                Some((machine, _)) => {
-                    let server = self.names.server(machine);
-                    format!("{server}.example{DOMAIN}")
-                }
+                Some((machine, _)) => self.names.server(machine) + DOMAIN,
                 None => format!("example{DOMAIN}"),
             };
             self.host(start..end, stand_in, MACHINE);
@@ -592,7 +348,7 @@ impl Found<'_> {
                     && ends(self.text, range.end)
                     && self.free(&range)
                 {
-                    self.add(MACHINE, range, tailnet.clone(), "my-tailnet".into());
+                    self.add(MACHINE, range, tailnet.clone(), "example".into());
                 }
             }
         }
@@ -612,7 +368,7 @@ impl Found<'_> {
         }
         // The same as one name, as some tools call their folders.
         for account in &self.known.accounts {
-            if nobody(account) {
+            if made_up::nobody(account) {
                 continue;
             }
             for root in ["-home-", "-users-"] {
@@ -672,11 +428,11 @@ impl Found<'_> {
             name = plain;
         }
         let account = name.to_lowercase();
-        if account.is_empty() || nobody(&account) {
+        if account.is_empty() || made_up::nobody(&account) {
             return;
         }
         if !self.known.accounts.contains(&account) {
-            if EXAMPLES.contains(&account.as_str()) {
+            if made_up::someone(&account) {
                 return;
             }
             // An unknown name counts only where this must be a folder.
@@ -733,7 +489,7 @@ impl Found<'_> {
             };
             let start = word.as_ptr() as usize - self.text.as_ptr() as usize;
             let range = start..start + word.len();
-            let known = self.known.addresses.contains(&ip) && !anyones(ip);
+            let known = self.known.addresses.contains(&ip) && !made_up::address(ip);
             let around = (before(self.text, start), after(self.text, range.end));
             let emphasis = around == (Some('_'), Some('_'));
             let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -766,7 +522,7 @@ impl Found<'_> {
 
     fn hosts(&mut self) {
         for host in &self.known.hosts {
-            if nowhere(host) {
+            if made_up::nowhere(host) {
                 continue;
             }
             for (at, _) in self.lower.match_indices(host.as_str()) {
@@ -785,10 +541,7 @@ impl Found<'_> {
                     || self.text[..at].ends_with("://")
                     || login(self.text, at).is_some();
                 if address {
-                    let mut stand_in = self.names.server(host);
-                    if host.contains('.') {
-                        stand_in += ".example.com";
-                    }
+                    let stand_in = self.names.server(host);
                     self.host(at..end, stand_in, MACHINE);
                 }
             }
@@ -872,7 +625,7 @@ impl Known {
             if let Some((_, tailnet)) = domain.rsplit_once('.')
                 // One plain word is too common to count alone.
                 && tailnet.contains(|c: char| c == '-' || c.is_ascii_digit())
-                && !made_up_tailnet(tailnet)
+                && !made_up::tailnet(tailnet)
             {
                 self.tailnets.push(tailnet.to_owned());
             }
@@ -924,7 +677,7 @@ impl Known {
         known.emails = people
             .iter()
             .map(|mail| mail.to_ascii_lowercase())
-            .filter(|mail| !public_mail(mail))
+            .filter(|mail| !made_up::mail(mail))
             .collect();
         for list in [&mut known.emails, &mut known.hosts, &mut known.tailnets] {
             // The longest first: one name can begin with another.
@@ -937,4 +690,4 @@ impl Known {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

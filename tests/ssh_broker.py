@@ -505,10 +505,11 @@ def confined(h, project, home, go):
         for path in files:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if not path.exists():
-                path.write_text("https://someone:" + "fixture-password" + "@git.example.test\n")
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            closed = probe.getsockname()[1]
+                path.write_text("https://example:example0000@git.example.test\n")
+        # Kept to the end: a port given free again can become another suite's server.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        closed = probe.getsockname()[1]
         script = f"""python3 -I - <<'PY'
 import os, socket
 def tries(p):

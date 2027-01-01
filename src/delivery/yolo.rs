@@ -1,10 +1,9 @@
 //! YOLO: a sprint or mini-sprint the person launched to be delivered without
 //! stopping to discuss. Every model step is told to decide open points itself
 //! and to declare each choice as a liberty; the host stores them per step.
-//! Before the work settles, one cheap read-only step on the project's Quick
-//! fix REV preset checks the declared liberties against the final diff, and
-//! the person sees one "Liberties taken" section. A sprint with one branch
-//! checks what its units declared together with its own, once.
+//! REV marks the declared liberties against the diff in its review, and the
+//! person sees one "Liberties taken" section. A sprint with one branch marks
+//! what its units declared together with its own, once.
 //!
 //! Reviewed work without YOLO marks the same way the choices a step made
 //! after the person missed its question (`questions::after_step`). No check runs
@@ -44,10 +43,8 @@ pub(crate) const OFFER: &str = "A sprint or mini-sprint can run in YOLO: the tea
 /// Liberties per step, and the size of each field, the host keeps.
 const PER_STEP: usize = 20;
 const FIELD: usize = 400;
-/// What the check step reads: at most this many liberties, and this much of
-/// the final diff inline (the whole patch is in changes.patch).
+/// REV marks at most this many liberties.
 const CHECKED: usize = 40;
-const INLINE_DIFF: usize = 48 * 1024;
 const UNDECLARED: usize = 10;
 
 /// Whether this run, an envelope or one of its steps, is YOLO work. False
@@ -177,12 +174,24 @@ pub(crate) struct Item {
     pub(crate) note: String,
 }
 
+/// Why some are not checked.
+pub(super) const ENDED: &str = "The work ended before REV checked them.";
+const UNCHECKED: &str = "unchecked";
+const UNDECLARED_MARK: &str = "undeclared";
+
+impl Item {
+    /// A step declared it: neither the host nor REV added it.
+    fn declared(&self) -> bool {
+        !matches!(self.mark.as_str(), "host" | UNDECLARED_MARK)
+    }
+}
+
 /// The work's liberties, as the person sees them at the end.
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Report {
-    /// The check ran and its answer was used.
+    /// REV marked every one it was shown.
     pub(crate) checked: bool,
-    /// Why the check did not run, in a line.
+    /// Why it did not, in a line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) skipped: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -190,9 +199,10 @@ pub(crate) struct Report {
     pub(crate) items: Vec<Item>,
 }
 
-/// What the check step marks with `sc liberties`.
-#[derive(Serialize, Deserialize)]
-struct Verdicts {
+/// What REV marks beside its review with `sc liberties`. `sc review approve`
+/// is refused while one is open (`review::judgment`).
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Verdicts {
     /// One for each declared liberty, by number.
     items: Vec<Option<Verdict>>,
     undeclared: Vec<Liberty>,
@@ -211,6 +221,7 @@ impl Mark for Verdicts {
 sc liberties missing NUMBER "NOTE"     it does not
 sc liberties undeclared "WHAT" --where FILE --why "WHY"
 Mark every declared liberty. Marking one again replaces it."#;
+    const BESIDE: bool = true;
 
     fn take(&mut self, args: &mut Args) -> Result<String, String> {
         match args.text("what to mark")?.as_str() {
@@ -220,7 +231,7 @@ Mark every declared liberty. Marking one again replaces it."#;
                     mark: if word == "missing" { "not_found" } else { word }.into(),
                     note: field(args.next(), "the note")?,
                 });
-                Ok(self.missing().unwrap_or("All are marked.".into()))
+                Ok(self.open().unwrap_or("All are marked.".into()))
             }
             "undeclared" => {
                 let place = field(args.option("where")?, "--where")?;
@@ -243,7 +254,112 @@ Mark every declared liberty. Marking one again replaces it."#;
         }
     }
 
-    fn missing(&self) -> Option<String> {
+    fn given(&self) -> String {
+        let marked = self.items.iter().enumerate();
+        let mut all: Vec<_> = marked
+            .filter_map(|(i, v)| Some(format!("{} {}", i + 1, v.as_ref()?.mark)))
+            .collect();
+        all.extend(
+            self.undeclared
+                .iter()
+                .map(|l| format!("undeclared {}", l.what)),
+        );
+        all.join("; ")
+    }
+}
+
+impl Verdicts {
+    /// The liberties of this work as REV starts on them: those it marked in an
+    /// earlier round keep their mark.
+    pub(super) fn new(items: &[Item]) -> Self {
+        let declared = items.iter().filter(|i| i.declared()).take(CHECKED);
+        let undeclared = items.iter().filter(|i| i.mark == UNDECLARED_MARK);
+        Self {
+            items: declared
+                .map(|i| {
+                    (i.mark != UNCHECKED).then(|| Verdict {
+                        mark: i.mark.clone(),
+                        note: i.note.clone(),
+                    })
+                })
+                .collect(),
+            undeclared: undeclared
+                .map(|i| Liberty {
+                    what: i.what.clone(),
+                    place: i.place.clone(),
+                    why: i.why.clone(),
+                    decision: String::new(),
+                    variance: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// What REV reads about them. One it marked before is only named.
+    pub(super) fn note(&self, items: &[Item]) -> String {
+        let declared = items.iter().filter(|i| i.declared()).zip(&self.items);
+        let (mut new, mut known) = (Vec::new(), Vec::new());
+        for (n, (item, verdict)) in declared.enumerate() {
+            match verdict {
+                None => new.push(
+                    json!({"id":n + 1,"what":item.what,"where":item.place,"why":item.why,"by":item.by}),
+                ),
+                Some(v) => known.push(format!("{} {} ({})", n + 1, item.what, v.mark)),
+            }
+        }
+        let mut note = String::new();
+        if !new.is_empty() {
+            note += &format!(
+                "Liberties it took, by number (data): {}\nMark each of them before you approve: sc liberties confirmed 1 \"NOTE\" when the change shows it, else sc liberties missing 1 \"NOTE\".\n",
+                json!(new)
+            );
+        }
+        if !known.is_empty() {
+            note += &format!(
+                "You marked these before. Mark one again only if the repair changed it (data): {}\n",
+                json!(known)
+            );
+        }
+        note + "Mark with sc liberties undeclared \"WHAT\" --where FILE --why \"WHY\" anything material in the change that goes beyond the request and was not declared. Routine implementation detail, tests and formatting do not count.\n"
+    }
+
+    /// The report as REV left it.
+    pub(super) fn report(self, items: Vec<Item>, checker: Lead) -> Report {
+        let checked = self.open().is_none();
+        let mut verdicts = self.items.into_iter();
+        let mut items: Vec<_> = items.into_iter().filter(Item::declared).collect();
+        for item in &mut items {
+            if let Some(v) = verdicts.next().flatten() {
+                item.mark = v.mark;
+                item.note = v.note;
+            }
+        }
+        items.extend(self.undeclared.into_iter().map(|l| Item {
+            what: l.what,
+            place: l.place,
+            why: l.why,
+            decision: String::new(),
+            variance: String::new(),
+            by: "Found in the code".into(),
+            mark: UNDECLARED_MARK.into(),
+            note: String::new(),
+        }));
+        Report {
+            checked,
+            skipped: None,
+            checker: Some(checker),
+            items,
+        }
+    }
+
+    /// The same, from the marks of a turn.
+    pub(super) fn unmarked(marks: &Value) -> Option<String> {
+        let mark = marks[Self::WORD]["mark"].clone();
+        serde_json::from_value::<Self>(mark).ok()?.open()
+    }
+
+    /// Which declared ones are not marked yet.
+    pub(super) fn open(&self) -> Option<String> {
         let items = self.items.iter().enumerate();
         let open: Vec<_> = items
             .filter(|(_, v)| v.is_none())
@@ -255,10 +371,6 @@ Mark every declared liberty. Marking one again replaces it."#;
                 open.join(", ")
             )
         })
-    }
-
-    fn whole(&self) -> bool {
-        !self.items.is_empty() && self.missing().is_none()
     }
 }
 
@@ -277,9 +389,10 @@ impl Plan {
         if self.yolo { GUIDANCE } else { "" }
     }
 
-    /// The check is the last step before YOLO work settles or concludes.
-    pub(crate) fn liberty_due(&self) -> bool {
-        self.yolo && self.liberties.is_none() && !self.rounds.is_empty() && !self.lands()
+    /// Whether REV marks the liberties: those of a unit that lands on its
+    /// sprint's branch are marked in the review of the whole.
+    pub(super) fn marks_liberties(&self) -> bool {
+        self.yolo && !self.lands()
     }
 
     /// Liberties the host took for the person: review check-ins continued.
@@ -356,27 +469,42 @@ async fn declared<'e>(db: impl sqlx::PgExecutor<'e>, run: Uuid) -> sqlx::Result<
                 decision: l.decision,
                 variance: l.variance,
                 by: by.clone(),
-                mark: "unchecked".into(),
+                mark: UNCHECKED.into(),
                 note: String::new(),
             })
         })
         .collect())
 }
 
-/// The report without a check: the work ended, or the person stopped it,
-/// before the check could run.
-pub(super) async fn unchecked<'e>(
+/// Everything taken so far, with the marks REV gave. `why`: what to say where
+/// it did not get to them.
+pub(super) async fn listed<'e>(
     db: impl sqlx::PgExecutor<'e>,
     run: Uuid,
     plan: &Plan,
     why: &str,
 ) -> sqlx::Result<Report> {
     let mut items = declared(db, run).await?;
+    // PLN's conclusion comes after the last review.
+    let after = step_label("conclude", None, None);
+    items.retain(|i| i.by != after);
+    let marked = plan.liberties.as_ref();
+    let known = marked.map_or(&[][..], |r| &r.items);
+    for item in &mut items {
+        let same = |k: &&Item| k.declared() && k.what == item.what && k.by == item.by;
+        if let Some(k) = known.iter().find(same) {
+            item.mark = k.mark.clone();
+            item.note = k.note.clone();
+        }
+    }
+    let found = known.iter().filter(|i| i.mark == UNDECLARED_MARK);
+    items.extend(found.cloned());
     items.extend(plan.host_items());
+    let checked = marked.is_some_and(|r| r.checked) && items.iter().all(|i| i.mark != UNCHECKED);
     Ok(Report {
-        checked: false,
-        skipped: Some(why.into()),
-        checker: None,
+        checked,
+        skipped: (!checked).then(|| why.into()),
+        checker: marked.and_then(|r| r.checker.clone()),
         items,
     })
 }
@@ -413,199 +541,6 @@ impl Sprint<'_> {
                 .await?;
         }
         Ok(())
-    }
-
-    async fn declared(&self) -> Result<Vec<Item>> {
-        Ok(declared(&self.app.db, self.id).await?)
-    }
-
-    /// The report without a check, for work that ended before one could run.
-    pub(super) async fn unchecked_report(&self, why: &str) -> Result<Report> {
-        Ok(unchecked(&self.app.db, self.id, &self.plan, why).await?)
-    }
-
-    /// The check step: one read-only turn on the Quick fix REV preset. Any
-    /// failure, a usage limit included, leaves a report that says the check
-    /// did not run; it never stops the delivery.
-    pub(super) async fn liberty_step(
-        &mut self,
-        job: &mut Job,
-        stop: &mut watch::Receiver<bool>,
-    ) -> Result<()> {
-        self.save(
-            "liberties",
-            "Checking the liberties taken against the code",
-            None,
-        )
-        .await?;
-        let declared = self.declared().await?;
-        let report = match self.check(job, &declared, stop).await {
-            Ok(report) => report,
-            Err(error) => {
-                let reason = crate::vault::scrub::scrub_owned(format!("{error:#}"));
-                let line: String = reason
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(200)
-                    .collect();
-                self.unchecked_report(&format!("The check did not run: {line}"))
-                    .await?
-            }
-        };
-        // The step's model turn is over: a limit after this point is no
-        // reason to pause the work.
-        self.at = None;
-        self.plan.liberties = Some(report);
-        self.save("liberties", "Liberties checked", None).await
-    }
-
-    /// The checker: the person's Quick fix REV preset, else the reviewer or
-    /// the first default model behind it that can work now.
-    async fn checker(&self, job: &Job) -> Result<Lead> {
-        let project = sqlx::query_scalar::<_, Uuid>(
-            "SELECT c.project_id FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
-        )
-        .bind(self.id)
-        .fetch_one(&self.app.db)
-        .await?;
-        let saved = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM effective_presets WHERE project_id=$1 AND login=$2
-               AND role='REV' AND workload='quick')",
-        )
-        .bind(project)
-        .bind(self.login)
-        .fetch_one(&self.app.db)
-        .await?;
-        if saved {
-            let mut tx = self.app.db.begin().await?;
-            let quick = models::Selection::preset("quick");
-            let chosen = models::select(
-                self.app,
-                &mut tx,
-                project,
-                self.login,
-                "REV",
-                None,
-                Some(&quick),
-            )
-            .await;
-            tx.rollback().await?;
-            if let Ok((lead, _, _)) = chosen
-                && self.plan.limited(&lead).is_none()
-                && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), &lead)
-                    .await
-            {
-                return Ok(lead);
-            }
-        }
-        let behind = self.plan.fallback.iter().flat_map(|f| f.leads());
-        for lead in std::iter::once(&self.plan.reviewer).chain(behind) {
-            if self.plan.limited(lead).is_none()
-                && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), lead)
-                    .await
-            {
-                return Ok(lead.clone());
-            }
-        }
-        Ok(self.plan.reviewer.clone())
-    }
-
-    async fn check(
-        &mut self,
-        job: &mut Job,
-        declared: &[Item],
-        stop: &mut watch::Receiver<bool>,
-    ) -> Result<Report> {
-        let last = self
-            .plan
-            .rounds
-            .len()
-            .checked_sub(1)
-            .context("Nothing to check.")?;
-        let candidate = self.saved_candidate(last).await?;
-        let lead = self.checker(job).await?;
-        select(self, job, "review", lead.clone()).await?;
-        let claimed: Vec<_> = declared
-            .iter()
-            .take(CHECKED)
-            .enumerate()
-            .map(|(i, l)| json!({"id":i + 1,"what":l.what,"where":l.place,"why":l.why,"by":l.by}))
-            .collect();
-        let diff = if candidate.diff.len() <= INLINE_DIFF {
-            candidate.diff.clone()
-        } else {
-            let keep = candidate.diff.floor_char_boundary(INLINE_DIFF);
-            format!(
-                "{}\n… [clipped at 48 KiB of {} KiB; read changes.patch for the rest]",
-                &candidate.diff[..keep],
-                candidate.diff.len() / 1024
-            )
-        };
-        job.prompt = format!(
-            r#"Subfloor. Role REV. Liberty check.
-{bounds}
-{records}{research}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one by its id: sc liberties confirmed 1 "NOTE" when the final change shows it, else sc liberties missing 1 "NOTE". Then mark with sc liberties undeclared "WHAT" --where FILE --why "WHY" anything material in the change that goes beyond the request and was not declared. Routine implementation detail, tests and formatting do not count. One pass is enough.
-Request: {request}
-Declared liberties: {claimed}
-Final change from base {base} (complete in changes.patch, code in candidate/):
-{diff}
-End your turn with a line on what you found."#,
-            bounds = bounds(job),
-            // The project records tool comes with the step: say how to use it.
-            records = if self.records {
-                crate::records::READ_GUIDANCE
-            } else {
-                ""
-            },
-            research = crate::research::GUIDANCE,
-            request = json!(self.request.chars().take(4096).collect::<String>()),
-            claimed = json!(claimed),
-            base = candidate.base,
-        );
-        self.begin(job, "REV", None, "liberties", last, None)
-            .await?;
-        let turn = marked::Turn {
-            seat: "REV",
-            usage: "liberties",
-            again: 0,
-            candidate: &candidate,
-            repair: None,
-            round: None,
-            reason: None,
-            accept: None,
-        };
-        let mark = Verdicts {
-            items: vec![None; claimed.len()],
-            undeclared: Vec::new(),
-        };
-        let done = Box::pin(self.marked(job, &turn, mark, stop)).await?;
-        let (_, verdicts, lead) = done
-            .filter(|(_, v, _)| v.missing().is_none())
-            .context("REV did not mark every liberty.")?;
-        let mut items: Vec<Item> = declared.to_vec();
-        for (item, v) in items.iter_mut().zip(verdicts.items.into_iter().flatten()) {
-            item.mark = v.mark;
-            item.note = v.note;
-        }
-        items.extend(verdicts.undeclared.into_iter().map(|l| Item {
-            what: l.what,
-            place: l.place,
-            why: l.why,
-            decision: String::new(),
-            variance: String::new(),
-            by: "Found in the code".into(),
-            mark: "undeclared".into(),
-            note: String::new(),
-        }));
-        items.extend(self.plan.host_items());
-        Ok(Report {
-            checked: true,
-            skipped: None,
-            checker: Some(lead),
-            items,
-        })
     }
 }
 
@@ -653,7 +588,32 @@ mod tests {
                 .contains("liberty 2")
         );
         mark(&mut check, &["missing", "2", "No such file"]).unwrap();
-        assert!(check.missing().is_none());
+        assert!(check.open().is_none());
         assert_eq!(check.items[1].as_ref().unwrap().mark, "not_found");
+        mark(&mut check, &["undeclared", "A new log"]).unwrap();
+
+        // The next round keeps the marks and shows only what is new.
+        let item = |what: &str| Item {
+            what: what.into(),
+            place: String::new(),
+            why: String::new(),
+            decision: String::new(),
+            variance: String::new(),
+            by: "DEV".into(),
+            mark: UNCHECKED.into(),
+            note: String::new(),
+        };
+        let lead = Lead {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let mut done = check.report(vec![item("One"), item("Two")], lead);
+        assert!(done.checked && done.items.len() == 3);
+        done.items.push(item("Three"));
+        let next = Verdicts::new(&done.items);
+        assert!(next.open().unwrap().contains("liberty 3"));
+        let note = next.note(&done.items);
+        assert!(note.contains(r#""what":"Three""#) && note.contains("2 Two (not_found)"));
     }
 }

@@ -42,6 +42,40 @@ else
     emit limit packages
 fi
 
+# Seconds since the boot. What only runs then is no finding yet.
+uptime=$(sed 's/[. ].*//' "$R/proc/uptime" 2>/dev/null)
+[ -z "$uptime" ] || emit uptime "$uptime"
+
+# Of the running services, those the system starts on demand: for a bus name or
+# a socket or timer, with files from its own folder only. Names the
+# packages those are from.
+on_demand() {
+    systemctl show $(printf '%s\n' "$running" | awk '{ print $1 }') -p Id -p FragmentPath \
+        -p DropInPaths -p UnitFileState -p TriggeredBy -p BusName 2>/dev/null |
+        enabled="$enabled" awk '
+            BEGIN { RS = ""; FS = "\n"; n = split(ENVIRON["enabled"], rows, "\n")
+                    for (i = 1; i <= n; i++) { split(rows[i], row, " "); on[row[1]] = 1 } }
+            { split("", v); for (i = 1; i <= NF; i++) { at = index($i, "="); v[substr($i, 1, at - 1)] = substr($i, at + 1) }
+              demand = v["UnitFileState"] ~ /^(static|indirect)$/ && v["BusName"] v["TriggeredBy"] != ""
+              n = split(v["TriggeredBy"], by, " "); for (i = 1; i <= n; i++) if (by[i] in on) demand = 1
+              files = v["FragmentPath"] " " v["DropInPaths"]
+              other = files; gsub(/(\/usr)?\/lib\/systemd\/system\/[^ ]+/, "", other)
+              if (demand && v["Id"] != "" && v["FragmentPath"] != "" && other !~ /[^ ]/) print v["Id"], files }' |
+        while read -r unit files; do
+            packages=""
+            for file in $files; do
+                if has pacman; then from=$(pacman -Qqo "$file" 2>/dev/null)
+                elif has dpkg-query; then
+                    from=$(dpkg-query -S "$file" 2>/dev/null || dpkg-query -S "${file#/usr}" 2>/dev/null)
+                    from=${from%%:*}
+                else from=$(rpm -qf --qf '%{NAME}' "$file" 2>/dev/null) || from=""; fi
+                [ -n "$from" ] || continue 2
+                packages="$packages $from"
+            done
+            emit demand "$unit$packages"
+        done
+}
+
 # A graphical login must be this account's actual auto-login session,
 # not just a running display manager or a successful SSH command.
 desktop() {
@@ -60,6 +94,7 @@ if has systemctl; then
     running=$(systemctl list-units --no-legend --no-pager --plain --type=service --state=running 2>/dev/null) || exit 1
     echo "$enabled" | awk 'NF { print "unit\t" $1 " enabled" }'
     echo "$running" | awk 'NF { print "unit\t" $1 " running" }'
+    on_demand
     # A user service can survive the end of the command that started it.
     runtime="$R/run/user/$(id -u)"
     if [ -S "$runtime/bus" ]; then
@@ -69,7 +104,10 @@ if has systemctl; then
     echo "$enabled" | grep -Eq '^tailscaled\.service[[:space:]]+enabled' && emit access startup
     if [ -L "$R/etc/systemd/system/display-manager.service" ] ||
         printf '%s\n' "$enabled" "$running" | grep -Eq '^(display-manager|gdm3?|lightdm|sddm|xdm|lxdm|greetd)\.service '; then
-        desktop && emit access desktop
+        # The automatic login comes some time after the first SSH session.
+        until desktop && emit access desktop || [ "${uptime:-90}" -ge 90 ]; do
+            sleep 3; uptime=$((uptime + 3))
+        done
     else
         emit access headless
     fi

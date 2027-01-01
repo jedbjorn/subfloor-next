@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 
 export async function skills(page, shot) {
@@ -8,6 +9,7 @@ export async function skills(page, shot) {
   await button('Skills').click()
   await button('New skill').click()
   await field('Skill name').fill('check-addition')
+  await controls(page)
   await field('Description').fill('Review the arithmetic helper')
   await field('Instructions').fill('Verify **2 + 3 = 5** using the unit tests.')
   await button('Selected members').click()
@@ -23,6 +25,7 @@ export async function skills(page, shot) {
   await role('PLN').check()
   await button('Create skill').click()
   await button('Edit check-addition').waitFor()
+  await controls(page)
   await page.reload()
   await field('Search skills').fill('check-addition')
   await page.getByText('$check-addition', { exact: true }).click()

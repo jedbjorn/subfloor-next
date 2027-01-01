@@ -20,7 +20,7 @@
   <td class={{busy: work.follow_ups}}>{work.follow_ups}</td>
 {/snippet}
 
-<table aria-label={'Subfloor assignments on ' + machine.name}>
+<table class="table" aria-label={'Subfloor assignments on ' + machine.name}>
   <thead>
     <tr>
       <th scope="col">Project</th>
@@ -69,22 +69,20 @@
 </table>
 
 <style>
-  table { width: 100%; table-layout: fixed; border-spacing: 0; font-size: 13px; overflow-wrap: anywhere }
+  table { table-layout: fixed; overflow-wrap: anywhere }
   thead th:not(:first-child) { width: 16% }
-  th, td { padding: 6px 8px; text-align: center; border-bottom: 1px solid var(--line); font-weight: 500 }
-  th:first-child, td:first-child { text-align: left }
-  td { font-variant-numeric: tabular-nums; color: var(--dim) }
+  th:not(:first-child), td:not(:first-child) { text-align: center }
+  tbody th { font-weight: 500 }
+  td { color: var(--dim) }
   .busy { color: var(--amber); font-weight: 650 }
-  thead th, small { font-size: 12px; font-weight: 460 }
-  thead th, small:not(.warn, .accent, .good) { color: var(--dim) }
+  small { font-size: 12px; font-weight: 460 }
+  small:not(.warn, .accent, .good) { color: var(--dim) }
   .total { background: var(--canvas) }
   .row { row-gap: 0 }
   .packs { margin-top: 3px; column-gap: 15px }
   @media (max-width: 560px) {
-    table { font-size: 12px }
-    th, td { padding: 6px 3px }
-    thead th:not(:first-child) { width: 20% }
-    thead th, small { font-size: 11px }
-    small { flex-basis: 100% }
+    thead th:not(:first-child) { width: 19% }
+    thead th:last-child { width: 25% }
+    small { font-size: 11px; flex-basis: 100% }
   }
 </style>

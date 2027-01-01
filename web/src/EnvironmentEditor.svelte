@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Dialog from './Dialog.svelte'
   import MachineFields from './MachineFields.svelte'
   import MachineWork from './MachineWork.svelte'
   import NamedChecks, { checkIssue } from './NamedChecks.svelte'
@@ -8,7 +7,7 @@
     type ServerMachine, type Environment, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Dialog, Field, Picker } from './lib/ui'
 
   type Action =
     | { action: 'add'; platform?: Registration['platform'] }
@@ -134,12 +133,12 @@ grep -Fo 'Expected text' "$TMPDIR/page"
     {:else if current.action === 'add'}
       {#if compatible.length}
         <Field label="Machine">
-          <select bind:value={selected}>
+          <Picker bind:value={selected}>
             {#each compatible as m}
-                <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
+              <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
             {/each}
             <option value="">Register a new machine</option>
-          </select>
+          </Picker>
         </Field>
       {/if}
       {#if shared}
@@ -195,6 +194,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           </div>
           {#if selectYear}
             <Field label="Revit year">
+              <!-- A list to type into, not a Picker: a year this machine has not reported yet is allowed. -->
               <input aria-label="Revit year" inputmode="numeric" pattern={'20[0-9]{2}'} title="Enter a year from 2000 to 2099"
                 maxlength="4" placeholder="Newest installed" list="revit-years" bind:value={year}/>
               <datalist id="revit-years">{#each years as value}<option value={value}></option>{/each}</datalist>

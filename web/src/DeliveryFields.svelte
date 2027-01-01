@@ -62,7 +62,7 @@
       {/if}
     </section>
     <section>
-      <Checkbox checked={choice.drive} disabled={!choice.drive && (!hasCheck || !hasDrive)}
+      <Checkbox line checked={choice.drive} disabled={!choice.drive && (!hasCheck || !hasDrive)}
         title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
         onchange={e => { choice.drive = e.currentTarget.checked; if (choice.drive) review(true) }}>Live drive</Checkbox>
       {#if hasDrive}
@@ -76,14 +76,14 @@
       {@render development()}
     </section>
     <section>
-      <Checkbox disabled={!hasCheck && !choice.review} checked={choice.review}
+      <Checkbox line disabled={!hasCheck && !choice.review} checked={choice.review}
         onchange={e => review(e.currentTarget.checked)}>Independent review with REV</Checkbox>
       {#if choice.review}
         <ModelPicker role="REV" bind:selection={choice.reviewer} build/>
-        <Checkbox checked={!!choice.repairs}
+        <Checkbox line checked={!!choice.repairs}
           onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
         <span class="dim small">{choice.repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}</span>
-        <Checkbox bind:checked={choice.yolo}>YOLO</Checkbox>
+        <Checkbox line bind:checked={choice.yolo}>YOLO</Checkbox>
         <span class="dim small">{choice.yolo
           ? 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.'
           : 'Deliver without stopping to ask. Runs with Full access.'}</span>
@@ -105,9 +105,7 @@
   h3 { font-size: 13px }
   code { display: block; font-size: 12px; color: var(--soft); white-space: pre-wrap; max-height: 9em; overflow-y: auto }
   summary { cursor: pointer; font-size: 12px; color: var(--accent) }
-  .options :global(.checkbox) { min-height: 28px }
   .limits { color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; gap: 5px 16px }
   strong { color: var(--ink) }
   @media (min-width: 800px) { .limits span:last-child { margin-left: auto } }
-  @media (max-width: 600px) { .options :global(.checkbox) { min-height: 36px } }
 </style>

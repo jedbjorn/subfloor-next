@@ -1,8 +1,7 @@
 <script lang="ts" generics="T">
   import type { Snippet } from 'svelte'
-  import Dialog from './Dialog.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
 
   let { label, load, children, close, inline = false }: {
     label: string

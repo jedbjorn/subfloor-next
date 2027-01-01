@@ -1,11 +1,10 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { Role } from './api'
-  import Dialog from './Dialog.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { workloads } from './models.svelte'
   import { helperChoices, helperLabel, fallbackLabel, sameChoice, stillSaved, type HelperChoice } from './mixed'
-  import { Button, Checkbox } from './lib/ui'
+  import { Button, Checkbox, Dialog } from './lib/ui'
 
   let { role, ask, current, registered, apply, close }: {
     role: Role; ask: boolean; current?: HelperChoice[]; registered?: string[]
@@ -57,7 +56,7 @@
 </Dialog>
 
 <style>
-  .fields { gap: 14px; overflow-wrap: anywhere }
+  .fields { gap: 14px }
   .choices { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) }
   label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; border: 1px solid var(--edge);
     border-radius: 9px; background: var(--canvas); padding: 9px 12px }
@@ -66,11 +65,9 @@
   label :global(input) { margin-top: 2px }
   span span, small { display: block; color: var(--soft); font-size: 12px; font-weight: 400 }
   .choices .link { justify-self: end; font-size: 12px }
-  .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   .warn.small { padding: 8px 18px }
   .actions .link { margin-right: auto }
   @media (max-width: 400px) {
-    .actions { padding: 10px; gap: 6px }
     .actions :global(.btn) { padding-inline: 8px }
   }
 </style>

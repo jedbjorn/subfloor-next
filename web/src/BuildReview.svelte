@@ -2,12 +2,11 @@
   import { untrack } from 'svelte'
   import { devSetup } from './devSetup.svelte'
   import { featureLabel } from './references'
-  import Dialog from './Dialog.svelte'
   import DeliveryFields, { initialReview } from './DeliveryFields.svelte'
   import { configured, models, type Selection } from './models.svelte'
   import NextLead from './NextLead.svelte'
   import { workspace as ws, type BuildReview } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Dialog } from './lib/ui'
 
   let { selection, current, linked, mixed, apply, close }: {
     selection: Selection; current?: BuildReview; linked: boolean; mixed: boolean
@@ -66,16 +65,13 @@
 </Dialog>
 
 <style>
-  .fields { overflow-wrap: anywhere }
   h3 { font-size: 13px }
   .link { margin-right: auto }
-  .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   .actions :global(.primary) { gap: 4px }
   @media (max-width: 380px) {
     .fields { gap: 10px }
     .fields :global(.limits) { padding-top: 6px }
     .fields :global(.options), .fields :global(.column) { gap: 8px }
-    .actions { padding: 10px 12px; gap: 6px }
     .actions :global(.btn) { padding-inline: 8px }
     .more { display: none }
   }

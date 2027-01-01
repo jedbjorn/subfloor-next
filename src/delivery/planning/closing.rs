@@ -28,6 +28,19 @@ impl Closing {
         }
     }
 
+    pub(super) fn of_mini(
+        summary: String,
+        left: Option<String>,
+        flags: Vec<flags::Settled>,
+    ) -> Self {
+        Self {
+            summary,
+            left,
+            flags,
+            ..Self::default()
+        }
+    }
+
     /// One text can stand for both where the person accepts that.
     pub(in crate::delivery) fn acceptable(&self) -> bool {
         !self.summary.is_empty() || !self.guide.is_empty()

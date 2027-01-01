@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, GitIcon, Segmented, Status } from './lib/ui'
+  import { Button, Field, GitIcon, Picker, Segmented, Status } from './lib/ui'
   import { ADOPTED, reasons } from './gitWork'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import { untrack } from 'svelte'
@@ -195,13 +195,13 @@
     </div>
   {:else}
     <Field label="Where do we test this project?">
-      <select aria-label="Where do we test this project?" bind:value={target}>
+      <Picker label="Where do we test this project?" bind:value={target}>
         <option value="">Local · this server{fleet.some(m => m.kind === 'local' && m.paused) ? ' · paused' : ''}</option>
         {#each fleet.filter(m => m.kind !== 'local' && !m.pooled) as m}
           <option value={m.id}>{m.name} · {kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
         {/each}
         <option value="tailscale">New Tailscale device</option>
-      </select>
+      </Picker>
     </Field>
     {#if registering}
       <MachineFields bind:machine/>

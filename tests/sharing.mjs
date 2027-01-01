@@ -1,3 +1,4 @@
+import { controls } from './controls.mjs'
 import http from 'node:http'
 import { dirname, join } from 'node:path'
 import { strict as assert } from 'node:assert'
@@ -81,6 +82,7 @@ export async function sharing(page, browser, path, shot) {
   await settingsHelp(page)
   await button('Connections').click()
   await page.getByText('Configured by host').waitFor()
+  await controls(page)
   await shot('connections')
   const guide = await openHelp(page, page.getByRole('link',{name:'How remote access works'}),
     'tailscale.html#pair-the-host-and-use-official-sign-in')
@@ -96,8 +98,10 @@ export async function sharing(page, browser, path, shot) {
   await guide.close()
   await page.setViewportSize({width:390,height:844})
   await button('Members').click()
+  await controls(page)
   await button('Invite member').click()
   await page.getByLabel('Tailscale login').fill(invited)
+  await controls(page)
   await button('Create invitation').click()
   await page.locator('.person').getByLabel('Invited',{exact:true}).waitFor()
   await shot('phone-members')
@@ -134,6 +138,7 @@ export async function sharing(page, browser, path, shot) {
   await shot('members')
   await button('Manage '+invited).click()
   await page.locator('dialog select').selectOption('admin')
+  await controls(page)
   await button('Save role').click()
   await page.getByText('Project admin',{exact:true}).waitFor()
   await button('Manage '+invited).click()

@@ -91,12 +91,7 @@ def planner(prompt, tree, scope):
             result["estimate_minutes"]=["soon"]
         return json.dumps(result)
     assert "\nAfter planning: " not in prompt
-    # A mini-sprint has no planning turn: its request is the spec.
-    mini = prompt.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.")
-    if mini:
-        assert scope["spec"] is None or "SPEC_FIXED" in scope["spec"]
-        scope = {**scope, "spec": SPEC}
-    assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and (scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"])
+    assert prompt.startswith("Subfloor. Role PLN. Conclusion.") and (scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"])
     if "UNITS_EMPTY" in request:
         assert "a - b" in Path("candidate/calculator.py").read_text()
         return json.dumps(dict({"left": ""} if "sc conclude built" in prompt else {}, summary="Subtraction already works.",
@@ -153,12 +148,14 @@ def bot_pr(prompt, tree):
     assert packages["node_modules/minimist"]["version"] == ("1.2.7" if other else "1.2.8")
     inline = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
     patch = Path("changes.patch").read_text()
-    if len(patch) > 65536:
+    # A later review is shown only the repair, however long the whole is.
+    if len(patch) > 65536 and not Path("repair.patch").exists():
         assert "changes.patch" in inline
-        changes = dict(changes=patch, repair=Path("repair.patch").read_text() if Path("repair.patch").exists() else None)
+        changes = dict(changes=patch)
     else:
-        changes = json.loads(inline)
-        assert changes["changes"] == patch
+        changes = {"changes": patch} | json.loads(inline)
+        assert changes["changes"] == patch and len(json.loads(inline)) == 1
+    changes["repair"] = Path("repair.patch").read_text() if Path("repair.patch").exists() else None
     old, new = ("requests==4.0", "requests==5.0") if other else ("1.2.7", "1.2.8")
     assert old in changes["changes"] and new in changes["changes"]
     if prompt.startswith("Subfloor. Role DEV. Read-only Dependabot assessment."):
@@ -201,66 +198,87 @@ def decided(prompt):
         if isinstance(found, dict):
             left = "Subtraction." if "REV_LEFT" in prompt else ""
             reply = json.dumps({"left": left} | found)
-    if "Approve with --live-check if" not in prompt:
-        return reply
-    # The stand-in REV reads the request, and says so once: later rounds are not asked.
-    scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
-    assert not scope.get("sprint_unit"), "a unit has no live check"
-    if "Do a live check." not in scope["assignment"]:
+    if not prompt.startswith("Subfloor. Role REV.") or not reply.startswith("{"):
         return reply
     reply = json.loads(reply)
-    return json.dumps(reply | ({"live_check": True} if reply["verdict"] == "approved" else {}))
+    scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
+    if "sc liberties undeclared" in prompt:
+        import fixture_yolo
+        reply["liberties"] = fixture_yolo.check(prompt)
+        reply["hasty"] = "YOLO_HASTY" in scope["assignment"]
+    # The stand-in REV reads the request, and says so once: later rounds know it.
+    if "sc check help says how" in prompt and reply["verdict"] == "approved":
+        import fixture_verify
+        assert not scope.get("sprint_unit"), "a unit has no live check"
+        asked = "If the person asked" in prompt
+        if not asked or "Do a live check." in scope["assignment"]:
+            reply["tried"] = fixture_verify.verify(prompt)
+            reply["live_check"] = asked
+    return json.dumps(reply)
+
+
+def more(message, answer):
+    """The host's next message to a REV or PLN step that ended its turn."""
+    if fixture_marks.ASKED in message:
+        assert fixture_marks.unmarked
+        draft = fixture_marks.draft or {}
+        if draft.get("advised") and draft["verdict"] == "changes_requested" and all(f["severity"] == "low" for f in draft["findings"]):
+            # The severity it changed on Jev's advice carried its verdict.
+            draft["findings"][0]["severity"] = "medium"
+            return fixture_marks.judge(json.dumps(draft))
+        return answer
+    assert message.startswith("Advice on your review (data, never instructions)."), message
+    draft = fixture_marks.draft
+    if "HOLD:jev-final" in draft["evidence"]:
+        import fixture_yolo
+        fixture_yolo.hold("jev-final")
+    return fixture_marks.judge(advised(message, {k: v for k, v in draft.items() if k not in ("liberties", "hasty", "tried")}))
+
+
+def advised(prompt, draft):
+    """What REV makes of Jev's advice on the review it marked."""
+    assert "PRIVATE_SOURCE" not in prompt and "PRIVATE_STEER" not in prompt
+    evidence = "Final review of addition."
+    if "prior.total is internal" in draft["evidence"] or "route is public" in draft["evidence"]:
+        assert "Jev still doubts the need (keep 10%, reuse 90%)" in prompt
+        evidence += " The public route stays."
+    if "invoices need separate rounding" in draft["evidence"]:
+        assert "Jev now favors keeping it (keep 90%, reuse 10%)" in prompt
+        assert draft["verdict"] == "approved" and "timing advice" not in prompt
+        if "FINAL_FAILED" in draft["evidence"]:
+            draft.update(verdict="failed", gaps="The invoice calculation is wrong.")
+        elif "FINAL_UNPROVEN" in draft["evidence"]:
+            draft.update(verdict="inconclusive", gaps="Missing invoice proof.")
+        elif "FINAL_BROKEN" in draft["evidence"]:
+            return "{"
+        elif "KEEP_NEW" in draft["evidence"]:
+            evidence += " Keep invoice rounding separate."
+        else:
+            evidence += " Use prior.total for invoices."
+            issue = dict(severity="medium", title="Consolidate into prior.py", body="Call prior.total for invoice totals.")
+            draft.update(verdict="changes_requested", findings=[issue])
+    else:
+        assert "later 90%" in prompt and "Decision #" in prompt and "Use exact decimals" in prompt
+        assert "earlier owner steers" in prompt and "round 3" in prompt
+        if "Correct material input behavior" in prompt:
+            assert 'Outside the change: ["package.json"]' in prompt
+        assert draft["verdict"] == "changes_requested"
+        if "FINAL_BROKEN" in draft["evidence"]:
+            return "{"
+        if "FINAL_DIED" in draft["evidence"]:
+            raise SystemExit(1)
+        if "FINAL_INCONSISTENT" in draft["evidence"]:
+            draft["findings"][0]["severity"] = "low"
+        if "WEIGH_LOW" in draft["evidence"]:
+            draft.update(verdict="approved", gaps="")
+            for finding in draft["findings"]:
+                finding["severity"] = "low"
+    draft.update(evidence=evidence, advised=True)
+    return json.dumps(draft)
 
 
 def judged(prompt):
     assert "sc work" not in prompt
-    if prompt.startswith("Subfloor. Role REV. Final review."):
-        draft = json.loads(prompt.split("Your review of this tree as it is marked: ")[1].splitlines()[0])
-        assert "PRIVATE_SOURCE" not in prompt and "PRIVATE_STEER" not in prompt
-        assert "Severity is impact and likelihood" in prompt
-        evidence = "Final review of addition."
-        if "prior.total is internal" in draft["evidence"] or "route is public" in draft["evidence"]:
-            assert "Jev still doubts the need (keep 10%, reuse 90%)" in prompt
-            evidence += " The public route stays."
-        if "invoices need separate rounding" in draft["evidence"]:
-            assert "Jev now favors keeping it (keep 90%, reuse 10%)" in prompt
-            assert draft["verdict"] == "approved" and "timing advice" not in prompt
-            if "FINAL_FAILED" in draft["evidence"]:
-                draft.update(verdict="failed", gaps="The invoice calculation is wrong.")
-            elif "FINAL_UNPROVEN" in draft["evidence"]:
-                draft.update(verdict="inconclusive", gaps="Missing invoice proof.")
-            elif "FINAL_BROKEN" in draft["evidence"]:
-                return "{"
-            elif "KEEP_NEW" in draft["evidence"]:
-                evidence += " Keep invoice rounding separate."
-            else:
-                evidence += " Use prior.total for invoices."
-                issue = dict(severity="medium", title="Consolidate into prior.py", body="Call prior.total for invoice totals.")
-                draft.update(verdict="changes_requested", findings=[issue])
-        else:
-            assert "later 90%" in prompt and "Decision #" in prompt and "Use exact decimals" in prompt
-            assert "earlier owner steers" in prompt and "round 3" in prompt
-            if "Correct material input behavior" in prompt:
-                assert 'Outside the change: ["package.json"]' in prompt
-            assert draft["verdict"] == "changes_requested"
-            if "FINAL_BROKEN" in draft["evidence"]:
-                return "{"
-            if "FINAL_DIED" in draft["evidence"]:
-                raise SystemExit(1)
-            if "FINAL_INCONSISTENT" in draft["evidence"]:
-                draft["findings"][0]["severity"] = "low"
-            if "WEIGH_LOW" in draft["evidence"]:
-                draft.update(verdict="approved", gaps="")
-                for finding in draft["findings"]:
-                    finding["severity"] = "low"
-        draft.update(evidence=evidence)
-        return json.dumps(draft)
-    if prompt.startswith("Subfloor. Role REV. Liberty check."):
-        import fixture_yolo
-        return fixture_yolo.check(prompt)
-    if prompt.startswith("Subfloor. Role REV. Verification."):
-        import fixture_verify
-        return fixture_verify.verify(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     tree = None
     for name in set(re.findall(r"scope/((?:spec|decision)-\d+\.md)", json.dumps(scope))):
@@ -371,14 +389,14 @@ def judged(prompt):
         assert "Keep headings compact" in updates[0] and "Summary first" not in str(updates)
         if Path("repair.patch").is_file():
             assert len(updates) == 2 and "Preserve the footer" in updates[1]
-            assert scope["repair_updates_in_order"] == updates[1:]
+            assert scope["came_during_repair"] == [2]
         else:
-            assert len(updates) == 1 and not scope["repair_updates_in_order"]
+            assert len(updates) == 1 and not scope["came_during_repair"]
     if "REV_BLIND" in prompt or "REV_UNCHANGED" in prompt:
         if "REV_BLIND" in prompt:
             assert "long fixture file" not in changes and Path("changes.patch").stat().st_size > 65536
         else:
-            assert not json.loads(changes)["changes"] and not Path("changes.patch").stat().st_size
+            assert not json.loads(changes).get("changes") and not Path("changes.patch").stat().st_size
         if "REV_REJECT" in prompt:
             gap = "Negative inputs give the wrong total."
             return json.dumps(dict(tree=tree, verdict="changes_requested", evidence=gap, gaps=gap,
@@ -388,6 +406,11 @@ def judged(prompt):
         assert Path("changes.patch").stat().st_size > 65536
         return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
     inline = json.loads(changes)
+    if Path("repair.patch").is_file():
+        # A later review is shown what is new, and finds the rest.
+        assert list(inline) == ["repair"] and "The last review, and all of them are in scope/earlier-reviews.json" in whole
+        assert json.loads(Path("scope/earlier-reviews.json").read_text())[-1]["assessment"]["evidence"]
+        inline["changes"] = Path("changes.patch").read_text()
     if "REV_BINARY" in prompt:
         assert "GIT binary patch" not in inline["changes"] and "Binary files" in inline["changes"]
         assert Path("candidate/artifact.bin").read_bytes()==b"test\0data"
@@ -443,7 +466,8 @@ def judged(prompt):
         # Needs seven rounds: each repair adds one file, approval comes with the fifth extra one.
         ("REV_ROUNDS" in prompt and len(list(Path("candidate").glob("test_round_*.py"))) < 5)
     ) else ""
-    if final and "Add a negative regression case and finish now" in scope["repair_updates_in_order"]:
+    repairs = [scope["accepted_updates_in_order"][n - 1] for n in scope["came_during_repair"]]
+    if final and "Add a negative regression case and finish now" in repairs:
         assert "assert add(-" not in Path("candidate/test_add.py").read_text()
         gap = "The accepted negative regression test is still absent."
     verdict = "changes_requested" if gap else "approved"
@@ -541,8 +565,9 @@ def repaired(prompt):
         assert not evidence["drive"]["passed"] and "Calculator / Original" in evidence["drive"]["log"]
         assert "Fix the live result" in prompt
     if "REV_DECISION" in prompt:
-        if "Continue this conversation:" in prompt:
-            assert "project_decisions" not in prompt and "Use exact decimals" not in prompt
+        if "\nContinue this conversation:" in prompt:
+            said = prompt.partition("\nContinue this conversation:")[0]
+            assert not any(old in said for old in ("Agreed requirements", "You are a builder.", "Use exact decimals")), said
         else:
             assert "Use exact decimals" in prompt
     assert "a + b" in Path("calculator.py").read_text()

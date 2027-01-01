@@ -19,14 +19,13 @@
   import { timestamp, message } from './api'
   import MarkdownReader from './MarkdownReader.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
-  import Dialog from './Dialog.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
   import InstructionText from './InstructionText.svelte'
   import { instructionFile } from './instructions'
   import Eye from '@lucide/svelte/icons/eye'
   import Evidence from './Evidence.svelte'
-  import { Button, GroupLabel } from './lib/ui'
+  import { Button, Dialog, Empty, GroupLabel, Picker } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
   let kind = $state('all')
@@ -90,13 +89,13 @@
 <div class={['split-view', { opened: !!ws.route.doc }]}>
   <aside class="sidebar" aria-label="Documents">
     <div class="pane-bar filter">
-      <select class="control" aria-label="Document filter" bind:value={kind} onchange={() => ws.navigate({ doc: undefined })}>
+      <Picker label="Document filter" bind:value={kind} onchange={() => ws.navigate({ doc: undefined })}>
         <option value="all">All docs and specs</option>
         <option value="doc">Documents</option>
         <option value="spec">Active specs</option>
         <option value="frozen">Frozen docs and specs</option>
         <option value="retired">Retired</option>
-      </select>
+      </Picker>
     </div>
     {#if lists}
       <p class="lists small dim">
@@ -185,20 +184,20 @@
         {/if}
       {/key}
     {:else if ws.route.doc && !chosen || error}
-      <div class="empty">
+      <Empty>
         <h3>{error || 'This document is unavailable.'}</h3>
         <Button onclick={() => ws.navigate({doc: undefined})}>Back to documents</Button>
-      </div>
+      </Empty>
     {:else if chosen}
-      <div class="empty">Loading document…</div>
+      <Empty>Loading document…</Empty>
     {:else}
-      <div class="empty">
+      <Empty>
         <FileText size={32} class="accent"/>
         <h2>{ws.plan.docs.length ? 'No matching documents' : 'Your project library'}</h2>
         {#if ws.plan.docs.length}
           <p>Try changing the filters.</p>
         {/if}
-      </div>
+      </Empty>
     {/if}
   </section>
 </div>

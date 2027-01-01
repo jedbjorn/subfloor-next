@@ -623,6 +623,11 @@ impl Report<'_> {
         self.run["delivery"]["agreed"] == true
     }
 
+    /// Whether PLN ended it, with a guide: a sprint, or a mini-sprint before 0192.
+    fn concluded(&self) -> bool {
+        !self.run["delivery"]["conclusion"]["planner"].is_null()
+    }
+
     fn noun(&self) -> &'static str {
         if self.mini() { "mini-sprint" } else { "sprint" }
     }
@@ -673,13 +678,18 @@ impl Report<'_> {
 <div class="line"><span class="overline">{}</span><span>{}</span></div>
 <h1>{title}</h1>{feature}
 <p class="summary">{}</p>
-<p class="byline"><strong>PLN concluded</strong> · REV approved {}. Release remains with the operator.</p>
+<p class="byline">{}REV approved {}. Release remains with the operator.</p>
 "#,
             include_str!("report.css"),
             include_str!("../web/public/mark.svg"),
             escaped_label(&r["project"]),
             escape(&r["closed"]),
             escape(&d["conclusion"]["summary"]),
+            if self.concluded() {
+                "<strong>PLN concluded</strong> · "
+            } else {
+                ""
+            },
             if d["parts"].is_null() || d["flow"].is_u64() {
                 format!("round {}", rounds.len())
             } else {
@@ -985,7 +995,8 @@ Tree <code>{}</code></div>"#,
         let guide = self.link("docs", "doc", text(&r["doc_id"]), &label);
         *html += r#"<section class="records"><h2>Project records</h2>"#;
         *html += &document(&spec, &r["title"], &r["spec"]);
-        if r["guide"].is_string() {
+        if !self.concluded() {
+        } else if r["guide"].is_string() {
             *html += &document(&guide, &r["doc_title"], &r["guide"]);
         } else {
             *html += &format!(
@@ -1009,14 +1020,20 @@ Tree <code>{}</code></div>"#,
                 ),
             )
         };
+        let concluded = if self.concluded() {
+            format!(
+                "PLN conclusion · {}<br>\n",
+                ran(
+                    &d["conclusion"]["planner"],
+                    &d["conclusion"]["route_reason"]
+                )
+            )
+        } else {
+            String::new()
+        };
         *html += &format!(
             r#"<div class="execution"><h3>Execution</h3><div class="note">
-{planned}PLN conclusion · {}<br>
-{} · Environment {} · {} accepted updates{start}</div>{}</div></section>"#,
-            ran(
-                &d["conclusion"]["planner"],
-                &d["conclusion"]["route_reason"]
-            ),
+{planned}{concluded}{} · Environment {} · {} accepted updates{start}</div>{}</div></section>"#,
             escape(&r["target"]),
             r["environment"].as_u64().unwrap_or_default(),
             r["updates"].as_u64().unwrap_or_default(),

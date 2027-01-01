@@ -3,8 +3,8 @@
 A sprint or mini-sprint launched with yolo delivers without stopping to ask:
 a step that would ask decides and declares a liberty, review check-ins
 continue on their own, PLN corrects the spec at round 8, a needed key still
-goes to Check in, and before the work settles one cheap REV check on the Quick
-fix preset marks each liberty against the code. Markers: tests/fixture_yolo.py.
+goes to Check in, and REV marks each liberty against the code in its review.
+Markers: tests/fixture_yolo.py.
 """
 import json
 import os
@@ -51,25 +51,23 @@ def exercise(h, project):
     request(runs, {"kind": "ask", "prompt": "Ask", "selection": codex, "reviewer": codex, "yolo": True}, status=400)
 
     # 1. A mini-sprint: the step that would ask decides, declares it, and the
-    # work goes on; the check runs on the project's Quick fix REV preset.
-    request(url + "/presets", dict(role="REV", workload="quick", provider="claude", model="sonnet", effort="low"))
-    done = wait(mini("Fix the totals YOLO_ASK YOLO_MISSING YOLO_UNDECLARED"), "verified", timeout=120)
+    # work goes on; REV marks each in its one review, and cannot approve before.
+    done = wait(mini("Fix the totals YOLO_ASK YOLO_MISSING YOLO_UNDECLARED YOLO_HASTY"), "verified", timeout=120)
     d = done["delivery"]
     assert d["yolo"] is True and not done.get("question"), done
-    assert steps(done) == "develop:complete,check:complete,review:complete,liberties:complete,settle:complete", steps(done)
+    assert steps(done) == "develop:complete,check:complete,review:complete", steps(done)
     report = d["liberties"]
-    assert report["checked"] and report["checker"]["provider"] == "claude", report
+    assert report["checked"] and report["checker"] == d["rounds"][0]["reviewer"], report
     assert marks(done) == [("confirmed", "DEV development"), ("not_found", "DEV development"),
                            ("undeclared", "Found in the code")], marks(done)
     assert report["items"][2]["where"] == "undeclared_helper.py"
     assert "```liberties" not in done["answer"] and "Rounded totals" not in done["answer"]
     usage = sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{done['id']}'")
-    assert usage == "lead,review,liberties", usage
+    assert usage == "lead,review", usage
     stored = json.loads(sql(f"SELECT liberties FROM runs WHERE parent_run='{done['id']}' AND step='develop'"))
     assert [i["where"] for i in stored] == ["calculator.py", "money.py"], stored
     first = done
-    request(url + "/presets", dict(role="REV", workload="quick", provider="codex", model="standard"))
-    print("✓ A YOLO mini-sprint decided instead of asking, and the Quick fix check marked a confirmed, "
+    print("✓ A YOLO mini-sprint decided instead of asking, and its review marked a confirmed, "
           "a not-found and an undeclared liberty", flush=True)
 
     # 2. Without YOLO the same work stops to ask, as it always has.
@@ -78,14 +76,13 @@ def exercise(h, project):
     off = wait(off, "blocked", timeout=90)
     assert "yolo" not in off["delivery"] and "liberties" not in off["delivery"]
     assert off["question"] == "Which rounding should totals use?", off["question"]
-    assert "liberties" not in steps(off)
-    print("✓ With YOLO off the same work stopped for the question and took no check step", flush=True)
+    print("✓ With YOLO off the same work stopped for the question", flush=True)
 
-    # 3. A planned sprint: liberties from PLN and DEV both reach the check,
-    # which a restart in the middle of resumes; then PLN concludes.
+    # 3. A planned sprint: liberties from PLN and DEV both reach REV,
+    # whose review runs again after a restart in the middle; then PLN concludes.
     work = sprint("Add the invoice amounts YOLO_ASK YOLO_CHECK_HOLD")
-    until(lambda: any((d / "yolo-check.started").exists() for d in holds), "the check never started", 120)
-    assert sql(f"SELECT status FROM runs WHERE parent_run='{work['id']}' AND step='liberties'") == "running"
+    until(lambda: any((d / "yolo-check.started").exists() for d in holds), "REV never came to the liberties", 120)
+    assert sql(f"SELECT status FROM runs WHERE parent_run='{work['id']}' AND step='review'") == "running"
     h.stop()
     h.launch()
     for d in holds:
@@ -93,22 +90,21 @@ def exercise(h, project):
         (d / "yolo-check").touch()
     done = wait(work, "verified", timeout=120)
     assert done["delivery"]["stage"] == "concluded"
-    assert sql(f"SELECT restarts FROM runs WHERE parent_run='{work['id']}' AND step='liberties'") == "1"
+    assert sql(f"SELECT restarts FROM runs WHERE parent_run='{work['id']}' AND step='review'") == "1"
     assert marks(done) == [("confirmed", "PLN planning"), ("confirmed", "DEV development")], marks(done)
-    assert steps(done).endswith("review:complete,liberties:complete,settle:complete,conclude:complete"), steps(done)
-    usage = sql(f"SELECT count(*) FROM model_usage WHERE run_id='{work['id']}' AND step='liberties'")
+    assert steps(done).endswith("review:complete,conclude:complete"), steps(done)
+    usage = sql(f"SELECT count(*) FROM model_usage WHERE run_id='{work['id']}' AND step='review'")
     assert usage == "1"
     if screenshots:
         subprocess.run(["node", "tests/yolo.mjs", str(h.port), pid, first["id"]], check=True)
-    print("✓ A YOLO sprint carried PLN and DEV liberties to the check, resumed it after a restart and concluded",
+    print("✓ A YOLO sprint carried PLN and DEV liberties to its review, ran that again after a restart and concluded",
           flush=True)
 
-    # 4. The check failing never fails the delivery: the report says so.
-    done = wait(mini("Fix the totals once more YOLO_ASK YOLO_CHECK_FAIL"), "verified", timeout=120)
-    report = done["delivery"]["liberties"]
-    assert not report["checked"] and report["skipped"].startswith("The check did not run"), report
-    assert marks(done) == [("unchecked", "DEV development")], marks(done)
-    print("✓ A failed liberty check left the delivery verified with the liberties marked not checked", flush=True)
+    # 4. A repair adds its own: the later review gets only what has no mark yet.
+    done = wait(mini("Fix the totals once more YOLO_ASK REV_REPAIR"), "verified", timeout=120)
+    assert len(done["delivery"]["rounds"]) == 2 and done["delivery"]["liberties"]["checked"], done["delivery"]
+    assert all(mark == "confirmed" for mark, _ in marks(done)), marks(done)
+    print("✓ After a repair every liberty still has its mark", flush=True)
 
     # 5. A key only the person can enter still goes to Check in.
     asked = wait(mini("Wire the payment check YOLO_CRED"), "blocked", timeout=90)
@@ -150,5 +146,6 @@ def exercise(h, project):
     assert row["question"].startswith("Round 8 of review ended without approval.")
     request(f"runs/{row['id']}/escalation", {"choice": "stop", "round": 8})
     stopped = wait(row, "blocked")
-    assert stopped["delivery"]["liberties"]["skipped"] == "The work ended before the check could run."
-    print("✓ When PLN could not help either, round 8 stopped for the operator; stopping kept the liberties unchecked", flush=True)
+    kept = stopped["delivery"]["liberties"]
+    assert kept["checked"] and "skipped" not in kept and {i["mark"] for i in kept["items"]} == {"host"}, kept
+    print("✓ When PLN could not help either, round 8 stopped for the operator; stopping kept the list REV had checked", flush=True)

@@ -64,7 +64,7 @@ try {
     } else {
       const line = dialog.getByText('Not sent to GitHub: a private detail found')
       await line.waitFor()
-      await dialog.getByText('Email address · you@example.com').waitFor()
+      await dialog.getByText('Email address · example@example.com').waitFor()
       await dialog.getByText('A project admin can allow this.').or(dialog.getByRole('button', { name: 'Allow src/mail.py:1' })).first().waitFor()
       await shot('refused', line)
     }

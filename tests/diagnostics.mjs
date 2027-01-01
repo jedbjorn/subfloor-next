@@ -1,4 +1,5 @@
 // Driven by integration.py --diagnostics-ui with disposable loopback HTTP and a private fixture socket.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -48,6 +49,7 @@ async function shot(name) {
 async function open() {
   await button('Production health').click()
   await dialog.getByRole('table').waitFor()
+  await controls(page)
 }
 async function expectHidden() {
   await dialog.getByRole('alert').waitFor()

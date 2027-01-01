@@ -84,11 +84,11 @@ def exercise(root, project, request, wait_for):
     assert all(c["model"] == selection["model"] for c in calls)
     lead = [c for c in calls if REQUEST in str(c["input"])]
     children = [c for c in calls if REQUEST not in str(c["input"])]
-    assert GUIDANCE in str(lead[0]["input"])
+    assert str(lead[0]["input"]).count(GUIDANCE) == 1
     assert all("collaboration" not in str(c["tools"]) for c in calls)
     receipts = {i["call_id"]:i["output"] for i in lead[-1]["input"] if i.get("type") == "function_call_output"}
     for i in range(6):
-        assert all(GUIDANCE in str(receipts[f"{phase}_{i}"]) for phase in ("slot", "wait"))
+        assert all(GUIDANCE not in str(receipts[f"{phase}_{i}"]) for phase in ("slot", "wait"))
     for child in children:
         tools = {t.get("name") or t["type"] for t in child["tools"]}
         assert {"exec_command","web_search","project_records"} <= tools

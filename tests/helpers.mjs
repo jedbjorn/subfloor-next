@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { pickModel, modelValue, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, pickPreset } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
@@ -16,6 +16,7 @@ const browser = await chromium.launch({
   args: ['--disable-dev-shm-usage', '--disable-gpu'],
 })
 const page = await browser.newPage({ viewport: { width: 1366, height: 920 } })
+await offerModels(page, { codex: ['lead'], claude: ['lead'] })
 page.setDefaultTimeout(7500)
 const errors = [], posts = []
 page.on('pageerror', e => errors.push(e.message))

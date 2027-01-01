@@ -149,6 +149,7 @@ const SYSTEM_TEMP: &[&str] = &[
     "systemd-private-*",
     "snap-private-tmp",
     ".X11-unix",
+    ".X0-lock",
     ".ICE-unix",
     ".XIM-unix",
     ".font-unix",

@@ -1,4 +1,5 @@
 // integration.py --maintenance-ui, before any project or provider is configured.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -17,6 +18,7 @@ const button = name => page.getByRole('button', { name, exact: true })
 try {
   await page.goto(origin + '/?global=1')
   await page.getByRole('heading', { name: 'Personal preferences' }).waitFor()
+  await controls(page)
   await button('VM pool').tap()
   await page.getByText(/No shared test boxes found/).waitFor()
   await page.getByRole('article', { name: 'Local' }).waitFor()

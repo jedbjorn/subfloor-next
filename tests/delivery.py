@@ -466,6 +466,8 @@ def exercise_roles(h, project):
     assert d["stage"]=="concluded" and d["plan"]["estimate_minutes"]==[2,5]
     assert "timeout_seconds" not in d and "timeout_seconds" not in request("state")
     assert usage(full)=="plan,lead,review,repair,recheck,conclusion"
+    assert sql(f"""SELECT bool_and(calls ?& array['read','search','edit','run','app'])
+                   FROM model_usage WHERE run_id='{full['id']}'""")=="t"
     assert [r["role"] for r in request("models")["recent"][:6]]==["PLN","REV","DEV","REV","DEV","PLN"]
     first,last=d["rounds"]
     assert [x["severity"] for x in first["findings"]]==["low","medium","high"]

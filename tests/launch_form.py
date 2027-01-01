@@ -360,7 +360,7 @@ def exercise(h, project, fresh):
     assert not delivery.get("plan") and delivery["conclusion"]["summary"], delivery
     records = sql(f"""SELECT string_agg(d.kind||':'||d.body,'|' ORDER BY d.kind DESC) FROM delivery_documents r
         JOIN documents d ON d.id IN (r.spec_id,r.doc_id) WHERE r.run_id='{done['id']}'""")
-    assert records.startswith("spec:Correct the invoice total.") and "|doc:" in records, records
+    assert records.startswith("spec:Correct the invoice total.") and "|doc:" not in records, records
     assert "already started" in start(started, status=409, role="DEV", conversation_id=None)["error"]
 
     # All named developers and reviewers stay with their own chats. The
@@ -416,13 +416,13 @@ def exercise(h, project, fresh):
     assert "test_add.py" in done["diff"]
     steps = sql(f"""SELECT step,coalesce(lane,0),subagent_live FROM runs
         WHERE parent_run='{linked["id"]}' ORDER BY created_at,id""").splitlines()
-    assert "conclude|1|f" in steps and "repair|0|f" in steps and steps.count("check|0|f") >= 2, steps
-    assert all(s.endswith("|0|f") for s in steps if not s.startswith("conclude|")), steps
+    assert "repair|0|f" in steps and steps.count("check|0|f") >= 2, steps
+    assert all(s.endswith("|0|f") for s in steps) and not any(s.startswith("conclude|") for s in steps), steps
     for run in busy:
         api("runs/" + run["id"] + "/cancel", {})
         h.wait_for(run, "cancelled")
     api("server/turns", {"turns": None})
-    print("✓ Busy DEV and REV seats and histories stayed put through the mini's build, check, independent review and repair. PLN concluded.", flush=True)
+    print("✓ Busy DEV and REV seats and histories stayed put through the mini's build, check, independent review and repair.", flush=True)
 
     # A read-only assignment can exhaust shared capacity. A mini started
     # directly by a numbered DEV then queues without occupying that DEV.

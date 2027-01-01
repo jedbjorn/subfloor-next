@@ -2768,11 +2768,11 @@ if __name__=="__main__":
         if not disk_test:
             subprocess.run(["git","init","-q",str(repo)],check=True)
             commit_fixture(repo)
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1",0))
-            port=sock.getsockname()[1]
-        if (disk_test or set(sys.argv) & {"--families", "--families-ui"}) and port in (39170, 39171):
-            sys.exit("Rerun the disposable test on a fresh port.")
+        port=39170
+        while port in (39170, 39171):  # The ports of a real server and a trial.
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                port=sock.getsockname()[1]
         env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
         env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))

@@ -58,6 +58,13 @@ if [ -n "${2:-}" ]; then
     if [ -d .cache/subfloor/scratch/new-work ]; then rmdir work 2>/dev/null || :; fi
 fi
 remove .cache/subfloor/scratch
+# What programs in the graphical session printed is this project's own.
+if [ "$mode" = remove ]; then
+    for old in .xsession-errors .xsession-errors.old; do
+        [ ! -L "$old" ] || rm -f -- "$old"
+        [ ! -s "$old" ] || truncate -s 0 -- "$old"
+    done
+fi
 # Compiled code never costs the machine the space to clear up: over $5
 # kilobytes, or with less than $6 free, it goes.
 fits() {

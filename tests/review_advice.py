@@ -55,7 +55,7 @@ def exercise(h, project, fake, key, submit):
             api(f"runs/{row['id']}/escalation", {"choice": "stop", "round": rounds})
         assert len(row["delivery"]["rounds"]) == rounds
         if "BOTH_ADVICE" in marker:
-            assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}' AND step='recheck2'") == "2"
+            assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}' AND step='recheck2'") == "1"
         stored = sql(f"SELECT findings FROM review_advice WHERE project_id='{pid}' AND run_id='{row['id']}'")
         return row["delivery"]["rounds"][-1], json.loads(stored or "[]")
 
@@ -108,9 +108,9 @@ def exercise(h, project, fake, key, submit):
         last, stored = review(marker, rounds=4, status="verified")
         assert last["evidence"] == "DEV repaired the draft finding."
         assert stored[0]["after"] == "medium"
-    last, stored = review("WEIGH_LOW RESTART_FINAL", status="verified")
-    assert len(fake.seen) == 10 and stored[0]["after"] == "low" and len(last["flags"]) == 1
-    print("✓ Broken final turns kept the draft for repair. Restart replayed the review step.", flush=True)
+    last, stored = review("WEIGH_LOW RESTART_FINAL")
+    assert len(fake.seen) == 5 and not stored and last["verdict"] == "changes_requested"
+    print("✓ A broken word on the advice kept the review for repair. After a restart it stands as it was marked.", flush=True)
 
     fake.status = 503
     last, stored = review()
@@ -191,10 +191,10 @@ def exercise(h, project, fake, key, submit):
         row = build("Change the sum. CHECK_REUSE " + marker, status)
         result, = row["delivery"]["rounds"]
         assert result["verdict"] == verdict and len(fake.seen) == 4
-        expected = "Compared both helpers." if verdict == "approved" else "Final review of addition."
-        assert result["evidence"].startswith(expected)
-        assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}' AND step='review'") == "2"
-    print("✓ REV could reject or call an approved draft inconclusive. A final turn that marked nothing kept approval.", flush=True)
+        assert result["evidence"].startswith("Compared both helpers.")
+        assert ("Final review of addition." in result["evidence"]) == (verdict != "approved"), result["evidence"]
+        assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}' AND step='review'") == "1"
+    print("✓ REV could reject or call an approved draft inconclusive. One that marked nothing on the advice kept approval.", flush=True)
 
     fake.seen.clear()
     fake.delay = 25
@@ -214,7 +214,7 @@ def exercise(h, project, fake, key, submit):
     last, stored = review("WEIGH_LOW BOTH_ADVICE", status="verified")
     assert len(fake.seen) == 7 and sum("rev_case" in r["state"] for r in fake.seen) == 1
     assert "public route stays" in last["evidence"] and stored[0]["after"] == "low"
-    print("✓ A bad reply left the draft intact. Timing and reuse shared one final REV turn.", flush=True)
+    print("✓ A bad reply left the draft intact. Timing and reuse shared one message in the same session.", flush=True)
 
     fake.bad_section = "addition"
     last, stored = review("FAIL_ADVICE NO_POINTER")

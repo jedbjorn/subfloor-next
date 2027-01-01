@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Checkbox, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Dialog, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
@@ -13,7 +13,6 @@
   import LeadFields from './LeadFields.svelte'
   import Fallbacks from './Fallbacks.svelte'
   import PresetChoices from './PresetChoices.svelte'
-  import Dialog from './Dialog.svelte'
   import SourceLine from './SourceLine.svelte'
 
   // In a project its own presets; in Global settings the person's presets for
@@ -45,10 +44,10 @@
   let unknown = $state(false)
   // The latest release is followed for the first choice, or for the model right behind it.
   let follower = $derived(provider === 'codex' ? { model, effort } : fallbacks[0]?.provider === 'codex' ? fallbacks[0] : undefined)
-  let family = $derived(codexFamily(follower?.model.trim() ?? ''))
+  let family = $derived(codexFamily(follower?.model ?? ''))
   let canFollow = $derived(!!family && codexEfforts.includes(follower!.effort))
   let following = $state(false)
-  // Editing an ID clears its effort. Require fresh consent for a new one.
+  // Another model clears the effort. Require fresh consent for it.
   $effect(() => { if (!canFollow) following = false })
   let busy = $state(false)
   // The row just saved says so for a moment, beside where its value is from.
@@ -93,7 +92,7 @@
     const { role, workload, preview } = editing
     const project = preview?.project
     const choice = { role, workload, provider: reset ? 'codex' : provider,
-      model: reset ? null : model.trim() || null, effort: reset ? null : effort || null,
+      model: reset ? null : model || null, effort: reset ? null : effort || null,
       reset, fallback: reset ? null : asFallback(fallbacks, unknown) }
     try {
       if (preview) await api('/projects/' + project + '/presets', { ...choice, preview, follow_latest: !reset && canFollow && following })

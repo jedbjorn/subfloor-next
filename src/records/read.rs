@@ -377,7 +377,7 @@ const LISTS: [(&str, &str, &str); 8] = [
         concat!(
             "SELECT 'Delivery concluded '||to_char(r.finished_at AT TIME ZONE 'UTC','YYYY-MM-DD')
                 ||coalesce(' · Feature #'||fn.number||' · '||f.title,'')
-                ||' · Spec #'||sn.number||' · '||s.title||' (frozen) · Doc #'||gn.number||' · '||g.title
+                ||' · Spec #'||sn.number||' · '||s.title||' (frozen)'||coalesce(' · Doc #'||gn.number||' · '||g.title,'')
                 ||coalesce(' · '||(SELECT string_agg('Flag #'||fln.number||' · '||fl.title
                         ||CASE WHEN fl.resolved THEN ' (resolved)' ELSE ' (open)' END,', ' ORDER BY fln.number)
                     FROM delivery_flags df JOIN flags fl ON fl.id=df.flag_id AND fl.project_id=$1
@@ -388,12 +388,12 @@ const LISTS: [(&str, &str, &str); 8] = [
              JOIN conversations c ON c.id=r.conversation_id AND c.project_id=$1
              JOIN documents s ON s.id=dd.spec_id AND s.project_id=$1
              JOIN document_numbers sn ON sn.document_id=s.id
-             JOIN documents g ON g.id=dd.doc_id AND g.project_id=$1
-             JOIN document_numbers gn ON gn.document_id=g.id
+             LEFT JOIN documents g ON g.id=dd.doc_id AND g.project_id=$1
+             LEFT JOIN document_numbers gn ON gn.document_id=g.id
              LEFT JOIN features f ON f.id=s.feature_id AND f.project_id=$1
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
              WHERE $3::text IS NULL AND $7::int[] IS NULL AND ",
-            matching!("s.title||' '||g.title||' '||coalesce(f.title,'')"),
+            matching!("s.title||' '||coalesce(g.title,'')||' '||coalesce(f.title,'')"),
             " ORDER BY r.finished_at DESC,r.id LIMIT $4"
         ),
     ),

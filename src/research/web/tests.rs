@@ -2,6 +2,7 @@
 //! Nothing here leaves 127.0.0.1; names go through a fake lookup.
 use super::tests_support::run;
 use super::*;
+use crate::research::net::loopback;
 use axum::{
     Router,
     body::{Body, Bytes},
@@ -18,6 +19,7 @@ const VAULT_VALUE: &str = "sk-live-vault-value-123456";
 struct Pages {
     port: u16,
     other: u16,
+    _held: Option<Arc<tokio::net::TcpSocket>>,
     sent: Arc<AtomicUsize>,
     hits: Arc<AtomicUsize>,
 }
@@ -217,24 +219,18 @@ async fn chain(Path(n): Path<u32>) -> Response {
 }
 
 async fn serve(router: Router) -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let (listener, port) = loopback::listen().await;
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     port
 }
 
-/// A port with nothing allowed on it (bound, then dropped).
-async fn spare_port() -> u16 {
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
-}
-
 async fn pages() -> (Pages, u16) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let (listener, port) = loopback::listen().await;
+    let (held, other) = loopback::closed();
     let state = Pages {
         port,
-        other: spare_port().await,
+        other,
+        _held: Some(Arc::new(held)),
         ..Pages::default()
     };
     let router = Router::new()
@@ -854,7 +850,7 @@ async fn search_rules_budget_and_unreachable_upstreams() {
     );
     assert_eq!(search(&strict, "x").await.text, SEARCH_FAILED);
     // A closed port.
-    let closed = spare_port().await;
+    let (_held, closed) = loopback::closed();
     let gone = run(
         Some(Search::Tavily(Secret::for_tests(GOOD))),
         Some(format!("http://127.0.0.1:{closed}")),

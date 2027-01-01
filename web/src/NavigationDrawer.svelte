@@ -7,9 +7,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Mail from '@lucide/svelte/icons/mail'
   import Plus from '@lucide/svelte/icons/plus'
-  import Search from '@lucide/svelte/icons/search'
   import Telescope from '@lucide/svelte/icons/telescope'
-  import X from '@lucide/svelte/icons/x'
   import { tick, untrack } from 'svelte'
   import type { Project } from './api'
   import { devopsLabel, levelLabels } from './attention'
@@ -19,8 +17,7 @@
   import { ordered, starredProjects, storeStarred, used } from './projectOrder'
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
-  import Dialog from './Dialog.svelte'
-  import { SectionLabel } from './lib/ui'
+  import { Dialog, Search, SectionLabel } from './lib/ui'
 
   let { close: closed, add, invite, preview }: {
     preview: boolean
@@ -34,7 +31,6 @@
 
   let inspected = $state<string>()
   let query = $state('')
-  let input = $state<HTMLInputElement>()
   let user = $derived(ws.data?.user)
   let starred = $derived(starredProjects(user ?? ''))
   // Worked out on opening and when a star changes, so rows hold still under the pointer.
@@ -83,11 +79,6 @@
     close()
     ws.navigate({ tab: 'Admin', admin: 'Server' })
   }
-
-  function clearSearch() {
-    query = ''
-    input?.focus()
-  }
 </script>
 
 <Dialog bind:this={drawer} title="Navigation" drawer="left" close={closed} {preview}>
@@ -110,13 +101,8 @@
           <button class="link add" onclick={add}><Plus size={16}/> Add project</button>
         {/if}
       </div>
-      <div class="search">
-        <Search size={16}/>
-        <input bind:this={input} class="control" data-focus type="search" aria-label="Search projects" placeholder="Search projects…"
-          autocomplete="off" bind:value={query}/>
-        {#if query}
-          <button class="icon" aria-label="Clear search" onclick={clearSearch}><X size={14}/></button>
-        {/if}
+      <div class="page-tools">
+        <Search data-focus aria-label="Search projects" placeholder="Search projects…" bind:value={query}/>
       </div>
       {#if statusError}
         <p class="small dim activity-message" role="status">Project activity unavailable</p>
@@ -172,6 +158,7 @@
   .navigation { display: grid; gap: 20px; min-width: 0 }
   .navigation > .entry + .entry { margin-top: -18px }
   section { min-width: 0 }
+  .page-tools { --search-width: 100% }
   .entry {
     display: flex; align-items: center; justify-content: flex-start;
     gap: 11px; width: 100%; padding: 10px 11px; min-height: 42px;
@@ -184,11 +171,6 @@
   }
   .heading { margin-bottom: 10px }
   .add { min-height: 28px }
-  .search { position: relative; display: flex; align-items: center; min-width: 0; color: var(--dim); margin-bottom: 10px }
-  .search :global(> svg) { position: absolute; left: 10px; pointer-events: none }
-  .search input { padding-inline: 34px; color: var(--ink) }
-  .search input::-webkit-search-cancel-button { display: none }
-  .search button { position: absolute; right: 2px; width: 29px; height: calc(100% - 4px) }
   .list { display: grid; gap: 4px }
   .item {
     position: relative; min-width: 0; display: grid; align-items: center;

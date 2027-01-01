@@ -11,10 +11,9 @@
   import { SvelteSet } from 'svelte/reactivity'
   import AdminNav from './AdminNav.svelte'
   import { api, message, timestamp } from './api'
-  import Dialog from './Dialog.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Card, Field } from './lib/ui'
+  import { Button, Card, Dialog, Empty, Field } from './lib/ui'
 
   // The inputs a project's tests need that stay outside Git. Admins see them here;
   // members and agents reach them with `sf` and `sc`.
@@ -190,10 +189,10 @@
     {#if !data}
       <p class="dim" role="status">Reading test files…</p>
     {:else if !data.count}
-      <div class="empty">
+      <Empty>
         <h2>No test files</h2>
         <p>Add the files a test needs that do not belong in Git, such as Revit families or large samples.</p>
-      </div>
+      </Empty>
     {:else}
       <p class="small dim total">{files(data.count)} · {size(data.bytes)}</p>
       <Card>

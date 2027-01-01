@@ -15,7 +15,7 @@
   import FeatureDetail from './FeatureDetail.svelte'
   import TeamWork from './TeamWork.svelte'
   import { teamStages } from './teammates'
-  import { GroupLabel, Segmented, Status } from './lib/ui'
+  import { Empty, GroupLabel, Segmented, Status } from './lib/ui'
 
   let { features }: { features: Feature[] } = $props()
   let retired = $state(false)
@@ -134,7 +134,7 @@
             </div>
           </div>
         {:else}
-          <div class="vacant">{retired ? 'No retired features' : dragging ? 'Drop here' : 'No features'}</div>
+          <Empty column>{retired ? 'No retired features' : dragging ? 'Drop here' : 'No features'}</Empty>
         {/each}
       </div>
     </section>
@@ -156,7 +156,7 @@
   .retired .cards { column-gap: 22px; align-items: start }
   .retired .group { max-width: 100% }
   .retired .card { width: 220px }
-  .retired .vacant { flex: 1 }
+  .retired :global(.empty) { flex: 1 }
   section { min-width: 0; border-radius: 9px; transition: background .12s }
   section.target { background: var(--selection); outline: 1px solid var(--blue-edge) }
   .column { background: var(--canvas); height: var(--head); border-bottom: 1px solid var(--line); padding: 0 3px 4px; position: sticky; top: calc(-1 * var(--section-gap)); z-index: 1 }
@@ -184,11 +184,10 @@
   .card small { gap: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 9px; font-size: 11.5px }
   .card small span { gap: 4px }
   .team { min-width: 0; gap: 6px; color: var(--dim); font-size: 12px }
-  .vacant { font-size: 12px; color: var(--faint); border: 1px dashed var(--line); padding: 28px 4px; text-align: center; border-radius: 9px }
   @media (max-width: 680px) {
     .board { grid-template-columns: minmax(0,1fr) }
     .retired .group, .retired .card { width: 100% }
-    .vacant { padding: 10px }
+    .board :global(.empty) { padding: 10px }
     .sub span { display: none }
   }
 </style>

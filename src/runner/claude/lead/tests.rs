@@ -324,10 +324,7 @@ async fn a_research_call_stays_open_beside_the_stream() {
         result(&frame),
         (
             true,
-            format!(
-                "Send id, and optionally wait_seconds from 0 to 240 and page from 1.\n{}",
-                crate::helpers::DIRECTION
-            )
+            "Send id, and optionally wait_seconds from 0 to 240 and page from 1.".to_owned()
         )
     );
     // The CLI may cancel an open call; the call is dropped.

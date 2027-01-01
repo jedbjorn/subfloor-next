@@ -1,5 +1,6 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 
 export async function families(page, browser, url, { project, phase }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -15,6 +16,9 @@ export async function families(page, browser, url, { project, phase }, shot) {
   const settings = url + '/?project=' + project + '&tab=settings&settings=presets&preset=question'
   const state = async () => (await page.request.get(url + '/api/state?project=' + project)).json()
   const preset = async role => (await state()).presets.find(p => p.workload === 'question' && p.role === role)
+  const lookalikes = ['astra', 'gpt-0-astra', 'gpt-6.01-astra', 'gpt-7-astra-preview', 'gpt-7-ASTRA', 'v/gpt-7-sol']
+  const more = { codex: [...lookalikes, 'gpt-6.9-astra', 'gpt-6.2-sol'], claude: ['my-fable'] }
+  await offerModels(page, more)
   const posts = []
   page.on('request', request => {
     if (request.method() === 'POST') posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() })
@@ -72,6 +76,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     }
     await expired(/Codex.*5-hour/, 75)
     await expired(/Claude Code.*5-hour/, 91)
+    await controls(page)
     await used(/Codex.*Weekly/).getByText('90%', {exact:true}).waitFor()
     await used(/Claude Code.*Weekly/).getByText('83%', {exact:true}).waitFor()
     await dialog.getByText(/90% reached/).waitFor()
@@ -168,7 +173,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await page.goto(settings)
   await button('Edit DEV preset').click()
   assert(await follow.isDisabled())
-  for (const id of ['astra', 'gpt-0-astra', 'gpt-6.01-astra', 'gpt-7-astra-preview', 'gpt-7-ASTRA', 'v/gpt-7-sol']) {
+  for (const id of lookalikes) {
     await pickModel(page, id)
     await effort.selectOption('xhigh')
     assert(await follow.isDisabled(), id)
@@ -232,6 +237,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   console.log('✓ Manual Astra xhigh, compatible fallback, static choice, enrollment guards and detached Help')
 
   const editor = await browser.newPage()
+  await offerModels(editor, more)
   const pending = await browser.newPage()
   editor.setDefaultTimeout(7500)
   pending.setDefaultTimeout(7500)

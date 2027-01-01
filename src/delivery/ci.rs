@@ -81,7 +81,7 @@ impl Plan {
 }
 
 impl Round {
-    fn approved(&self) -> bool {
+    pub(super) fn approved(&self) -> bool {
         self.assessment
             .as_ref()
             .is_some_and(|a| a.verdict == Verdict::Approved)
@@ -175,10 +175,6 @@ impl Plan {
                 failing,
                 judged: false,
             });
-        }
-        // The repair takes its own liberties: check them again.
-        if self.yolo {
-            self.liberties = None;
         }
     }
 }

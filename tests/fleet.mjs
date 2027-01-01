@@ -1,4 +1,5 @@
 // Driven by integration.py --fleet-ui. Loopback and the disposable fixture's private socket only.
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -67,6 +68,7 @@ try {
   await machine().getByText('2 selected for dev').waitFor()
   await page.getByText(/Assignments as of/).waitFor()
   assert.doesNotMatch(await page.getByRole('main').innerText(), /private|Confidential|operator@example|calculator.py/i)
+  await controls(page)
   await shot('fleet')
   await page.setViewportSize(phone)
   await page.getByRole('searchbox').fill('Invoices')
@@ -74,6 +76,7 @@ try {
   await counts('Invoices', [0, 1, 0])
   await button('Clear search').click()
   await page.getByRole('searchbox').blur()
+  await controls(page)
   await shot('phone-fleet')
   await page.setViewportSize({ width: 320, height: 700 })
   await shot()
@@ -93,6 +96,7 @@ try {
   const former = machine().getByRole('row').filter({ hasText: 'Invoices' })
   assert.doesNotMatch(await former.innerText(), /Selected for dev|Attached|Detached|Add-ons/)
   await change('Edit machine')
+  await controls(page)
   await counts('All projects', [1, 2, 1], dialog)
   await dialog.getByText(/invalidate checks/).waitFor()
   await confirm('Cancel')

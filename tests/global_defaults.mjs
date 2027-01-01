@@ -1,5 +1,6 @@
 // Global settings → Defaults, and what a project shows of it
 // (integration.py --global-defaults-ui).
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { dirname } from 'node:path'
 import { pickModel } from './model_field.mjs'
@@ -29,6 +30,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
         const overflow = await page.locator('body, main, dialog, dialog .body, .fields, .panel, .roles')
           .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
         assert.deepEqual(overflow, [], name + ' ' + theme + ' ' + width)
+        await controls(page)
         await shot(`global-defaults-${name}-${width}-${theme.toLowerCase()}`)
       }
     }
@@ -70,6 +72,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await button('Quality', section('Quick fix')).click()
   await text('Global', section('Quick fix')).waitFor()
   await rounds.selectOption('3')
+  await controls(page)
   assert.equal(await button('Use suggested', dialog).count(), 2)
   await button('Save defaults', dialog).click()
   await closed()
@@ -205,6 +208,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await page.getByRole('button', { name: /^(Switch project|Open navigation)/ }).first().click()
   await button('Add project').click()
   await button('New project', dialog).click()
+  await controls(page)
   assert.equal(await button('Small team', dialog).getAttribute('aria-pressed'), 'true')
   const folder = dirname((await state()).projects.find(p => p.id === project).path)
   await dialog.locator('input[placeholder^="/home"]').first().fill(folder + '/third')

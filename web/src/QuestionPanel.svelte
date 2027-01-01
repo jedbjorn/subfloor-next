@@ -4,7 +4,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import FlagIcon from '@lucide/svelte/icons/flag'
   import Undo from '@lucide/svelte/icons/undo-2'
-  import { Button, NavItem, RoleCode, SectionLabel, Status, Working } from './lib/ui'
+  import { Button, NavItem, RoleCode, SectionLabel, Status, Tag, Working } from './lib/ui'
   import QuestionCard from './QuestionCard.svelte'
   import QuestionWidget from './QuestionWidget.svelte'
   import { pages, plan, plural, roleName, split, submitLabel, touched, type Question } from './questions'
@@ -160,7 +160,7 @@
           <NavItem pressed={i === at} onclick={() => turn(i)}
             aria-label={`Questions ${p[0].position} to ${p.at(-1)!.position}, ${left.length ? left.length + ' open' + (waiting ? ', ' + waiting + ' not sent' : '') : 'done'}`}>
             {p[0].position}–{p.at(-1)!.position}
-            {#if !left.length}<Status state="done" size="dense" decorative/>{:else if waiting}<span class="count">{waiting}</span>{/if}
+            {#if !left.length}<Status state="done" size="dense" decorative/>{:else if waiting}<Tag count>{waiting}</Tag>{/if}
           </NavItem>
         {/each}
       </div>
@@ -214,7 +214,6 @@
   .progress .drafted { opacity: .34 }
   .tabs { flex: none; display: flex; gap: 20px; height: 38px; padding: 0 18px; border-bottom: 1px solid var(--line) }
   .tabs :global(.nav-item) { letter-spacing: .06em; font: 500 12px/1 var(--mono) }
-  .count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--blue-wash); color: var(--blue-text); font: 600 10px/16px var(--mono); letter-spacing: 0; text-align: center }
   .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain }
   .group { display: flex; align-items: center; gap: 8px; padding: 18px 18px 8px; min-height: 46px }
   .group .mono { font-size: 11px }

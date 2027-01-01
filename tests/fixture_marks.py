@@ -4,7 +4,7 @@ commands for it and leaves only words for the message.
 
 `run(words, text)` is how `sc` runs in this harness; `through` sets the tool
 for a turn without a shell. After `judge`, `unmarked` says whether the host
-asks once more in the same session."""
+asks once more in the same session, and `draft` is what was marked."""
 import json
 import re
 import shlex
@@ -13,6 +13,21 @@ from pathlib import Path
 
 ASKED = "The app reads nothing in your message: only the command counts."
 unmarked = False
+draft = None
+
+
+def recall(home, session, prompt):
+    """What an agent knows in a conversation that goes on: this message, then
+    the earlier ones. The app says each thing once."""
+    memory = Path(home) / "memory"
+    memory.mkdir(exist_ok=True)
+    kept = memory / session
+    earlier = kept.read_text() if kept.exists() else ""
+    kept.write_text(prompt + "\n" + earlier)
+    if not prompt.startswith("Subfloor. Role DEV. One authorized repair."):
+        return prompt
+    # It repairs the whole, no longer the unit it built.
+    return prompt + "\n" + re.sub(r"\nAssigned unit: .*", "", earlier)
 
 
 def _shell(words, text):
@@ -59,7 +74,7 @@ def publish(folder):
 
 def judge(reply):
     """Mark what a PLN or REV case decided. Returns its words for people."""
-    global unmarked
+    global unmarked, draft
     try:
         found = json.loads(reply)
     except ValueError:
@@ -73,9 +88,25 @@ def judge(reply):
         ok, said = run([str(w) for w in words], text)
         if not ok:
             refused.append(said)
+        for number in re.findall(r"^Finding #(\d+) saved", said):
+            item["id"] = int(number)
         return ok
 
+    def liberties(found):
+        for item in found["items"]:
+            mark("liberties", "confirmed" if item["mark"] == "confirmed" else "missing", item["id"], item["note"])
+        for item in found["undeclared"]:
+            mark("liberties", "undeclared", item["what"], "--where", item["where"], "--why", item["why"])
+
     if "verdict" in found:
+        draft = found
+        if found.get("hasty"):
+            # It approves before it looked at what else is to be marked.
+            assert not mark("review", "approve"), "approved with open liberties"
+        if "liberties" in found:
+            liberties(found["liberties"])
+        for c in found.get("tried", []):
+            mark("check", c["result"], c["criterion"], c["note"], *(["--settled"] if c.get("settled") else []))
         for item in found.get("findings") or []:
             mark("review", "finding", item["severity"], item["title"], item["body"],
                  *(["--again", item["id"]] if item.get("id") else []), *(["--settled"] if item.get("settled") else []),
@@ -93,10 +124,6 @@ def judge(reply):
         else:
             done = mark("review", verdict, found["gaps"])
         words = found["evidence"]
-    elif "criteria" in found and "summary" in found:
-        done = [mark("check", c["result"], c["criterion"], c["note"], *(["--settled"] if c.get("settled") else []))
-                for c in found["criteria"]]
-        words, done = found["summary"], any(done)
     elif "feasible" in found:
         if found["spec"]:
             mark("plan", "spec", "-", text=found["spec"])
@@ -113,12 +140,6 @@ def judge(reply):
         if not done:
             done = mark("plan", "blocked", refused[-1])
         words = found["reason"]
-    elif "items" in found:
-        for item in found["items"]:
-            mark("liberties", "confirmed" if item["mark"] == "confirmed" else "missing", item["id"], item["note"])
-        for item in found["undeclared"]:
-            mark("liberties", "undeclared", item["what"], "--where", item["where"], "--why", item["why"])
-        done, words = not refused, "Checked every liberty."
     elif "changes" in found:
         done = mark("spec", "correct", found["changes"], "-", text=found["spec"]) if found["spec"] else \
             mark("spec", "ask", found["changes"])

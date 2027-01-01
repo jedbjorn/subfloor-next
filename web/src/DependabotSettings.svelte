@@ -1,8 +1,7 @@
 <script lang="ts">
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Card, Field } from './lib/ui'
-  import Dialog from './Dialog.svelte'
+  import { Button, Card, Dialog, Field, Picker, Search } from './lib/ui'
   import SourceLine from './SourceLine.svelte'
   import MaintenanceDialog from './MaintenanceDialog.svelte'
   import { describeLead } from './models.svelte'
@@ -158,7 +157,7 @@
         <Button onclick={() => ws.navigate({ global: undefined })}>Add your first project</Button>
       </Card>
     {:else}
-      <div class="top">
+      <div class="top page-columns">
         <Card as="section" pad aria-label="Dependabot default">
           <h3>Default mode</h3>
           <div class="row wrap">
@@ -179,9 +178,9 @@
           <div><Button {disabled} onclick={() => changeLead()}>{data.lead ? 'Change lead' : 'Set lead'}</Button></div>
         </Card>
       </div>
-      <div class="row wrap">
-        <h2 class="grow heading">Projects · {data.projects.length}</h2>
-        <input type="search" placeholder="Find project or repository…" aria-label="Find project or repository" bind:value={query}/>
+      <div class="page-tools">
+        <h2 class="heading">Projects · {data.projects.length}</h2>
+        <Search placeholder="Find project or repository…" aria-label="Find project or repository" bind:value={query}/>
       </div>
       <Card class="project-list">
         {#each data.projects.filter(p => matches(query, p.name, p.repository, modes[p.mode])) as p (p.id)}
@@ -197,11 +196,11 @@
 {#if preview}
   <Dialog title={preview.item ? 'Project mode' : 'Dependabot default'} close={() => { if (!saving) preview = undefined }}>
     <div class="fields">
-      <Field label={preview.item ? preview.item.name : 'Default for your projects'}>
-        <select data-focus bind:value={pick} disabled={saving || stale}>
+      <Field label={preview.item ? preview.item.name : 'Default for your projects'} for="dependabot-mode">
+        <Picker id="dependabot-mode" data-focus bind:value={pick} disabled={saving || stale}>
           <option value="inherit">Use {preview.item && preview.data.mode ? 'global default · ' + modes[preview.data.mode] : 'suggested · Off'}</option>
           {#each Object.entries(modes) as [key, label]}<option value={key}>{label}</option>{/each}
-        </select>
+        </Picker>
       </Field>
       {#if preview.item}
         <p>{pick === 'inherit' ? 'This project will follow future changes to your default.' :
@@ -235,7 +234,7 @@
       {#if stale}<p class="warn" role="alert">Dependabot settings changed. Close this preview and review the current projects.</p>{/if}
     </div>
     {#snippet footer()}
-      <div class="actions confirm">
+      <div class="actions">
         <Button disabled={saving} onclick={() => preview = undefined}>Cancel</Button>
         <Button variant="primary" disabled={disabled || stale || missing} onclick={save}>{saving ? 'Saving…' : preview?.item ? 'Save project mode' : 'Save default'}</Button>
       </div>
@@ -248,7 +247,7 @@
 
 <style>
   .dependabot { display: grid; gap: var(--section-gap); font-size: 13px; overflow-wrap: anywhere; min-width: 0 }
-  .top { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--section-gap) }
+  .dependabot > .page-tools { margin-bottom: 0 }
   .top :global(.record) { display: flex; flex-direction: column; margin: 0 }
   .top :global(.record + .record) { margin-top: 0 }
   h2 + p, h3 + p { margin-top: 5px }
@@ -259,16 +258,12 @@
   .entry p { margin-top: 4px }
   .entry .links { gap: 3px 14px; font-size: 12px; margin-top: 4px }
   .entry .link { white-space: normal; text-align: left; min-height: 28px }
-  .heading { white-space: nowrap }
-  input { max-width: 100%; width: 280px }
+  .heading { flex: 1 1 auto; white-space: nowrap }
   .change { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 4px; overflow-wrap: anywhere }
-  .confirm { padding: 12px 16px; border-top: 1px solid var(--line) }
-  .fields { overflow-wrap: anywhere }
   .single .entry { display: flex; flex-wrap: wrap; gap: 10px }
   .single .entry > :nth-child(2) { order: -1 }
   @media (max-width: 780px) {
-    input { width: min(100%, 220px) }
-    .entry, .top { grid-template-columns: minmax(0,1fr) }
+    .entry { grid-template-columns: minmax(0,1fr) }
     .entry .ways { justify-content: flex-start }
     .entry .link { min-height: 36px }
   }

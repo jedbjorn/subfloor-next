@@ -18,7 +18,7 @@
   import LaunchForm from './LaunchForm.svelte'
   import { launchKinds } from './launchOptions'
   import RunStatus from './RunStatus.svelte'
-  import { Button, Card, Segmented, Status, correction } from './lib/ui'
+  import { Button, Card, Dialog, Empty, Segmented, Status, correction } from './lib/ui'
   import { columnStates, unitRunState } from './statusMap'
   import Cancel from './Cancel.svelte'
   import FinishedRun from './FinishedRun.svelte'
@@ -35,7 +35,6 @@
   import MergeAction from './MergeAction.svelte'
   import { mergeSettings } from './mergeSettings.svelte'
   import { pullRequests } from './pullRequests.svelte'
-  import Dialog from './Dialog.svelte'
 
   let start = $state(false)
   $effect(() => { if (ws.project) mergeSettings.load(ws.project.id) })
@@ -127,7 +126,7 @@
     </p>
   {/if}
   {#if !sprints.length}
-    <div class="empty" role="status">
+    <Empty role="status">
       {#if query.trim()}
         No matching sprints.
       {:else}
@@ -138,7 +137,7 @@
           {#if ws.project!.role === 'admin'}<button class="link" onclick={() => ws.navigate({ tab: 'Settings' })}>Project settings</button>{/if}
         {/if}
       {/if}
-    </div>
+    </Empty>
   {:else}
     <div class="board">
       {#each columns as col}
@@ -266,7 +265,7 @@
             </Card>
             {/if}
           {:else}
-            <div class="vacant">No sprints</div>
+            <Empty column>No sprints</Empty>
           {/each}
         </section>
       {/each}
@@ -288,11 +287,11 @@
       {/if}
     {/snippet}
     {#await import('./TimingReport.svelte')}
-      <p class="empty" role="status">Opening timing…</p>
+      <Empty role="status">Opening timing…</Empty>
     {:then panel}
       <panel.default bind:this={timing} initial={filter}/>
     {:catch}
-      <p class="empty" role="alert">Couldn’t open timing. Reload the page to try again.</p>
+      <Empty role="alert">Couldn’t open timing. Reload the page to try again.</Empty>
     {/await}
   </Dialog>
 {/if}
@@ -300,7 +299,6 @@
 <style>
   .filing { margin-bottom: 8px }
   .filing button { white-space: normal; text-align: left; overflow-wrap: anywhere }
-  .page-tools { margin-bottom: 10px }
   .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
   section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
   section h3 span { margin-left: auto; font-size: 12px }
@@ -324,13 +322,12 @@
   footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
   .pause { margin: 0 14px 6px }
   .unit-runs-at { margin: 0 14px 12px }
-  .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--faint); font-size: 12px }
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0,1fr) }
     .vacantColumn { display: none }
     .page-tools :global(.segments) { width: 100% }
-    .page-tools :global(.segments button) { flex: 1 1 auto; min-height: 32px }
+    .page-tools :global(.segments button) { flex: 1 1 auto }
     .running { order: -1 }
     footer .link { min-height: 36px }
   }

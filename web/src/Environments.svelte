@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Picker, Status } from './lib/ui'
+  import { Button, Card, Picker, Search, Status, Tag } from './lib/ui'
   import { combine, machineState } from './statusMap'
   import { onMount, untrack, type ComponentProps } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -258,7 +258,7 @@
     <div class="grow">
       <div class="row wrap">
         <h2>{m.name}</h2>
-        {#if active}<span class="chip">Active dev</span>{/if}
+        {#if active}<Tag tone="accent">Active dev</Tag>{/if}
       </div>
       <span class="small dim">{kinds[m.kind]} · {platforms[m.platform]}{m.address ? ' · ' + m.address : ''}{runner ? ' · ' + runner : ''}</span>
     </div>
@@ -324,32 +324,25 @@
   {/if}
 {/snippet}
 
-  {#snippet connections()}
-    <option value="">All connections</option>
-    {#each Object.entries(kinds) as [key, name]}<option value={key}>{name}</option>{/each}
-  {/snippet}
   {#snippet filters()}
     {#if view === 'Add-ons'}
-      <select aria-label="Add-on environment" value={selected?.id ?? ''} onchange={event => ws.navigate({ target: event.currentTarget.value })}>
+      <Picker label="Add-on environment" value={selected?.id ?? ''} onchange={event => ws.navigate({ target: event.currentTarget.value })}>
         {#if !selected}<option value="" disabled>Choose environment</option>{/if}
         {#each targets as t}<option value={t.id}>{t.name}{t.active ? ' · active' : ''}</option>{/each}
-      </select>
-    {:else if globalPool}
-      <Picker label="Filter by connection" bind:value={connection} selected={connection ? kinds[connection] : 'All connections'}>
-        {@render connections()}
       </Picker>
     {:else}
-      <select aria-label="Filter by connection" bind:value={connection}>
-        {@render connections()}
-      </select>
+      <Picker label="Filter by connection" bind:value={connection}>
+        <option value="">All connections</option>
+        {#each Object.entries(kinds) as [key, name]}<option value={key}>{name}</option>{/each}
+      </Picker>
     {/if}
   {/snippet}
   {#snippet actions()}
-    <Button class="secondary-icon" aria-label={view === 'Server' ? 'Check all machines' : 'Refresh'} disabled={busy} onclick={() => refresh('all')}>
+    <Button class="secondary-icon" size={globalPool ? 'field' : 'md'} aria-label={view === 'Server' ? 'Check all machines' : 'Refresh'} disabled={busy} onclick={() => refresh('all')}>
       <RefreshCw size={14} class={busy ? 'spin' : ''}/><span class="secondary-label">{view === 'Server' ? 'Check all' : 'Refresh'}</span>
     </Button>
     {#if view === 'Server'}
-      <Button title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
+      <Button size={globalPool ? 'field' : 'md'} title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
     {/if}
     {#if owner && view !== 'Server'}
       <Button variant="primary" class="add-environment" disabled={!inventory || busy} onclick={() => add()}>
@@ -569,8 +562,8 @@
 {/snippet}
 
 {#if globalPool}
-  <div class="pool-tools row wrap">
-    <input type="search" aria-label="Search machines" placeholder="Find machine or project…" bind:value={query}/>
+  <div class="page-tools">
+    <Search aria-label="Search machines" placeholder="Find machine or project…" bind:value={query}/>
     <Picker label="Show machines" bind:value={filter} selected={machineFilters[filter]} disabled={!!comparison}>
       {#each Object.entries(machineFilters) as [value, label]}<option {value}>{label}</option>{/each}
     </Picker>
@@ -579,7 +572,7 @@
       <option value="">All systems</option>
       {#each systems as platform}<option value={platform}>{platforms[platform]}</option>{/each}
     </Picker>
-    <div class="row wrap">{@render actions()}</div>
+    <div class="actions">{@render actions()}</div>
   </div>
   {@render content()}
 {:else}
@@ -596,15 +589,10 @@
 {/if}
 
 <style>
-  .pool-tools { gap: 8px; margin-bottom: var(--section-gap) }
-  .pool-tools input { flex: 1 1 210px; max-width: 100%; width: auto }
-  .pool-tools > :global(.picker) { flex: 1 1 160px }
-  .pool-tools > div { gap: 8px }
   .approval { margin-bottom: 14px }
   .machine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto; align-items: center; gap: 18px }
   .identity { gap: 14px }
   .device { display: grid; place-items: center; width: 40px; height: 40px; flex: none; background: var(--selection); border-radius: 10px; color: var(--accent) }
-  .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; color: var(--accent); background: var(--selection) }
   .reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
   .reading span[role=status] { flex-basis: 100% }
   :global(.record.requests) { margin-bottom: var(--section-gap); padding-block: 14px; border-color: var(--blue-edge) }

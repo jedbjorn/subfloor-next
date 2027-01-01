@@ -116,11 +116,11 @@ export async function planFirst(page, url, data, shot) {
   assert.equal(await page.getByRole('button', { name: /^Start / }).count(), 0)
   await looks('sprints-solo')
 
-  // ---- A concluded mini-sprint reads as one, with PLN's words, its spec and docs.
+  // ---- A concluded mini-sprint reads as one, with DEV's words and its spec.
   await page.goto(url + '/?project=' + data.project + '&review=' + data.mini)
   const review = page.locator('.delivery-review')
   await review.getByText('Mini-sprint concluded').first().waitFor()
-  await review.getByText('The calculator now adds both inputs.').first().waitFor()
+  await review.getByText('Fixed the arithmetic in').first().waitFor()
   await looks('concluded')
   const opened = page.context().waitForEvent('page')
   await review.getByRole('link', { name: 'Open report' }).click()
@@ -128,5 +128,5 @@ export async function planFirst(page, url, data, shot) {
   await report.locator('h1').waitFor()
   assert.match(await report.locator('h1').innerText(), /^Mini-sprint #\d+ · \S/)
   await report.close()
-  console.log('✓ The Roadmap plans first without a spec and starts directly with one, also in Solo; PLN\'s conclusion shows')
+  console.log('✓ The Roadmap plans first without a spec and starts directly with one, also in Solo; how a mini-sprint ended shows')
 }

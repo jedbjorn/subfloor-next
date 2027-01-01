@@ -78,6 +78,27 @@ pub(crate) async fn to_settle(app: &App, run: Uuid) -> Result<(String, Vec<i32>)
     Ok((out + ASK, numbers))
 }
 
+/// The flags DEV reported fixed in this work, closed with this proof.
+pub(super) async fn fixed(app: &App, run: Uuid, proof: &str) -> Result<Vec<Settled>> {
+    let numbers = sqlx::query_scalar::<_, i32>(
+        "SELECT DISTINCT n.number FROM run_record_writes w
+         JOIN flags t ON t.id=w.item_id AND t.reported='fixed' AND NOT t.resolved
+         JOIN flag_numbers n ON n.flag_id=t.id
+         WHERE (w.run_id=$1 OR w.run_id IN (SELECT id FROM runs WHERE parent_run=$1))
+           AND w.kind='flag' AND w.action='reported' ORDER BY n.number",
+    )
+    .bind(run)
+    .fetch_all(&app.db)
+    .await?;
+    let closed = numbers.into_iter().map(|number| Settled {
+        number,
+        closed: Some(proof.into()),
+        feature: None,
+        stream: None,
+    });
+    Ok(closed.collect())
+}
+
 /// Write what PLN settled. One that names a flag closed meanwhile changes
 /// nothing and is returned: the rest still counts.
 pub(crate) async fn settle(

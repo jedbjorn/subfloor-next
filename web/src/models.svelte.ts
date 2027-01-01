@@ -178,6 +178,12 @@ class ModelSettings {
     return provider === 'opencode' ? undefined : this.available?.[provider]
   }
 
+  /** What a person can choose from: the harness's own list, or the vault's OpenCode models. */
+  offers(provider: Provider): ListedModel[] {
+    if (provider !== 'opencode') return this.list(provider)?.models ?? []
+    return this.opencode?.status === 'configured' ? this.opencode.models.map(id => ({ id, label: id })) : []
+  }
+
   /** The effort levels OpenCode itself offers for a model, once read. */
   openLevels(model: string) {
     return this.available?.opencode?.efforts?.[model] ?? []

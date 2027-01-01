@@ -10,6 +10,7 @@
   import { Button, QuickIcon, StatusIcon } from './lib/ui'
   import { followLayout } from './lib/ui/followLayout'
 
+  // Its own dialog and not the kit's: it opens over the cards it came from, not in the middle.
   // A quick start: a bigger message box, not a form. All of it is optional, and closing keeps what is in it.
   let { anchor, card, draft, files, begin, close }: {
     anchor?: HTMLElement; card: StarterCard; draft: { text: string; pick?: string }; files: Attachments

@@ -40,15 +40,19 @@ def field(prompt, name):
     return json.loads(prompt.split("\n" + name + ": ", 1)[1].splitlines()[0])
 
 
+def starts(text):
+    """A step at work: DEV repairs in the conversation that built it, where the request is known."""
+    return REQUEST in text or text.startswith("Subfloor. Role DEV. One authorized repair.")
+
+
 def prompt_of(body):
-    """The step at work: DEV repairs in the conversation that built it."""
-    return [text for text in user_text(body.get("input",body.get("messages"))) if REQUEST in text][-1]
+    return [text for text in user_text(body.get("input",body.get("messages"))) if starts(text)][-1]
 
 
 def outputs(body):
     """What tools answered in this step."""
     items = body["input"]
-    start = max(n for n,i in enumerate(items) if any(REQUEST in text for text in user_text([i])))
+    start = max(n for n,i in enumerate(items) if any(starts(text) for text in user_text([i])))
     return {i["call_id"]:i["output"] for i in items[start:] if i.get("type")=="function_call_output"}
 
 
@@ -65,10 +69,6 @@ def proof_request(label, name):
 def respond(handler, body, home, claude, command, api):
     prompt = prompt_of(body)
     outside = home.parent/"operator/.netrc"  # native_delivery.py planted it.
-    if claude and prompt.startswith("Subfloor. Role REV. Verification."):
-        if api["marked"](handler,body,True,command,["check","seen","Both fees","Shows €600."]):
-            return
-        return api["claude_reply"](handler,body["model"],answer=SEEN)
     if claude:
         evidence = field(prompt,"Host dev evidence")
         if not reads(body):
@@ -79,7 +79,7 @@ def respond(handler, body, home, claude, command, api):
             files.extend("proofs/"+p["name"] for p in evidence["drive"]["proofs"])
             return api["claude_reply"](handler,body["model"],paths=[Path.cwd()/f for f in files])
         if evidence["passed"]:
-            answer, steps = "€600 and the refund case both pass.", [["review","approve"]]
+            answer, steps = SEEN+" The refund case passes too.", [["check","seen","Both fees","Shows €600."],["review","approve"]]
         else:
             answer = "The estimate shows €360, not €600."
             steps = [["review","finding","high",HIGH,"Stop subtracting print costs."],
@@ -192,7 +192,7 @@ def exercise(root, project, request, update, sql):
     assert delivery["stage"]=="concluded" and delivery["plan"]["spec"]==SPEC
     assert request(url+"/runs",body,remote=MEMBER)==started
     assert sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{rid}'") == (
-        "plan,lead,review,repair,recheck,verification,conclusion")
+        "plan,lead,review,repair,recheck,conclusion")
     before, after = delivery["rounds"]
     assert before["tree"]!=after["tree"] and before["base"]==after["base"]
     assert before["verdict"]=="changes_requested" and after["verdict"]=="approved"
@@ -243,23 +243,23 @@ def inspect_calls(profile, request, delivery, report):
     assert field(prompt_of(lead),"Host verification command")==case["CHECK"]
     assert field(prompt_of(lead),"Live drive scenario")==DRIVE
     assert HIGH in prompt_of(repair) and LOW not in prompt_of(repair)
-    rev1, seen1, _, rev2, seen2, _, used, _ = calls("claude")
-    assert used["model"] == rev2["model"] and "Bash" in {t["name"] for t in used["tools"]}
-    sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2,used)]
-    assert sessions[-1] not in sessions[:-1]
+    rev1, seen1, _, rev2, seen2, _ = calls("claude")
+    sessions = [json.loads(c["metadata"]["user_id"])["session_id"] for c in (rev1,seen1,rev2,seen2)]
     assert sessions[0]==sessions[1]!=sessions[2]==sessions[3]
-    assert SEEN in prompt_of(closing) and DEV_CLAIM not in str(used)
+    assert SEEN in prompt_of(closing) and DEV_CLAIM not in str(seen2)
     independent = [planning,planned,rev1,seen1,rev2,seen2,closing,concluded]
     assert all(t not in str(independent) for t in (DEV_CLAIM,TOOL,COMMENT,"outside-review-9217"))
     images = []
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
         tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
         assert tools=={"Read","Glob","Grep","Bash","WebSearch","WebFetch",
-            *("mcp__subfloor__"+t for t in ("subfloor_docs","delegate_subagent","research","research_result","project_records","sf_question"))},tools
+            *("mcp__subfloor__"+t for t in ("subfloor_docs","delegate_subagent","research","research_result","project_records","sf_question",
+                 # It may try the work live.
+                 "run_on_machine","machine_output","test_box"))},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]
-        assert scope["repair_updates_in_order"]==[REPAIR][:i-1]
+        assert scope["came_during_repair"]==[2][:i-1]
         evidence = field(prompt_of(start),"Host dev evidence")
         assert evidence["verification"]==receipt["verification"] and evidence["drive"]==receipt["drive"]
         assert evidence["target"]==ready["target"] and evidence["command"]==ready["command"]

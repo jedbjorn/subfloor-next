@@ -4,6 +4,7 @@
 //! checksum or decoded content), for the GitHub boundary, where a false hit
 //! would stop honest work. Placeholders, examples, publishable keys and
 //! public keys never pass `exact`. No format here is an entropy guess.
+use crate::made_up;
 use base64::Engine as _;
 use std::ops::Range;
 
@@ -167,6 +168,45 @@ const ISSUERS: &[Issuer] = &[
     boundary("lin_api_", "Linear key", |r| fixed(r, alnum, 40)),
 ];
 
+/// What those keys go on with before the part that is secret, and prefixes of
+/// keys that are no secret.
+const LONGER: &[&str] = &[
+    "sk-proj-",
+    "sk-svcacct-",
+    "sk-admin-",
+    "sk-ant-api03-",
+    "sk-ant-admin01-",
+    "sk-ant-oat01-",
+    "sk_test_",
+    "rk_test_",
+    "pk_live_",
+    "pk_test_",
+    "tskey-auth-",
+    "tskey-api-",
+    "tskey-client-",
+];
+
+/// Whether all of `value` is made up, after an issuer's prefix or without one.
+pub(super) fn made_up(value: &str) -> bool {
+    let prefixes = ISSUERS
+        .iter()
+        .map(|i| i.prefix)
+        .chain(LONGER.iter().copied());
+    made_up::secret(value)
+        || prefixes
+            .filter_map(|p| value.strip_prefix(p))
+            .any(made_up::secret)
+}
+
+/// What to write for a made-up secret of this kind.
+pub(crate) fn form(kind: &str) -> String {
+    if kind == super::PRIVATE_KEY {
+        return "only the word example between its first and last line".into();
+    }
+    let issuer = ISSUERS.iter().find(|i| i.name == kind);
+    issuer.map_or("", |i| i.prefix).to_owned() + "example0000"
+}
+
 /// The notice check of one word.
 pub(super) fn word(word: &str) -> Option<&'static str> {
     ISSUERS.iter().find_map(|i| {
@@ -178,6 +218,36 @@ pub(super) fn word(word: &str) -> Option<&'static str> {
 /// Real keys in `text` by their issuer's exact format, in text order.
 /// `path` is the file the text comes from, when there is one.
 pub(super) fn real(text: &str, path: &str) -> Vec<(&'static str, Range<usize>)> {
+    let mut found = exact(text);
+    let apart =
+        |(_, a): &(&str, Range<usize>), b: &Range<usize>| a.end <= b.start || b.end <= a.start;
+    // A real key with "example" written into it, or beside it in one word.
+    let part = |b: u8| url_safe(b) || matches!(b, b'.' | b'/');
+    let mut done = 0;
+    for (at, _) in text.to_ascii_lowercase().match_indices("example") {
+        if at < done {
+            continue;
+        }
+        let head = text.as_bytes()[..at].iter().rposition(|b| !part(*b));
+        let start = head.map_or(0, |i| i + 1);
+        let word = run(&text[start..], part).trim_end_matches('.');
+        done = start + word.len();
+        // A longer word is a blob: it is read once, as it stands.
+        if word.len() > 4 << 10 || !found.iter().all(|f| apart(f, &(start..done))) {
+            continue;
+        }
+        let bare = made_up::without(word);
+        // The shortest key has 20 characters.
+        let keys = bare.iter().filter(|w| w.len() >= 20 && random(w));
+        let key = keys.flat_map(|w| exact(w)).next();
+        found.extend(key.map(|(kind, _)| (kind, start..done)));
+    }
+    found.retain(|(kind, range)| *kind != GOOGLE || !web_key(text, range, path));
+    found.sort_by_key(|(_, r)| r.start);
+    found
+}
+
+fn exact(text: &str) -> Vec<(&'static str, Range<usize>)> {
     let mut found: Vec<(&'static str, Range<usize>)> = Vec::new();
     for (at, _) in text.match_indices("-----BEGIN ") {
         if let Some(end) = private_key(&text[at..]) {
@@ -195,14 +265,21 @@ pub(super) fn real(text: &str, path: &str) -> Vec<(&'static str, Range<usize>)> 
             };
             let range = at..from + len;
             let inside = |(_, r): &(&str, Range<usize>)| r.start < range.end && range.start < r.end;
-            if found.iter().any(inside) || (issuer.name == GOOGLE && web_key(text, &range, path)) {
-                continue;
+            if !found.iter().any(inside) {
+                found.push((issuer.name, range));
             }
-            found.push((issuer.name, range));
         }
     }
-    found.sort_by_key(|(_, r)| r.start);
     found
+}
+
+/// Letters and digits mixed as no words, names or dates are.
+fn random(key: &str) -> bool {
+    let mixed = |w: &&[u8]| {
+        let digits = w.iter().filter(|b| b.is_ascii_digit()).count();
+        w.iter().all(|b| alnum(*b)) && (digits == 1 || w.iter().all(u8::is_ascii_uppercase))
+    };
+    key.as_bytes().windows(2).filter(mixed).count() >= 3
 }
 
 /// Everything that begins like a key of any issuer here, whole or cut off,
@@ -282,26 +359,10 @@ fn distinct(text: &str) -> usize {
 /// Words and runs nobody's random key contains, but examples do.
 fn marked(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    [
-        "example",
-        "placeholder",
-        "xxxx",
-        "your",
-        "dummy",
-        "fake",
-        "sample",
-        "redacted",
-        "changeme",
-        "notreal",
-        "notareal",
-        "0000000",
-        "1234567",
-        "abcdefg",
-        "7654321",
-        "deadbeef",
-    ]
-    .iter()
-    .any(|w| lower.contains(w))
+    let runs = [
+        "redacted", "notreal", "notareal", "0000000", "1234567", "abcdefg", "7654321", "deadbeef",
+    ];
+    made_up::named(&lower) || runs.iter().any(|w| lower.contains(w))
 }
 
 /// One short piece repeated to fill the length.
@@ -469,17 +530,21 @@ fn private_key(text: &str) -> Option<usize> {
     let mut body = String::new();
     let mut locked = false;
     for line in raw.lines() {
-        let line = line
-            .trim()
-            .trim_matches(['"', '\'', '`', ',', '+', ' ', '\\'])
-            .trim();
+        let line = made_up::key_line(line);
         if line.contains(':') {
             locked |= line.contains("ENCRYPTED");
-        } else if line.starts_with('=') || line.is_empty() {
             continue;
-        } else if line
+        }
+        if line.starts_with('=') || line.is_empty() || made_up::secret(line) {
+            continue;
+        }
+        // The word written into a real key can come with other characters. After
+        // a key that was cut off, such a line is the text that follows it.
+        let marked = stop.is_some() && made_up::named(&line.to_ascii_lowercase());
+        let ours = |b| marked && matches!(b, b'-' | b'_' | b'.');
+        if line
             .bytes()
-            .all(|b| alnum(b) || matches!(b, b'+' | b'/' | b'='))
+            .all(|b| alnum(b) || matches!(b, b'+' | b'/' | b'=') || ours(b))
         {
             body.push_str(line);
         } else if stop.is_some() {
@@ -488,9 +553,25 @@ fn private_key(text: &str) -> Option<usize> {
             break;
         }
     }
+    let whole = stop.is_some();
+    let short = body.len() <= 64 << 10;
+    let bare = short.then(|| made_up::without(&body)).unwrap_or_default();
+    let mut bodies = bare.iter().chain([&body]);
+    if !bodies.any(|b| key_data(head, b, locked, whole)) {
+        return None;
+    }
+    Some(match stop {
+        Some(stop) => text[stop + 9..]
+            .find("-----")
+            .map_or(text.len(), |i| stop + 9 + i + 5),
+        None => text.len(),
+    })
+}
+
+fn key_data(head: &str, body: &str, locked: bool, whole: bool) -> bool {
     let body = body.trim_end_matches('=');
     if body.len() < 40 || distinct(body) < 16 || repeats(body) {
-        return None;
+        return false;
     }
     let body = &body[..body.len() - usize::from(body.len() % 4 == 1)];
     let data = base64::engine::GeneralPurpose::new(
@@ -499,10 +580,11 @@ fn private_key(text: &str) -> Option<usize> {
             .with_decode_allow_trailing_bits(true)
             .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
     )
-    .decode(body)
-    .ok()?;
-    let whole = stop.is_some();
-    let real = if head.contains("PGP") {
+    .decode(body);
+    let Ok(data) = data else {
+        return false;
+    };
+    if head.contains("PGP") {
         data[0] & 0x80 != 0 && data.len() >= 64
     } else if data.starts_with(b"openssh-key-v1\0") {
         data.len() >= 100 || !whole
@@ -516,16 +598,7 @@ fn private_key(text: &str) -> Option<usize> {
                 n >= data.len()
             }
         })
-    };
-    if !real {
-        return None;
     }
-    Some(match stop {
-        Some(stop) => text[stop + 9..]
-            .find("-----")
-            .map_or(text.len(), |i| stop + 9 + i + 5),
-        None => text.len(),
-    })
 }
 
 /// The whole length an ASN.1 sequence says it has.

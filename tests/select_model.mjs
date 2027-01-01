@@ -1,7 +1,8 @@
+import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { chatMetadata } from './chat_marker.mjs'
-import { pickModel, modelValue, runsOn, pickPreset, keepUsual, presetNames } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, runsOn, pickPreset, keepUsual, presetNames } from './model_field.mjs'
 
 export async function selectModel(page, browser, url, { project, other, repo, guest }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -13,7 +14,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   const prompt = field('Message')
   const provider = field('Provider')
   const effort = field('Reasoning effort')
-  const opencodeModel = field('Model ID')
+  const opencodeModel = field('Model')
   const apply = button('Use this model')
   const focused = locator => locator.evaluate(el => el === document.activeElement)
   const none = async () => {
@@ -48,7 +49,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   async function size(width, height, screenshot) {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => document.fonts.ready)
-    const overflow = await page.locator('body, main, dialog, dialog .body, .composer, .picker, .fields, .results button')
+    const overflow = await page.locator('body, main, dialog, dialog .body, .composer, .picker, .fields, .matches button')
       .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
     assert.deepEqual(overflow, [])
     if (await cards.isVisible()) await square()
@@ -84,6 +85,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
     await page.locator('html[data-theme="' + value + '"]').waitFor()
   }
 
+  const plain = await offerModels(page, { claude: ['my-custom-planner'], codex: ['gpt-6.3-astra', 'gpt-6.3-luna', 'other-codex'] })
   await page.goto(draft('PLN'))
   await none()
   await pickPreset(page, 'big')
@@ -94,7 +96,6 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.deepEqual(await cards.getByRole('button', { pressed: true }).evaluateAll(all => all.map(b => b.getAttribute('aria-label'))), ['Something big'])
   assert(await focused(card('Something big')))
   assert.doesNotMatch(await cards.innerText(), /planner|sonnet|effort|%/)
-  assert.equal(await field('Model choices').count(), 0)
   assert.equal(await provider.inputValue(), 'codex')
   await pickModel(page, 'gpt-6.3-luna')
   assert.deepEqual(await effort.locator('option:enabled').allTextContents(), ['low'])
@@ -109,6 +110,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await lead.press('Enter')
   assert(await focused(card('Ask a question')))
   await size(1366, 850, 'model-picker')
+  await controls(page)
   await page.keyboard.press('Shift+Tab')
   assert(await focused(card('Quick fix')))
   await provider.selectOption('codex')
@@ -116,6 +118,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.deepEqual(await effort.locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'medium', 'xhigh'])
   await effort.selectOption('xhigh')
   await size(390, 844, 'model-picker-phone')
+  await controls(page)
   await size(320, 568, 'model-picker-320')
   await help()
   assert.equal(await effort.inputValue(), 'xhigh')
@@ -144,8 +147,6 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.equal(await cards.getByRole('button', { pressed: true }).count(), 0)
   assert(await focused(apply))
   await provider.selectOption('claude')
-  await pickModel(page, '--bad id')
-  assert(await apply.isDisabled())
   await pickModel(page, 'my-custom-planner')
   await effort.selectOption('high')
   await size(320, 568, 'model-switch-320')
@@ -245,20 +246,27 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   console.log('✓ New chat offers the choice with the usual preset focused, and nothing else opens it')
 
   // A long OpenCode list is searched in the Model field.
-  await page.route('**/api/state?*', async route => {
+  const long = async route => {
     const response = await route.fetch()
     const state = await response.json()
     state.opencode.models.push(...Array.from({ length: 12 }, (_, n) => 'demo/extra-' + n))
     await route.fulfill({ response, json: state })
-  })
+  }
+  await page.route('**/api/state?*', long)
   await page.goto(draft('REV'))
   await lead.click()
   await provider.selectOption('opencode')
   await field('Search models').fill('extra 11')
   assert.deepEqual(await opencodeModel.locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'demo/extra-11'])
+  // Enter takes the first match, and applies nothing yet.
+  await field('Search models').fill('extra')
   await field('Search models').press('Enter')
+  assert.equal(await opencodeModel.inputValue(), 'demo/extra-0')
+  await field('Search models').fill('extra 11')
+  await field('Search models').press('Enter')
+  assert.equal(await opencodeModel.inputValue(), 'demo/extra-11')
   assert(await dialog.isVisible())
-  await opencodeModel.selectOption('demo/extra-11')
+  await controls(page)
   await size(390, 844, 'model-search-phone')
   await page.keyboard.press('Escape')
   await page.unroute('**/api/state?*')
@@ -277,23 +285,35 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   }
   await page.goto(draft('REV'))
   await lead.click()
-  await pickModel(page, 'manual-codex')
+  await pickModel(page, 'other-codex')
   await apply.click()
-  await runsOn(lead, /^manual-codex/)
+  await runsOn(lead, /^other-codex/)
   await page.goto(draft('DEV', other))
   await lead.click()
   assert.doesNotMatch((await dialog.locator('option').allTextContents()).join(), /project-lead|my-custom-planner|backup/)
+  await plain()
+  await page.route('**/api/state?*', long)
   await page.goto(url + '/?project=' + project + '&ops=1')
   await field('Message DevOps').fill('Keep this server draft.')
   await button('Choose DevOps model').click()
-  await field('Model choices').getByText('opus', { exact: true }).waitFor()
-  assert.doesNotMatch(await dialog.innerText(), /project-lead|my-custom-planner|backup/)
-  await size(390, 844, 'ops-model-phone')
+  await provider.selectOption('claude')
+  await dialog.locator('option[value=opus]').waitFor({ state: 'attached' })
+  assert.doesNotMatch((await dialog.innerText()) + (await dialog.locator('option').allTextContents()).join(), /project-lead|my-custom-planner|backup/)
+  await provider.selectOption('opencode')
+  const search = field('Search models')
+  for (const look of ['Dark', 'Light']) {
+    await theme(look)
+    await size(390, 844, look === 'Light' ? 'ops-model-phone' : undefined)
+    await search.waitFor()
+    await controls(page)
+    assert.equal(await search.evaluate(el => getComputedStyle(el).fontSize), '16px')
+  }
   await size(320, 568)
   await help()
   assert.equal(await field('Message DevOps').inputValue(), 'Keep this server draft.')
   assert(!await field('Also use for new DevOps chats').isChecked())
   await page.keyboard.press('Escape')
+  await page.unroute('**/api/state?*')
   const member = await collaborator(browser, repo, guest)
   try {
     const calls = []
@@ -322,5 +342,5 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   } finally { await member.close() }
   assert.deepEqual(forbidden, [])
   assert.equal(runs.length, 5)
-  console.log('✓ Restricted OpenCode, manual Codex, DevOps and account/project isolation. Maximum explanation lines', lines)
+  console.log('✓ Restricted OpenCode, listed Codex, DevOps and account/project isolation. Maximum explanation lines', lines)
 }

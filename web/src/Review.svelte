@@ -10,7 +10,6 @@
   import CheckReceipts from './CheckReceipts.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
   import Timeline from './Timeline.svelte'
-  import Dialog from './Dialog.svelte'
   import HistoryAction from './HistoryAction.svelte'
   import SprintMerges from './SprintMerges.svelte'
   import { mergeSettings } from './mergeSettings.svelte'
@@ -27,7 +26,7 @@
   import PRChip from './PRChip.svelte'
   import MergeChip from './MergeChip.svelte'
   import MergeAction from './MergeAction.svelte'
-  import { Button, Card, Picker } from './lib/ui'
+  import { Button, Card, Dialog, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   $effect(() => { if (ws.project && run.delivery) mergeSettings.load(ws.project.id) })
   let files = $derived(parseDiff(run.diff))
@@ -186,17 +185,15 @@
 </div>
 
 {#if approved && handoff === run.id}
-  <div class="handoff">
-    <Dialog title="Git handoff" close={() => handoff = undefined}>
-      {#await import('./GitHandoff.svelte')}
-        <p class="dim small" role="status">Opening Git handoff…</p>
-      {:then panel}
-        {#key run.id}<panel.default {run} round={approved}/>{/key}
-      {:catch}
-        <p role="alert">Handoff unavailable. Reload or close this panel to download the patch.</p>
-      {/await}
-    </Dialog>
-  </div>
+  <Dialog title="Git handoff" close={() => handoff = undefined} wide>
+    {#await import('./GitHandoff.svelte')}
+      <p class="dim small" role="status">Opening Git handoff…</p>
+    {:then panel}
+      {#key run.id}<panel.default {run} round={approved}/>{/key}
+    {:catch}
+      <p role="alert">Handoff unavailable. Reload or close this panel to download the patch.</p>
+    {/await}
+  </Dialog>
 {/if}
 
 {#if unit}
@@ -212,9 +209,7 @@
 {/if}
 
 <style>
-  .handoff { display: contents }
   .controls:empty { display: none }
-  .handoff :global(dialog) { width: min(660px, 94vw) }
   .picker { flex-basis: 210px }
   .scope, .scope .link { white-space: normal; overflow-wrap: anywhere; text-align: left }
   @media (max-width: 600px) {

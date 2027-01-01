@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
-import { pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, runsOn, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {
@@ -278,6 +278,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   assert.equal(ask.launch.expected, null)
   assert(!ask.reviewer && !ask.mixed_helpers && !ask.live_drive)
   await page.getByRole('log').locator('.markdown').waitFor()
+  await offerModels(page, { codex: ['pinned-model', 'my-planner'], claude: ['pinned-model'] })
   await page.goto(fresh())
   await build('quick')
   await lead.click()

@@ -107,7 +107,10 @@ impl Finding {
                 let stand_in = self.stand_in.as_deref().unwrap_or_default();
                 format!("{kind}, use {stand_in}")
             }
-            (Some(kind), _) => format!("looks like a real {kind}"),
+            (Some(kind), _) => {
+                let form = detect::form(kind);
+                format!("looks like a real {kind}. For a made-up one write {form}")
+            }
             (None, Some(name)) if names => format!("the vault value \"{name}\""),
             _ => "a vault value".into(),
         }
@@ -162,7 +165,7 @@ pub(crate) fn receipt(findings: &[Finding]) -> String {
         out += &format!("- and {} more\n", findings.len() - LISTED);
     }
     if findings.iter().any(|f| f.stand_in.is_none()) {
-        out += "Take each value out, other copies too, and read it from the environment or the vault. Never print a value.\n";
+        out += "Take each value out, other copies too, and read it from the environment or the vault. A test takes a made-up one: example0000. Never print a value.\n";
     }
     if findings.iter().any(|f| f.stand_in.is_some()) {
         out += "The repository is public. Put the stand-in in place of each private detail, other copies too, and keep the code working. Never print the detail.\n";

@@ -156,10 +156,6 @@ impl Plan {
 
     /// The next step moves this work to that merge.
     pub(super) fn follow_on(&mut self, moved: Moved) {
-        // A repair takes its own liberties: check them again.
-        if moved.synced.conflicted() && self.yolo {
-            self.liberties = None;
-        }
         self.sync = Some(moved);
         self.stage = "resuming".into();
     }

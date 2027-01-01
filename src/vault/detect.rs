@@ -10,6 +10,7 @@
 //! pauses, stops or changes a turn or its output. No model is involved and
 //! no text leaves the machine.
 use super::scrub::{self, Needles, Tag};
+use crate::made_up;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -49,6 +50,7 @@ pub(crate) struct Hit {
 
 mod issuers;
 mod passage;
+pub(crate) use issuers::form;
 #[cfg(test)]
 pub(crate) use issuers::tests::samples;
 pub(crate) use passage::Passage;
@@ -79,14 +81,16 @@ fn private_keys(text: &str) -> Vec<Range<usize>> {
     while let Some(i) = text[at..].find("-----BEGIN ") {
         let start = at + i;
         let line_end = text[start..].find('\n').map_or(text.len(), |n| start + n);
-        if !text[start..line_end].contains("PRIVATE KEY-----") {
+        let Some(head) = text[start..line_end].find("PRIVATE KEY-----") else {
             at = start + 11;
             continue;
-        }
-        let stop = text[line_end..]
+        };
+        // The line breaks can be escaped, with the whole key on one line.
+        let body = start + head + "PRIVATE KEY-----".len();
+        let stop = text[body..]
             .find("-----END ")
             .and_then(|e| {
-                let from = line_end + e;
+                let from = body + e;
                 text[from..]
                     .find("PRIVATE KEY-----")
                     .map(|k| from + k + "PRIVATE KEY-----".len())
@@ -99,10 +103,12 @@ fn private_keys(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Every token-shaped value with its byte range, in text order per rule:
-/// private keys, then single tokens, then `password=`-style values.
+/// private keys, then single tokens, then `password=`-style values. One that
+/// is made up as a whole (`crate::made_up`) is none.
 pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
     let mut found: Vec<(&'static str, Range<usize>)> = private_keys(text)
         .into_iter()
+        .filter(|r| !made_up::key_block(&text[r.clone()]))
         .map(|r| (PRIVATE_KEY, r))
         .collect();
     let separators = |c: char| c.is_whitespace() || "\"'`,;()[]{}<>|=:".contains(c);
@@ -111,7 +117,7 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
         .map(|w| w.trim_matches(|c: char| ".!?".contains(c)))
         .filter(|w| w.len() >= 16)
     {
-        if let Some(kind) = issuers::word(word) {
+        if let Some(kind) = issuers::word(word).filter(|_| !placeholder(word)) {
             let start = offset(text, word);
             found.push((kind, start..start + word.len()));
         }
@@ -135,6 +141,7 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
                 && value.bytes().any(|b| b.is_ascii_digit())
                 && value.bytes().any(|b| b.is_ascii_alphabetic())
                 && !value.starts_with(['<', '$', '{', '*'])
+                && !placeholder(value)
             {
                 let start = offset(text, value);
                 found.push((ASSIGNMENT, start..start + value.len()));
@@ -142,6 +149,14 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
         }
     }
     found
+}
+
+/// The same for a value cut out of code: what closes it there is not a part.
+fn placeholder(value: &str) -> bool {
+    let value = ["\\n", "\\r"]
+        .iter()
+        .fold(value, |v, end| v.trim_end_matches(end));
+    issuers::made_up(value.trim_end_matches([')', ']', '}', '>', '\\', '.', '!', '?']))
 }
 
 // ---------------------------------------------------------------------------
@@ -833,6 +848,96 @@ mod tests {
         ] {
             assert!(detect_with(&none, &salt, clean).is_empty(), "{clean}");
         }
+    }
+
+    #[test]
+    fn a_made_up_value_raises_nothing_and_a_part_of_one_does() {
+        let none = Needles::default();
+        let kinds = |text: &str| -> Vec<Kind> {
+            let hits = detect_with(&none, &[0; 32], text);
+            hits.into_iter().map(|h| h.kind).collect()
+        };
+        let key = |body: &str| {
+            let label = ["PRIVATE", "KEY"].join(" ");
+            format!("-----BEGIN {label}-----\n{body}\n-----END {label}-----")
+        };
+        for value in [
+            "ghp_example00000000000000000000000000000000",
+            &["ghp_", "Example0000EXAMPLE0000example0000example"].concat(),
+            "github_pat_example_0000000000000000",
+            &["AKIA", "EXAMPLE000000000"].concat(),
+            "sk-proj-example-0000-0000-0000",
+            &["sk-ant-", "api03-example0000000000"].concat(),
+            &["xoxb-", "0000-0000-example"].concat(),
+            "eyJexample.example0000.example0000",
+            "example-example-0000",
+            &key("example"),
+            &key("example\nexample0000"),
+            &key("example").replace('\n', "\\n"),
+        ] {
+            for text in [
+                format!("token = \"{value}\""),
+                format!("print(password={value})\\n"),
+                format!("{{\\\"api_key\\\":\\\"{value}\\\"}}"),
+                format!("see {value}."),
+            ] {
+                assert_eq!(kinds(&text), [], "{text}");
+            }
+        }
+        let encoded = |text: &str| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(text)
+        };
+        // Nothing beside the word, and nothing beside the value, excuses one.
+        let real = assignment();
+        let value = real.split_once('=').unwrap().1;
+        for text in [
+            format!("password=example{value}"),
+            format!("password={value}example"),
+            format!("password={}example{}", &value[..7], &value[7..]),
+            format!("password=example-{value}-example0000"),
+            format!("password=example0000)\\n{value}"),
+            format!("{real} # example"),
+            format!("example0000 {real}"),
+            // Over two lines, and in base64.
+            format!("password=example{}\n{}", &github()[4..24], &github()[24..]),
+            format!("password={}", encoded(&format!("example{}", github()))),
+            format!("token=https://example:{}@server.example", github()),
+        ] {
+            assert_eq!(kinds(&text), [Kind::Shape(ASSIGNMENT)], "{text}");
+        }
+        for text in [
+            format!("example {}", github()),
+            format!("{}example", github()),
+            format!("ghp_example{}", &github()[4..]),
+        ] {
+            assert_eq!(kinds(&text), [Kind::Shape("GitHub token")], "{text}");
+        }
+        for body in [
+            "example\nb3BlbnNzaC1rZXk",
+            "exampleb3BlbnNzaC1rZXk",
+            "0000",
+            "",
+        ] {
+            assert_eq!(kinds(&key(body)), [Kind::Shape(PRIVATE_KEY)], "{body}");
+        }
+        let cut = key("example").replace("-----END", "");
+        assert_eq!(kinds(&cut), [Kind::Shape(PRIVATE_KEY)]);
+        // What the vault holds counts, whatever it looks like.
+        let entry = Uuid::new_v4();
+        let tag = Tag {
+            entry,
+            previous: false,
+        };
+        let value = "ghp_example0000";
+        let held = Needles::tagged([(value, Some(tag))]);
+        let text = format!("token = {value}");
+        let kind = Kind::Vault {
+            entry,
+            previous: false,
+        };
+        assert_eq!(detect_with(&held, &[0; 32], &text)[0].kind, kind);
+        assert_eq!(boundary(&held, &text, "")[0].0, kind);
     }
 
     #[test]

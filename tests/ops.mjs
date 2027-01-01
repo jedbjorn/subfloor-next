@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { openHelp, helpUrl } from './help.mjs'
-import { pickModel, modelValue, runsOn } from './model_field.mjs'
+import { offerModels, pickModel, modelValue, runsOn } from './model_field.mjs'
 
 export async function operations(page, browser, url, { repo, guest, head, offline, trust, config, tailnet }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -89,6 +89,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     if (path.startsWith('/api/projects/') && path.endsWith('/runs')) goals.push(request.postDataJSON())
   })
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await offerModels(page, { codex: ['gpt-5.4', 'other-model'], claude: ['gpt-5.4', 'other-model'] })
   await page.goto(url)
   await page.getByLabel('Project folder').fill(repo)
   await serverStatus()

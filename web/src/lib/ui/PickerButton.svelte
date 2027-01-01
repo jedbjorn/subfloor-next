@@ -24,7 +24,7 @@
   /* The same face as Picker: a well with a control edge, as tall as an input. */
   .picker-button {
     display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; width: 100%;
-    padding: 8px 12px; line-height: 1.6; font-size: 13px; font-weight: 420; text-align: left;
+    height: var(--field-height); padding: 0 12px; line-height: 1.6; font-size: 13px; font-weight: 420; text-align: left;
     background: var(--well); border: 1px solid var(--line-2); border-radius: var(--control-radius);
   }
   .picker-button:hover:not(:disabled) { border-color: var(--dim) }

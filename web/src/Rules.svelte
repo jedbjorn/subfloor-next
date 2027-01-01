@@ -1,11 +1,10 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus'
   import { api, message, timestamp } from './api'
-  import Dialog from './Dialog.svelte'
   import { askDraft } from './drafts'
   import { checkPrompt, loadRules, type ProjectRule } from './projectRules'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Card, Field, GroupLabel, Status } from './lib/ui'
+  import { Button, Card, Dialog, Field, GroupLabel, Status } from './lib/ui'
 
   // The project's few absolute rules, above its decisions. Admins write them; everyone reads them.
   let project = $derived(ws.project!)

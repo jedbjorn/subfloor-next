@@ -261,10 +261,10 @@ def check(h, project, fresh):
     # mask still hides credentials from the harness and its shell.
     ssh = home / ".ssh"
     gh = home / ".config" / "gh"
-    planted = {ssh / "id_fixture": "ssh-" + "fixture-private", gh / "hosts.yml": "oauth_" + "token: fixture",
-               home / ".netrc": "machine example.test password " + "fixture",
-               home / ".pypirc": "[pypi]\npassword = " + "fixture",
-               home / ".aws" / "credentials": "aws_secret_access_key = " + "fixture",
+    planted = {ssh / "id_fixture": "example", gh / "hosts.yml": "oauth_token: example",
+               home / ".netrc": "machine example.test password example",
+               home / ".pypirc": "[pypi]\npassword = example",
+               home / ".aws" / "credentials": "aws_secret_access_key = example",
                home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain"}
     for path, text in planted.items():
         assert not path.exists(), path  # never overwrite anything

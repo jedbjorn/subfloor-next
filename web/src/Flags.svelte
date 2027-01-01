@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import FlagIcon from '@lucide/svelte/icons/flag'
   import { featureLabel, reference, streamLabel } from './references'
-  import Dialog from './Dialog.svelte'
   import FlagRow from './FlagRow.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { featureFor, flagStream, scopeIds, streamTree } from './planView'
@@ -14,7 +13,7 @@
   import { listOf, type Question } from './questions'
   import { compact } from './viewport.svelte'
   import { groupByStream, groupLabel, labelled } from './streamGroups'
-  import { Button, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
+  import { Button, Dialog, Empty, Field, GroupLabel, Picker, Segmented, Tabs } from './lib/ui'
 
   let { items, searching = false }: { items: Flag[]; searching?: boolean } = $props()
   type Tab = Next | 'resolved'
@@ -132,10 +131,10 @@
         {/each}
       </div>
     {:else}
-      <div class="empty">
+      <Empty>
         <FlagIcon size={30}/>
         <h2>{searching ? 'No matching flags' : empty[shown]}</h2>
-      </div>
+      </Empty>
     {/each}
   </div>
 </div>
@@ -184,7 +183,6 @@
 {/if}
 
 <style>
-  .fields { overflow-wrap: anywhere }
   /* One row on a phone: the four fit, and long counts scroll sideways. */
   @media (max-width: 600px) {
     .page-tools :global(.flag-tabs.tabs) { flex-wrap: nowrap; gap: 0 14px; overflow: auto hidden; scrollbar-width: none }

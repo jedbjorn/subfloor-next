@@ -14,8 +14,8 @@ const browser = await chromium.launch({ executablePath, args: ['--disable-dev-sh
 const issues = []
 // What each view has to say, on the board and in the review.
 const words = {
-  verifying: { board: ['Verifying', 'Unit 3'], review: ['Verifying'] },
-  concluded: { board: ['Sprint concluded'], review: ['Used the finished work.', 'Seen working'] },
+  trying: { board: ['REV reviewing', 'Unit 3'], review: ['REV reviewing'] },
+  concluded: { board: ['Sprint concluded'], review: ['Seen working'] },
   failing: { board: ['Nothing is merged. Keep repairing or stop?'], review: ['The note is missing when the app is opened.', 'Failed'] },
   waits: { board: ['Ready to merge', 'Waits for you to merge', 'Merge when ready'], review: ['Merge when ready', 'Seen working'] },
   overlaps: { board: ['Ready to merge', 'waits for you to merge it', 'Merge when ready'], review: ['waits for you to merge it', 'Waits for you', 'Merge when ready'] },
@@ -58,7 +58,7 @@ try {
         assert(waiting.merges.length)
         assert.equal(state.questions, waiting.totals.questions + waiting.merges.length)
       }
-      if (part === 'review' && name !== 'verifying' && name !== 'stuck')
+      if (part === 'review' && name !== 'trying' && name !== 'stuck')
         await page.locator('.verified').first().scrollIntoViewIfNeeded()
       const wide = await page.locator('.unit-runs li, .assignment, .verified li').evaluateAll(rows =>
         rows.filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className))

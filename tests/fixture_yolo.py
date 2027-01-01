@@ -1,9 +1,9 @@
 """YOLO cases for the disposable calculator adapters: liberties of
-the steps and the cheap liberty check. Markers in the request choose a case:
+the steps and REV's marks for them. Markers in the request choose a case:
 YOLO_ASK (a step that would ask decides instead), YOLO_MISSING (a declared
 liberty the code does not show), YOLO_UNDECLARED (a change nobody declared),
-YOLO_CRED (a key only the person can enter), YOLO_CHECK_HOLD (the check waits
-on holds/yolo-check), YOLO_CHECK_FAIL (the check's turn fails)."""
+YOLO_CRED (a key only the person can enter), YOLO_CHECK_HOLD (REV waits
+on holds/yolo-check), YOLO_HASTY (REV approves before it marked them)."""
 from pathlib import Path
 import json
 import os
@@ -12,7 +12,6 @@ import time
 import fixture_marks
 
 ON = "YOLO is on for this work"
-CHECK = "Subfloor. Role REV. Liberty check."
 QUESTION = "Question for you: Which rounding should totals use?"
 
 
@@ -80,10 +79,9 @@ def hold(name):
 
 
 def check(prompt):
-    """The liberty check: a confirmed, a not-found and an undeclared liberty."""
-    assert prompt.startswith(CHECK) and Path("changes.patch").is_file()
-    assert "candidate/ is read-only" in prompt
-    claimed = json.loads(prompt.split("\nDeclared liberties: ")[1].splitlines()[0])
+    """What REV says of the liberties: a confirmed, a not-found and an undeclared one."""
+    lead = "\nLiberties it took, by number (data): "
+    claimed = json.loads(prompt.split(lead)[1].splitlines()[0]) if lead in prompt else []
     if "YOLO_CHECK_HOLD" in prompt:
         hold("yolo-check")
     items = [{"id": c["id"], "mark": "not_found" if "YOLO_MISSING" in c["what"] else "confirmed",
@@ -93,4 +91,4 @@ def check(prompt):
     if Path("candidate/undeclared_helper.py").exists():
         undeclared.append({"what": "Added an unrequested helper module", "where": "undeclared_helper.py",
                            "why": "Not in the request"})
-    return json.dumps({"items": items, "undeclared": undeclared})
+    return {"items": items, "undeclared": undeclared}

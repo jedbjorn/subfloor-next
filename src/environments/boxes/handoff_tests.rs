@@ -1890,6 +1890,111 @@ async fn stopped_desktop_run() {
     assert!(!state.join("stops").exists());
 }
 
+/// A machine that was just started is looked at again before it is withheld.
+/// The services come from the real script, with a stand-in for systemd.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_boot_is_no_change() {
+    let Some((_cluster, app, machine)) = fixture("a_boot_is_no_change").await else {
+        return;
+    };
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    let project = project(&app, "Boot").await;
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    let systemctl = root.join("fakebin/systemctl");
+    let stub = fs::read_to_string(&systemctl).unwrap();
+    let show = r#"[ "$1" = show ] || exit 0
+unit() { printf 'Id=%s\nFragmentPath=%s\nDropInPaths=%s\nUnitFileState=%s\nBusName=%s\nTriggeredBy=%s\n\n' "$@"; }
+lib=/usr/lib/systemd/system
+unit example-bus.service $lib/example-bus.service "" static org.example.Bus ""
+unit example-socket.service $lib/example-socket.service $lib/example-socket.service.d/a.conf disabled "" sshd.service
+unit example-left.service $lib/example-left.service "" disabled "" example-off.socket
+unit example-etc.service /etc/systemd/system/example-etc.service "" static org.example.Etc ""
+unit example-drop.service $lib/example-drop.service /etc/systemd/system/example-drop.service.d/a.conf static org.example.Drop ""
+unit example-dropped.service $lib/example-dropped.service "" static org.example.Dropped ""
+unit example-addon.service $lib/example-addon.service $lib/example-addon.service.d/example-dropped.conf static org.example.Addon ""
+"#;
+    fs::write(&systemctl, format!("{stub}{show}")).unwrap();
+    let pacman = root.join("fakebin/pacman");
+    let stub = fs::read_to_string(&pacman).unwrap();
+    let owner = "case \"$*\" in\n *example-dropped*) exit 1 ;;\n -Qqo*) echo bash; exit ;;\nesac\n";
+    fs::write(&pacman, stub.replacen("set -e\n", owner, 1)).unwrap();
+    fs::create_dir_all(root.join("proc")).unwrap();
+    let uptime =
+        |seconds: u32| fs::write(root.join("proc/uptime"), format!("{seconds}.5 1.0\n")).unwrap();
+    let running = |units: &[&str]| {
+        let units: String = ["sshd"]
+            .iter()
+            .chain(units)
+            .map(|unit| format!("{unit}.service loaded active running\n"))
+            .collect();
+        fs::write(root.join("fake-state/units-running"), units).unwrap();
+    };
+
+    // A loan takes the picture and leaves files in /tmp that do not fit aside.
+    uptime(5000);
+    let caller = turn(&app, project).await;
+    borrow(&caller, "Pool").await.unwrap();
+    fs::create_dir_all(root.join("tmp/example-job/folder")).unwrap();
+    fs::write(root.join("tmp/example.log"), "left").unwrap();
+    fs::write(root.join("fake-state/free"), "0").unwrap();
+    running(&["example-bus", "example-socket"]);
+    let printed = root.join("home/sf-test/.xsession-errors");
+    fs::write(&printed, "left").unwrap();
+    // Nothing is deleted while the holder can still clean up.
+    let reply = caller
+        .handle(Request::Release { note: None })
+        .await
+        .unwrap();
+    assert_eq!(reply["state"], "cleanup", "{reply}");
+    assert!(root.join("tmp/example-job").exists() && root.join("tmp/example.log").exists());
+    release(&caller).await;
+    assert_eq!(fs::read(printed).unwrap(), b"");
+    let receipt = returned(&app, caller.run).await;
+    assert_eq!(receipt["result"], "clean", "{receipt}");
+    assert_eq!(receipt["moved"], json!([]));
+    assert!(!root.join("tmp/example-job").exists() && !root.join("tmp/example.log").exists());
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+
+    let recheck = async || {
+        let revision: i64 = sqlx::query_scalar(
+            "UPDATE test_boxes SET state='needs_look',look='{\"reason\":\"changes\"}',
+                revision=revision+1 WHERE machine_id=$1 RETURNING revision",
+        )
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        manage::recheck(&app, machine, revision).await.unwrap()
+    };
+    // What ends by itself in the minute after the boot.
+    uptime(10);
+    running(&["example-boot"]);
+    let (found, ()) = tokio::join!(recheck(), async {
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        running(&[]);
+    });
+    assert!(found.is_empty(), "{found:?}");
+    // What a job installed or left running is found, also after a boot.
+    let left = [
+        "example-dropped",
+        "example-addon",
+        "example-etc",
+        "example-drop",
+        "example-left",
+    ];
+    for seconds in [5000, 10] {
+        uptime(seconds);
+        running(&left);
+        let found = recheck().await;
+        assert_eq!(found.len(), left.len(), "{found:?}");
+        for unit in left {
+            assert!(found.contains(&format!("unit added: {unit}.service running")));
+        }
+    }
+}
+
 #[tokio::test]
 async fn first_setup_rechecks() {
     let Some((_cluster, app, machine)) = fixture("first_setup_rechecks").await else {

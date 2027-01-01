@@ -14,7 +14,7 @@
   import { fileDate, fileSize, types, unavailable } from './output'
   import { serverTime } from './timing'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Card } from './lib/ui'
+  import { Button, Card, Empty, Picker } from './lib/ui'
 
   type Item = Output & WorkRefs & { run_id: string; conversation_id: string; run_kind: Kind; created_at: string }
   type Page = {
@@ -116,22 +116,22 @@
           {/each}
           <p>Next expiry · {usage.next_expiry ? fileDate(usage.next_expiry) : 'None scheduled'}</p>
         </Card>
-        <div class="filters row wrap">
-          <select aria-label="File type" bind:value={kind} onchange={() => page(0)}>
+        <div class="filters page-tools">
+          <Picker aria-label="File type" bind:value={kind} onchange={() => page(0)}>
             <option value="">All types</option>
             {#each Object.entries(types) as [key, name]}<option value={key}>{name}</option>{/each}
-          </select>
-          <select aria-label="Retention" bind:value={status} onchange={() => page(0)}>
+          </Picker>
+          <Picker aria-label="Retention" bind:value={status} onchange={() => page(0)}>
             <option value="">All files</option>
             <option value="kept">Kept</option>
             <option value="expiring">Expiring</option>
             <option value="day">Next 24 hours</option>
-          </select>
-          <select aria-label="Sort outputs" bind:value={sort} onchange={() => page(0)}>
+          </Picker>
+          <Picker aria-label="Sort outputs" bind:value={sort} onchange={() => page(0)}>
             <option value="recent">Newest first</option>
             <option value="expires">Expiry first</option>
             <option value="size">Largest first</option>
-          </select>
+          </Picker>
           <span class="small dim" role="status">{result.total ? offset + 1 + '–' + (offset + result.items.length) + ' of ' + result.total : '0 files'}</span>
         </div>
         {#each result.items as item (item.id)}
@@ -165,7 +165,7 @@
             {/if}
           </Card>
         {:else}
-          <p class="empty">{usage.count ? 'No files match these filters.' : 'No outputs yet.'}</p>
+          <Empty>{usage.count ? 'No files match these filters.' : 'No outputs yet.'}</Empty>
         {/each}
         {#if result.total > limit}
           <div class="actions">
@@ -183,9 +183,8 @@
   :global(.surface.summary) h3 { font-size: 12px; font-weight: 500; margin-bottom: 4px }
   :global(.surface.summary) strong { font-size: 20px; color: var(--ink); margin-right: 6px }
   :global(.surface.summary) p { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px }
-  .filters { margin-block: 16px }
-  select { width: auto; min-width: 120px }
-  .filters span { margin-left: auto }
+  .filters { margin-top: var(--section-gap) }
+  .filters > span { margin-left: auto }
   :global(.surface.output) {
     display: grid; align-items: center; gap: 12px;
     grid-template-columns: minmax(0,1fr) minmax(150px, .7fr) minmax(258px,1fr) 32px;
@@ -206,8 +205,6 @@
     :global(.surface.summary) { gap: 8px; padding: 12px }
     :global(.surface.summary) h3 { font-size: 11px }
     :global(.surface.summary) strong { display: block; font-size: 15px; margin: 0 }
-    .filters { margin-block: 12px }
-    select { flex: 1 1 40%; padding: 7px 6px; font-size: 12px }
-    .filters span { flex-basis: calc(50% - 4px); text-align: right }
+    .filters > span { flex-basis: calc((100% - var(--tool-gap)) / 2); text-align: right }
   }
 </style>

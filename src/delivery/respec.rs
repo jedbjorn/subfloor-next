@@ -150,12 +150,12 @@ Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file 
         let turn = marked::Turn {
             seat: "PLN",
             usage: "plan",
-            again: 0,
             candidate: &candidate,
             repair: None,
             round: Some(attempt),
             reason: reason.as_deref(),
             accept: None,
+            beside: Default::default(),
         };
         let done = self.marked(job, &turn, Correction::Open, stop).await?;
         runner::confirm_delivery(job, &candidate).await?;

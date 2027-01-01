@@ -39,7 +39,7 @@ New things often begin small, in a chat with DEV. When DEV or REV sees that the 
 - **Ask** investigates with commands, without editing files, and answers in chat.
 - **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears on the board as a quick fix, with a review or without.
 - **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and requires a saved scenario. Automatic repair stays its own choice. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
-- **Mini-sprint** is one piece of new work, in Solo and Team. It has no form and no Roadmap card: say go in the chat and it starts. With PLN you agree on a short spec first, DEV builds it, REV reviews it, and PLN concludes and saves the spec and docs. The spec is the plan, so there is no second planning turn. DEV's own mini-sprint has neither spec nor docs.
+- **Mini-sprint** is one piece of new work, in Solo and Team. It has no form and no Roadmap card: say go in the chat and it starts. With PLN you agree on a short spec first, DEV builds it and REV reviews it. The app then saves the spec with the result. The spec is the plan, so PLN neither plans nor concludes it again. DEV's own mini-sprint has neither spec nor docs.
 - **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card or below a PLN chat's message box, or pick the **Start a sprint** card in a new PLN chat, or just ask PLN. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
 
 The launch form starts a **Quick fix** (DEV builds) or a **Sprint**, from a chat, **Sprints** or a Roadmap card. In Solo, a Roadmap card starts a mini-sprint: its button writes the message to PLN for you to send. A Roadmap card without a spec or acceptance criteria suggests **Plan with PLN** first. You can still start it as it is. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Reviewed work follows its own workflow rather than starting a separate [background job follow-up](jobs.md#inspect-jobs-and-continue-automatically).
@@ -69,7 +69,7 @@ A card grants nothing. The role reads its procedure once, with the records you c
 
 The role starts it with a command when you give your go, never on its own account. Only a turn that began with your own message can start one, so another role's message cannot, nor can a turn that still has a question open for you. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
 
-PLN coordinates two to four temporary, unnamed subagents for the agreed change. DEV builds one candidate, the host runs the saved check and an independent REV reviews it. A repair returns to the same candidate for another check and review. PLN concludes and saves the spec and docs. DEV can start its own reviewed mini for a small fix without those PLN stages. REV cannot launch work.
+PLN coordinates two to four temporary, unnamed subagents for the agreed change. DEV builds one candidate, the host runs the saved check and an independent REV reviews it. A repair returns to the same candidate for another check and review. The app saves the spec with the result. DEV can start its own reviewed mini for a small fix without a spec. REV cannot launch work.
 
 A new mini can run while the numbered developers and reviewers are busy, subject to [server capacity](models.md#subagents-and-independent-review). Their chats and drafts stay in place. Earlier work keeps its original assignments. In **Chats**, the launch reply shows the number of subagents running. Choose **View** for questions, steering, pauses and the final result. One mini appears as one item in **Sprints**. Use a full sprint for a larger change with several independent units.
 
@@ -155,7 +155,7 @@ The launch record keeps the original scope. Adding, replacing or retiring a deci
 1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
 2. **DEV** implements the agreed scope in its local conversation worktree. It runs the tests that cover the change, not whole suites, and marks them with `sc work tested`. The host captures the exact candidate tree, patch and checks. At your direction DEV can delegate edits to subagents in the same candidate or [consult other models](models.md#consult-other-models-during-a-build) for read-only advice. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
 3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It starts fresh, without DEV's tool history or private provider session. Of DEV's work it gets the tests DEV marked and, when a repair changed nothing, DEV's reply to the findings. It judges by reading, does not build the app or repeat tests, and runs one narrow test in [a copy of its own](models.md#command-access) only to settle a specific doubt. The size of the review follows the size of the change. It cannot change the candidate. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
-4. **PLN conclusion** follows REV approval on a full sprint or a mini-sprint agreed with PLN. A DEV-led mini-sprint can finish after review without a PLN conclusion, frozen spec or private report. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build. A conclusion interrupted by a server restart runs again.
+4. **PLN conclusion** follows REV approval on a full sprint. A mini-sprint ends without it: one agreed with PLN keeps its frozen spec and private report, with DEV's summary, and a DEV-led one has neither. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build. A conclusion interrupted by a server restart runs again.
 
 PLN avoids acceptance points the work cannot meet and exact figures the build cannot guarantee. For anything that repeats, retries or waits, PLN specifies and DEV builds a way out when progress stops: explain the problem, flag it where you can see it and continue with the rest. REV checks that way out.
 
@@ -171,7 +171,7 @@ What a role decides, it marks with a command. Its message is words for people, a
 | Conclusion | `sc conclude summary`, `guide`, `built` or `left` |
 | Corrected spec | `sc spec correct`, or `sc spec ask` when no spec can help |
 | DEV | `sc work tested`, `added`, `keep` and `stop`; under YOLO `sc liberty took` |
-| YOLO check | `sc liberties confirmed`, `missing` or `undeclared` |
+| YOLO, in the review | `sc liberties confirmed`, `missing` or `undeclared` |
 | Live drive of a release | `sc drive go`, or `sc drive fix` for each point and then `sc drive fixes` |
 | Any | `sc output publish` for a file you get, `sc benchmark save` for a result it measured |
 
@@ -207,7 +207,7 @@ DEV runs the tests its change touches, the host runs the saved check once per fi
 
 #### Ask for a live check
 
-Builds and sprints have no live check of their own. Ask for one in the request of a mini-sprint or sprint, in your own words, or turn on **Live drive**, to get one. REV reads from the request whether you asked and says so when it approves. Once REV approves the finished work, for a sprint the whole and never a unit, a fresh session on the reviewer’s seat and model tries the changed flow the way you would, on a [throwaway test machine](admin.md#use-test-boxes) when the project has one and otherwise in its own workspace. It runs no test suites. Review shows what was **Seen working**, **Failed**, **Flagged**, **Note**, **Only in production** or **Not verified**.
+Builds and sprints have no live check of their own. Ask for one in the request of a mini-sprint or sprint, in your own words, or turn on **Live drive**, to get one. REV reads from the request whether you asked. When it would approve the finished work, for a sprint the whole and never a unit, it tries the changed flow in the same turn the way you would, on a [throwaway test machine](admin.md#use-test-boxes) when the project has one and otherwise in its own workspace. It runs no test suites. Review shows what was **Seen working**, **Failed**, **Flagged**, **Note**, **Only in production** or **Not verified**.
 
 Review and the live check use the same rule:
 
@@ -219,7 +219,7 @@ Only repairs start another round. A later live check tries the repair and what i
 
 If the default branch moved in the same files before the merge, the work is checked and reviewed again. Two migrations with the same number count as the same file. Where nothing overlaps, the passing check and REV's approval stand and neither is repeated; the round in Review says which check it relies on. A configured Live drive does run again. Where the work cannot be taken up again, for example because the dev settings changed, only your click on the pull request merges it.
 
-Then the PR [merges](#merge-a-pull-request-subfloor-opened), and PLN concludes on what is merged. A mini-sprint goes the same way with one unit.
+Then the PR [merges](#merge-a-pull-request-subfloor-opened), and PLN concludes on what is merged. A mini-sprint goes the same way with one unit: once it is merged, and nothing of the card is left, the flags DEV reported fixed close.
 
 #### When the spec was wrong
 
@@ -251,11 +251,11 @@ Under YOLO each step decides open points itself, picks the most reasonable optio
 
 YOLO counts as your **Keep going** at the round-5 check-in, and each automatic go is listed as a liberty. From round 8 the spec is the likely problem: PLN corrects it, DEV goes on from there and REV judges against the corrected spec. This also applies if REV approves each round but the live check keeps finding repairable defects. That repeats after every 3 more rounds and is listed as a liberty with what changed. The run stops and asks only when PLN finds that no spec can help, or when nothing but a check on GitHub fails.
 
-Before the work settles, one cheap read-only step on your Quick fix REV preset (the sprint's reviewer if you have none) reads the final change and marks each liberty **Confirmed in code** or **Not found in code**, and adds anything material it finds that nobody declared. It sees the liberties and the first 48 KiB of the diff inline, with the full patch on disk. The run's Review and the sprint report show one **Liberties taken** section. If the check fails or hits a limit, the work still finishes and the section says the check did not run.
+REV gets the list with its review and marks each liberty **Confirmed in code** or **Not found in code**, and adds anything material it finds that nobody declared. It cannot approve before each has a mark. A later round adds only the new ones. The run's Review and the sprint report show one **Liberties taken** section. If the work ends before REV got to them, the section says so.
 
 ### Usage limits and switching models
 
-Reviewed work runs as steps: planning, each unit, each check, each review, each repair, a live check you asked for and the conclusion. Each step takes a seat of its own role while it runs: DEV for development and repair, REV for review and the live check, PLN for planning and the conclusion. The saved check takes no seat and no turn; it waits only for memory, the processor and the machine it runs on. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. A DEV step that leaves a [background job](jobs.md) running gives its seat back until the job has something to say, then takes the same developer's or any free one. **Update when idle** can go ahead between two steps; the next step waits for it.
+Reviewed work runs as steps: planning, each unit, each check, each review with the live check you asked for, each repair and a sprint's conclusion. Each step takes a seat of its own role while it runs: DEV for development and repair, REV for review, PLN for planning and the conclusion. The saved check takes no seat and no turn; it waits only for memory, the processor and the machine it runs on. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. A DEV step that leaves a [background job](jobs.md) running gives its seat back until the job has something to say, then takes the same developer's or any free one. **Update when idle** can go ahead between two steps; the next step waits for it.
 
 **Pause work** on a sprint or mini-sprint lets a running step finish and holds the next step until **Resume work**. A merge you already allowed can still go through. Use **Pause merges** separately to withdraw the sprint's merge permission. To withdraw permission for an individual pull request, use **Cancel merge** before merging starts.
 
@@ -369,7 +369,7 @@ A concluded sprint carries both comparisons into its HTML report under **Executi
 
 Select a board row or open **Review changes** or **Review run** in chat. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
 
-A quick fix may show **Check passed**. A reviewed Build can end at **Review approved**. Look for **Mini-sprint concluded** or **Sprint concluded** once REV approves the final candidate and PLN completes closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Media of a feature goes [seven days after its work is done](#evidence-of-a-feature); other media expires 72 hours after publication unless you keep it. The report retains the findings and receipt and says which proof is gone. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
+A quick fix may show **Check passed**. A reviewed Build can end at **Review approved**. Look for **Mini-sprint concluded** once REV approves the final candidate, or **Sprint concluded** once PLN completes closeout too. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Media of a feature goes [seven days after its work is done](#evidence-of-a-feature); other media expires 72 hours after publication unless you keep it. The report retains the findings and receipt and says which proof is gone. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
 
 The report pairs the private sprint number with the frozen spec title. The feature keeps the number and name it had when you started the sprint. Related specs, docs and flags show the numbers and titles they had at publication. Renaming a card or editing the guide later leaves the original labels in the report. The offline copy excludes the original chat prompt and opens without a server.
 
@@ -382,7 +382,7 @@ Once the whole spec is built:
 
 You can move a card by hand at any time and the app does not move it back. A built card you move out of **In progress** no longer waits for a release. Agents that read the Roadmap see all of this. A mini-sprint started from chat has no card, so there is nothing to settle. Work that stalls, fails or is cancelled changes nothing. If approved work reopens for a repair, a card the server shipped goes back until the next approval. Merging stays with you: an open pull request is named beside the result.
 
-A stalled or failed delivery retains the round evidence in Review. For a concluded sprint or mini-sprint, PLN saves a read-only copy of its governing spec and a documentation record. A mini-sprint uses the spec agreed before launch, including any later correction by PLN. The documentation also says why the result is built this way: the decisions it follows and what review changed. Existing drafts and newer edits are preserved. In **Docs**, use the **Frozen docs and specs** filter to read the closed spec or choose **New draft** to continue from it. Future active context excludes frozen and retired specs. Documentation belongs to the project. Its content should be reviewed before sharing outside the project. Flags can be opened and resolved in the normal project planning view.
+A stalled or failed delivery retains the round evidence in Review. A concluded sprint or mini-sprint leaves a read-only copy of its governing spec. A mini-sprint uses the spec agreed before launch, including any later correction by PLN. For a sprint PLN also writes a documentation record. It says why the result is built this way: the decisions it follows and what review changed. Existing drafts and newer edits are preserved. In **Docs**, use the **Frozen docs and specs** filter to read the closed spec or choose **New draft** to continue from it. Future active context excludes frozen and retired specs. Documentation belongs to the project. Its content should be reviewed before sharing outside the project. Flags can be opened and resolved in the normal project planning view.
 
 Subfloor cleans up temporary check, live-drive and inspection resources and processes. Saved history and patches stay, and so does work that is not merged. A chat's worktree goes [once it is not needed](#worktrees-go-by-themselves). A candidate, check result, REV verdict and concluded record are separate evidence and judgment. Operator release authority stays with you. Open a pull request from Git handoff, or apply approved changes via your own Git workflow after inspecting the saved patch and candidate. This release's authority ends at the dev environment.
 
@@ -390,7 +390,7 @@ Subfloor cleans up temporary check, live-drive and inspection resources and proc
 
 The server clears a chat's worktree away without a question or an agent turn. The chat, its patches, reports and outputs stay as they are, and the next turn gets its folder back at the same path.
 
-- **Merged work**: right after the merge, once the integration check and PLN's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
+- **Merged work**: right after the merge, once the integration check and a sprint's conclusion are through. A pull request merged on GitHub counts, and so does work you merged by hand when its approved files are a commit of the local default branch. The units of a sprint and its private branch go too. The next turn starts from the current default branch.
 - **Other work** stays in place for seven days without a turn, even if the chat closes. The server first saves its state, checks that the saved patch gives exactly the same files, and puts them back when the chat goes on or you open a pull request. A chat's saved work has no end date.
 
 Changes in merged work that are neither in the merge nor in the run's patch are saved as one patch for 30 days: download it in **Review**. Over 64 MiB, or with a value of the vault in it, they go, and Review names the files with their sizes. Other work over that size, or with a Git repository or changed submodule of its own inside, keeps its worktree. Ignored files such as dependencies, build output and `.env` files are never saved: install or create them again. A commit on no branch is kept, a staged state is not.
@@ -403,7 +403,7 @@ A worktree in use is left alone: a turn, a background job or a check, an open te
 
 ### Private details
 
-What goes to a public repository, or one GitHub doesn't describe, loses its private details: members' email addresses, home folders with an account name, and the names and addresses of this server, its machines and their tailnet. Each becomes an example such as `you@example.com`, `/home/you`, `my-server` or `192.0.2.10`. Nothing to set up.
+What goes to a public repository, or one GitHub doesn't describe, loses its private details: members' email addresses, home folders with an account name, and the names and addresses of this server, its machines and their tailnet. Each becomes an example such as `example@example.com`, `/home/example`, `server.example` or `192.0.2.10`. Nothing to set up.
 
 - **Titles, descriptions and commit messages**: replaced as they are sent.
 - **Markdown and text files**: replaced before review, so REV reads what is pushed.
@@ -412,6 +412,23 @@ What goes to a public repository, or one GitHub doesn't describe, loses its priv
 Git handoff shows **3 private details replaced**; open it for the places. A project admin can **Allow** one value there or in Check in, for this repository from then on. Project admins can list words under **Settings → GitHub → Never post**, each with what to write instead.
 
 Only what the work adds is checked. What GitHub already has, and what people wrote there, stays. A machine or account name counts only as part of an address or path, so list it if it must never appear by itself. The name of the repository and its owner is public. Private repositories have the secret check only.
+
+### Made-up data
+
+Tests and guides need data that is nobody's. Write it with the word `example`, and no check stops it: not the notice for a password in a chat, not the check before GitHub, not the one for private details.
+
+| What | Made up |
+| --- | --- |
+| Email | any name at `example.com`, `example.org`, `example.net` or a domain ending in `.example` |
+| Person, login, home folder | `example`, `example-2`, `/home/example` |
+| Server, domain | `server.example`, `server-2.example` |
+| Tailnet name | `server.example.ts.net` |
+| Network address | `192.0.2.x`, `198.51.100.x`, `203.0.113.x`, `2001:db8::x`, and `100.64.0.x` on a tailnet |
+| Phone | `555-0100` to `555-0199` |
+| Password, token, key | the issuer's prefix if you need it, then only `example`, zeros and `-`, `_`, `.` or `/`: `ghp_example0000` |
+| Private key | the usual first and last line, with only `example` between them |
+
+A password, token or key has to be made up as a whole. A real one with `example` added is still refused, a comment beside it changes nothing, and what the vault holds always counts. A refusal says which form to use.
 
 ### Who made a commit
 

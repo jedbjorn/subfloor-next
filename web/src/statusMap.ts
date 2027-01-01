@@ -131,7 +131,7 @@ export function unitRunState(unit: UnitRun, yours = false): { state: StatusState
     ? { state: 'waiting', label: 'Paused' } : { state: 'you', label: 'Waiting for you' }
   const round = ' · round ' + (unit.rounds ?? 1)
   const labels: Record<string, string> = { checking: 'Checking' + round, driving: 'Live drive', review: 'Review' + round,
-    repair: 'Repair ' + (unit.rounds ?? 1), liberties: 'Checking liberties' }
+    repair: 'Repair ' + (unit.rounds ?? 1) }
   return { state: runState('running', { stage: unit.stage }), label: labels[unit.stage ?? ''] ?? 'Building' }
 }
 

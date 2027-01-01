@@ -474,5 +474,35 @@ pub(crate) fn refusal(err: &(dyn std::error::Error + 'static)) -> Option<Refused
     None
 }
 
+/// Ports for tests with the hook. Both hold theirs: one that is given free
+/// again can be the next listener's, and then the hook admits the wrong one.
+#[cfg(test)]
+pub(crate) mod loopback {
+    use tokio::net::{TcpListener, TcpSocket};
+
+    /// A server's port, never the one the hook refuses by itself.
+    pub(crate) async fn listen() -> (TcpListener, u16) {
+        loop {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = l.local_addr().unwrap().port();
+            if port != super::DEFAULT_DAEMON_PORT {
+                return (l, port);
+            }
+        }
+    }
+
+    /// Nothing listens here, and nothing else can while the socket lives.
+    pub(crate) fn closed() -> (TcpSocket, u16) {
+        loop {
+            let s = TcpSocket::new_v4().unwrap();
+            s.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let port = s.local_addr().unwrap().port();
+            if port != super::DEFAULT_DAEMON_PORT {
+                return (s, port);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

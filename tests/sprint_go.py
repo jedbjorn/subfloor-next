@@ -233,7 +233,7 @@ def exercise(h, project, fresh):
     assert second["conversation_id"] != receipt["conversation_id"]
     completed = wait(second, "verified")
     assert completed["delivery"]["stage"] == "concluded" and completed["delivery"]["rounds"][0]["drive"]["passed"]
-    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{second['id']}'") == "5"
+    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{second['id']}'") == "4"
     assert h.cli(*args) == second
     reject_cli("sprint", pid, "#1", "--request-id", request_id)
     assert api(runs, req) == receipt

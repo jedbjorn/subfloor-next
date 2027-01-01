@@ -204,7 +204,7 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
     assert first["drive"]["passed"] and last["drive"]["passed"] and "ran-last" in last["verification"]
     assert repaired["git_handoff"] and repaired["delivery"]["stage"] == "concluded"
     api("state?review="+repaired["id"], remote=h.USER, status=404)
-    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{repaired['id']}'") == "7"
+    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{repaired['id']}'") == "6"
     assert api("runs/"+repaired["id"]+"/patch?round=1", raw=True)[1] != api(
         "runs/"+repaired["id"]+"/patch?round=2", raw=True)[1]
     # A test that is not from this change: REV judges it, says why, and a flag keeps it.

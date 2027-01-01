@@ -143,14 +143,14 @@ impl Reply {
     fn yes(text: String) -> Self {
         Self {
             ok: true,
-            text: format!("{text}\n{}", crate::helpers::DIRECTION),
+            text,
             images: Vec::new(),
         }
     }
     fn no(text: &str) -> Self {
         Self {
             ok: false,
-            text: format!("{text}\n{}", crate::helpers::DIRECTION),
+            text: text.to_owned(),
             images: Vec::new(),
         }
     }

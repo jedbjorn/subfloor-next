@@ -8,6 +8,7 @@ from doc_urls import docs_url
 import ops_admin
 
 GIVE = "A file for the person: "
+ASKED = "Current operator request:\n"
 
 
 def install(h):
@@ -115,11 +116,10 @@ def exercise(h, project, fresh):
         if role == "ADM":
             assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta
-            delta = GIVE + delta.split(GIVE)[-1]
-        # The one other thing each turn needs: how it gives the person a file.
-        folder, _, delta = delta.partition("\n\n")
-        assert folder.startswith(GIVE) and "sc output publish FILE" in folder and "\n" not in folder
-        assert delta == "Current operator request:\nWhat should pass?", delta
+            delta = ASKED + delta.split(ASKED)[-1]
+        # How it gives the person a file was said once, when the chat began.
+        assert text.count(GIVE) == 1 and "sc output publish FILE" in text
+        assert delta == ASKED + "What should pass?", delta
 
     switched = turn("Continue with the saved command.", conversation_id=first["conversation_id"],
                     selection={"provider": "claude", "model": "sonnet", "workload": "question"})
@@ -176,7 +176,7 @@ def exercise(h, project, fresh):
     h.earlier_flow(False)
     plan, report, edit, delta, review1, repair, review2, conclusion = prompts()[start:]
     for text, role in ((plan, "PLN"), (report, "DEV"), (edit, "DEV"), (review1, "REV"),
-                       (repair, "DEV"), (review2, "REV"), (conclusion, "PLN")):
+                       (review2, "REV"), (conclusion, "PLN")):
         fresh_prompt(text, role, chat=role == "DEV")
         assert all(term in text for term in (*scope_labels, feature_link, spec_link))
         assert text.count(docs_url("help/delivery.html#split-a-larger-build-into-work-units")) == 1
@@ -187,7 +187,10 @@ def exercise(h, project, fresh):
     for text in (plan, report, edit, review1, review2, conclusion):
         assert decision_label in text, text.splitlines()[0]
     assert decision_label not in delta and decision_label not in repair
-    assert "Subfloor. Role" not in delta and "lead with the answer" not in delta
+    assert "Subfloor. Role" not in delta
+    # DEV has its rules, the request and the spec in that session: a repair brings the findings.
+    for text in (delta, repair):
+        assert "lead with the answer" not in text and spec_link not in text and GIVE not in text
     assert "Read-only report" in report and "One authorized repair" in repair
     # Sprint steps, spec reviews and stream splits answer the host, not another role.
     assert not any("sc message" in text for text in (plan, report, edit, delta, review1, repair, review2,

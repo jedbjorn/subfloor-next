@@ -6,8 +6,7 @@
   import { askDraft, hasDraft } from './drafts'
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
-  import Dialog from './Dialog.svelte'
-  import { Button, Checkbox, Field, Segmented } from './lib/ui'
+  import { Button, Checkbox, Dialog, Field, Segmented } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(allRoles.filter(role => role !== ws.role))
@@ -74,8 +73,8 @@
       <div class="field">
         <div class="row wrap">
           <h3 class="grow">From {ws.role}</h3>
-          {#if !run.job_parent}<Checkbox bind:checked={includeRequest}>Request</Checkbox>{/if}
-          <Checkbox bind:checked={includeAnswer}>Answer</Checkbox>
+          {#if !run.job_parent}<Checkbox line bind:checked={includeRequest}>Request</Checkbox>{/if}
+          <Checkbox line bind:checked={includeAnswer}>Answer</Checkbox>
         </div>
         {#if includeRequest && previous}<p class="small dim">Earlier quotes omitted.</p>{/if}
         {#if includeRequest && !run.job_parent && request.shortened}<p class="small warn">Request · {request.shortened}</p>{/if}
@@ -102,12 +101,10 @@
 </Dialog>
 
 <style>
-  .fields { overflow-wrap: anywhere; gap: 14px }
+  .fields { gap: 14px }
   /* Role codes are set in the mono face wherever they appear. */
   .fields :global(.roles button) { font-family: var(--mono) }
-  .fields :global(.checkbox) { gap: 5px; font-size: 12px; min-height: 32px }
   .context { font: 12px/1.5 var(--mono); height: min(27dvh, 250px); border-color: var(--line); color: var(--soft) }
-  .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   @media (max-width: 600px) {
     textarea { font-size: 16px; min-height: 4.5em }
     .fields { gap: 10px }
