@@ -508,14 +508,15 @@ async fn a_waiting_request_never_borrows_the_persons_word() {
         INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'local',r,r FROM projects,unnest(ARRAY['DEV','ADM']) r;
         INSERT INTO conversations(owner_login,title,role) VALUES('local','OPS','OPS')")
         .execute(&app.db).await.unwrap();
+    let refusal = denied().1;
     for (role, sender, line, receipt) in [
-        ("ADM", "DEV", "merging yes", "Saved: merging deploys"),
-        ("ADM", "OPS", "merging no", "Saved: merging does not deploy"),
+        ("ADM", "DEV", "merging yes", Ok("Saved: merging deploys")),
+        ("ADM", "OPS", "merging no", Err(refusal.as_str())),
         (
             "OPS",
             "ADM",
             "server-update cancel",
-            "Not done: this cannot be undone",
+            Ok("Not done: this cannot be undone"),
         ),
     ] {
         let mut own: Uuid = sqlx::query_scalar("INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,setup_grant,machine_id,environment_revision)
@@ -567,12 +568,14 @@ async fn a_waiting_request_never_borrows_the_persons_word() {
             assert_eq!(view.setup_from_role, role == "ADM");
             let (_stop, rx) = watch::channel(false);
             let said = step(&app, view, action(line), line, &rx, &mut Ledger::default()).await;
-            let said = said.unwrap();
-            assert!(said.contains(receipt), "{sender} to {role}: {said}");
+            match receipt {
+                Ok(text) => assert!(said.unwrap().contains(text), "{sender} to {role}"),
+                Err(text) => assert_eq!(said.unwrap_err(), text, "{sender} to {role}"),
+            }
             if role == "ADM" {
                 let deploys: bool = sqlx::query_scalar("SELECT merge_deploys FROM projects")
                     .fetch_one(&app.db).await.unwrap();
-                assert_eq!(deploys, sender == "DEV");
+                assert!(deploys);
             }
             sqlx::query(
                 "UPDATE runs SET status='complete',answer='No.',finished_at=now() WHERE id=$1",

@@ -392,7 +392,7 @@ impl Action {
     pub fn adm_setup(&self) -> bool {
         matches!(
             self,
-            Self::Setup(_) | Self::Request { .. } | Self::Cancel | Self::Merging { .. }
+            Self::Setup(_) | Self::Request { .. } | Self::Cancel | Self::Merging { deploys: true }
                 | Self::Attach { .. } | Self::Check { .. }
         )
     }
