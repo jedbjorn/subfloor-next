@@ -21,8 +21,9 @@ const SCRIPT: &[u8] = concat!(
 )
 .as_bytes();
 const UNKNOWN: &str = "The setup command did not report back. Check its result and any running package manager on the guest before rechecking.";
-const OFFLINE: &str = "The test box is offline. Start it and check that Tailscale is connected.";
-const PRIVATE: &str = "The host could not verify removal of private guest files. Check the workspace and the runner lock.";
+pub(super) const OFFLINE: &str =
+    "The test box is offline. Start it and check that Tailscale is connected.";
+pub(super) const PRIVATE: &str = "The host could not verify removal of private guest files. Check the workspace and the runner lock.";
 const IMAGE: &str =
     "The managed repair could not be verified after reset. Check the VM and its Fresh image.";
 const STALE: &str = "The machine or its designation changed during setup.";
@@ -117,7 +118,7 @@ pub(super) async fn poll(app: &App) -> sqlx::Result<()> {
     let due = sqlx::query_as::<_, (Uuid, i64, bool, Option<i32>)>(
         "SELECT b.machine_id,b.revision,b.state='idle',(b.look->>'retry_minutes')::int FROM test_boxes b JOIN box_pool p USING(machine_id)
          LEFT JOIN box_repairs r ON r.machine_id=b.machine_id AND r.revision=b.revision
-         WHERE b.live AND NOT p.paused AND b.operation IS NULL
+         WHERE b.live AND NOT p.paused AND b.operation IS NULL AND b.platform<>'windows'
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
            AND ((b.state='idle' AND b.upkeep IS NOT NULL) OR
              (b.state='needs_look' AND b.reset='rolling' AND NOT b.look ? 'devops'

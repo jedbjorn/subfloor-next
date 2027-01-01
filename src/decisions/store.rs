@@ -12,6 +12,12 @@
 //! A long record (more than one line or 280 characters) is in force as it is
 //! and has a state of its own: it waits for its pass, or it rests after one
 //! that left it as it is. Distilled, its lines take its place.
+//!
+//! A clean-up of one list with the planner (`clean_up`) is many of the
+//! person's edits written at once.
+mod clean_up;
+pub(crate) use clean_up::{Act, Change, CleanUp, clean_up, fullest};
+
 use super::relink;
 use crate::{
     Api, App, bad,
@@ -21,7 +27,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Transaction, types::Json as Db};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction, types::Json as Db};
 use uuid::Uuid;
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -104,6 +110,16 @@ pub(crate) struct Pass {
     /// The pass on a long record or on one of its lines: its receipts show
     /// together, once no record of that person waits in the project.
     pub backlog: bool,
+    /// The clean-up it belongs to: its receipts show as one line.
+    pub clean_up: Option<Cleaned>,
+}
+
+/// One clean-up: how many decisions its list held before and after.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Cleaned {
+    pub id: Uuid,
+    pub before: i64,
+    pub after: i64,
 }
 
 /// What an engine action did: its receipt, when it left one, and the entry
@@ -525,16 +541,20 @@ pub(crate) async fn judged(db: &PgPool, e: &Entry, j: &Judged) -> sqlx::Result<(
     tx.commit().await
 }
 
+/// Of an `entry_receipts` row: the person's own change in a clean-up, not
+/// the engine's. What left a list to make room for one is the engine's.
+const BY_PERSON: &str = "(detail ? 'clean_up' AND action<>'left')";
+
 /// A change by the person. Where the engine wrote or marked this entry, the
 /// row names that action and the time since, else the time since filing.
 async fn log_person(tx: &mut Tx<'_>, e: &Entry, event: &str) -> sqlx::Result<()> {
-    let (action, since) = sqlx::query_as::<_, (Option<String>, Option<i32>)>(
+    let (action, since) = sqlx::query_as::<_, (Option<String>, Option<i32>)>(&format!(
         "SELECT r.action,extract(epoch FROM clock_timestamp()-coalesce(r.created_at,e.created_at))::int
          FROM entries e LEFT JOIN LATERAL (
-            SELECT action,created_at FROM entry_receipts WHERE entry_id=e.id AND undone_at IS NULL
+            SELECT action,created_at FROM entry_receipts WHERE entry_id=e.id AND undone_at IS NULL AND NOT {BY_PERSON}
             ORDER BY created_at DESC LIMIT 1) r ON true
-         WHERE e.id=$1",
-    )
+         WHERE e.id=$1"
+    ))
     .bind(e.id)
     .fetch_one(&mut **tx)
     .await?;
@@ -562,7 +582,32 @@ async fn receipt(
     others: &[Uuid],
     detail: Value,
 ) -> sqlx::Result<Uuid> {
-    let id = sqlx::query_scalar(
+    let id = show(tx, pass, about, action, entry, others, detail).await?;
+    let row = Row {
+        event: "action",
+        action: Some(action),
+        reason: None,
+        since: None,
+        job: pass.job,
+    };
+    log(tx, &Entry { id: entry, ..about.clone() }, row).await?;
+    Ok(id)
+}
+
+/// The receipt alone.
+async fn show(
+    tx: &mut Tx<'_>,
+    pass: &Pass,
+    about: &Entry,
+    action: &str,
+    entry: Uuid,
+    others: &[Uuid],
+    mut detail: Value,
+) -> sqlx::Result<Uuid> {
+    if let Some(cleaned) = pass.clean_up {
+        detail["clean_up"] = json!(cleaned);
+    }
+    sqlx::query_scalar(
         "INSERT INTO entry_receipts(owner,project_id,job_id,conversation_id,held,action,entry_id,others,detail,shown_at)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $10 THEN 'infinity' ELSE clock_timestamp() END) RETURNING id",
     )
@@ -577,16 +622,7 @@ async fn receipt(
     .bind(detail)
     .bind(pass.backlog)
     .fetch_one(&mut **tx)
-    .await?;
-    let row = Row {
-        event: "action",
-        action: Some(action),
-        reason: None,
-        since: None,
-        job: pass.job,
-    };
-    log(tx, &Entry { id: entry, ..about.clone() }, row).await?;
-    Ok(id)
+    .await
 }
 
 /// Tell the clients: everyone for a decision, since members read it, and
@@ -672,6 +708,17 @@ pub(crate) async fn reworded(app: &App, pass: &Pass, seen: Seen, line: &str) -> 
     }))
 }
 
+/// What the person said behind all of these, each once.
+fn evidence_of(entries: &[Entry]) -> Vec<Source> {
+    let mut sources = Vec::new();
+    for source in entries.iter().flat_map(|e| &e.sources) {
+        if !sources.contains(source) {
+            sources.push(source.clone());
+        }
+    }
+    sources
+}
+
 /// Combined: one line in the place of the new entry and of each input. It
 /// carries the evidence of all of them and the related streams a person set.
 pub(crate) async fn combined(
@@ -699,12 +746,7 @@ pub(crate) async fn combined(
     if found.iter().any(Entry::long) {
         return Err(bad("A long record does not go into one line."));
     }
-    let mut sources = Vec::new();
-    for source in found.iter().flat_map(|e| &e.sources) {
-        if !sources.contains(source) {
-            sources.push(source.clone());
-        }
-    }
+    let sources = evidence_of(&found);
     let ids: Vec<_> = found.iter().map(|e| e.id).collect();
     let line = insert(
         &mut tx,
@@ -1110,7 +1152,7 @@ pub(crate) async fn scored(db: &PgPool, id: Uuid, impact: f64) -> sqlx::Result<(
 }
 
 /// More of what the person said: references to the turns that followed.
-pub(crate) async fn add_evidence(db: &PgPool, id: Uuid, more: &[Source]) -> sqlx::Result<()> {
+pub(crate) async fn add_evidence(db: &mut PgConnection, id: Uuid, more: &[Source]) -> sqlx::Result<()> {
     for table in ["decisions", "preferences"] {
         sqlx::query(&format!(
             "UPDATE {table} t SET sources=t.sources||coalesce((SELECT jsonb_agg(s) FROM jsonb_array_elements($2) s
@@ -1118,7 +1160,7 @@ pub(crate) async fn add_evidence(db: &PgPool, id: Uuid, more: &[Source]) -> sqlx
         ))
         .bind(id)
         .bind(Db(more))
-        .execute(db)
+        .execute(&mut *db)
         .await?;
     }
     Ok(())
@@ -1130,17 +1172,18 @@ fn ids(value: &Value) -> Vec<Uuid> {
     serde_json::from_value(value.clone()).unwrap_or_default()
 }
 
-/// Undo one engine action, as the person's edit: what comes back is by hand
-/// and rests. Refused when the entries are no longer as the action left them.
+/// Undo one engine action or one change of a clean-up, as the person's edit:
+/// what comes back is by hand and rests. Refused when the entries are no
+/// longer as the action left them.
 pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
     let gone = || conflict("This has changed since. Open the entry to see it as it is now.");
     let mut tx = app.db.begin().await?;
-    type Receipt = (String, Uuid, Vec<Uuid>, Value, bool, i32);
-    let (action, entry_id, others, detail, undone, since) = sqlx::query_as::<_, Receipt>(
+    type Receipt = (String, Uuid, Vec<Uuid>, Value, bool, i32, bool);
+    let (action, entry_id, others, detail, undone, since, persons) = sqlx::query_as::<_, Receipt>(&format!(
         "SELECT action,entry_id,others,detail,undone_at IS NOT NULL,
-            extract(epoch FROM clock_timestamp()-created_at)::int
-         FROM entry_receipts WHERE id=$1 AND owner=$2 FOR UPDATE",
-    )
+            extract(epoch FROM clock_timestamp()-created_at)::int,{BY_PERSON}
+         FROM entry_receipts WHERE id=$1 AND owner=$2 FOR UPDATE"
+    ))
     .bind(id)
     .bind(login)
     .fetch_optional(&mut *tx)
@@ -1174,11 +1217,11 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
     let cards: Vec<(Uuid, Uuid)> = serde_json::from_value(detail["cards"].clone()).unwrap_or_default();
     let stream = serde_json::from_value::<Uuid>(detail["stream"].clone()).ok();
     match action.as_str() {
-        "reworded" | "combined" => {
+        "reworded" | "combined" | "preference" | "moved" | "mark_lifted" if !found.is_empty() => {
             if !e.current || !back(&found) {
                 return Err(gone());
             }
-            let first = (action == "reworded").then(|| found[0].id);
+            let first = (found.len() == 1).then(|| found[0].id);
             retire(&mut tx, &e, "undone", first).await?;
             for old in &found {
                 restore(&mut tx, old, &cards).await?;
@@ -1218,21 +1261,33 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
                 .execute(&mut *tx)
                 .await?;
         }
-        "widened" | "placed" => {
+        "widened" | "placed" | "moved" => {
             // Widened goes back to its stream, placed to none.
             let (was, back) = match action.as_str() {
                 "widened" => (None, stream),
-                _ => (stream, None),
+                "placed" => (stream, None),
+                _ => (stream, serde_json::from_value::<Uuid>(detail["from"].clone()).ok()),
             };
-            let there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM streams WHERE id=$1 AND project_id=$2)")
-                .bind(stream)
-                .bind(e.project_id)
-                .fetch_one(&mut *tx)
-                .await?;
+            let there: bool = sqlx::query_scalar(
+                "SELECT count(*)=cardinality($1::uuid[]) FROM streams WHERE id=ANY($1) AND project_id=$2",
+            )
+            .bind([was, back].into_iter().flatten().collect::<Vec<_>>())
+            .bind(e.project_id)
+            .fetch_one(&mut *tx)
+            .await?;
             if !e.current || !there || e.stream_id != was {
                 return Err(gone());
             }
             rehome(&mut tx, &e, back).await?;
+            if detail["related"] == true {
+                sqlx::query(
+                    "INSERT INTO decision_related(decision_id,stream_id,set_by) VALUES($1,$2,'person') ON CONFLICT DO NOTHING",
+                )
+                .bind(e.id)
+                .bind(was)
+                .execute(&mut *tx)
+                .await?;
+            }
             touch(&mut tx, &e, true).await?;
         }
         "related" => {
@@ -1249,7 +1304,14 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
             .await?;
             touch(&mut tx, &e, false).await?;
         }
-        "left" => match stream {
+        "mark_lifted" => {
+            if !e.current || e.mark.is_some() {
+                return Err(gone());
+            }
+            set_mark(&mut tx, &e, detail["mark"].as_str()).await?;
+            touch(&mut tx, &e, true).await?;
+        }
+        "left" | "retired" => match stream {
             Some(stream) => {
                 if !e.current {
                     return Err(gone());
@@ -1285,7 +1347,7 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
         .await?;
     let row = Row {
         event: "undone",
-        action: Some(&action),
+        action: (!persons).then_some(&*action),
         reason: None,
         since: Some(since),
         job: None,
@@ -1294,8 +1356,8 @@ pub(crate) async fn undo(app: &App, login: &str, id: Uuid) -> Api<()> {
     tx.commit().await?;
     told(app, &e);
     // What came back can be a decision where a preference was.
-    if let Some(project) = e.project_id.filter(|_| e.preference()) {
-        app.changed_in(What::project(project).on(About::Decisions));
+    if let Some(old) = found.first().filter(|old| old.kind != e.kind) {
+        told(app, old);
     }
     Ok(())
 }
@@ -1380,9 +1442,8 @@ async fn streams_of(tx: &mut Tx<'_>, project: Uuid, ids: &[Uuid]) -> Api<()> {
 }
 
 /// The person's edit: text, kind, place, related streams, a mark lifted.
-/// Saved as made and in force at once, with one pass queued. A new text or
-/// kind is a new entry; the earlier one is retired and stays readable.
-/// Returns the entry as it is now.
+/// Saved as made and in force at once, with one pass queued. Returns the
+/// entry as it is now.
 pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uuid> {
     let mut tx = app.db.begin().await?;
     let e = own(&mut tx, login, id).await?;
@@ -1390,6 +1451,37 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
         return Err(conflict("This entry is no longer in force."));
     }
     crate::teammates::acting(&mut tx, login, None).await?;
+    let Some((now, wait)) = apply(&mut tx, login, &e, &edit).await? else {
+        return Ok(e.id);
+    };
+    if now.long() {
+        // A long record has no job. Its edit starts one more pass of its
+        // own, after the same wait: a new text has that state from its
+        // saving, and one that stayed gets it here.
+        if now.id == e.id {
+            sqlx::query(
+                "UPDATE decisions SET distil='waits',distil_why=NULL,
+                    distil_from=clock_timestamp()+make_interval(secs=>$2) WHERE id=$1",
+            )
+            .bind(e.id)
+            .bind(EDIT_WAIT_SECONDS)
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else {
+        enqueue(&mut tx, &now, "edited", wait, None).await?;
+    }
+    tx.commit().await?;
+    told(app, &e);
+    told(app, &now);
+    Ok(now.id)
+}
+
+/// One edit of this person's own entry in force, without its pass. A new
+/// text or kind is a new entry; the earlier one is retired and stays
+/// readable. Returns the entry as it is now and what a pass on it has to do.
+/// None: it changes nothing.
+async fn apply(tx: &mut Tx<'_>, login: &str, e: &Entry, edit: &Edit) -> Api<Option<(Entry, Wait)>> {
     let kind = edit.kind.as_deref().unwrap_or(&e.kind);
     let preference = match kind {
         "preference" => true,
@@ -1420,7 +1512,7 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
                 .project_id
                 .or(edit.project)
                 .ok_or_else(|| bad("Send the project it belongs to."))?;
-            member(&mut tx, login, project).await?;
+            member(tx, login, project).await?;
             let stream = match place {
                 "stream" => Some(
                     edit.stream
@@ -1429,7 +1521,7 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
                 ),
                 _ => None,
             };
-            streams_of(&mut tx, project, stream.as_slice()).await?;
+            streams_of(tx, project, stream.as_slice()).await?;
             (Some(project), stream)
         }
         _ => return Err(bad("The places are stream, project and global.")),
@@ -1449,10 +1541,10 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
     }
     let mark = e.mark.as_deref().filter(|_| !edit.lift_mark);
     // A wait that had not started is this same pass, with what it had to do.
-    let waiting = unqueue(&mut tx, e.id).await?;
+    let waiting = unqueue(tx, e.id).await?;
     let now = if edit.body.is_some() || preference != e.preference() {
         let new = insert(
-            &mut tx,
+            tx,
             &New {
                 kind,
                 project,
@@ -1461,33 +1553,33 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
                 mark,
                 by_hand: true,
                 line,
-                ..New::like(&e, body)
+                ..New::like(e, body)
             },
         )
         .await?;
         if !preference && !e.preference() {
-            carry(&mut tx, &[e.id], new, false).await?;
+            carry(tx, &[e.id], new, false).await?;
         }
         // A longer record stays on its cards under its new number.
         let stays = project.is_some() && !line;
-        retire_for(&mut tx, &e, "edited", Some(new), |cards| {
+        retire_for(tx, e, "edited", Some(new), |cards| {
             let moved = cards.iter().map(|(card, _)| (*card, new));
             moved.filter(|_| stays).collect()
         })
         .await?;
-        entry(&mut *tx, new).await?.ok_or_else(missing)?
+        entry(&mut **tx, new).await?.ok_or_else(missing)?
     } else {
         if e.preference() {
             sqlx::query("UPDATE preferences SET project_id=$2 WHERE id=$1")
                 .bind(e.id)
                 .bind(project)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         } else if moved {
-            rehome(&mut tx, &e, stream).await?;
+            rehome(tx, e, stream).await?;
         }
         if lifted {
-            set_mark(&mut tx, &e, None).await?;
+            set_mark(tx, e, None).await?;
         }
         Entry {
             project_id: project,
@@ -1502,7 +1594,7 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
             return Err(bad("Only a decision of one stream has related streams."));
         };
         let all: Vec<Uuid> = edit.relate.iter().chain(&edit.unrelate).copied().collect();
-        streams_of(&mut tx, project, &all).await?;
+        streams_of(tx, project, &all).await?;
         if all.contains(&own) {
             return Err(bad("A decision is not related to its own stream."));
         }
@@ -1518,7 +1610,7 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
             .bind(now.id)
             .bind(streams)
             .bind(gone)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?
             .rows_affected();
             if gone.is_none() {
@@ -1536,40 +1628,20 @@ pub(crate) async fn edit(app: &App, login: &str, id: Uuid, edit: Edit) -> Api<Uu
         (removed > 0, "related_removed"),
     ];
     if !changes.iter().any(|(changed, _)| *changed) {
-        return Ok(e.id);
+        return Ok(None);
     }
     for (_, event) in changes.iter().filter(|(changed, _)| *changed) {
-        log_person(&mut tx, &e, event).await?;
+        log_person(tx, e, event).await?;
     }
     if now.id == e.id {
-        touch(&mut tx, &e, true).await?;
+        touch(tx, e, true).await?;
     }
-    if now.long() {
-        // A long record has no job. Its edit starts one more pass of its
-        // own, after the same wait: a new text has that state from its
-        // saving, and one that stayed gets it here.
-        if now.id == e.id {
-            sqlx::query(
-                "UPDATE decisions SET distil='waits',distil_why=NULL,
-                    distil_from=clock_timestamp()+make_interval(secs=>$2) WHERE id=$1",
-            )
-            .bind(e.id)
-            .bind(EDIT_WAIT_SECONDS)
-            .execute(&mut *tx)
-            .await?;
-        }
-    } else {
-        // Where the person chose a place, nothing is left to ask about it.
-        let wait = Wait {
-            text_changed: edit.body.is_some() || waiting.text_changed,
-            unplaced: waiting.unplaced && edit.place.is_none() && !now.preference() && now.stream_id.is_none(),
-        };
-        enqueue(&mut tx, &now, "edited", wait, None).await?;
-    }
-    tx.commit().await?;
-    told(app, &e);
-    told(app, &now);
-    Ok(now.id)
+    // Where the person chose a place, nothing is left to ask about it.
+    let wait = Wait {
+        text_changed: edit.body.is_some() || waiting.text_changed,
+        unplaced: waiting.unplaced && edit.place.is_none() && !now.preference() && now.stream_id.is_none(),
+    };
+    Ok(Some((now, wait)))
 }
 
 /// Retire: out of force at once. It stays readable.
@@ -1580,12 +1652,16 @@ pub(crate) async fn retire_own(app: &App, login: &str, id: Uuid) -> Api<()> {
         return Err(conflict("This entry is no longer in force."));
     }
     crate::teammates::acting(&mut tx, login, None).await?;
-    unqueue(&mut tx, e.id).await?;
-    log_person(&mut tx, &e, "retired").await?;
-    retire(&mut tx, &e, "retired", None).await?;
+    retire_by_hand(&mut tx, &e).await?;
     tx.commit().await?;
     told(app, &e);
     Ok(())
+}
+
+async fn retire_by_hand(tx: &mut Tx<'_>, e: &Entry) -> Api<Vec<(Uuid, Uuid)>> {
+    unqueue(tx, e.id).await?;
+    log_person(tx, e, "retired").await?;
+    retire(tx, e, "retired", None).await
 }
 
 /// Try again: a long record that a pass left as it is, or whose distilling
@@ -1838,7 +1914,7 @@ pub(crate) async fn one(app: &App, login: &str, id: Uuid) -> Api<Value> {
 pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     const BRIEF: &str = "jsonb_build_object('id',x.id,'kind',x.kind,'body',x.body,'current',x.current,
         'revision',x.revision,'number',(SELECT number FROM decision_numbers WHERE decision_id=x.id),
-        'stream',stream_reference(x.stream_id))";
+        'global',x.kind='preference' AND x.project_id IS NULL,'stream',stream_reference(x.stream_id))";
     sqlx::query_scalar(&format!(
         "SELECT jsonb_build_object('id',r.id,'action',r.action,'at',r.created_at,'undone',r.undone_at IS NOT NULL,
             'project_id',r.project_id,'conversation_id',r.conversation_id,'held',r.held,
@@ -1856,7 +1932,7 @@ pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) ->
                 FROM (SELECT (v #>> '{{}}')::uuid AS id,place FROM jsonb_array_elements(
                     coalesce(r.detail->'streams','[]')||CASE WHEN r.detail ? 'stream'
                         THEN jsonb_build_array(r.detail->'stream') ELSE '[]' END) WITH ORDINALITY v(v,place)) f),'[]'),
-            'mark',r.detail->'mark','limit',r.detail->'limit')
+            'mark',r.detail->'mark','limit',r.detail->'limit','clean_up',r.detail->'clean_up')
          FROM entry_receipts r
          WHERE r.owner=$1 AND (r.project_id IS NULL OR r.project_id=$2)
            AND r.created_at>clock_timestamp()-interval '30 days' AND r.shown_at<=clock_timestamp()

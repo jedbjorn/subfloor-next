@@ -29,8 +29,9 @@
 //! control sockets of the owner's open connections, which need no key at
 //! all), the SSH agent sockets kept elsewhere, and Git's saved and cached
 //! passwords. Tailscale SSH needs no key either, so a run also cannot open a
-//! TCP connection to port 22 (`no_ssh`). Host work that needs the agent
-//! (clone, fetch, the updater) runs outside this mask and keeps it.
+//! TCP connection to port 22 (`no_ssh`), nor listen on the app's own two
+//! ports while the server restarts. MPTCP and SMC sockets are refused too. Host work
+//! that needs the agent (clone, fetch, the updater) runs outside this mask and keeps it.
 //!
 //! Both command modes keep this mask: Full access means no harness
 //! approvals or sandbox, never these paths. Research sandboxes, and OpenCode
@@ -52,9 +53,11 @@ use std::{
         unix::fs::MetadataExt,
     },
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{LazyLock, OnceLock},
 };
 use tokio::sync::OnceCell;
+
+mod sockets;
 
 pub(crate) const BWRAP: &str = "/usr/bin/bwrap";
 pub(crate) const UNAVAILABLE: &str =
@@ -142,9 +145,27 @@ impl ReadOnly {
 /// The SSH port, refused to every harness.
 const SSH_PORT: u64 = 22;
 
-/// A Landlock ruleset that allows TCP connections to every port but SSH's,
-/// built once. None where the kernel has no network rules (before 6.7).
+/// The app's own two ports. They are free while the server restarts, and a
+/// program of an agent there would answer at the app's true address.
+static OWN_PORTS: OnceLock<[u16; 2]> = OnceLock::new();
+
+pub(crate) fn own_ports(ports: [u16; 2]) {
+    let _ = OWN_PORTS.set(ports);
+}
+
+/// The rules of every harness, built once.
 fn ports() -> Option<BorrowedFd<'static>> {
+    static RULES: LazyLock<Option<OwnedFd>> = LazyLock::new(|| {
+        let own = OWN_PORTS.get();
+        rules(SSH_PORT, own.map_or(&[], |ports| ports.as_slice()))
+    });
+    RULES.as_ref().map(AsFd::as_fd)
+}
+
+/// A Landlock ruleset that allows TCP connections to every port but SSH's,
+/// and listening on every port but the app's own. None where the kernel has
+/// no network rules (before 6.7).
+fn rules(ssh: u64, own: &[u16]) -> Option<OwnedFd> {
     #[repr(C)]
     struct Attributes {
         filesystem: u64,
@@ -155,67 +176,109 @@ fn ports() -> Option<BorrowedFd<'static>> {
         access: u64,
         port: u64,
     }
+    const BIND_TCP: u64 = 1 << 0;
     const CONNECT_TCP: u64 = 1 << 1;
     const NET_PORT: libc::c_int = 2;
-    static RULES: LazyLock<Option<OwnedFd>> = LazyLock::new(|| {
-        let handled = Attributes {
-            filesystem: 0,
-            network: CONNECT_TCP,
-        };
-        // An old setuid Bubblewrap could not start under this rule.
-        if std::fs::metadata(BWRAP).is_ok_and(|m| m.mode() & 0o4000 != 0) {
-            eprintln!("A setuid Bubblewrap cannot refuse the SSH port to agents.");
-            return None;
+    let handled = Attributes {
+        filesystem: 0,
+        network: BIND_TCP | CONNECT_TCP,
+    };
+    // An old setuid Bubblewrap could not start with no_new_privs.
+    if setuid_bwrap() {
+        eprintln!(
+            "A setuid Bubblewrap cannot refuse the SSH port and the app's own ports to agents."
+        );
+        return None;
+    }
+    // SAFETY: the kernel reads a live struct of the size given.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &handled,
+            size_of::<Attributes>(),
+            0,
+        )
+    };
+    if fd < 0 {
+        eprintln!(
+            "This kernel cannot refuse the SSH port and the app's own ports to agents. Linux 6.7 or later can."
+        );
+        return None;
+    }
+    // SAFETY: a new descriptor this process owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+    for port in 0..=u16::MAX {
+        let mut access = 0;
+        if u64::from(port) != ssh {
+            access |= CONNECT_TCP;
         }
-        // SAFETY: the kernel reads a live struct of the size given.
-        let fd = unsafe {
+        if !own.contains(&port) {
+            access |= BIND_TCP;
+        }
+        if access == 0 {
+            continue;
+        }
+        let rule = Port {
+            access,
+            port: port.into(),
+        };
+        // SAFETY: as above, for one rule.
+        let added = unsafe {
             libc::syscall(
-                libc::SYS_landlock_create_ruleset,
-                &handled,
-                size_of::<Attributes>(),
+                libc::SYS_landlock_add_rule,
+                fd.as_raw_fd(),
+                NET_PORT,
+                &rule,
                 0,
             )
         };
-        if fd < 0 {
-            eprintln!("This kernel cannot refuse the SSH port to agents. Linux 6.7 or later can.");
+        if added != 0 {
+            eprintln!("Could not refuse the SSH port and the app's own ports to agents.");
             return None;
         }
-        // SAFETY: a new descriptor this process owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
-        for port in (0..=u64::from(u16::MAX)).filter(|p| *p != SSH_PORT) {
-            let rule = Port {
-                access: CONNECT_TCP,
-                port,
-            };
-            // SAFETY: as above, for one rule.
-            let added = unsafe {
-                libc::syscall(
-                    libc::SYS_landlock_add_rule,
-                    fd.as_raw_fd(),
-                    NET_PORT,
-                    &rule,
-                    0,
-                )
-            };
-            if added != 0 {
-                eprintln!("Could not refuse the SSH port to agents.");
-                return None;
-            }
-        }
-        Some(fd)
-    });
-    RULES.as_ref().map(AsFd::as_fd)
+    }
+    Some(fd)
 }
 
-/// Refuse TCP connections to the SSH port to this command and everything it
-/// starts, in any namespace.
+fn setuid_bwrap() -> bool {
+    static SETUID: LazyLock<bool> =
+        LazyLock::new(|| std::fs::metadata(BWRAP).is_ok_and(|m| m.mode() & 0o4000 != 0));
+    *SETUID
+}
+
+/// Refuse TCP connections to the SSH port and binding the app's ports, to
+/// this command and everything it starts. MPTCP and SMC sockets are refused too.
 pub(crate) fn no_ssh(cmd: &mut tokio::process::Command) {
-    let Some(rules) = ports() else { return };
-    // SAFETY: the post-fork function uses only two syscalls.
+    let rules = ports();
+    if !setuid_bwrap() {
+        refuse(cmd, rules);
+    }
+}
+
+fn refuse(cmd: &mut tokio::process::Command, rules: Option<BorrowedFd<'static>>) {
+    let filter = sockets::filter();
+    if rules.is_none() && filter.is_none() {
+        return;
+    }
+    // SAFETY: after the fork only system calls on values made before it.
     unsafe {
         cmd.pre_exec(move || {
             if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-                || libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0) != 0
+                || rules.is_some_and(|fd| {
+                    libc::syscall(libc::SYS_landlock_restrict_self, fd.as_raw_fd(), 0) != 0
+                })
+                || filter.is_some_and(|code| {
+                    let program = libc::sock_fprog {
+                        len: code.len() as u16,
+                        filter: code.as_ptr().cast_mut(),
+                    };
+                    libc::syscall(
+                        libc::SYS_seccomp,
+                        libc::SECCOMP_SET_MODE_FILTER,
+                        0,
+                        &program,
+                    ) != 0
+                })
             {
                 return Err(std::io::Error::last_os_error());
             }
@@ -480,6 +543,8 @@ fn masks(profile: Option<&Path>) -> Masks {
                 // Connections the owner approved, and the server's key for them.
                 "trusted-devices",
                 "dev-ssh",
+                // The keeper of the vault's key answers whoever asks first.
+                crate::vault::keeper::FOLDER,
             ]
             .map(|d| server.join(d)),
         );
@@ -504,9 +569,11 @@ fn masks(profile: Option<&Path>) -> Masks {
             masks.dirs.push(dir);
         }
     }
-    // The key file and every copy a reset kept beside it.
-    if let Some(key) = key.as_deref().and_then(existing)
-        && let (Some(parent), Some(name)) = (key.parent(), key.file_name())
+    // The key file and every file a change of key leaves beside it, also while
+    // the key file itself is missing.
+    let key = key.map(|key| existing(&key).unwrap_or(key));
+    if let Some(key) = &key
+        && let (Some(parent), Some(name)) = (key.parent().and_then(existing), key.file_name())
     {
         let name = name.to_string_lossy().into_owned();
         for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
@@ -1095,5 +1162,110 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out, "Permission denied\nConnection refused\n");
+    }
+
+    #[tokio::test]
+    async fn the_apps_own_ports_are_refused_and_others_are_not() {
+        let [app, proxy, other] = [(); 3]
+            .map(|()| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .map(|l| l.local_addr().unwrap().port());
+        let Some(rules) = rules(SSH_PORT, &[app, proxy]) else {
+            return;
+        };
+        let rules: &'static OwnedFd = Box::leak(Box::new(rules));
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let script = format!(
+            "import socket, errno\n\
+             for host, port in [('127.0.0.1', {app}), ('0.0.0.0', {proxy}), ('::1', {app}), ('127.0.0.1', {other}), ('127.0.0.1', 0)]:\n\
+             \x20 s = socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET)\n\
+             \x20 try: s.bind((host, port)); s.listen(); print('open')\n\
+             \x20 except OSError as e: print(errno.errorcode[e.errno])\n"
+        );
+        let mut cmd = crate::runner::process::command(Path::new(BWRAP), &root);
+        cmd.args(arguments(&root, &Masks::default(), None))
+            .args(["python3", "-c", &script]);
+        refuse(&mut cmd, Some(rules.as_fd()));
+        let out = crate::runner::process::output(&mut cmd, 4096)
+            .await
+            .unwrap();
+        assert_eq!(out, "EACCES\nEACCES\nEACCES\nopen\nopen\n");
+    }
+
+    #[tokio::test]
+    async fn mptcp_and_smc_sockets_are_refused_too() {
+        // SAFETY: socket returns a new descriptor or an errno.
+        let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, libc::IPPROTO_MPTCP) };
+        let mptcp = if fd < 0 {
+            let err = std::io::Error::last_os_error();
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::EPROTONOSUPPORT | libc::ENOPROTOOPT)
+            ) {
+                eprintln!("MPTCP is unavailable on this kernel");
+            } else {
+                panic!("MPTCP socket: {err}");
+            }
+            0
+        } else {
+            // SAFETY: the successful socket call gave us ownership.
+            drop(unsafe { OwnedFd::from_raw_fd(fd) });
+            1
+        };
+        let [refused, allowed, bind] =
+            [(); 3].map(|()| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let port = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
+        let (refused_port, allowed_port, bind_port) = (port(&refused), port(&allowed), port(&bind));
+        drop(bind);
+        let Some(rules) = rules(refused_port.into(), &[bind_port]) else {
+            return;
+        };
+        if sockets::filter().is_none() {
+            return;
+        }
+        let rules: &'static OwnedFd = Box::leak(Box::new(rules));
+        let script = format!(
+            r#"
+import errno, socket
+
+def refused(protocol, operation, port, expected, family=socket.AF_INET):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM, protocol) as s:
+            getattr(s, operation)(('::1' if family == socket.AF_INET6 else '127.0.0.1', port))
+    except OSError as e:
+        assert e.errno == expected, e
+    else:
+        raise AssertionError(operation)
+
+refused(0, 'connect', {refused_port}, errno.EACCES)
+refused(0, 'bind', {bind_port}, errno.EACCES)
+if {mptcp}:
+    for family in (socket.AF_INET, socket.AF_INET6):
+        refused(262, 'connect', {refused_port}, errno.EPROTONOSUPPORT, family)
+        refused(262, 'bind', {bind_port}, errno.EPROTONOSUPPORT, family)
+
+# The socket call itself must fail, even on a kernel that supports SMC.
+for family, protocol, expected in (
+    (43, 0, errno.EAFNOSUPPORT),
+    (socket.AF_INET, 256, errno.EPROTONOSUPPORT),
+    (socket.AF_INET6, 256, errno.EPROTONOSUPPORT),
+):
+    try:
+        with socket.socket(family, socket.SOCK_STREAM, protocol):
+            raise AssertionError((family, protocol))
+    except OSError as e:
+        assert e.errno == expected, e
+
+with socket.create_connection(('127.0.0.1', {allowed_port}), timeout=2):
+    print('open')
+"#
+        );
+        let mut cmd =
+            crate::runner::process::command(Path::new("/usr/bin/python3"), Path::new("/"));
+        cmd.args(["-c", &script]);
+        refuse(&mut cmd, Some(rules.as_fd()));
+        let out = crate::runner::process::output(&mut cmd, 4096)
+            .await
+            .unwrap();
+        assert_eq!(out, "open\n");
     }
 }

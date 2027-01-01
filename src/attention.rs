@@ -3,8 +3,10 @@
 //! Polled by the web app, so sources must answer from cheap reads or caches.
 use crate::{
     Api, App,
+    audit::Sign,
     auth::{LOCAL, LocalConnection, Operator},
     evidence,
+    vault::Standing,
 };
 use axum::{
     Json, Router,
@@ -29,9 +31,14 @@ const VAULT_WARN: i64 = 14 * DAY;
 /// Files of a feature this close to their deletion turn amber.
 const EVIDENCE_WARN: i64 = 3 * DAY;
 
+/// The keys can be read from this computer's disk.
+const UNPROTECTED: &str = "vault-unprotected";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Level {
+    /// Good news, until it was looked at.
+    Green,
     Amber,
     Red,
 }
@@ -104,13 +111,20 @@ fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bo
     items
 }
 
-fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<Item> {
+fn vault_items(standing: Standing, entries: &[crate::vault::Notice], now: i64) -> Vec<Item> {
     let mut items = Vec::new();
-    if locked {
+    let whole = match standing {
+        Standing::Fine => None,
+        Standing::Unprotected => Some((UNPROTECTED, Level::Amber)),
+        Standing::Closed => Some(("vault-closed", Level::Red)),
+        Standing::Locked => Some(("vault-locked", Level::Red)),
+    };
+    let locked = matches!(standing, Standing::Closed | Standing::Locked);
+    if let Some((source, level)) = whole {
         items.push(Item {
             area: "vault",
-            source: "vault-locked",
-            level: Level::Red,
+            source,
+            level,
             until: None,
             project: None,
             since: None,
@@ -153,8 +167,8 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
 
 /// A research client the owner chose but research cannot use (key missing,
 /// rejected or locked away). Amber: research waits, nothing else breaks.
-fn research_items(not_ready: bool) -> Vec<Item> {
-    if !not_ready {
+fn research_items(not_ready: bool, vault_closed: bool) -> Vec<Item> {
+    if !not_ready || vault_closed {
         return vec![];
     }
     vec![Item {
@@ -249,6 +263,30 @@ fn exposure_items(rows: &[(Option<Uuid>, i64)]) -> Vec<Item> {
             project,
             since: Some(since),
             evidence: None,
+        })
+        .collect()
+}
+
+/// The audit after a release: red while a finding is open, amber while the
+/// last one failed, green when it found nothing and that is news.
+fn audit_items(signs: &[(Uuid, Sign, i64)]) -> Vec<Item> {
+    signs
+        .iter()
+        .map(|&(project, sign, since)| {
+            let (source, level) = match sign {
+                Sign::Leak => ("public-leak", Level::Red),
+                Sign::Failed => ("audit-failed", Level::Amber),
+                Sign::Clear => ("audit-clear", Level::Green),
+            };
+            Item {
+                area: "audit",
+                source,
+                level,
+                until: None,
+                project: Some(project),
+                since: Some(since),
+                evidence: None,
+            }
         })
         .collect()
 }
@@ -358,15 +396,22 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     if let Some(accounts) = crate::connections::accounts(app, login, local).await {
         items.extend(connection_items(&accounts, now(), owner));
     }
-    // Each person's own keys. Only the owner can act on a locked vault.
-    if let Some((locked, entries)) = crate::vault::notices(login).await {
-        let own = vault_items(locked, &entries, now()).into_iter();
-        items.extend(own.filter(|i| owner || i.source != "vault-locked"));
+    // Each person's own keys. Only the owner can do something about the vault
+    // as a whole.
+    let vault = crate::vault::notices(login).await;
+    let vault_closed = match &vault {
+        Some((standing, _)) => *standing == Standing::Closed,
+        None => crate::vault::closed().await,
+    };
+    if let Some((standing, entries)) = vault {
+        let own = vault_items(standing, &entries, now()).into_iter();
+        let whole = ["vault-locked", "vault-closed", UNPROTECTED];
+        items.extend(own.filter(|i| owner || !whole.contains(&i.source)));
     }
     // Only the owner can change the web switch. A member without the key it
     // needs sees that in Research, not as a badge.
     if owner && let Ok(status) = crate::research::settings::status(&app.db, login).await {
-        items.extend(research_items(status.not_ready().is_some()));
+        items.extend(research_items(status.not_ready().is_some(), vault_closed));
     }
     // Test boxes are the owner's; members see a box's state on its card.
     if owner && let Ok(reasons) = crate::environments::boxes::looks(app).await {
@@ -398,6 +443,11 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
             "Exposure findings unavailable: {}",
             crate::exposure::short(&e)
         ),
+    }
+    // What the audit after a release found.
+    match crate::audit::attention(&app.db, login).await {
+        Ok(signs) => items.extend(audit_items(&signs)),
+        Err(e) => eprintln!("Release audits unavailable: {e}"),
     }
     // Screenshots and videos of finished work, before they are deleted.
     match evidence::due(&app.db, login).await {
@@ -452,6 +502,19 @@ mod tests {
         assert_eq!(level(DAY + 1), Some(Level::Amber));
         assert_eq!(level(DAY), Some(Level::Red));
         assert_eq!(level(HOUR), Some(Level::Red));
+    }
+
+    #[test]
+    fn an_audit_shows_what_it_came_to() {
+        let signs = [Sign::Leak, Sign::Failed, Sign::Clear].map(|s| (Uuid::nil(), s, NOW));
+        assert_eq!(
+            levels(&audit_items(&signs)),
+            [
+                ("audit", "public-leak", Level::Red),
+                ("audit", "audit-failed", Level::Amber),
+                ("audit", "audit-clear", Level::Green)
+            ]
+        );
     }
 
     #[test]
@@ -537,7 +600,7 @@ mod tests {
             rejected: false,
             unreadable: false,
         };
-        let one = |left| levels(&vault_items(false, &[entry(Some(left))], NOW));
+        let one = |left| levels(&vault_items(Standing::Fine, &[entry(Some(left))], NOW));
         assert_eq!(one(15 * DAY), vec![]);
         assert_eq!(one(14 * DAY), vec![("vault", "vault-expiry", Level::Amber)]);
         assert_eq!(one(5 * DAY), vec![("vault", "vault-expiry", Level::Amber)]);
@@ -547,13 +610,13 @@ mod tests {
             vec![("vault", "vault-expiry", Level::Red)],
             "past"
         );
-        assert!(vault_items(false, &[entry(None)], NOW).is_empty());
+        assert!(vault_items(Standing::Fine, &[entry(None)], NOW).is_empty());
         let due = Notice {
             rotate: true,
             ..entry(None)
         };
         assert_eq!(
-            levels(&vault_items(false, &[due], NOW)),
+            levels(&vault_items(Standing::Fine, &[due], NOW)),
             vec![("vault", "vault-rotate", Level::Amber)]
         );
         let rejected = Notice {
@@ -561,7 +624,7 @@ mod tests {
             ..entry(None)
         };
         assert_eq!(
-            levels(&vault_items(false, &[rejected], NOW)),
+            levels(&vault_items(Standing::Fine, &[rejected], NOW)),
             vec![("vault", "vault-rejected", Level::Red)]
         );
         let unreadable = Notice {
@@ -569,7 +632,7 @@ mod tests {
             ..entry(None)
         };
         assert_eq!(
-            levels(&vault_items(false, &[unreadable], NOW)),
+            levels(&vault_items(Standing::Fine, &[unreadable], NOW)),
             vec![("vault", "vault-unreadable", Level::Red)]
         );
         // Locked covers every unreadable entry with one item.
@@ -578,27 +641,37 @@ mod tests {
             ..entry(None)
         };
         assert_eq!(
-            levels(&vault_items(true, &[unreadable], NOW)),
+            levels(&vault_items(Standing::Locked, &[unreadable], NOW)),
             vec![("vault", "vault-locked", Level::Red)]
         );
+        for (standing, source, level) in [
+            (Standing::Closed, "vault-closed", Level::Red),
+            (Standing::Unprotected, UNPROTECTED, Level::Amber),
+        ] {
+            assert_eq!(
+                levels(&vault_items(standing, &[], NOW)),
+                vec![("vault", source, level)]
+            );
+        }
         let project = Uuid::nil();
         let scoped = Notice {
             project_id: Some(project),
             ..entry(Some(5 * DAY))
         };
-        let items = vault_items(false, &[scoped], NOW);
+        let items = vault_items(Standing::Fine, &[scoped], NOW);
         assert_eq!(items[0].area, "tokens");
         assert_eq!(items[0].project, Some(project));
     }
 
     #[test]
     fn research_not_ready_is_amber() {
-        assert!(research_items(false).is_empty());
+        assert!(research_items(false, false).is_empty());
+        assert!(research_items(true, true).is_empty());
         assert_eq!(
-            levels(&research_items(true)),
+            levels(&research_items(true, false)),
             vec![("research", "research-not-ready", Level::Amber)]
         );
-        assert_eq!(research_items(true)[0].project, None);
+        assert_eq!(research_items(true, false)[0].project, None);
     }
 
     #[test]

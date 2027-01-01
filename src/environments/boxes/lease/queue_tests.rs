@@ -154,7 +154,7 @@ async fn pause_closes_admission_while_the_current_borrower_finishes() -> sqlx::R
 }
 
 #[tokio::test]
-async fn explicit_windows_runner_excludes_box_loans_through_every_alias() -> sqlx::Result<()> {
+async fn no_windows_box_is_lent_with_or_without_a_runner() -> sqlx::Result<()> {
     let Some(cluster) = Cluster::start() else {
         eprintln!("Windows loan test skipped: PostgreSQL server tools are not installed");
         return Ok(());
@@ -178,8 +178,17 @@ async fn explicit_windows_runner_excludes_box_loans_through_every_alias() -> sql
     )
     .fetch_one(&db)
     .await?;
-    assert!(candidates(&db).await?.is_empty());
-    assert!(!promote(&db, queue, guest).await?);
+    for request in [
+        "UPDATE box_queue SET platform='windows'",
+        "UPDATE dev_machines SET runner='' WHERE name='Paired'",
+        // The others are still out on loan: this one is all there is.
+        "UPDATE box_queue SET platform=NULL; DELETE FROM test_boxes WHERE platform='macos'",
+        "UPDATE box_queue SET machine_id=(SELECT id FROM dev_machines WHERE name='Studio')",
+    ] {
+        sqlx::raw_sql(request).execute(&db).await?;
+        assert!(candidates(&db).await?.is_empty(), "{request}");
+        assert!(!promote(&db, queue, guest).await?, "{request}");
+    }
     Ok(())
 }
 

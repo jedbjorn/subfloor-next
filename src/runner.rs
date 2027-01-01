@@ -25,7 +25,7 @@ pub(crate) mod dev;
 mod documentation;
 pub(crate) mod drive;
 pub(crate) mod follow;
-mod git;
+pub(crate) mod git;
 pub(crate) mod keep;
 pub(crate) mod kept;
 mod lead_tools;
@@ -879,8 +879,9 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(window) = reply.telemetry.context.window {
         crate::compaction::learn(&job.provider, job.model.as_deref(), window);
     }
-    // Research has separate adapters that return only the finished text.
-    if job.research.is_some() {
+    // Research has separate adapters that return only the finished text. An
+    // audit session at its desk answers to nobody: its last words go nowhere.
+    if job.research.as_ref().is_some_and(|child| !child.at_desk()) {
         progress.answer(&reply.answer);
     }
     let asked = crate::held::finish(job).await?;

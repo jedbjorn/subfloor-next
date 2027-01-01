@@ -1,6 +1,6 @@
 //! Owner token vault. Values are read from stdin only (a pipe, or a terminal
 //! with echo off), never from arguments, and only `reveal` prints one.
-use super::{Client, Context, Result, Uuid, Value, json, request};
+use super::{Client, Context, Result, Uuid, Value, code::Code, json, request};
 use anyhow::{bail, ensure};
 use std::io::{IsTerminal, Read, Write};
 use zeroize::Zeroizing;
@@ -70,7 +70,10 @@ pub(super) enum Command {
     /// Move the server's plaintext OpenCode account.json into the vault and
     /// delete the file. Local terminal only
     Import,
-    /// Start a new key and drop every stored value. Names and notes stay
+    /// Open the vault with its password after this computer started
+    Open,
+    /// Password and recovery code are both lost: start a new key with a new
+    /// password and drop every stored value. Names and notes stay
     Reset {
         /// Confirm that every value must be pasted again
         #[arg(long)]
@@ -139,12 +142,18 @@ impl Drop for Hidden {
 }
 
 fn read_value() -> Result<Zeroizing<String>> {
+    read_hidden("Value")
+}
+
+fn read_hidden(what: &str) -> Result<Zeroizing<String>> {
     let stdin = std::io::stdin();
     let mut value = Zeroizing::new(String::new());
     if stdin.is_terminal() {
-        eprint!("Value (input hidden): ");
-        std::io::stderr().flush()?;
+        // Hidden first: it drops what was typed before, and nothing typed at
+        // the question may be lost or shown.
         let hidden = Hidden::new()?;
+        eprint!("{what} (input hidden): ");
+        std::io::stderr().flush()?;
         stdin.read_line(&mut value)?;
         drop(hidden);
         eprintln!();
@@ -163,6 +172,39 @@ fn read_value() -> Result<Zeroizing<String>> {
     }
     ensure!(!value.is_empty(), "Pipe the value on stdin or type it.");
     Ok(value)
+}
+
+/// A new password, typed twice, and a new recovery code the person has saved.
+fn new_password() -> Result<(Zeroizing<String>, Zeroizing<String>)> {
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+        "Run this in a terminal: it shows a recovery code to save."
+    );
+    let password = read_hidden("New password, at least 16 characters")?;
+    ensure!(
+        password.chars().count() >= 16,
+        "Use at least 16 characters."
+    );
+    ensure!(
+        read_hidden("The same again")? == password,
+        "The passwords differ."
+    );
+    let code = Code::random().context("Could not make a recovery code.")?;
+    let code = code.text();
+    eprintln!(
+        "Recovery code: {}\nIt opens the vault if you forget the password. Keep it away from this computer.",
+        code.as_str()
+    );
+    let group = code.rsplit('-').next().unwrap_or_default();
+    eprint!("Type its last group to show that you saved it: ");
+    std::io::stderr().flush()?;
+    let mut typed = Zeroizing::new(String::new());
+    std::io::stdin().read_line(&mut typed)?;
+    ensure!(
+        typed.trim().eq_ignore_ascii_case(group),
+        "That is not the last group. Nothing changed."
+    );
+    Ok((password, code))
 }
 
 /// Where to get a key, for a person typing at a terminal. Never opened here.
@@ -349,15 +391,24 @@ impl Command {
                 }
                 receipt
             }
+            Command::Open => {
+                let password = read_hidden("Password")?;
+                let body = json!({"password":password.as_str()});
+                request(client.post(format!("{base}/vault/open")).json(&body))
+                    .await?
+                    .json()
+                    .await?
+            }
             Command::Reset { yes } => {
                 ensure!(
                     yes,
                     "Every stored value will need to be pasted again. Repeat with --yes."
                 );
+                let (password, code) = new_password()?;
+                let body = json!({"confirm":"reset","password":password.as_str(),
+                    "code":code.as_str()});
                 let done: Value = request(
-                    client
-                        .post(format!("{base}/vault/reset"))
-                        .json(&json!({"confirm":"reset"})),
+                    client.post(format!("{base}/vault/reset")).json(&body),
                 )
                 .await?
                 .json()

@@ -5,7 +5,10 @@
 //!
 //! Signatures are OpenSSH's own format (`PROTOCOL.sshsig`), which anyone can
 //! check with `ssh-keygen -Y verify`.
-use super::{Error, Keyring, Secret, Vault, crypto::Binding};
+use super::{
+    Error, Keyring, Secret, Vault,
+    crypto::{Binding, Key},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::{
     rand::{SecureRandom, SystemRandom},
@@ -100,6 +103,33 @@ fn binding(id: Uuid, project: Uuid) -> Binding<'static> {
         base_url: None,
         member: None,
     }
+}
+
+/// The same keys, sealed under another vault key. One that did not open
+/// before stays as it is.
+pub(super) async fn seal_again(
+    conn: &mut sqlx::PgConnection,
+    old: &Key,
+    fresh: &Key,
+) -> Result<(), Error> {
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, Vec<u8>)>(
+        "SELECT id,project_id,sealed FROM vault_signing_keys WHERE sealed IS NOT NULL FOR UPDATE",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, project, sealed) in rows {
+        let at = binding(id, project);
+        let Some(seed) = old.open(&at, &sealed) else {
+            continue;
+        };
+        let sealed = fresh.reseal(&at, &seed).ok_or(Error::Unsaved)?;
+        sqlx::query("UPDATE vault_signing_keys SET sealed=$2 WHERE id=$1")
+            .bind(id)
+            .bind(sealed)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 impl Vault {

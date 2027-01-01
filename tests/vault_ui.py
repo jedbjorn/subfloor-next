@@ -2,6 +2,7 @@
 import json
 import subprocess
 
+import vault_password
 from vault_upstream import PROVIDER_TEXT, Upstream, route
 
 # Obviously fake values, typed into the browser by tests/vault.mjs.
@@ -33,12 +34,29 @@ def check(h, project, fresh):
     key.chmod(0o600)
     h.launch()
     assert h.request("vault")["state"] == "ready"
+    typed = password(h, fixture)
     dump = h.sql("SELECT row_to_json(e)::text FROM vault_entries e")
     assert "OpenAI" in dump
     h.stop()
     log = (h.state.parent / "daemon.log").read_text(errors="replace")
-    for value in SECRETS.values():
+    for value in [*SECRETS.values(), *typed]:
         assert value not in dump and value not in log, value
     assert PROVIDER_TEXT not in log
     h.launch()
     print("✓ No browser-entered value in the database rows or the daemon log", flush=True)
+
+
+def password(h, fixture):
+    """Set and changed on the server, opened and recovered on the owner's phone."""
+    def page(mode, **secrets):
+        given = {**fixture, "mode": mode, "secrets": {**SECRETS, **secrets}}
+        out = subprocess.run(["node", "tests/vault.mjs", str(h.port), json.dumps(given)], check=True, timeout=240,
+                             stdout=subprocess.PIPE, text=True).stdout
+        lines = out.splitlines()
+        print("\n".join(line for line in lines if not line.startswith("SECRET ")), flush=True)
+        return [json.loads(line[7:]) for line in lines if line.startswith("SECRET ")]
+    [secret] = page("password")
+    for recover in (False, True):
+        vault_password.reboot(h)
+        page("closed", **secret, recover=recover)
+    return secret.values()

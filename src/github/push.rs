@@ -252,11 +252,11 @@ pub(super) fn token_pipe(token: &Secret) -> std::io::Result<OwnedFd> {
     Ok(read)
 }
 
-/// A bubblewrap child with the push limits that inherits `pipe` as its
+/// A bubblewrap child with the push limits, and this many seconds of processor time, that inherits `pipe` as its
 /// descriptor 3 and nothing else of the server's.
-pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
+pub(super) fn child(pipe: &OwnedFd, processor: u64) -> tokio::process::Command {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
-    process::push_limits(&mut cmd);
+    process::git_limits(&mut cmd, processor);
     let raw = pipe.as_raw_fd();
     // SAFETY: only dup2 and fcntl, async-signal-safe, on a descriptor this
     // process owns until after spawn. The copy at 3 is not close-on-exec.
@@ -364,7 +364,7 @@ impl Send<'_> {
             return Err(Failure::Rebuild);
         }
         let (author, server) = signed_by(self.author);
-        let mut cmd = child(pipe);
+        let mut cmd = child(pipe, process::PROCESSOR);
         cmd.args(sandbox(&objects, remote.bind.as_deref()));
         if mode != "push" {
             // Reading history stops where a shallow clone does.

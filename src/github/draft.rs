@@ -101,6 +101,10 @@ pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
 
 /// Start what is due, each beside the others. Returns seconds until the next.
 async fn tick(app: &App) -> sqlx::Result<f64> {
+    // The secret check compares with the vault's values.
+    if crate::vault::closed().await {
+        return Ok(f64::MAX);
+    }
     // Leased for longer than one publication can take, so nothing starts it
     // twice. `turn` tells whether it was asked for again meanwhile.
     let due: Vec<(Uuid, i64)> = sqlx::query_as(
@@ -230,13 +234,20 @@ pub(super) async fn notes(
     login: &str,
 ) -> sqlx::Result<HashMap<Uuid, String>> {
     Ok(sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT d.run_id,d.note FROM draft_pulls d JOIN runs r ON r.id=d.run_id
+        "SELECT d.run_id,n.note FROM draft_pulls d JOIN runs r ON r.id=d.run_id
          JOIN conversations c ON c.id=r.conversation_id
-         WHERE d.project_id=$1 AND d.note IS NOT NULL AND c.owner_login=$2
+         CROSS JOIN LATERAL (SELECT CASE WHEN $3::text IS NOT NULL AND d.next_at IS NOT NULL
+            AND NOT r.cancel_requested AND r.status<>'cancelled' THEN $3 ELSE d.note END AS note) n
+         WHERE d.project_id=$1 AND n.note IS NOT NULL AND c.owner_login=$2
          ORDER BY r.created_at DESC LIMIT 200",
     )
     .bind(project)
     .bind(login)
+    .bind(
+        crate::vault::closed()
+            .await
+            .then(|| crate::vault::wait_line(login)),
+    )
     .fetch_all(db)
     .await?
     .into_iter()

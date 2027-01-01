@@ -1,7 +1,7 @@
 //! SQL for vault entries. Every value write seals inside the key read guard,
 //! so a key reset cannot interleave with a create, rotate or base URL change.
 //! Lock order everywhere: the key guard first, then row locks.
-use super::{Error, Keyring, Lock, Secret, Vault, crypto, crypto::Binding, providers::Provider};
+use super::{Error, Keyring, Secret, Vault, crypto, crypto::Binding, providers::Provider};
 use crate::auth::LOCAL;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -121,6 +121,16 @@ pub(super) enum Refused {
     Invalid(&'static str),
     WriteOnly,
     Missing,
+    /// Not in this state of the vault.
+    Conflict(&'static str),
+    /// Not the password, or not the recovery code.
+    Wrong {
+        code: bool,
+    },
+    /// Too many wrong tries.
+    Wait,
+    /// Too little free memory to check a password.
+    Memory,
 }
 
 pub(super) enum Failure {
@@ -153,7 +163,7 @@ fn hint(provider: &Provider, value: &str) -> Option<String> {
 
 const EXPIRES: &str = "($1::date::timestamp AT TIME ZONE 'UTC')";
 
-async fn event(
+pub(super) async fn event(
     conn: &mut PgConnection,
     entry: Option<Uuid>,
     action: &str,
@@ -175,11 +185,6 @@ fn ready(guard: &Keyring) -> Result<&crypto::Key, Error> {
         Keyring::Locked(lock) => Err(Error::Locked(*lock)),
         Keyring::Empty => Err(Error::NoValue),
     }
-}
-
-/// What a reset did with the key file that was there before.
-pub(super) struct ResetDone {
-    pub kept: Option<String>,
 }
 
 /// Whose entry it is, for the checks before anything is done with it.
@@ -233,6 +238,7 @@ impl Vault {
                 'rotated_at',rotated_at,'last_used_at',last_used_at,'revealed_at',revealed_at,
                 'check_status',check_status,'checked_at',checked_at,'version',version,
                 'revision',revision,'locked',sealed IS NULL,'rotate_days',rotate_days,
+                'was_readable',was_readable AND sealed IS NOT NULL,
                 'rotate_due',sealed IS NOT NULL AND coalesce(
                     coalesce(rotated_at,created_at)+make_interval(days=>rotate_days)<=now(),false),
                 'previous_hint',CASE WHEN previous_until>now() THEN previous_hint END
@@ -350,7 +356,7 @@ impl Vault {
                 "UPDATE vault_entries SET
                     previous=sealed, previous_hint=CASE WHEN sealed IS NULL THEN NULL ELSE hint END,
                     previous_until=CASE WHEN sealed IS NULL THEN NULL ELSE now()+interval '{GRACE}' END,
-                    sealed=$2, hint=$3, fingerprint=$4, version=$5, revision=revision+1,
+                    sealed=$2, hint=$3, fingerprint=$4, version=$5, revision=revision+1, was_readable=false,
                     rotated_at=now(), check_status=NULL, checked_at=NULL,
                     rotate_days=CASE WHEN $6::int IS NULL THEN rotate_days ELSE nullif($6,0) END
                  WHERE id=$1
@@ -520,67 +526,6 @@ impl Vault {
         event(&mut tx, Some(id), "reveal", false).await?;
         tx.commit().await?;
         Ok(Secret(value))
-    }
-
-    /// New key, every sealed value dropped, metadata kept. Re-entering a value
-    /// is the normal rotate flow afterwards. Whatever file was at the key path
-    /// is kept as `vault.key.<utc time>.old`, never destroyed: a key that was
-    /// only locked for its permissions can still be restored.
-    pub(super) async fn reset(&self) -> Result<ResetDone, Failure> {
-        let mut key = self.key.write().await;
-        let pending = crypto::Pending::new(&self.path).ok_or(Error::KeyFile)?;
-        let mut tx = self.db.begin().await?;
-        sqlx::query(
-            "INSERT INTO vault_keys(id,key_id) VALUES (1,$1)
-             ON CONFLICT (id) DO UPDATE SET key_id=EXCLUDED.key_id, created_at=now()",
-        )
-        .bind(pending.id())
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE vault_entries SET sealed=NULL, previous=NULL, previous_until=NULL,
-                previous_hint=NULL, hint=NULL, fingerprint='', check_status=NULL,
-                checked_at=NULL, revision=revision+1",
-        )
-        .execute(&mut *tx)
-        .await?;
-        // A release signs with a new key from here on.
-        sqlx::query("UPDATE vault_signing_keys SET sealed=NULL")
-            .execute(&mut *tx)
-            .await?;
-        event(&mut tx, None, "reset", false).await?;
-        let stamp: String = sqlx::query_scalar(
-            "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"')",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        let kept = pending.keep(&stamp).map_err(|_| Error::KeyFile)?;
-        let fresh = match pending.replace() {
-            Ok(fresh) => fresh,
-            Err(_) => {
-                // Nothing replaced: the original is still at the key path.
-                if let Some(kept) = &kept {
-                    let _ = std::fs::remove_file(kept);
-                }
-                return Err(Error::KeyFile.into());
-            }
-        };
-        // Point of no return: the old key is no longer at the key path, so it
-        // must not seal anything else. Until the database agrees the vault is
-        // locked; on any error below it stays locked and the kept file is the
-        // way back.
-        *key = Keyring::Locked(Lock::DifferentKey);
-        if let Some(kept) = &kept {
-            crypto::privatize(kept);
-        }
-        crypto::sync_dir(&self.path).map_err(|_| Error::Reset)?;
-        tx.commit().await.map_err(|_| Error::Reset)?;
-        *key = Keyring::Ready(Box::new(fresh));
-        drop(key);
-        self.changed();
-        Ok(ResetDone {
-            kept: kept.and_then(|p| p.file_name()?.to_str().map(str::to_owned)),
-        })
     }
 }
 

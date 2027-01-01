@@ -299,6 +299,6 @@ def exercise(h):
     run = api(endpoint, dict(kind="build", prompt=MISSED, selection=dev, reviewer=dev, repairs=0))
     done = h.wait_for(run, "blocked", timeout=700 if long else 45)
     assert done["asked"] == {"count":1,"open":1} and "question" not in done
-    assert any("Host receipt" in str(c["messages"][-1]) and "active decisions" in str(c["messages"][-1])
+    assert any("Host receipt" in str(c["messages"][-1]) and "a decision in force" in str(c["messages"][-1])
                for c in calls(MISSED) if "Subfloor. Role DEV" in str(c["messages"]))
     print("✓ A missed question returned the host's receipt to the same session, which decided and finished. It stays open",flush=True)

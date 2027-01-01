@@ -255,11 +255,14 @@ def check(h, project, fresh):
     # mask still hides credentials from the harness and its shell.
     ssh = home / ".ssh"
     gh = home / ".config" / "gh"
+    keeper = Path(h.state) / "keeper" / "fixture"
     planted = {ssh / "id_fixture": "example", gh / "hosts.yml": "oauth_token: example",
                home / ".netrc": "machine example.test password example",
                home / ".pypirc": "[pypi]\npassword = example",
                home / ".aws" / "credentials": "aws_secret_access_key = example",
-               home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain"}
+               home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain",
+               # Where the keeper of the vault's key listens.
+               keeper: "example"}
     for path, text in planted.items():
         assert not path.exists(), path  # never overwrite anything
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -271,7 +274,7 @@ def check(h, project, fresh):
         if not path.exists():
             path.write_text("{}")
     masked = [ssh / "id_fixture", ssh / "id_ed25519", gh / "hosts.yml", home / ".netrc", home / ".pypirc",
-              home / ".aws" / "credentials", home / "runtime" / "other", key, ssh / "config", ssh / "known_hosts"]
+              home / ".aws" / "credentials", home / "runtime" / "other", key, keeper, ssh / "config", ssh / "known_hosts"]
     # Deliberately visible: builds need them (a read-only registry token at most).
     shown = {home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain"}
     marker = "PERM_MASK " + " ".join(map(str, masked + list(shown))) + " PERM_END"

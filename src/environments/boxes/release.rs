@@ -177,7 +177,16 @@ pub(crate) async fn take(
             "SELECT EXISTS(SELECT FROM box_queue x WHERE release_id=$1 AND finished_at IS NULL AND {})",lease::LIVE
         )).bind(release).fetch_one(&app.db).await?;
         if !waits {
-            return Ok(Err("The release no longer has a test box request.".into()));
+            let windows = sqlx::query_scalar(
+                "SELECT problem FROM box_queue WHERE release_id=$1 AND problem=$2 LIMIT 1",
+            )
+            .bind(release)
+            .bind(lease::NOT_LENT)
+            .fetch_optional(&app.db)
+            .await?;
+            return Ok(Err(windows.unwrap_or_else(|| {
+                "The release no longer has a test box request.".into()
+            })));
         }
         let _ = tokio::time::timeout(Duration::from_secs(10), changes.recv()).await;
     }

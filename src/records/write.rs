@@ -17,11 +17,11 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note, duplicate_of), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body: what the person settled, in one line; project true when it is about the whole project, not only the area of this chat's feature), record_preference (body; global true when it holds in all their projects), propose_rule (body), clean_up_decisions (as the skill decisions-maintenance says).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 /// Each action with the fields it uses.
-const USES: [(&str, &[&str]); 11] = [
+const USES: [(&str, &[&str]); 12] = [
     (
         "open_flag",
         &["title", "body", "feature", "stream", "next", "priority"],
@@ -63,6 +63,7 @@ const USES: [(&str, &[&str]); 11] = [
     ("record_decision", &["body", "project"]),
     ("record_preference", &["body", "global"]),
     ("propose_rule", &["body"]),
+    ("clean_up_decisions", &["stream", "project", "changes"]),
 ];
 
 /// Refuse what the action has no use for, by name: nothing an agent sends is
@@ -114,6 +115,7 @@ struct Args {
     duplicate_of: Option<Value>,
     /// Redline pictures of this chat that belong with a spec.
     redlines: Option<Vec<String>>,
+    changes: Option<Value>,
 }
 
 impl Args {
@@ -128,6 +130,10 @@ impl Args {
         .into_iter()
         .flatten()
         .map(String::as_str)
+        .chain(
+            (self.changes.iter().flat_map(Value::as_array).flatten())
+                .filter_map(|change| change["body"].as_str()),
+        )
     }
 }
 
@@ -185,6 +191,10 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     }
     if args.action == "propose_rule" {
         return propose_rule(g, &args).await;
+    }
+    if args.action == "clean_up_decisions" {
+        let stream = number(args.stream.as_ref())?;
+        return super::clean_up::write(g, stream, args.project == Some(true), args.changes).await;
     }
     let mut tx = planning::editing(&g.app, g.project, &g.login)
         .await

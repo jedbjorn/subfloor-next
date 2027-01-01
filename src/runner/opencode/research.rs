@@ -53,9 +53,6 @@ use uuid::Uuid;
 
 /// OpenCode's own web tools, allowed in native mode only.
 const NATIVE_TOOLS: [&str; 2] = ["webfetch", "websearch"];
-/// The daemon's tools as OpenCode names a config MCP server's tools.
-const CLIENT_TOOLS: [&str; 2] = ["research_web_search", "research_web_fetch"];
-const SOURCE_TOOL: &str = "research_source";
 /// OpenCode's stand-in for a call to a tool it does not have; it runs
 /// nothing.
 const INVALID_TOOL: &str = "invalid";
@@ -63,6 +60,12 @@ const INVALID_TOOL: &str = "invalid";
 const SEARCH_SERVICE: &str = "exa";
 /// The research MCP server's name in the config (tool prefix `research_`).
 const SERVER: &str = "research";
+
+/// The daemon's tools as OpenCode names a config MCP server's tools.
+fn offered(child: &Child) -> Vec<String> {
+    let names = child.names();
+    names.iter().map(|n| format!("{SERVER}_{n}")).collect()
+}
 /// Per-call limit for the daemon's tools: a long file, then the time another
 /// model takes to describe its pictures.
 const MCP_TIMEOUT_MS: u64 = 300_000;
@@ -77,15 +80,15 @@ const STOPPED: &str = "OpenCode could not complete the research. Check the key a
 
 /// The generated research config: the selected provider and model through
 /// the key proxy exactly as ordinary runs declare them, then the research
-/// posture for `native` or client mode.
-fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
+/// posture for native mode or the daemon's tools alone.
+fn config(account: &Account, model: &str, child: &Child) -> Result<Value> {
     let mut cfg = settings(account, model, Files::Read, None)?;
     let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
     let mut permissions = vec![rule("*", "*", "deny")];
     let policies = cfg["policies"]
         .as_array_mut()
         .context("Choose an OpenCode provider/model")?;
-    let websearch = if native {
+    let websearch = if child.native_mode() {
         for tool in NATIVE_TOOLS {
             permissions.push(rule(tool, "*", "ask"));
         }
@@ -95,16 +98,15 @@ fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
         ]);
         json!({"provider": SEARCH_SERVICE})
     } else {
-        for tool in CLIENT_TOOLS {
-            permissions.push(rule(tool, "*", "allow"));
-        }
         for tool in ["webfetch", "websearch", "execute"] {
             permissions.push(rule(tool, "*", "deny"));
         }
         policies.push(rule("websearch.use", "*", "deny"));
         json!(false)
     };
-    permissions.push(rule(SOURCE_TOOL, "*", "allow"));
+    for tool in offered(child) {
+        permissions.push(rule(&tool, "*", "allow"));
+    }
     policies.extend([
         rule("mcp.use", "*", "deny"),
         rule("mcp.use", SERVER, "allow"),
@@ -122,10 +124,10 @@ fn config(account: &Account, model: &str, native: bool) -> Result<Value> {
 }
 
 /// The config read back must hold exactly the research posture: no rule
-/// allows or asks for anything but `source` and the mode's web tools, search is pinned
+/// allows or asks for anything but the run's own tools, search is pinned
 /// (native) or off (client), and the only MCP server is the daemon's route
 /// with Code Mode off.
-fn confirm_config(cfg: &Value, native: bool) -> bool {
+fn confirm_config(cfg: &Value, child: &Child) -> bool {
     let Some(rules) = cfg["permissions"].as_array() else {
         return false;
     };
@@ -137,12 +139,12 @@ fn confirm_config(cfg: &Value, native: bool) -> bool {
     let first_denies_all = rules
         .first()
         .is_some_and(|r| r["action"] == "*" && r["resource"] == "*" && r["effect"] == "deny");
-    let mut expected: HashSet<(&str, &str)> = if native {
-        NATIVE_TOOLS.iter().map(|t| (*t, "ask")).collect()
-    } else {
-        CLIENT_TOOLS.iter().map(|t| (*t, "allow")).collect()
-    };
-    expected.insert((SOURCE_TOOL, "allow"));
+    let native = child.native_mode();
+    let own = offered(child);
+    let mut expected: HashSet<_> = own.iter().map(|t| (t.as_str(), "allow")).collect();
+    if native {
+        expected.extend(NATIVE_TOOLS.map(|t| (t, "ask")));
+    }
     let mcp = &cfg["mcp"]["servers"];
     let search = if native {
         json!({"provider": SEARCH_SERVICE})
@@ -219,6 +221,8 @@ struct Pending {
 struct Session<'a> {
     child: &'a Child,
     native: bool,
+    /// The daemon's tools by OpenCode's names.
+    offered: Vec<String>,
     pending: HashMap<String, Pending>,
     /// Tool names by call id, from `tool_call`.
     names: HashMap<String, String>,
@@ -306,17 +310,14 @@ impl Session<'_> {
         if frame["method"] != "session/update" || params["sessionId"] != sid {
             return Ok(());
         }
-        let allowed: &[&str] = if self.native {
-            &NATIVE_TOOLS
-        } else {
-            &CLIENT_TOOLS
-        };
         match update["sessionUpdate"].as_str() {
             Some("config_option_update") => acp::selected(&update["configOptions"], model)?,
             Some("tool_call") => {
                 let name = update["name"].as_str().unwrap_or_default();
                 ensure!(
-                    allowed.contains(&name) || matches!(name, SOURCE_TOOL | INVALID_TOOL),
+                    name == INVALID_TOOL
+                        || self.native && NATIVE_TOOLS.contains(&name)
+                        || self.offered.iter().any(|t| t == name),
                     Posture
                 );
                 let id = update["toolCallId"].as_str().unwrap_or_default();
@@ -413,6 +414,9 @@ async fn converse(
                 }
                 continue;
             }
+            if acp::rate_limited(&frame, id) {
+                return Err(progress.limited("opencode"));
+            }
             let known = acp::provider_error(&frame, id, model, host);
             if let Some(r) = acp::result(&frame, id, known.as_deref().unwrap_or(STOPPED))? {
                 acp::spend(&mut usage, &r["usage"]);
@@ -459,8 +463,7 @@ pub(super) async fn invoke(
             && job.background.is_none()
             && job.mixed.is_none()
             && job.remote.is_none()
-            && !job.bot_pr
-            && job.effort.is_none(),
+            && !job.bot_pr,
         "Invalid research permissions"
     );
     let launch = job
@@ -474,12 +477,12 @@ pub(super) async fn invoke(
     let account = launch.checked(Some(model), cwd).await?;
     let native = child.native_mode();
     let scratch = process::scratch()?;
-    let generated = config(&account, model, native)?;
-    ensure!(confirm_config(&generated, native), Posture);
+    let generated = config(&account, model, child)?;
+    ensure!(confirm_config(&generated, child), Posture);
     let file = scratch.path().join("opencode.json");
     std::fs::write(&file, serde_json::to_vec(&generated)?)?;
     let written: Value = serde_json::from_slice(&std::fs::read(&file)?)?;
-    ensure!(confirm_config(&written, native), Posture);
+    ensure!(confirm_config(&written, child), Posture);
     let token = launch.token(&account)?;
     let address = format!("http://{}", proxy::AUTHORITY);
     let mut env: Vec<(&str, &str)> = vec![
@@ -568,10 +571,13 @@ pub(super) async fn invoke(
     });
     let mut cli = process::Interactive::spawn(&mut cmd)
         .context("OpenCode did not start. Check Bubblewrap and OpenCode on the server.")?;
+    if child.at_desk() {
+        cli.discreet();
+    }
     let sid = acp::connect(
         &mut cli,
         (Path::new(sandbox::WORKSPACE), None),
-        (model, None),
+        (model, job.effort.as_deref()),
         progress,
     )
     .await?;
@@ -581,6 +587,7 @@ pub(super) async fn invoke(
     let mut session = Session {
         child,
         native,
+        offered: offered(child),
         pending: HashMap::new(),
         names: HashMap::new(),
         refused: Vec::new(),

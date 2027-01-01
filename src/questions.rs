@@ -12,7 +12,7 @@
 //! Commands that wait for Allow or Deny are not questions (`held`).
 mod answers;
 mod person;
-pub(crate) use answers::{after_step, live, read, reviewed, wake};
+pub(crate) use answers::{after_step, brings, live, read, reviewed, wake};
 pub(crate) use person::pass_on;
 pub use person::routes;
 
@@ -35,6 +35,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -44,9 +45,35 @@ const MOST: i64 = 50;
 /// How many open questions a turn is reminded of by name.
 const SHOWN: usize = 20;
 
-pub(crate) const GUIDANCE: &str = "When a choice noticeably changes the result and the request, the records and your checks do not settle it, it is the person's: ask with sf_question and go on: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Skip routine choices. Never ask for a password, key or other credential.\n";
+/// How long an editing step of reviewed work holds for the answer to what it
+/// asked. Each question has its own. Nothing else holds for one.
+const HOLD: Duration = Duration::from_secs(1200);
+
+/// When to ask, for every turn that can. It is guidance: the agent judges, and
+/// no code decides, counts or limits. The skill `sf-question` has examples.
+macro_rules! rule {
+    () => {
+        "Ask the person when both hold. One: the choice changes what the finished thing does in a way they would notice, moderately or a lot. Two: the request, the spec and the decisions leave it open, or contradict each other. Look first: what a record settles is not a question. Decide everything else yourself and list it. One question for one choice, with two to four choices that really differ and the one you recommend. Say in the question what you go on with until they answer. A fair number of questions is fine; a question nobody had to ask is not."
+    };
+}
+
+pub(crate) const GUIDANCE: &str = concat!(
+    rule!(),
+    " Ask with sf_question: it returns at once and the answer reaches you later as a message. Do what does not depend on it, or end your turn; never wait for it, and never leave a question only in your reply. Never ask for a password, key or other credential.\n"
+);
 /// Reviewed work: a step that plans or reviews does not wait at all.
-pub(crate) const STEP: &str = "You can ask the person with sf_question when a choice is theirs. Do not wait for the answer: go on with the choice you recommend and say so.\n";
+pub(crate) const STEP: &str = concat!(
+    rule!(),
+    " Ask with sf_question. Do not wait for the answer: go on with the choice you recommend and say so.\n"
+);
+/// Beside a unit that builds, whose turn has the rule already.
+pub(crate) const UNIT: &str =
+    "Ask with sf_question when a choice passes both tests, and do the rest meanwhile.";
+
+/// What an answer does to work that went on. Only the agent that asked reads
+/// it, where the answer is brought to it (`answers`, `steering`) and in the
+/// skill. The saved answer is without it: REV and PLN read that as a requirement.
+pub(crate) const LATE: &str = "An answer never interrupts a step. Finish what you are doing. If the answer differs from what you built, change that part afterwards as a small repair. If the work is already verified or delivered, say what the answer would change and offer it as a follow-up. Never throw away or restart work for an answer.";
 
 /// Whose questions a turn asks, and as which role.
 #[derive(Clone)]
@@ -328,7 +355,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         (list + 1, 0)
     };
     let waits = g.waits.load(Ordering::Relaxed);
-    let due = waits.then(|| crate::held::patience().as_secs_f64());
+    let due = waits.then(|| crate::held::patience(HOLD).as_secs_f64());
     let mut numbers = Vec::new();
     for q in asked {
         let options = json!(q.options);
@@ -392,7 +419,7 @@ pub(crate) async fn run(g: &Grant, args: Value) -> Result<String, String> {
             "Asked {}. {}",
             numbers.join(", "),
             if waits {
-                "Do everything that does not depend on it, then end your turn: the host waits for the answer for a while, and tells you to decide yourself if none comes."
+                "Do everything that does not depend on it, then end your turn: the host waits for the answer for a while, and tells you to go on with your recommendation if none comes."
             } else if reviewed {
                 "Go on with the choice you recommend and say so. A later answer counts as a correction."
             } else {
@@ -564,6 +591,16 @@ mod tests {
         let mut two = new("Which?", &["A", "B"]);
         two.options.iter_mut().for_each(|o| o.recommended = true);
         assert!(two.check().is_err());
+    }
+
+    /// One text says when to ask, and the skill repeats what an answer does.
+    #[test]
+    fn every_turn_that_asks_has_the_rule_once() {
+        for text in [GUIDANCE, STEP] {
+            assert_eq!(text.matches(rule!()).count(), 1, "{text}");
+        }
+        assert!(!UNIT.contains(rule!()));
+        assert!(include_str!("../skills/sf-question/SKILL.md").contains(LATE));
     }
 
     #[test]

@@ -99,6 +99,7 @@ impl Job {
             job: Some(self.id),
             conversation: self.conversation_id,
             held: self.held,
+            clean_up: None,
             backlog: matches!(self.why.as_str(), "distilled" | "record"),
         }
     }
@@ -150,6 +151,10 @@ async fn tick(app: &App, busy: &Busy, starting: bool) -> sqlx::Result<()> {
     release(&app.db).await?;
     let off = jev_off(&app.db).await?;
     show_backlog(app, off.is_some()).await?;
+    // What goes out is checked for the vault's values first.
+    if crate::vault::closed().await {
+        return Ok(());
+    }
     for queue in queues(&app.db, off.is_none()).await? {
         if !busy.lock().expect("queues").insert(queue.clone()) {
             continue;
@@ -853,7 +858,7 @@ async fn entry_pass(app: &App, job: &Job, me: &Entry, told: &mut Judged) -> Resu
     let mut keep: Vec<Uuid> = (!line_of_record).then_some(me.id).into_iter().collect();
 
     let (around, later) = around(db, me, job.run_id).await?;
-    store::add_evidence(db, me.id, &later).await?;
+    store::add_evidence(&mut *db.acquire().await?, me.id, &later).await?;
     let context = packets::context(&around);
     told.after_turns = job.run_id.map(|_| context.after_turns as i16);
     told.cut = context.cut;

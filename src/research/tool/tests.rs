@@ -214,6 +214,18 @@ fn report_is_wrapped_capped_and_keeps_its_sources() {
 }
 
 #[test]
+fn research_held_for_the_vault_lets_the_lead_go_on() {
+    let mut queued = view("queued", "", json!([]));
+    assert!(render(&queued, 1).ends_with(RUNNING));
+    for reason in [crate::vault::WAITS, crate::vault::MEMBER_WAITS] {
+        queued["held"] = json!(reason);
+        let text = render(&queued, 1);
+        assert!(text.contains("resume when the vault opens") && text.contains("Continue without"));
+        assert!(!text.contains("research_result"));
+    }
+}
+
+#[test]
 fn messages_are_short_single_sentences_or_two() {
     for m in MESSAGES {
         assert!(m.len() <= 120 && m.ends_with('.'), "{m}");

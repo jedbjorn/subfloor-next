@@ -29,6 +29,7 @@ pub(crate) async fn schedule(app: &App, id: Uuid, revision: i64, task: Task) -> 
         Task::Cancel => None,
     };
     if name.is_some() {
+        manage::shared_route(app, id).await?;
         manage::qualifies(app, id).await?;
     }
     let changed = sqlx::query(

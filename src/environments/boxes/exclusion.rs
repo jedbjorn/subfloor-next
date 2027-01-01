@@ -4,7 +4,7 @@
 //! registered, no setup lease is live and no acceptance check is queued or
 //! running; a check is refused while the machine has a lease. One gate
 //! orders both sides inside this server.
-use super::{lease, power, snapshot::Stop};
+use super::{inventory, lease, power, snapshot::Stop};
 use crate::{App, runner::boxes::Target};
 use anyhow::{Context, ensure};
 use std::{
@@ -16,14 +16,6 @@ use tokio::sync::{Mutex as Gate, MutexGuard};
 use uuid::Uuid;
 
 pub const IN_USE: &str = "This machine is in use as a test box. Try again after it is released.";
-
-/// A native Windows runner has no POSIX handoff. Its explicit dev
-/// checks still reserve the whole guest, including every alias. Neither
-/// the runner nor a leftover copy can authorize an ordinary box loan.
-pub(super) const WINDOWS_RUNNER: &str = "b.platform='windows' AND EXISTS(
-         SELECT FROM box_aliases wa JOIN dev_machines wm ON wm.id=wa.machine_id
-         WHERE wa.box_id=b.machine_id AND (wm.runner<>'' OR
-             EXISTS(SELECT FROM test_file_copies wc WHERE wc.machine_id=wa.machine_id)))";
 
 static GATE: Gate<()> = Gate::const_new(());
 struct Active {
@@ -152,6 +144,7 @@ pub(crate) async fn reserve(
     run: Option<Uuid>,
 ) -> Result<Check, &'static str> {
     let _gate = gate().await;
+    inventory::lift_unreached(db).await.map_err(|_| IN_USE)?;
     let shared = sqlx::query_as::<_, (Uuid, Option<String>, String, String, bool, bool)>(&format!(
         "SELECT b.machine_id,b.peer_id,b.account,d.address,job.assigned,
             b.live AND b.state='idle' AND b.operation IS NULL
@@ -206,10 +199,10 @@ impl Check {
     }
 
     pub(crate) async fn windows_runner(&self, app: &App) -> sqlx::Result<bool> {
-        sqlx::query_scalar(&format!(
-            "SELECT EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=$1 AND b.live
-                   AND b.reset='rolling' AND {WINDOWS_RUNNER})"
-        ))
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND live
+                   AND reset='rolling' AND platform='windows')",
+        )
         .bind(self.machine)
         .fetch_one(&app.db)
         .await
@@ -244,14 +237,14 @@ impl Check {
         let until = Instant::now() + power::PATIENCE;
         let mut repaired = false;
         loop {
-            let id = sqlx::query_scalar::<_, Uuid>(&format!(
+            let id = sqlx::query_scalar::<_, Uuid>(
                 "INSERT INTO box_leases(machine_id,holder_kind,project_id,why,phase,until,heartbeat_until)
                  SELECT machine_id,'upkeep',$2,'Dev check','preparing',now(),now()
                  FROM test_boxes b JOIN machine_maintenance USING(machine_id)
                  WHERE machine_id=$1 AND live AND state='idle' AND operation IS NULL AND (NOT paused OR $3)
-                    AND NOT ({WINDOWS_RUNNER})
+                    AND b.platform<>'windows'
                  ON CONFLICT DO NOTHING RETURNING id",
-            ))
+            )
             .bind(self.machine)
             .bind(project)
             .bind(self.assigned)
@@ -292,7 +285,12 @@ pub fn may_grant(checking: bool, setup_live: bool, acceptance: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::{repair, snapshot},
+        *,
+    };
+    use crate::runner::boxes as transport;
+    use serde_json::json;
 
     #[test]
     fn checks_register_and_end() {
@@ -305,6 +303,149 @@ mod tests {
         assert!(checking(machine));
         drop(second);
         assert!(!checking(machine));
+    }
+
+    #[tokio::test]
+    async fn a_mark_that_never_reached_windows_holds_no_dev_check() -> sqlx::Result<()> {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("Windows mark test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO dev_machines(name,kind,address,platform,runner) VALUES
+                ('Studio','tailscale','studio.example','windows',''),
+                ('Paired','tailscale','100.64.1.9','windows','windows-runner'),
+                ('Bench','tailscale','bench.example','linux','');
+             INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines ON CONFLICT DO NOTHING;
+             INSERT INTO test_boxes(machine_id,reset,platform,peer_id,live,online)
+                SELECT id,'rolling',platform,lower(name),true,true FROM dev_machines WHERE name IN ('Studio','Bench');
+             INSERT INTO box_aliases SELECT id,(SELECT id FROM dev_machines b
+                    WHERE b.name=CASE d.name WHEN 'Bench' THEN 'Bench' ELSE 'Studio' END)
+                FROM dev_machines d WHERE kind='tailscale'",
+        )
+        .execute(&db)
+        .await?;
+        let id = async |name: &str| {
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM dev_machines WHERE name=$1")
+                .bind(name.to_owned())
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        };
+        let (studio, paired, bench) = (id("Studio").await, id("Paired").await, id("Bench").await);
+        let mark = async |look: &str| {
+            sqlx::query(
+                "UPDATE test_boxes SET state='needs_look',revision=revision+1,look=$1::jsonb",
+            )
+            .bind(look.to_owned())
+            .execute(&db)
+            .await
+            .unwrap();
+        };
+        // A shared-route access refusal, or a repair blocked before guest access.
+        let setup = json!({"reason":"setup","upkeep":"prepare","at":1,"repair":"blocked",
+            "note":lease::NOT_LET_IN,"login_refused":true});
+        let mut lift = vec![
+            setup.clone(),
+            json!({"reason":"access","note":transport::OFFLINE,"at":1}),
+            json!({"reason":"access","note":transport::STATUS_FAILED,"at":1}),
+        ];
+        for note in [
+            transport::NOT_CONNECTED,
+            transport::MISSING,
+            transport::AMBIGUOUS,
+            transport::WRONG_ID,
+            transport::PRODUCTION,
+            transport::MISSING_TAG,
+            snapshot::START_MEMORY,
+            snapshot::START_NO_ANSWER,
+            snapshot::START_FAILED,
+        ] {
+            lift.push(
+                json!({"reason":"setup","upkeep":"prepare","at":1,"repair":"blocked",
+                "note":note,"login_refused":false}),
+            );
+        }
+        for look in lift {
+            mark(&look.to_string()).await;
+            if look["repair"] == "blocked" {
+                sqlx::query(
+                    "INSERT INTO box_repairs(machine_id,revision,reason,tools)
+                     SELECT machine_id,revision,'setup','{}' FROM test_boxes WHERE machine_id=$1",
+                )
+                .bind(studio)
+                .execute(&db)
+                .await?;
+            }
+            let check = begin(&db, paired)
+                .await
+                .unwrap_or_else(|why| panic!("{look}: {why}"));
+            assert!(check.shared());
+            // Another name for the same guest still waits for it.
+            assert!(begin(&db, studio).await.is_err());
+            drop(check);
+            let open: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM box_blocks WHERE machine_id=$1 AND closed_at IS NULL",
+            )
+            .bind(studio)
+            .fetch_one(&db)
+            .await?;
+            assert_eq!(open, 0);
+            assert!(begin(&db, bench).await.is_err(), "Linux keeps its mark");
+        }
+        for look in [
+            // It did get in and found something.
+            r#"{"reason":"setup","repair":"blocked","note":"Remove the saved credentials first."}"#,
+            r#"{"reason":"access","note":"The box account needs passwordless sudo."}"#,
+            r#"{"reason":"changes","residue":["path added: /tmp/example"],"credentials":[]}"#,
+            r#"{"reason":"setup","residue":[],"credentials":[".ssh/example"]}"#,
+            r#"{"reason":"access","command_id":7,"note":"example"}"#,
+            r#"{"reason":"setup","ending":"run_ended"}"#,
+        ] {
+            mark(look).await;
+            assert!(begin(&db, paired).await.is_err(), "{look}");
+        }
+        let found = json!({"reason":"setup","repair":"blocked","note":repair::PRIVATE});
+        mark(&found.to_string()).await;
+        assert!(begin(&db, paired).await.is_err(), "{found}");
+        // A repair that may have run there is no mark of a closed door.
+        mark(&setup.to_string()).await;
+        sqlx::query(
+            "INSERT INTO box_repairs(machine_id,revision,reason,tools,outcome)
+             SELECT machine_id,revision,'setup','{}','uncertain' FROM test_boxes WHERE machine_id=$1",
+        )
+        .bind(studio)
+        .execute(&db)
+        .await?;
+        assert!(begin(&db, paired).await.is_err());
+        for (hold, free) in [
+            (
+                "UPDATE test_boxes SET live=false",
+                "UPDATE test_boxes SET live=true",
+            ),
+            (
+                "UPDATE test_boxes SET operation='{\"op\":\"start\"}'",
+                "UPDATE test_boxes SET operation=NULL",
+            ),
+            (
+                "UPDATE machine_maintenance SET paused=true",
+                "UPDATE machine_maintenance SET paused=false",
+            ),
+            (
+                "INSERT INTO box_leases(machine_id,holder_kind,phase,until,heartbeat_until)
+                    SELECT machine_id,'operator','held',now()+interval '1 hour',now()+interval '1 hour' FROM test_boxes",
+                "DELETE FROM box_leases",
+            ),
+        ] {
+            mark(&setup.to_string()).await;
+            sqlx::raw_sql(hold).execute(&db).await?;
+            assert!(begin(&db, paired).await.is_err(), "{hold}");
+            sqlx::raw_sql(free).execute(&db).await?;
+            assert!(begin(&db, paired).await.is_ok(), "{free}");
+        }
+        Ok(())
     }
 
     #[test]

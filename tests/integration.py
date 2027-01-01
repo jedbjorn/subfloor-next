@@ -2060,6 +2060,8 @@ def environment(native, isolated):
     memory=Path(tmp)/"memory-available"
     memory.write_text("8192")
     env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE=str(memory))
+    # The vault's password with as little memory as its file allows.
+    env["SF_TEST_SMALL_ARGON2"]="1"
     # Nobody answers some questions here: do not wait ten minutes for that.
     env["SF_QUESTION_WAIT"]="30"
     env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})

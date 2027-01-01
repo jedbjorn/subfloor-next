@@ -169,6 +169,139 @@ async fn idle_command_waiters() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn windows_never_lent() {
+    let Some((_cluster, app, machine)) = fixture("windows_never_lent").await else {
+        return;
+    };
+    let path = app.cfg.state.join("status.json");
+    let mut peers: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    peers["Peer"]["box"]["OS"] = json!("windows");
+    fs::write(&path, serde_json::to_vec(&peers).unwrap()).unwrap();
+    sqlx::query("UPDATE dev_machines SET platform='windows' WHERE id=$1")
+        .bind(machine)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    inventory::refresh(&app).await.unwrap();
+    let project = project(&app, "Windows").await;
+    let ask = |name: Option<&str>, platform: Option<&str>, request_key| Request::Take {
+        name: name.map(Into::into),
+        platform: platform.map(Into::into),
+        capabilities: vec![],
+        minutes: 30,
+        why: "Check".into(),
+        image: None,
+        request_key,
+    };
+    let wants = [(None, None), (None, Some("windows")), (Some("Pool"), None)];
+    // Requests from before, when such a box was still offered.
+    let mut waiting = Vec::new();
+    for (name, platform) in wants {
+        let (caller, key) = (turn(&app, project).await, Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,
+                request_key,seen_until,platform,capabilities,grant_id,environment_revision)
+             SELECT $1,0,'run',$2,$3,'local','DEV','Check',30,$4,now(),$5,'{}',m.grant_id,p.environment_revision
+             FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$3",
+        )
+        .bind(name.map(|_| machine))
+        .bind(caller.run)
+        .bind(project)
+        .bind(key)
+        .bind(platform)
+        .execute(&app.db)
+        .await
+        .unwrap();
+        waiting.push((caller, key));
+    }
+    let (stop, listen) = watch::channel(false);
+    let agent = tokio::spawn(driver(app.clone(), listen));
+    for ((caller, key), (name, platform)) in waiting.iter().zip(wants).skip(1) {
+        wait_status(caller, "cancelled").await;
+        let said = caller.handle(ask(name, platform, *key)).await.unwrap_err();
+        assert_eq!(said.1, lease::NOT_LENT);
+    }
+    // A Linux machine can still come and meet the first one.
+    wait_status(&waiting[0].0, "waiting").await;
+    for (name, platform) in wants {
+        let caller = turn(&app, project).await;
+        let said = caller
+            .handle(ask(name, platform, Uuid::new_v4()))
+            .await
+            .unwrap_err();
+        let wanted = if name.is_some() {
+            manage::UNCONNECTED
+        } else {
+            lease::NOT_LENT
+        };
+        assert_eq!(said.1, wanted);
+    }
+    let release: Uuid = sqlx::query_scalar(
+        "INSERT INTO releases(project_id,login,version,notes,prerelease,repository,status,step,started_at,grant_id)
+         SELECT $1,'local','fixture','',true,'fixture','running','test',now(),grant_id FROM members
+         WHERE project_id=$1 RETURNING id",
+    )
+    .bind(project)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let needs = release::Requirements {
+        platform: "windows".into(),
+        arch: None,
+        tools: vec![],
+        user_namespaces: false,
+    };
+    let held = tokio::time::timeout(
+        Duration::from_secs(60),
+        release::take(&app, project, "local", release, "Check", Some(&needs)),
+    )
+    .await
+    .expect("the release still waits")
+    .unwrap();
+    assert_eq!(held.err().as_deref(), Some(lease::NOT_LENT));
+    let idle = async || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT state='idle' AND look IS NULL AND NOT EXISTS(SELECT FROM box_leases)
+             FROM test_boxes WHERE machine_id=$1",
+        )
+        .bind(machine)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    };
+    assert!(idle().await);
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM box_events")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(events, 0);
+    assert!(!app.cfg.state.join("ssh.log").exists(), "nothing was sent");
+    drop(exclusion::begin(&app.db, machine).await.unwrap());
+    // A loan from before ends without an answer and leaves no mark either.
+    let root = app.cfg.state.join("boxes/box.example.ts.net");
+    fs::rename(root.join("home"), root.join("away")).unwrap();
+    sqlx::query(
+        "INSERT INTO box_leases(machine_id,holder_kind,phase,ending,until,heartbeat_until)
+         VALUES($1,'operator','releasing','released',now(),now())",
+    )
+    .bind(machine)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    lease::poke();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while !idle().await {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the old loan did not end");
+    drop(exclusion::begin(&app.db, machine).await.unwrap());
+    stop.send(true).unwrap();
+    agent.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rolling_handoff() {
     let Some((_cluster, app, machine)) = fixture("rolling_handoff").await else {
         return;

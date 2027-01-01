@@ -1,8 +1,5 @@
 //! One request per batch, pinned only when a specific machine was requested.
-use super::{
-    Api, Caller, Uuid, Value, bad, conflict, exclusion::WINDOWS_RUNNER, images, json, lease, line,
-    rules,
-};
+use super::{Api, Caller, Uuid, Value, bad, conflict, images, json, lease, line, manage, rules};
 use crate::changes::{About, What};
 
 impl Caller {
@@ -58,7 +55,20 @@ impl Caller {
                 self.named(name, image.as_deref(), platform.as_deref())
                     .await?,
             ),
-            None => None,
+            None => {
+                // No one waits for a machine that is never lent.
+                let windows: bool = sqlx::query_scalar(
+                    "SELECT $1::text IS NOT DISTINCT FROM 'windows' OR $1 IS NULL
+                        AND coalesce((SELECT bool_and(platform='windows') FROM test_boxes WHERE live),false)",
+                )
+                .bind(&platform)
+                .fetch_one(&app.db)
+                .await?;
+                if windows {
+                    return Err(conflict(lease::NOT_LENT));
+                }
+                None
+            }
         };
         let inserted = sqlx::query(
             "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,
@@ -117,17 +127,18 @@ impl Caller {
     }
 
     async fn named(&self, name: &str, image: Option<&str>, platform: Option<&str>) -> Api<Uuid> {
-        let (machine, paused, dirty, ready) = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(&format!(
+        let (machine, paused, dirty, ready) = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
             "SELECT p.machine_id,p.paused,p.state='needs_look' AND b.look->>'reason' NOT IN ('access','setup','capability'),
                 EXISTS(SELECT FROM box_current_ready i WHERE i.machine_id=p.machine_id AND i.project_id=$3)
              FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
              JOIN box_admission p ON p.machine_id=a.box_id JOIN test_boxes b ON b.machine_id=p.machine_id
-             WHERE lower(d.name)=lower($1) AND p.live AND NOT ({WINDOWS_RUNNER}) AND ($2::text IS NULL OR p.reset='snapshots')
+             WHERE lower(d.name)=lower($1) AND p.live AND ($2::text IS NULL OR p.reset='snapshots')
                 AND ($4::text IS NULL OR p.platform=$4)",
-        ))
+        )
         .bind(name).bind(image).bind(self.project).bind(platform)
         .fetch_optional(&self.app.db).await?
         .ok_or_else(|| conflict("No matching test box."))?;
+        manage::shared_route(&self.app, machine).await?;
         if paused {
             return Err(conflict("This test box is paused."));
         }
@@ -181,7 +192,10 @@ impl Caller {
         let Some(row) = row else { return Ok(None) };
         let label = row.label.as_deref().unwrap_or("a compatible test box");
         if row.ended {
-            return Err(conflict("This test box request has ended."));
+            return Err(conflict(match row.problem.as_deref() {
+                Some(lease::NOT_LENT) => lease::NOT_LENT,
+                _ => "This test box request has ended.",
+            }));
         }
         if row.phase.as_deref() == Some("releasing") {
             return Ok(Some(json!({"state":"waiting","box":label,"position":0})));

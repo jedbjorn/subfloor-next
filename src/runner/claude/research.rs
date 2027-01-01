@@ -30,11 +30,11 @@
 //! check comes after the prompt is sent; any tool request before it, or any
 //! tool outside the posture, stops the run. The CLI echoes every
 //! `control_response` the host sends; those echoes are ignored.
-use super::{super::process, REQUIRED, failure, fault_fields, sdk};
+use super::{super::process, LIMITED, REQUIRED, failure, fault_fields, sdk};
 use crate::{
     models::Telemetry,
     research::{
-        child::{Child, Posture, Verdict},
+        child::{Child, Posture, SOURCE, Verdict},
         egress, sandbox, web,
     },
     runner::{Job, Progress, Reply, opencode, session_id},
@@ -54,17 +54,15 @@ const OPTIONS: &[&str] = &[
     "--no-session-persistence",
     "--mcp-config",
 ];
-/// Model turns beyond one for each search and page: thinking and the report.
-const SPARE_TURNS: u64 = 20;
 const SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
 /// Native: an `ask` rule for both web tools, so pre-approved hosts still
 /// raise a permission request.
 const NATIVE_SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"ask":["WebSearch","WebFetch"]}}"#;
 const NATIVE_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
-const CLIENT_TOOLS: [&str; 2] = ["mcp__research__web_search", "mcp__research__web_fetch"];
-const SOURCE_TOOL: &str = "mcp__research__source";
 /// The daemon's tools as an SDK MCP server (`sdk`).
 const SDK_SERVER: &str = "research";
+/// What the CLI puts before the name of a tool of that server.
+const PREFIX: &str = "mcp__research__";
 const MAX_PENDING: usize = 2000;
 
 /// The CLI arguments of a research run, after the executable.
@@ -125,17 +123,18 @@ pub(super) fn arguments(
     args
 }
 
-/// The tools of a run: native or the daemon's web tools, and `source`.
-fn tools(native: bool) -> [&'static str; 3] {
-    let [search, fetch] = if native { NATIVE_TOOLS } else { CLIENT_TOOLS };
-    [search, fetch, SOURCE_TOOL]
+/// The tools of a run: the daemon's, and in native mode the CLI's own for the web.
+fn tools(child: &Child) -> Vec<String> {
+    let native = child.native_mode().then_some(NATIVE_TOOLS);
+    let mut tools: Vec<_> = native.iter().flatten().map(|t| (*t).to_owned()).collect();
+    tools.extend(child.names().iter().map(|name| format!("{PREFIX}{name}")));
+    tools
 }
 
 /// The `init` frame must show exactly the research posture: the expected
 /// working directory, manual permissions, no extra directories, the one SDK
 /// server and exactly the run's tools.
-pub(super) fn confirm_init(event: &Value, native: bool, cwd: &str) -> bool {
-    let tools = tools(native);
+pub(super) fn confirm_init(event: &Value, tools: &[String], cwd: &str) -> bool {
     event["cwd"] == cwd
         && event["permissionMode"] == "default"
         && event["additional_directories"] == json!([])
@@ -260,10 +259,10 @@ fn decide(child: &Child, native: bool, request: &Value) -> Result<(Value, Option
     let input = &request["input"];
     let allow = || json!({"behavior":"allow","updatedInput":input});
     let deny = |message: &str| json!({"behavior":"deny","message":message});
-    if !native || tool == SOURCE_TOOL {
+    if !native || tool.starts_with(PREFIX) {
         // The daemon tools check vault values and the budget themselves.
         ensure!(
-            tools(native).contains(&tool) && request["mcp_server"]["name"] == "research",
+            tools(child).iter().any(|t| t == tool) && request["mcp_server"]["name"] == "research",
             Posture
         );
         return Ok((allow(), None));
@@ -431,11 +430,12 @@ async fn control(
             ensure!(confirmed, Posture);
             let body = permission(child, native, calls, request)?;
             if body["behavior"] == "allow" {
-                let tool = request["tool_name"].as_str();
-                progress.note(match tool {
-                    Some(SOURCE_TOOL) => "Listing its sources",
-                    Some("WebFetch" | "mcp__research__web_fetch") => "Reading a web page",
-                    _ => "Searching the web",
+                let tool = request["tool_name"].as_str().unwrap_or_default();
+                progress.note(match tool.strip_prefix(PREFIX).unwrap_or(tool) {
+                    SOURCE => "Listing its sources",
+                    "WebFetch" | web::WEB_FETCH => "Reading a web page",
+                    "WebSearch" | web::WEB_SEARCH => "Searching the web",
+                    _ => "Looking closer",
                 });
             }
             respond(id, body)
@@ -511,7 +511,7 @@ pub(super) async fn invoke(
     }
     let args = arguments(
         native,
-        child.turns() + SPARE_TURNS,
+        child.turns(),
         job.model.as_deref(),
         job.effort.as_deref(),
     );
@@ -555,6 +555,9 @@ pub(super) async fn invoke(
     });
     let mut server =
         process::Interactive::spawn(&mut cmd).context("Cannot start Claude Code for research")?;
+    if child.at_desk() {
+        server.discreet();
+    }
     let mut calls = Calls::default();
     // The CLI connects the SDK server before it answers initialize.
     let mut early = Handshake {
@@ -572,6 +575,7 @@ pub(super) async fn invoke(
         )
         .await?;
     progress.stage("Researching");
+    let allowed = tools(child);
     let mut session = None;
     let mut fault = Value::Null;
     loop {
@@ -594,7 +598,7 @@ pub(super) async fn invoke(
             // requests already answered.
             Some("control_response" | "control_cancel_request") => {}
             Some("system") if event["subtype"] == "init" => {
-                ensure!(confirm_init(&event, native, &expected), Posture);
+                ensure!(confirm_init(&event, &allowed, &expected), Posture);
                 session = Some(session_id(&event["session_id"], None)?);
             }
             Some("rate_limit_event") => {
@@ -602,12 +606,11 @@ pub(super) async fn invoke(
             }
             Some("assistant") if event["error"].is_null() => {
                 fault = Value::Null;
-                let allowed = tools(native);
                 for part in event["message"]["content"].as_array().into_iter().flatten() {
                     if part["type"] == "tool_use" {
                         let name = part["name"].as_str().unwrap_or_default();
-                        ensure!(allowed.contains(&name), Posture);
-                        if native && name != SOURCE_TOOL {
+                        ensure!(allowed.iter().any(|t| t == name), Posture);
+                        if NATIVE_TOOLS.contains(&name) {
                             calls.used(part)?;
                         }
                     }
@@ -619,7 +622,11 @@ pub(super) async fn invoke(
                 ensure!(session.is_some(), Posture);
                 if event["subtype"] != "success" || event["is_error"] != false {
                     let _ = server.close().await;
-                    bail!(failure(&fault, &event, job.model.as_deref()));
+                    let reason = failure(&fault, &event, job.model.as_deref());
+                    if reason == LIMITED {
+                        return Err(progress.limited("claude"));
+                    }
+                    bail!(reason);
                 }
                 let clean = server.finish().await;
                 let answer = event["result"]
@@ -657,6 +664,58 @@ mod tests {
                 "tools":["mcp__research__web_fetch","mcp__research__web_search","mcp__research__source"],
                 "mcp_servers":[{"name":"research","status":"connected","source":"sdk"}],
                 "permissionMode":"default","additional_directories":[]})
+        }
+    }
+
+    fn client() -> Child {
+        let run = web::Run::new(None, Default::default()).unwrap();
+        Child::client(run, Default::default())
+    }
+
+    #[test]
+    fn a_desk_gives_exactly_its_own_tools() {
+        let child = Child::desk(crate::audit::tools::desk_for_tests());
+        let allowed = tools(&child);
+        assert_eq!(
+            allowed,
+            [
+                "mcp__research__look",
+                "mcp__research__search",
+                "mcp__research__finding"
+            ]
+        );
+        assert_eq!((child.turns(), child.native_mode()), (220, false));
+        let args = arguments(false, child.turns(), None, Some("medium"));
+        let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
+        assert_eq!(
+            (after("--tools").as_str(), after("--max-turns").as_str()),
+            ("", "220")
+        );
+        let mut event = init(false);
+        event["tools"] = json!(allowed);
+        assert!(confirm_init(&event, &allowed, "/scratch/work-1"));
+        for more in ["Bash", "Read", "WebFetch", "mcp__research__web_search"] {
+            let mut event = event.clone();
+            event["tools"].as_array_mut().unwrap().push(json!(more));
+            assert!(!confirm_init(&event, &allowed, "/scratch/work-1"), "{more}");
+        }
+        for (tool, ok) in [
+            ("mcp__research__look", true),
+            ("mcp__research__search", true),
+            ("mcp__research__finding", true),
+            ("mcp__research__source", false),
+            ("mcp__research__web_fetch", false),
+            ("WebFetch", false),
+            ("Read", false),
+            ("Bash", false),
+        ] {
+            let request = json!({"subtype":"can_use_tool","tool_name":tool,
+                "mcp_server":{"name":"research","source":"sdk"},"input":{}});
+            assert_eq!(decide(&child, false, &request).is_ok(), ok, "{tool}");
+        }
+        // Research has none of them.
+        for child in [Child::native(Limits::default()), client()] {
+            assert!(tools(&child).iter().all(|t| !allowed.contains(t)));
         }
     }
 
@@ -698,10 +757,11 @@ mod tests {
 
     #[test]
     fn init_must_show_exactly_the_research_posture() {
-        assert!(confirm_init(&init(true), true, "/workspace"));
-        assert!(confirm_init(&init(false), false, "/scratch/work-1"));
-        assert!(!confirm_init(&init(true), false, "/workspace"));
-        assert!(!confirm_init(&init(false), true, "/scratch/work-1"));
+        let (own, client) = (tools(&Child::native(Limits::default())), tools(&client()));
+        assert!(confirm_init(&init(true), &own, "/workspace"));
+        assert!(confirm_init(&init(false), &client, "/scratch/work-1"));
+        assert!(!confirm_init(&init(true), &client, "/workspace"));
+        assert!(!confirm_init(&init(false), &own, "/scratch/work-1"));
         for native in [true, false] {
             let cwd = if native {
                 "/workspace"
@@ -738,7 +798,8 @@ mod tests {
             ] {
                 let mut changed = init(native);
                 changed[field] = value;
-                assert!(!confirm_init(&changed, native, cwd), "{native} {field}");
+                let tools = if native { &own } else { &client };
+                assert!(!confirm_init(&changed, tools, cwd), "{native} {field}");
             }
         }
     }
@@ -777,11 +838,8 @@ mod tests {
                 "{tool}"
             );
         }
-        let client = Child::client(
-            web::Run::new(None, Default::default()).unwrap(),
-            Default::default(),
-        );
-        let source = json!({"subtype":"can_use_tool","tool_name":SOURCE_TOOL,
+        let client = client();
+        let source = json!({"subtype":"can_use_tool","tool_name":"mcp__research__source",
             "mcp_server":{"name":"research","source":"sdk"},"input":{"number":1}});
         for (run, native) in [(&child, true), (&client, false)] {
             let (body, watch) = decide(run, native, &source).unwrap();

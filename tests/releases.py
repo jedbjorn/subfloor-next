@@ -15,6 +15,7 @@ import git_push
 import packs
 import pr_watch
 import testbox
+from vault_password import protect, reboot, unlock
 from waiting import until
 
 REPO = git_push.REPO
@@ -834,3 +835,23 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     api(f"releases/{last()['id']}/stop", {})
     reaches("cancelled")
     print("✓ A go that the person's late update may have taken back publishes nothing.", flush=True)
+
+    # The computer starts again while a release runs, and its vault is closed.
+    signer = h.request(f"projects/{project['id']}/releases")["key"]
+    protect(h)
+    drives({"hold": "drive-closed"})
+    agent(["start", "1.4.11", "--notes", "What is new in 1.4.11"])
+    until(lambda: (home / "drive-closed.started").exists(), "the live drive")
+    asked = len((root / "github-calls.log").read_text().splitlines())
+    reboot(h)
+    until(lambda: last()["line"] == "Waits for the vault password", lambda: last())
+    time.sleep(4)
+    assert last()["status"] == "waiting" and sql(f"SELECT tries FROM releases WHERE id='{last()['id']}'") == "0", last()
+    assert len((root / "github-calls.log").read_text().splitlines()) == asked and hidden("1.4.11")
+    unlock(h)
+    reaches("published")
+    assert api("releases/" + last()["id"])["log"].count("tested 1.4.11") == 1
+    # Signed with the same key as what was published before the password.
+    assert h.request(f"projects/{project['id']}/releases")["key"] == signer
+    assert sql("SELECT count(DISTINCT signing_key) FROM releases WHERE status='published'") == "1"
+    print("✓ With a closed vault a release waits before its next step and goes on by itself after opening.", flush=True)

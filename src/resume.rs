@@ -487,6 +487,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     until.insert(turn.lead.meter(), known.unwrap_or(again));
     let mut leads = vec![(turn.lead.clone(), Back::limited(known))];
     let profile = connections::profile(app, &turn.login).await?;
+    let mut vault = None;
     for lead in turn.policy.iter().flat_map(|p| p.0.leads()) {
         let meter = lead.meter();
         let back = if meter == turn.lead.meter() {
@@ -494,6 +495,15 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
         } else if !crate::models::defaults::reachable(app, &turn.login, profile.as_deref(), lead)
             .await
         {
+            if !turn.personal
+                && !until.contains_key(&meter)
+                && crate::models::defaults::vault_waits(app, &turn.login, lead).await
+                && stored_reset(app, &turn.login, &lead.provider)
+                    .await
+                    .is_none()
+            {
+                vault.get_or_insert_with(|| lead.clone());
+            }
             Back::Gone
         } else {
             let at = match until.get(&meter) {
@@ -509,7 +519,10 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     } else {
         Way::MoveOn
     };
-    let (go, on, at, reset, offer) = match next(way, &leads, again) {
+    let choice = next(way, &leads, again);
+    let vault = vault.filter(|_| !matches!(choice, Next::Go(_)));
+    let (go, on, at, reset, offer) = match choice {
+        _ if vault.is_some() => (true, 0, now(), None, None),
         Next::Go(on) => (true, on, now(), None, None),
         Next::Wait {
             on,
@@ -519,14 +532,16 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
         } => (false, on, at, reset, offer),
         Next::Stop => return Ok(false),
     };
-    let lead = &leads[on].0;
+    let lead = vault.as_ref().unwrap_or(&leads[on].0);
     // A previous unanswered offer counts as declined on a reset (TURN).
     let offer = offer
         .map(|n| &leads[n].0)
         .filter(|lead| !turn.declined.contains(lead));
     let moved = lead.provider != turn.lead.provider || lead.model != turn.lead.model;
     let reason = moved.then_some(crate::delivery::limits::AFTER_LIMIT);
-    let progress = if go {
+    let progress = if vault.is_some() {
+        "Queued".into()
+    } else if go {
         format!(
             "Goes on with {} after {}'s usage limit",
             provider_name(&lead.provider),
@@ -552,7 +567,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     .bind(&lead.effort)
     .bind(reason)
     .bind(moved)
-    .bind(if known.is_some() { 0 } else { tries + 1 })
+    .bind(if vault.is_some() { turn.tries } else if known.is_some() { 0 } else { tries + 1 })
     .bind(json!({"provider":lead.provider,"reset_at":reset,"until":until,
                  "offer":offer,"declined":turn.declined}))
     .execute(&app.db)
@@ -564,7 +579,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
 /// listed. It goes on with the next one behind it. False when the failure
 /// stands.
 pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
-    use crate::models::defaults::{name, usable};
+    use crate::models::defaults::{name, usable, vault_waits};
     let Some(turn) = sqlx::query_as::<_, Turn>(TURN)
         .bind(id)
         .fetch_optional(&app.db)
@@ -581,6 +596,7 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
         return Ok(false);
     }
     let mut leads = Vec::new();
+    let mut vault = None;
     for lead in policy.leads().filter(|l| **l != turn.lead) {
         let back = match usable(app, &turn.login, home, lead).await {
             true => Back::Now,
@@ -590,9 +606,15 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
         if back == Back::Now {
             break;
         }
+        if vault.is_none() && vault_waits(app, &turn.login, lead).await {
+            vault = Some(lead.clone());
+        }
     }
-    if let Next::Go(on) = next(Way::MoveOn, &leads, 0) {
-        let lead = &leads[on].0;
+    let ready = match next(Way::MoveOn, &leads, 0) {
+        Next::Go(on) => Some(&leads[on].0),
+        _ => None,
+    };
+    if let Some(lead) = ready.or(vault.as_ref()) {
         let reason = format!(
             "{} is not available. Using {}, the next {}.",
             name(&turn.lead),
@@ -605,14 +627,15 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
         );
         let done = sqlx::query(
             "UPDATE runs SET status='queued',resume='switch',held=NULL,live_session=NULL,
-                provider=$2,model=$3,effort=$4,route_reason=$5,progress=$5
+                provider=$2,model=$3,effort=$4,route_reason=$5,progress=$6
              WHERE id=$1 AND status='running' AND NOT cancel_requested",
         )
         .bind(id)
         .bind(&lead.provider)
         .bind(&lead.model)
         .bind(&lead.effort)
-        .bind(reason)
+        .bind(&reason)
+        .bind(if ready.is_some() { &reason } else { "Queued" })
         .execute(&app.db)
         .await?;
         return Ok(done.rows_affected() == 1);

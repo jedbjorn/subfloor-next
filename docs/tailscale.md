@@ -56,6 +56,8 @@ Use `tag:sf-test` only for disposable test guests. Every project can borrow a co
 
 Enable Tailscale SSH on a supported guest with `tailscale up --ssh --advertise-tags=tag:sf-test`. The policy above permits the default `sf-test` account. Use one [shared test account](#baseline-for-every-test-vm) per machine. There is no separate Subfloor trust, assignment or snapshot step.
 
+Windows has no Tailscale SSH server, so a tagged Windows machine is for dev checks only. Subfloor uses it through a connection you approve, never as a shared test box: preparing, updating, rechecking or accepting it there is refused. Its account can be the machine's ready main profile.
+
 The server connects with `tailscale ssh`, without your `~/.ssh` settings or keys. Tailscale vouches for the box's host key. Its client keeps the list in `$SF_STATE/tailscale-home`.
 
 Use [Guest maintenance → Prepare guest](admin.md#use-test-boxes) for a direct check on the Server card. If the first login is refused, use **Change box account**. For saved project checks, select the shared guest in **Add environment**. **Test setup** prepares and checks its runner on supported Linux and Mac guests.
@@ -148,7 +150,7 @@ For a separate private dev connection, follow these steps.
 
 ## Let DevOps enroll a trusted dev machine
 
-The [shared test pool](#test-boxes) uses Tailscale directly. The approval and key steps below apply only to a separate pinned SSH connection.
+The [shared test pool](#test-boxes) uses Tailscale directly. The approval and key steps below apply only to a separate pinned SSH connection, which every Windows machine needs.
 
 ### What a person does once
 

@@ -7,10 +7,11 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Mail from '@lucide/svelte/icons/mail'
   import Plus from '@lucide/svelte/icons/plus'
+  import KeyRound from '@lucide/svelte/icons/key-round'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { tick, untrack } from 'svelte'
   import type { Project } from './api'
-  import { devopsLabel, levelLabels } from './attention'
+  import { devopsLabel, levelLabels, vaultNotice } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
   import ProjectSignals from './ProjectSignals.svelte'
@@ -42,6 +43,7 @@
     matches(query, p.name, p.path, p.shared ? 'Shared' : 'Personal'))
     .sort((a, b) => (places.get(a.id) ?? places.size) - (places.get(b.id) ?? places.size)))
   let levels = $derived(attention.levels)
+  let vault = $derived(vaultNotice(attention.items))
   // Activity from a reconnecting workspace may be out of date.
   let statusError = $derived(!!user && (ws.stale || attention.failed))
 
@@ -65,9 +67,9 @@
     if (held) button.focus({ preventScroll: event.detail > 0 })
   }
 
-  function goGlobal() {
+  function goGlobal(section: '1' | 'vault' = '1') {
     close()
-    ws.navigate({ global: '1' })
+    ws.navigate({ global: section })
   }
 
   function research() {
@@ -83,7 +85,7 @@
 
 <Dialog bind:this={drawer} title="Navigation" drawer="left" close={closed} {preview}>
   <div class="navigation">
-    <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={goGlobal}
+    <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={() => goGlobal()}
       aria-describedby={levels.settings === 'none' ? undefined : 'global-settings-status'}>
       <Settings2 size={17}/><span class="grow">Global settings</span>
       {#if levels.settings !== 'none'}
@@ -91,6 +93,11 @@
         <span id="global-settings-status" hidden>{levelLabels[levels.settings]}</span>
       {/if}
     </button>
+    {#if vault}
+      <button class="entry" onclick={() => goGlobal('vault')}>
+        <KeyRound size={17}/><span class="grow">{vault.text}</span><Badge kind="settings" level={vault.level} decorative/>
+      </button>
+    {/if}
     <button class="entry" aria-current={ws.route.research ? 'page' : undefined} onclick={research}>
       <Telescope size={17}/><span class="grow">Research</span>
     </button>

@@ -1,5 +1,6 @@
 // The New chat cards of each role, in a browser. Run by integration.py --role-starters.
 import { strict as assert } from 'node:assert'
+import { writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { pickPreset, runsOn } from './model_field.mjs'
 import { settled, until } from './page.mjs'
@@ -175,4 +176,107 @@ export async function roleStarters(page, browser, url, data, shot) {
   await log.getByText('It rounds to cents').waitFor({ timeout: 20000 })
   assert.equal(await launched(), 1)
   console.log('✓ Card, talk, spec, go: one reviewed mini-sprint, and nothing before the person said so')
+
+  // ---- More than twelve decisions in one list: a clean-up is offered first with PLN, for the fullest.
+  const post = async (path, body) => {
+    const r = await page.request.post(url + '/api/' + path, { data: body })
+    assert(r.ok(), path + ' ' + await r.text())
+    return r.json()
+  }
+  const memory = await post('projects/' + data.project + '/streams', { name: 'Project memory', purpose: 'What a project remembers.' })
+  const decide = async (body, stream = memory) => {
+    const { id } = await post('projects/' + data.project + '/decisions', { body })
+    if (stream) await post('entries/' + id, { revision: 1, place: 'stream', stream: stream.id })
+  }
+  for (let n = 1; n <= 12; n++) await decide(`Rule ${n} of the memory holds.`)
+  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
+  await group().waitFor()
+  assert.deepEqual(await names(), expected.PLN, 'twelve is no clean-up')
+  await decide('Rule 13 of the memory holds.')
+  const review = 'Review 13 decisions for Project memory'
+  await card(review).waitFor()
+  assert.deepEqual(await names(), [review, ...expected.PLN])
+  await looks('cards-pln-clean-up')
+  await theme('Light')
+  const teammate = await collaborator(browser, data.path, data.user)
+  try {
+    await teammate.goto('https://subfloor.example.ts.net/?project=' + data.project + '&draft=PLN')
+    await group(teammate).waitFor()
+    assert.deepEqual(await names(teammate), expected.PLN, 'a teammate’s own lists count, nobody else’s')
+  } finally { await teammate.close() }
+
+  // One click starts it. What was typed goes along, here for the stand-in that reads the list.
+  const uses = calls => writeFileSync(data.codex + '/submit.json', JSON.stringify(calls))
+  const answered = async () => JSON.parse((await state()).runs.at(-1).answer.split('\n').at(-1))
+  const turned = async text => {
+    await until(async () => { const last = (await state()).runs.at(-1); return last?.prompt.includes(text) && last.status === 'complete' }, text, 30000)
+    // The page knows it too: until then a message would go to the turn that ended.
+    await log.getByText(text).first().waitFor()
+    await page.locator('.live-status').waitFor({ state: 'detached' })
+    return answered()
+  }
+  uses([{ kind: 'clean_up', number: memory.number }])
+  const sent = posts.length
+  await composer.fill('DECIDE_SUBMIT')
+  await card(review).click()
+  const [[read, list]] = await turned('$decisions-maintenance')
+  const { request_id: _, ...begun } = posts[sent]
+  assert.deepEqual([posts.length, begun.starter, begun.role, begun.kind, begun.prompt],
+    [sent + 1, 'decisions-maintenance', 'PLN', 'ask', `$decisions-maintenance Stream #${memory.number} · Project memory DECIDE_SUBMIT`])
+  assert(read && list.includes(`Stream #${memory.number} · Project memory (13)`) && list.includes('written by hand'), list)
+  await page.getByRole('heading', { name: `Decisions maintenance · Stream #${memory.number} · Project memory` }).waitFor()
+  const named = (...rules) => rules.map(n => {
+    const [, number, revision] = list.match(new RegExp(`Decision #(\\d+) · Rule ${n} of the memory holds\\.\\n  revision (\\d+) `))
+    return { number: +number, revision: +revision }
+  })
+  uses([{ action: 'clean_up_decisions', stream: memory.number, changes: [
+    { change: 'combine', entries: named(1, 2, 3), body: 'The first three rules hold as one.' },
+    { change: 'reword', entries: named(4), body: 'Rule 4 holds for new projects.' },
+    { change: 'retire', entries: named(5) },
+    { change: 'preference', entries: named(6) },
+    { change: 'move', entries: named(7), stream: 0 },
+  ] }])
+  await composer.fill('Yes, write it. DECIDE_SUBMIT')
+  await composer.press('Enter')
+  const [[wrote, told]] = await turned('Yes, write it.')
+  assert(wrote, told)
+
+  // One line under the reply. Opened, it names each change, and Undo brings the three back.
+  const head = page.getByRole('button', { name: 'Decisions cleaned up · 13 → 8', exact: true })
+  await head.waitFor()
+  assert.equal(await page.getByRole('button', { name: /^Decisions? updated/ }).count(), 0)
+  await head.click()
+  const changes = page.getByRole('group', { name: 'Clean-up' })
+  for (const text of ['Combined “Rule 3 of the memory holds.”, “Rule 2 of the memory holds.” and “Rule 1 of the memory holds.” into “The first three rules hold as one.”',
+    'Reworded: “Rule 4 holds for new projects.”. Was: “Rule 4 of the memory holds.”.', 'Retired: “Rule 5 of the memory holds.”',
+    'A preference now: “Rule 6 of the memory holds.”', 'Moved to the whole project: “Rule 7 of the memory holds.”'])
+    await changes.getByText(text, { exact: true }).waitFor()
+  await head.scrollIntoViewIfNeeded()
+  for (const [width, suffix] of [[1366, ''], [390, '-phone']]) {
+    await page.setViewportSize({ width, height: 850 })
+    for (const value of ['Light', 'Dark']) {
+      await theme(value)
+      await settled(page)
+      await shot('clean-up-receipt' + suffix + '-' + value.toLowerCase())
+    }
+  }
+  await theme('Light')
+  await page.setViewportSize({ width: 1366, height: 850 })
+  const active = async () => (await state()).decisions.filter(d => d.mine && d.status === 'active' && d.stream?.id === memory.id).map(d => d.body)
+  assert.equal((await active()).length, 8)
+  await changes.getByRole('listitem').filter({ hasText: 'Combined' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await changes.getByText('Undone', { exact: true }).waitFor()
+  const back = await active()
+  assert(back.length === 10 && [1, 2, 3].every(n => back.includes(`Rule ${n} of the memory holds.`)) && !back.some(body => body.startsWith('The first three')), back.join('\n'))
+
+  // No memory of it: the card goes when no list is long, and comes back for the next one that is.
+  await page.goto(url + '/?project=' + data.project + '&draft=PLN')
+  await group().waitFor()
+  assert.deepEqual(await names(), expected.PLN)
+  const whole = (await state()).decisions.filter(d => d.mine && d.status === 'active' && !d.stream).length
+  for (let n = whole; n < 13; n++) await decide(`Whole rule ${n} holds.`, null)
+  await card('Review 13 decisions for the whole project').click()
+  await until(async () => posts.at(-1)?.prompt === '$decisions-maintenance the whole project', 'the click for the whole project')
+  await until(async () => (await state()).runs.at(-1)?.status === 'complete', 'its turn', 30000)
+  console.log('✓ Past twelve decisions in a list PLN offers a clean-up, one click starts it, and what it wrote is one line with Undo')
 }

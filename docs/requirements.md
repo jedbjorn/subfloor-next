@@ -1,4 +1,4 @@
-# Subfloor Next 0.4.0-alpha.41 requirements checklist
+# Subfloor Next 0.4.0-alpha.42 requirements checklist
 
 The conversation defines the scope. A replacement should preserve earlier terms that still apply. Each row says where to look and what would demonstrate the result.
 
@@ -113,7 +113,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | V21 | Available | Preserve reviewer judgment and avoid speculative review loops. | REV guidance, findings and authorized follow-ups | REV weighs impact and likelihood. A low-only approval creates a flag without another round. Repeating a defect without a credible new approach is grounds for REV to stall early. The host enforces the spending limit. |
 | V22 | Available | Treat repairs as part of Live drive and make missing setup easy to fix. | Build, Start sprint and delivery defaults | Missing a scenario? Open Admin keeps the draft intact. A failed behavior goes back to DEV for repair, fresh checks, a second drive and independent review. There is no separate repair switch. |
 | V23 | Available | Ask REV to spot overlapping services as work evolves. | REV chat, spec review and delivery review | Look for a named existing service and a concrete benefit from reuse, consolidation or optimization. Optional cleanup stays low. A repair needs evidence of a material problem in scope. |
-| V24 | Available | Let a sprint or mini-sprint deliver without stopping to ask, then show the liberties it took. | Start sprint and Build options → YOLO; Review run → Liberties taken | Steps decide open points and declare each choice. REV's review marks each as confirmed or not found in code and adds undeclared ones. Credentials still go to Check in. |
+| V24 | Available | Let a sprint or mini-sprint deliver without stopping to ask, then show the liberties it took. | Start sprint and Build options → YOLO; Review run → Liberties taken | Steps ask without waiting, decide open points and declare each choice. REV's review marks each as confirmed or not found in code and adds undeclared ones. Credentials still go to Check in. |
 | V25 | Available | Close a Roadmap card when its whole spec is built, without waiting on a person. | Chat, Check in, Roadmap | Build a card in two parts: after the first it stays open and says what is left, and nobody is asked. After the second the next release ships it and its version is on the card. In a project without releases a passed live check ships it; without one, answer one question. A card moved by hand stays where you put it. |
 
 ## Models, context and skills

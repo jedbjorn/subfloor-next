@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none', devops: 'none', evidence: 'none', projectEvidence: {} })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none', devops: 'none', evidence: 'none', projectEvidence: {}, projectReleases: {}, leak: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -133,4 +133,18 @@ test('files about to be deleted are a project reminder, not a settings one', () 
   assert.equal(levels.evidence, 'red')
   assert.deepEqual(levels.projectEvidence, { a: 'red' })
   assert.deepEqual(levels.projectSettings, {})
+})
+
+test('an audit shows at its project, and only a leak calls to Check in', () => {
+  const audit = (source: string, level: 'green' | 'amber' | 'red'): AttentionItem => ({ area: 'audit', source, level, project: 'a', since: 1 })
+  const words = (...items: AttentionItem[]) => {
+    const levels = rollup({ a: 'idle' }, items)
+    return [levels.drawer, levels.leak, levels.projectSettings.a, levels.projectReleases.a, projectSettingsLabel('a', levels)]
+  }
+  assert.deepEqual(words(audit('audit-clear', 'green')), ['green', 'none', 'green', 'green', 'Audit found nothing'])
+  assert.deepEqual(words(audit('audit-failed', 'amber')), ['amber', 'none', 'amber', 'amber', 'Audit failed'])
+  assert.deepEqual(words(audit('public-leak', 'red'), audit('audit-failed', 'amber')), ['red', 'red', 'red', 'red', 'Public leak'])
+  // Good news never hides a token that needs attention.
+  const token: AttentionItem = { area: 'tokens', source: 'vault-expiry', level: 'amber', project: 'a' }
+  assert.deepEqual(words(token, audit('audit-clear', 'green')), ['amber', 'none', 'amber', 'green', 'Rotate a token soon'])
 })

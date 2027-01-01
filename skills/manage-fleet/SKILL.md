@@ -10,6 +10,8 @@ A shared test VM is available to every project, including one using Local. The h
 
 The live Tailscale tag:sf-test authorizes preparation, testing and repair inside a disposable guest, including first use. Check the live identity and use the access Tailscale provides. Never use a cached tag, a server, a production device or an untagged machine. A test guest needs no enrollment, trust approval, project attachment, recovery snapshot or confirmation: request none. Leave owner-managed backups entirely to the owner.
 
+Windows is the exception: it has no Tailscale SSH, so use a tagged Windows machine only through its approved connection: trust-device, then enroll and check, never test-box. The account can be the machine's ready main profile.
+
 Reuse one named test account, desktop and runner per guest. Check unattended access, automatic login on graphical guests, passwordless sudo on Linux and macOS or local administrator rights on Windows. Test a dev runner and its required add-ons separately. Use the existing tools when compatible. Keep OS updates and shared dependencies. Make exceptions temporary and project-local. Avoid per-project images.
 
 On return, save evidence to the project. Remove only this run's files, processes, temporary dependencies and settings. Verify cleanup. Rolling guests keep shared tools across projects. Only explicitly managed reset guests restore a working image automatically. Never restore a rolling VM because the borrower changed.

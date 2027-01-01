@@ -717,6 +717,9 @@ async fn connect(
         return Err(format!("{name} is being set up. Try again later."));
     }
     if target.test_box {
+        if target.lease.is_none() && target.machine.platform == "windows" {
+            return Err(boxes::lease::NOT_LENT.into());
+        }
         if target.lease.is_none() || !grant.still(target).await {
             return Err(format!("Take {name} first. This run does not hold it."));
         }

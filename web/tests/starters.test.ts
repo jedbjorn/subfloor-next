@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openingOf, readySpecs, startedWith, starterCard, starterCards, withSkill } from '../src/starters.ts'
 import { quickIcons } from '../src/lib/ui/quickIcons.ts'
+import type { StreamRef } from '../src/api.ts'
 import type { Plan } from '../src/planning.ts'
 
 const keys = (role: 'DEV' | 'PLN' | 'REV' | 'ADM', admin = true, team = true) => starterCards(role, admin, team).map(c => c.key)
@@ -29,9 +30,29 @@ test('a task offered elsewhere is no card, and an admin can still begin it', () 
   assert.equal(starterCard('DEV', true, 'read-instructions'), undefined)
 })
 
+test('a clean-up is offered for the list the server names, first with PLN', () => {
+  const stream: StreamRef = { id: 's', number: 7, name: 'Project memory' }
+  const offered = (list: { stream: StreamRef | null; count: number } | null, role: 'PLN' | 'DEV' = 'PLN') => starterCards(role, false, true, list)
+  const [card, ...others] = offered({ stream, count: 14 })
+  assert.deepEqual([card.key, card.label, card.line], ['decisions-maintenance', 'Review 14 decisions for Project memory', 'Confirm what still holds.'])
+  assert.deepEqual(others.map(c => c.key), keys('PLN'))
+  // The click sends the list, and the words that were typed with it.
+  assert.equal(card.opens, 'now')
+  assert.equal(withSkill(card, ''), '$decisions-maintenance Stream #7 · Project memory')
+  assert.equal(withSkill(card, 'Start with prices'), '$decisions-maintenance Stream #7 · Project memory Start with prices')
+  const [whole] = offered({ stream: null, count: 17 })
+  assert.equal(whole.label, 'Review 17 decisions for the whole project')
+  assert.equal(withSkill(whole, ''), '$decisions-maintenance the whole project')
+  // None without a list, nor with another role. The chat it began keeps its name.
+  assert.deepEqual(offered(null).map(c => c.key), keys('PLN'))
+  assert.deepEqual(offered({ stream, count: 14 }, 'DEV').map(c => c.key), keys('DEV'))
+  assert.equal(starterCard('PLN', false, card.key)?.label, 'Decisions maintenance')
+  assert.equal(startedWith(card.key)?.label, 'Decisions maintenance')
+})
+
 test('one icon per task, and none without one', () => {
   const all = (['PLN', 'DEV', 'REV', 'ADM'] as const).flatMap(r => keys(r))
-  assert.deepEqual([...all, 'read-instructions'].sort(), Object.keys(quickIcons).sort())
+  assert.deepEqual([...all, 'read-instructions', 'decisions-maintenance'].sort(), Object.keys(quickIcons).sort())
   // One piece of each is lit.
   for (const [key, drawing] of Object.entries(quickIcons)) assert.match(drawing, /class="[^"]*\b(b3|hot)\b/, key)
 })

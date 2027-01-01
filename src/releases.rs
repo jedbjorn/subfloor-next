@@ -10,7 +10,7 @@ mod github;
 mod news;
 mod plan;
 pub(crate) mod results;
-mod scan;
+pub(crate) mod scan;
 mod worker;
 pub(crate) use news::{news, waits, wake};
 #[cfg(test)]
@@ -99,6 +99,9 @@ impl Row {
             return "Stopping".into();
         }
         match (self.status.as_str(), self.step.as_str()) {
+            ("waiting", _) if self.detail.as_deref() == Some(crate::vault::WAITS) => {
+                crate::vault::WAITS.into()
+            }
             ("waiting", _) if self.retrying => "Waiting for GitHub".into(),
             ("waiting", "check") if self.after_sprint => "Waiting for the merge".into(),
             ("waiting", _) => "Waiting for room on the server".into(),
@@ -264,7 +267,7 @@ async fn list(
     Ok(Json(json!({
         "releases": rows.iter().map(|r| r.view(&login)).collect::<Vec<_>>(),
         "github": github, "file": plan::FILE, "steps": steps, "deploys": deploys == Some(true),
-        "can_edit": admin,
+        "can_edit": admin, "audits": crate::audit::beside(&app, project, &login).await?,
         "key": key.map(|k| json!({"line": k.line(), "fingerprint": k.fingerprint()})),
     })))
 }

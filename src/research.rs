@@ -319,7 +319,7 @@ impl RunRef {
 static WAKE: Notify = Notify::const_new();
 static CANCELS: LazyLock<Mutex<HashMap<Uuid, watch::Sender<bool>>>> = LazyLock::new(Mutex::default);
 /// Bumped whenever a run finishes, for waiters.
-static FINISHED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
+static RESULTS: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
 
 pub(crate) fn wake() {
     WAKE.notify_one();
@@ -454,7 +454,7 @@ pub(crate) async fn stop(app: &App, login: &str, id: Uuid) -> sqlx::Result<bool>
         cancel.send_replace(true);
     }
     if status == "cancelled" {
-        FINISHED.send_modify(|n| *n += 1);
+        RESULTS.send_modify(|n| *n += 1);
     }
     app.private_changed_in(login, touched(chat));
     wake();
@@ -482,19 +482,19 @@ pub(crate) async fn stop_conversation(
     Ok(())
 }
 
-/// The run's view once it has finished, or as it stands after `limit`.
+/// The run's view once it finishes or needs the vault, or as it stands after `limit`.
 pub(crate) async fn wait(app: &App, login: &str, id: Uuid, limit: Duration) -> Api<Value> {
-    let mut finished = FINISHED.subscribe();
+    let mut results = RESULTS.subscribe();
     let deadline = tokio::time::Instant::now() + limit;
     loop {
-        finished.borrow_and_update();
+        results.borrow_and_update();
         let current = view(app, login, id, true).await?;
         let open = matches!(current["status"].as_str(), Some("queued" | "running"));
-        if !open || tokio::time::Instant::now() >= deadline {
+        if !open || current["held"].is_string() || tokio::time::Instant::now() >= deadline {
             return Ok(current);
         }
         tokio::select! {
-            _ = finished.changed() => {}
+            _ = results.changed() => {}
             _ = tokio::time::sleep_until(deadline) => {}
         }
     }
@@ -520,6 +520,7 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
 
 /// Start queued runs, oldest first, while this computer has room for them.
 async fn admit_now(app: &App) -> sqlx::Result<()> {
+    let closed = crate::vault::closed().await;
     let queued = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<String>)>(
         "SELECT id,project_id,subagent_origin FROM research_runs
          WHERE status='queued' AND coalesce(wait_until<=now(),true)
@@ -528,6 +529,9 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
     .fetch_all(&app.db)
     .await?;
     for (id, project, shell) in queued {
+        if closed && waits(app, id).await? {
+            continue;
+        }
         let running = !CANCELS.lock().unwrap().is_empty();
         if !crate::scheduler::research_room(running) {
             break;
@@ -540,7 +544,7 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
             None
         };
         let started: Option<(String, Option<Uuid>)> = sqlx::query_as(
-            "UPDATE research_runs SET status='running', started_at=now(), wait_until=NULL
+            "UPDATE research_runs SET status='running', started_at=now(), wait_until=NULL, held=NULL
              WHERE id=$1 AND status='queued' AND NOT cancel_requested
              RETURNING login,conversation_id",
         )
@@ -564,12 +568,57 @@ async fn admit_now(app: &App) -> sqlx::Result<()> {
             }
             CANCELS.lock().unwrap().remove(&id);
             drop(permit);
-            FINISHED.send_modify(|n| *n += 1);
+            RESULTS.send_modify(|n| *n += 1);
             app.private_changed_in(&login, touched(chat));
             wake();
         });
     }
     Ok(())
+}
+
+/// Whether a queued run waits for the vault password, and say so on it: its
+/// search client or the only lead it can have needs a key from the vault.
+async fn waits(app: &App, id: Uuid) -> sqlx::Result<bool> {
+    let Some((login, chat, choice)) =
+        sqlx::query_as::<
+            _,
+            (
+                String,
+                Option<Uuid>,
+                Option<sqlx::types::Json<lead::Choice>>,
+            ),
+        >("SELECT login,conversation_id,subagent_choice FROM research_runs WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+    else {
+        return Ok(true);
+    };
+    let waits = settings::status(&app.db, &login).await?.needs_vault()
+        || lead::waits(app, &login, choice.as_deref()).await?;
+    let held = waits.then(|| {
+        if login == crate::auth::LOCAL {
+            crate::vault::WAITS
+        } else {
+            crate::vault::MEMBER_WAITS
+        }
+    });
+    let changed = sqlx::query(
+        "UPDATE research_runs SET held=$2 WHERE id=$1 AND status='queued' AND held IS DISTINCT FROM $2",
+    )
+    .bind(id)
+    .bind(held)
+    .execute(&app.db)
+    .await?
+    .rows_affected()
+        > 0;
+    if changed {
+        if waits {
+            RESULTS.send_modify(|n| *n += 1);
+        }
+        app.private_changed_in(&login, touched(chat));
+    }
+    Ok(waits)
 }
 
 /// Admit queued runs as room frees up, until shutdown.
@@ -610,7 +659,8 @@ const COLUMNS: &str = "r.id, r.seq, r.status, r.failure, r.question, r.context, 
     extract(epoch FROM r.created_at)::bigint AS created_at,
     extract(epoch FROM r.started_at)::bigint AS started_at,
     extract(epoch FROM r.finished_at)::bigint AS finished_at, r.restarts,
-    extract(epoch FROM r.wait_until)::bigint AS wait_until";
+    extract(epoch FROM r.wait_until)::bigint AS wait_until,
+    CASE WHEN r.status='queued' THEN r.held END AS held";
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -639,6 +689,7 @@ struct Row {
     finished_at: Option<i64>,
     restarts: i32,
     wait_until: Option<i64>,
+    held: Option<String>,
 }
 
 fn title(question: &str) -> String {
@@ -673,6 +724,8 @@ impl Row {
             "finished_at": self.finished_at, "restarts": self.restarts,
             // At a usage limit until then.
             "wait_until": self.wait_until,
+            // What else it waits for.
+            "held": self.held,
         })
     }
 }

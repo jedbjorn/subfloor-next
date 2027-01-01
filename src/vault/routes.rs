@@ -8,8 +8,16 @@
 //! test and delete their own provider and search keys over Serve. A base
 //! URL is set once, when they paste the key; no one can send a stored key
 //! somewhere else.
+//!
+//! The password is the server owner's alone: open, set, change and recover
+//! work from any of their devices, a start over on this computer only. It
+//! comes in the body and never goes out again.
 use super::{
-    Error, KEY_FILE, NO_VALUE, RESET_FAILED, State as VaultState, UNREADABLE, Vault,
+    Error, KEY_FILE, Lock, NO_VALUE, State as VaultState, UNREADABLE, UNSAVED, Vault,
+    code::Code,
+    crypto,
+    password::How,
+    protected::Password,
     providers::{self, Provider, RESERVED_ALIASES},
     store::{Edit, Failure, NewEntry, Refused, Scope},
 };
@@ -41,6 +49,9 @@ pub fn routes() -> Router<App> {
         .route("/api/vault/entries/{id}/delete", post(delete))
         .route("/api/vault/entries/{id}/reveal", post(reveal))
         .route("/api/vault/entries/{id}/test", post(test))
+        .route("/api/vault/open", post(open))
+        .route("/api/vault/password", post(password))
+        .route("/api/vault/without", post(without))
         .route("/api/vault/reset", post(reset))
         .route(
             "/api/vault/import",
@@ -103,8 +114,8 @@ pub(super) fn failure(f: Failure) -> ApiError {
         Failure::Vault(Error::KeyFile) => {
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, KEY_FILE.to_owned())
         }
-        Failure::Vault(Error::Reset) => {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, RESET_FAILED.to_owned())
+        Failure::Vault(Error::Unsaved) => {
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, UNSAVED.to_owned())
         }
         Failure::Vault(Error::Db(e))
             if e.as_database_error()
@@ -120,6 +131,20 @@ pub(super) fn failure(f: Failure) -> ApiError {
             "Integrated tokens are write-only.".to_owned(),
         ),
         Failure::Refused(Refused::Missing) => missing(),
+        Failure::Refused(Refused::Conflict(msg)) => conflict(msg),
+        Failure::Refused(Refused::Wrong { code }) => bad(if code {
+            "That is not the recovery code."
+        } else {
+            "That is not the password."
+        }),
+        Failure::Refused(Refused::Wait) => ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong tries. Wait a minute, then try again.".to_owned(),
+        ),
+        Failure::Refused(Refused::Memory) => ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Too little free memory to check the password. Try again in a moment.".to_owned(),
+        ),
     }
 }
 
@@ -310,9 +335,14 @@ async fn list(
         }
     }
     // Only the owner can do something about a lock.
-    let message = lock.map(|l| if mine { l.message() } else { MEMBER_LOCKED });
+    let message = lock.map(|l| match l {
+        _ if mine => l.message(),
+        Lock::Password => super::MEMBER_WAITS,
+        _ => MEMBER_LOCKED,
+    });
     Ok(Json(json!({
-        "state": state, "lock": lock.filter(|_| mine), "message": message,
+        "state": state, "lock": lock.filter(|l| mine || *l == Lock::Password), "message": message,
+        "protected": mine.then(|| v.protected()),
         "local": local, "manage": local || !mine,
         "entries": entries, "kinds": providers::kinds(mine),
     })))
@@ -567,12 +597,110 @@ async fn test(
     ))
 }
 
+// No Debug on these: the bodies carry a password or the recovery code.
+#[derive(Deserialize)]
+struct OpenRequest {
+    password: Zeroizing<String>,
+}
+
+/// Enter the password after a start of the computer. Everything that waited
+/// for it goes on.
+async fn open(
+    State(app): State<App>,
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    let req: OpenRequest = parse(&body)?;
+    let password = Password::typed(&req.password).map_err(bad)?;
+    let v = vault()?;
+    finished(tokio::spawn(v.unlock(password, !local)).await)?;
+    opened(&app);
+    Ok(Json(json!({"state": v.state().await})))
+}
+
+/// The vault has its values again, or for the first time: whoever waits for
+/// them looks again now.
+fn opened(app: &App) {
+    app.changed();
+    crate::scheduler::wake();
+    crate::research::wake();
+    crate::github::draft::wake();
+    crate::github::merge::wake();
+    crate::github::watch::wake();
+    crate::github::found::wake();
+    crate::conductor::parallel::wake();
+    crate::models::defaults::refresh(app, LOCAL);
+}
+
+/// A change goes on when the page that asked for it is closed meanwhile.
+fn finished<T>(done: Result<Result<T, Failure>, tokio::task::JoinError>) -> Api<T> {
+    done.map_err(|_| failure(Error::Unsaved.into()))?
+        .map_err(failure)
+}
+
+#[derive(Deserialize)]
+struct PasswordRequest {
+    password: Zeroizing<String>,
+    /// The new recovery code, made by the page and saved by the person.
+    code: Zeroizing<String>,
+    /// To change it: the password until now.
+    current: Option<Zeroizing<String>>,
+    /// Or, when it is lost, the recovery code until now.
+    recovery: Option<Zeroizing<String>>,
+}
+
+fn chosen(password: &str, code: &str) -> Api<(Password, Code)> {
+    Ok((
+        Password::chosen(password).map_err(bad)?,
+        Code::read(code).ok_or_else(|| bad("Check the recovery code."))?,
+    ))
+}
+
+/// Set the first password, change it, or recover with the code.
+async fn password(
+    State(app): State<App>,
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    let req: PasswordRequest = parse(&body)?;
+    let (password, code) = chosen(&req.password, &req.code)?;
+    let how = match (&req.current, &req.recovery) {
+        (None, None) => How::Set,
+        (Some(old), None) => How::Change(Password::typed(old).map_err(bad)?),
+        (None, Some(old)) => {
+            How::Recover(Code::read(old).ok_or_else(|| bad("That is not the recovery code."))?)
+        }
+        _ => return Err(bad(FIELDS)),
+    };
+    let v = vault()?;
+    finished(tokio::spawn(v.relock(how, password, code, !local)).await)?;
+    opened(&app);
+    Ok(Json(json!({"state": VaultState::Ready})))
+}
+
+/// Go without a password: the notice goes, the Vault page keeps saying it.
+async fn without(State(app): State<App>, (Extension(Operator(login)), _): Caller) -> Api {
+    owner(&login)?;
+    sqlx::query("UPDATE vault_keys SET go_without=true WHERE id=1")
+        .execute(&app.db)
+        .await?;
+    app.private_changed(&login);
+    Ok(Json(json!({})))
+}
+
 #[derive(Deserialize)]
 struct ResetRequest {
     confirm: String,
+    password: Zeroizing<String>,
+    code: Zeroizing<String>,
 }
 
+/// Password and code are both lost, or the key file is: every value goes, and
+/// the vault starts over with a new password.
 async fn reset(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     body: Bytes,
 ) -> Api {
@@ -582,8 +710,16 @@ async fn reset(
     if req.confirm != "reset" {
         return Err(bad("Type reset to confirm."));
     }
-    let done = vault()?.reset().await.map_err(failure)?;
-    Ok(Json(json!({"state": VaultState::Ready, "kept": done.kept})))
+    let (password, code) = chosen(&req.password, &req.code)?;
+    let v = vault()?;
+    let kept = finished(tokio::spawn(v.relock(How::Over, password, code, !local)).await)?;
+    let kept_readable = kept
+        .as_ref()
+        .is_some_and(|name| crypto::readable_file(&v.path.with_file_name(name)));
+    opened(&app);
+    Ok(Json(
+        json!({"state": VaultState::Ready, "kept": kept, "kept_readable": kept_readable}),
+    ))
 }
 
 impl From<Error> for ApiError {

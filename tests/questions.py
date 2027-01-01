@@ -3,9 +3,14 @@ saved before any agent hears of the answer, never lost. Disposable provider
 fixtures, a private host and PostgreSQL."""
 import json
 from pathlib import Path
+import re
 import uuid
 from waiting import until
 
+RULE, = re.findall(r'"(Ask the person when both hold\..*?)"', Path("src/questions.rs").read_text())
+# For DEV alone, in its role text; and for the agent that asked alone, with an answer.
+BUILDER = "Before you build, look for a choice that is a question for the person. "
+LATE = "Never throw away or restart work for an answer."
 OPTIONS = [{"label": "Summary first", "description": "Lead with the key findings.", "recommended": True},
            {"label": "Full details", "description": "Start with the individual results."}]
 
@@ -132,6 +137,7 @@ def check(h, project, fresh):
     row = h.await_input(turn, lambda r: r["answers"])
     assert row["answers"][0]["place"] == "live" and not row["inputs"]
     done = wait(turn, "complete")
+    assert LATE in done["answer"] and LATE not in sql(f"SELECT body FROM run_inputs WHERE run_id='{turn['id']}'")
     assert '"Full details"' in done["answer"] and f"Q{rounding['number']}" in done["answer"], done["answer"]
     assert len(me.turns(turn["conversation_id"])) == 1 and me.open()[0]["id"] == rounding["id"]
     print("✓ An answer reaches a running agent live; what stays open is named beside it", flush=True)
@@ -278,20 +284,105 @@ def check(h, project, fresh):
     assert "in a chat that is gone" in told()[-1] and "Role REV" in told()[-1]
     print("✓ A question outlives its chat", flush=True)
 
+    def starts():
+        """What each new session was told."""
+        rows = [json.loads(line) for log in logs.values() for line in log.read_text().splitlines()]
+        return [r["prompt"] for r in rows if not r["resumed"] and r["prompt"].startswith("Subfloor. Role ")]
+
+    def counts():
+        return api("state?project=" + fresh["id"])["questions"], api("status")["action_needed"]
+
+    def signs(asked, title, before):
+        """What tells the person, for the one question that is open anywhere."""
+        card, = api("check-in")["asked"]
+        assert card["ids"] == [asked["id"]] and card["project_id"] == project["id"] and card["questions"] == [title], card
+        assert counts() == tuple(n + 1 for n in before), (counts(), before)
+        assert api("project-badges")[project["id"]] == "attention"
+        assert api("attention")["activity"][project["id"]]["needs"]["total"] >= 1
+
+    # Everything from here on waits as long as it does for a person.
+    h.stop()
+    del h.env["SF_QUESTION_WAIT"]
+    h.launch()
+    assert not me.open() and "asked" not in api("check-in")
+    before = counts()
+    turn = me.ask("Name the report.", {"questions": [question("What is the report called?")]}, selection=codex, role="PLN")
+    wait(turn, "complete")
+    named, = me.open()
+    signs(named, "What is the report called?", before)
+    me.send(answer(named, 0))
+    me.after(turn)
+
     # Reviewed work: DEV goes on, the step's end waits for the answer.
     (feature,) = [api(me.url + "/features", {"title": "Invoice totals", "status": "next", "criteria": "Both lines count."})]
-    def build(name):
+    def build(name, **more):
         return api(me.url + "/runs", {"kind": "build", "selection": codex, "reviewer": claude, "feature_id": feature["id"],
-                   "prompt": name + script({"questions": [question("Keep headings compact?", "Headings")]}, dev=True)})
+                   "prompt": name + script({"questions": [question("Keep headings compact?", "Headings")]}, dev=True), **more})
+    def holds(asked):
+        """Seconds from a question to the end of its wait, and whether the work waited."""
+        return sql(f"SELECT round(extract(epoch FROM due_at-created_at))||' '||(waited_at IS NOT NULL) FROM questions WHERE id='{asked['id']}'")
+
+    before = counts()
     turn = build("Correct the totals.")
     row = h.await_input(turn, lambda r: r["progress"] == "DEV waits for your answer", 30)
     heading, = me.open()
     assert heading["role"] == "DEV" and row["delivery"]["stage"] == "development"
+    assert holds(heading) == "1200 true"
+    signs(heading, "Keep headings compact?", before)
     me.send(answer(heading, 1))
     done = wait(turn, "verified", timeout=60)
     assert any(p.startswith("The person went through your questions") and "Full details" in p for p in told())
     assert any("Full details" in p and "Role REV" in p[:80] for p in told("claude")), "the reviewer reads the answer"
-    print("✓ Reviewed work waits for an answer at the end of the step that asked, in the same session", flush=True)
+    print("✓ Reviewed work waits for an answer at the end of the step that asked, up to twenty minutes, in the same session", flush=True)
+
+    # A command that waits for the person keeps its own ten.
+    turn = me.ask("Correct addition PERM_STOPPED", selection=claude, kind="build")
+    h.await_input(turn, lambda r: any(q["status"] == "pending" for q in r.get("questions") or []), 30)
+    assert sql(f"SELECT round(extract(epoch FROM expires_at-created_at)) FROM run_questions WHERE run_id='{turn['id']}'") == "600"
+    api(f"runs/{turn['id']}/cancel", {})
+    wait(turn, "cancelled")
+
+    # A sprint's unit asks like a chat does, and a repair gets the rule too.
+    before = counts()
+    turn = api(me.url + "/runs", {"kind": "sprint", "selection": codex, "reviewer": claude, "planner": claude, "max_units": 3,
+               "prompt": "Choose a report layout UNITS_CHAIN REV_REPAIR" + script({"questions": [question("How should the report open?")]},
+                                                                                  dev=True, unit="a unit that builds")})
+    # The report unit has no script here; each of the two that build asks.
+    for n in range(2):
+        opening, = until(me.open, f"unit {n + 1} of 2 that build never asked", 60)
+        assert opening["run_id"] != turn["id"] and holds(opening).startswith("1200 ")
+        signs(opening, "How should the report open?", before)
+        me.send(answer(opening, 0))
+    wait(turn, "verified", timeout=180)
+    print("✓ A question from a chat, a mini-sprint and a sprint's unit raises the same signs", flush=True)
+    wait(api(me.url + "/runs", {"kind": "sprint", "selection": codex, "reviewer": claude, "planner": claude, "max_units": 1,
+                                "prompt": "Correct addition UNITS_ONE"}), "verified", timeout=90)
+
+    # YOLO work asks too, and nothing in it holds for the answer.
+    turn = build("Correct the totals at once. YOLO_ASK", yolo=True)
+    done = wait(turn, "verified", timeout=60)
+    heading, = me.open()
+    assert heading["run_id"] == turn["id"] and "missed" not in heading and holds(heading) == ""
+    signs(heading, "Keep headings compact?", before)
+    taken, = done["delivery"]["liberties"]["items"]
+    assert taken["what"].startswith("Rounded totals") and taken["by"] == "DEV development", taken
+    me.send(answer(heading, 0))
+    me.after(turn)
+    print("✓ YOLO work asks, goes on at once and lists what it chose", flush=True)
+
+    # Every kind of turn that can ask has the rule, once.
+    seen = {}
+    for prompt in starts():
+        kind, = re.findall(r"^Subfloor\. Role (\w+\. (?:Task type \w+|[^.]+))\.", prompt)
+        seen.setdefault(kind, []).append(prompt.count(RULE))
+        builds = kind.startswith("DEV. ") and "Read-only" not in kind
+        assert prompt.count(BUILDER) == builds, kind
+        assert LATE not in prompt or "Task type" in kind, kind
+        assert not re.search("Skip routine choices|choice is the person's|Do not stop to ask", prompt), kind
+    assert all(set(n) == {1} for n in seen.values()), seen
+    assert {"PLN. Task type ask", "DEV. Task type build", "PLN. Planning", "DEV. Read-only report", "DEV. Task type sprint",
+            "DEV. One authorized repair", "REV. Fresh independent review", "PLN. Conclusion"} <= set(seen), set(seen)
+    print("✓ Every chat and every step that can ask has the one rule, once", flush=True)
 
     h.stop()
     h.env["SF_QUESTION_WAIT"] = "2"
@@ -299,10 +390,15 @@ def check(h, project, fresh):
     turn = build("Correct the totals again.")
     done = wait(turn, "verified", timeout=60)
     heading, = me.open()
-    assert heading["missed"] and any(p.startswith("Host receipt, not the person's words") for p in told())
+    receipt, = [p for p in told() if p.startswith("Host receipt, not the person's words")]
+    assert heading["missed"] and f'- Q{heading["number"]}: Keep headings compact? You recommended: "Summary first"\n' in receipt, receipt
+    ran = lambda: sql(f"SELECT string_agg(id||status,',' ORDER BY id) FROM runs WHERE '{turn['id']}' IN (id,parent_run)")
+    before = ran()
     me.send(answer(heading, 0))
     me.after(turn)
     correction = told()[-1]
     assert "take it as a correction" in correction and "The work that asked this has ended." in correction
+    assert LATE in correction
+    assert ran() == before, "a late answer runs no finished step again"
     assert not me.open() and sql("SELECT count(*) FROM question_answers WHERE delivered_at IS NULL") == "0"
-    print("✓ A missed question never blocks the work; the later answer comes as a correction", flush=True)
+    print("✓ A missed question never blocks the work; the later answer comes as a correction and restarts nothing", flush=True)

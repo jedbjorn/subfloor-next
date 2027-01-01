@@ -10,8 +10,8 @@
 //!
 //! The cards' names, lines and icons are in `web/src/starters.ts`. What a card
 //! sends when the person writes nothing is here (`STARTS`), for each of them.
-//! The audits and the flag sweep run a built-in skill by its name; a UI fix
-//! needs no procedure.
+//! The audits, the flag sweep and a clean-up of decisions run a built-in
+//! skill by its name; a UI fix needs no procedure.
 use crate::{App, records};
 use uuid::Uuid;
 
@@ -140,6 +140,14 @@ const STARTS: &[Start] = &[
         "Sprint",
         "Let’s start a sprint.",
         "Let’s start a sprint. The attached files say more.",
+    ),
+    // The card names the list. This stands in where nothing does.
+    talk(
+        "decisions-maintenance",
+        "PLN",
+        "Decisions maintenance",
+        "$decisions-maintenance Ask me which list.",
+        "$decisions-maintenance Ask me which list.",
     ),
     Start {
         kind: "build",
@@ -319,6 +327,8 @@ mod tests {
             assert!(available(key, "REV", false));
             assert!(!available(key, "ADM", true));
         }
+        assert!(available("decisions-maintenance", "PLN", false));
+        assert!(!available("decisions-maintenance", "DEV", true));
         assert_eq!(start("ui-fix").map(|s| s.kind), Some("build"));
     }
 }

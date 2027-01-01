@@ -225,12 +225,25 @@ impl Sprint<'_> {
             .map(|lead| (lead.clone(), self.plan.back(lead, true)))
             .collect();
         let mut behind = policy.iter().flat_map(|p| p.fallback.leads());
+        let mut vault = None;
         loop {
             if let Next::Go(n) = next(Way::MoveOn, &leads, 0) {
                 // The preset alone keeps to the usage set aside, and may
                 // itself name the one behind it.
                 let preset = (n == own).then(|| policy.clone()).flatten();
-                let (lead, reason) = self.choose(job, &leads[n].0, preset).await?;
+                let (lead, reason) = match self.choose(job, &leads[n].0, preset).await {
+                    Ok(choice) => choice,
+                    Err(error) => {
+                        let Some(wait) = error.downcast_ref::<crate::scheduler::VaultWait>() else {
+                            return Err(error);
+                        };
+                        if self.plan.limited(&wait.0).is_none() {
+                            vault.get_or_insert_with(|| wait.0.clone());
+                        }
+                        leads[n].1 = Back::Gone;
+                        continue;
+                    }
+                };
                 if self.plan.limited(&lead).is_none() {
                     let why = match by.get(n) {
                         Some((_, by)) => Some(*by),
@@ -240,9 +253,18 @@ impl Sprint<'_> {
                 }
                 leads[n].1 = Back::Gone;
             } else if let Some(lead) = behind.next() {
+                if self.plan.limited(lead).is_none()
+                    && models::defaults::vault_waits(self.app, self.login, lead).await
+                    && !models::reserve::reserved(self.app, self.login, lead).await?
+                {
+                    vault.get_or_insert_with(|| lead.clone());
+                }
                 let free = self.plan.limited(lead).is_none() && self.connected(job, lead).await;
                 leads.push((lead.clone(), self.plan.back(lead, free)));
             } else {
+                if let Some(lead) = vault {
+                    return Err(crate::scheduler::VaultWait(lead).into());
+                }
                 let reset = self.plan.limited(primary).and_then(|m| m.reset_at);
                 return Err(Limited::error(&primary.provider, reset));
             }
@@ -290,6 +312,9 @@ impl Sprint<'_> {
         if error.is::<waiting::Parked>() {
             return Ok(());
         }
+        if let Some(wait) = error.downcast_ref::<crate::scheduler::VaultWait>() {
+            return self.park_for_vault(wait, None).await;
+        }
         let Some(at) = self.at.clone() else {
             return Err(error);
         };
@@ -319,10 +344,18 @@ impl Sprint<'_> {
             pause.choice = Some("switch".into());
         }
         let (primary, policy) = self.seat_policy(&at);
-        let next = self
+        let next = match self
             .route(job, &at.seat, at.unit, &primary, policy.clone())
             .await
-            .ok();
+        {
+            Ok(choice) => Some(choice),
+            Err(error) => {
+                if let Some(wait) = error.downcast_ref::<crate::scheduler::VaultWait>() {
+                    return self.park_for_vault(wait, Some(pause)).await;
+                }
+                None
+            }
+        };
         // Maintenance checks its source as it runs, so it moves on at once or
         // ends: it does not wait for hours.
         if maintenance && next.is_none() {
@@ -399,11 +432,23 @@ impl Sprint<'_> {
         {
             return Err(error);
         }
-        let Ok((lead, _)) = self
+        let lead = match self
             .route(job, &at.seat, at.unit, &primary, Some(policy))
             .await
-        else {
-            return Err(error);
+        {
+            Ok((lead, _)) => lead,
+            Err(route) => {
+                if let Some(wait) = route.downcast_ref::<crate::scheduler::VaultWait>() {
+                    let pause = Pause {
+                        at,
+                        provider: None,
+                        reset_at: None,
+                        choice: Some(UNAVAILABLE.into()),
+                    };
+                    return self.park_for_vault(wait, Some(pause)).await;
+                }
+                return Err(error);
+            }
         };
         if lead == at.lead {
             return Err(error);
@@ -426,6 +471,31 @@ impl Sprint<'_> {
         sync::requeue(&mut tx, self.id, &self.plan, &progress).await?;
         tx.commit().await?;
         self.app.private_changed_in(self.login, What::of(self.id));
+        Ok(())
+    }
+
+    async fn park_for_vault(
+        &mut self,
+        wait: &crate::scheduler::VaultWait,
+        pause: Option<Pause>,
+    ) -> Result<()> {
+        let step = self.step.context("No step to queue for the vault")?;
+        let mut tx = self.app.db.begin().await?;
+        lock_current(self.app, &mut *tx, self.id).await?;
+        if let Some(pause) = pause {
+            self.plan.paused = Some(pause);
+            self.plan.stage = "continuing".into();
+            sqlx::query("UPDATE runs SET delivery=$2,switch_requested=NULL WHERE id=$1")
+                .bind(self.id)
+                .bind(Json(&self.plan))
+                .execute(&mut *tx)
+                .await?;
+        }
+        anyhow::ensure!(
+            crate::scheduler::park_for_vault(&mut *tx, step, &wait.0).await?,
+            "Turn stopped before it could wait for the vault"
+        );
+        tx.commit().await?;
         Ok(())
     }
 

@@ -163,6 +163,7 @@ fn database_scoping() {
         bounded_and_paged(case().await).await;
         a_streams_context_comes_in_short_lines(case().await).await;
         a_streams_context_comes_once_per_thread(case().await).await;
+        a_planner_reads_and_cleans_up_a_list(case().await).await;
     });
 }
 
@@ -1298,6 +1299,113 @@ async fn stream_seven(c: &Case) -> Uuid {
     ))
     .await;
     stream
+}
+
+/// The list for a clean-up: the caller's own decisions with what they said,
+/// the related ones as lines. For a planner in a chat, and nobody else's words.
+async fn a_planner_reads_and_cleans_up_a_list(c: Case) {
+    stream_seven(&c).await;
+    let g = c.grant(ADMIN, c.project, "PLN").await;
+    let long = "word ".repeat(200);
+    c.exec(&format!(
+        "UPDATE runs SET prompt='Charge in euros. {long}THE END' WHERE id='{run}';
+         INSERT INTO run_requests(project_id,login,request_id,payload_hash,run_id)
+            VALUES('{p}','{ADMIN}','{run}','','{run}');
+         UPDATE decisions SET sources=jsonb_build_array(jsonb_build_object('run','{run}','message','prompt:{run}'))
+            WHERE body IN ('Prices in euros','Related 12');
+         UPDATE decisions SET distil='rests',distil_why='separate',later=true WHERE body LIKE 'An older record%'",
+        p = c.project,
+        run = g.run
+    ))
+    .await;
+    let number = async |title: &str| -> i32 {
+        c.scalar(&format!(
+            "SELECT number FROM decision_numbers JOIN decisions ON id=decision_id WHERE decision_title(body)='{title}'"
+        ))
+        .await
+    };
+    let (euros, record) = (number("Prices in euros").await, number("An older record").await);
+    let list = json!({"kind":"clean_up","number":1});
+    let r = read(&g, list.clone()).await;
+    assert!(r.ok && r.text.contains("Stream #1 · Billing (2)"), "{}", r.text);
+    assert!(r.text.contains(&format!("Decision #{euros} · Prices in euros")), "{}", r.text);
+    assert!(r.text.contains("revision 1 · ") && r.text.contains("written by the engine"), "{}", r.text);
+    assert_eq!(r.text.matches("they said: “Charge in euros.").count(), 1, "{}", r.text);
+    assert!(!r.text.contains("THE END") && !r.text.contains("LONG"), "{}", r.text);
+    assert!(r.text.contains(" · a long record, left as it is"), "{}", r.text);
+    assert!(r.text.contains("for context only (12):") && r.text.contains("Related 12"), "{}", r.text);
+    assert!(!r.text.contains("teammate") && !r.text.contains("whole project\n"), "{}", r.text);
+    // All of it with the number, for the one who said it.
+    let one = json!({"kind":"decision","number":euros});
+    assert!(read(&g, one.clone()).await.text.contains("THE END"));
+    let whole = read(&g, json!({"kind":"clean_up"})).await;
+    assert!(whole.ok && whole.text.contains("the whole project (1)") && whole.text.contains("For the whole project"), "{}", whole.text);
+    assert!(!read(&g, json!({"kind":"clean_up","number":99})).await.ok);
+
+    // A teammate's planner has the teammate's list, and a DEV none.
+    let member = c.grant(MEMBER, c.project, "PLN").await;
+    let theirs = read(&member, list.clone()).await;
+    assert!(theirs.ok && theirs.text.contains("What a teammate decided"), "{}", theirs.text);
+    for r in [theirs, read(&member, one.clone()).await] {
+        assert!(!r.text.contains("Charge in euros"), "{}", r.text);
+    }
+    let dev = c.grant(ADMIN, c.project, "DEV").await;
+    assert!(!read(&dev, list.clone()).await.ok);
+    assert!(!read(&dev, one.clone()).await.text.contains("Charge in euros"));
+    // Nor does a step of reviewed work, which only reads.
+    let step = async |tool: &str, args: Value| Turn::new(g.clone(), false).call(tool, "call", args).await.ok;
+    assert!(!step(READ, list).await);
+
+    // The write takes the shape the skill names, and only from that planner.
+    let named = |n: i32| json!([{"number":n,"revision":1}]);
+    let clean = |changes: Value| json!({"action":"clean_up_decisions","stream":1,"changes":changes});
+    let retire = clean(json!([{"change":"retire","entries":named(record)}]));
+    assert!(!write(&dev, retire.clone()).await.ok && !step(WRITE, retire).await);
+    for (bad, says) in [
+        (json!({"action":"clean_up_decisions","changes":[]}), "Name the one list"),
+        (clean(json!([{"change":"drop","entries":named(euros)}])), "Send changes as"),
+        (clean(json!([{"change":"move","entries":named(euros)}])), "A move takes stream"),
+        (clean(json!([{"change":"retire","entries":named(euros),"global":true}])), "Only a preference"),
+        (clean(json!([{"change":"reword","entries":named(record),"body":"Short"}])), "is a long record"),
+    ] {
+        let r = write(&g, bad).await;
+        assert!(!r.ok && r.text.contains(says), "{r:?}");
+    }
+    let r = write(
+        &g,
+        clean(json!([{"change":"move","entries":named(euros),"stream":0},{"change":"retire","entries":named(record)}])),
+    )
+    .await;
+    assert!(r.ok && r.text.contains("2 → 0"), "{r:?}");
+    assert_eq!(
+        c.scalar::<i64>("SELECT count(*) FROM decisions WHERE body='Prices in euros' AND stream_id IS NULL AND status='active'").await,
+        1
+    );
+
+    // Written by the API, one line is no long record: it is read whole, its
+    // condition at the end too, also once reworded and on the receipt.
+    let wordy = |start: &str| format!("{start:.<178}, except on Sundays.");
+    let (first, second) = (wordy("Invoices go out daily"), wordy("Bills go out daily"));
+    assert_eq!(first.len(), 198);
+    c.exec(&format!(
+        "INSERT INTO decisions(project_id,author,accepted_by,body,status,stream_id,memory)
+            SELECT '{}','{ADMIN}','{ADMIN}','{first}','active',stream_id,false FROM stream_numbers WHERE number=1",
+        c.project
+    ))
+    .await;
+    let list = json!({"kind":"clean_up","number":1});
+    let r = read(&g, list.clone()).await;
+    assert!(r.text.contains(&format!(" · {first}\n")) && !r.text.contains("long record"), "{}", r.text);
+    let number: i32 = c
+        .scalar(&format!("SELECT number FROM decision_numbers JOIN decisions ON id=decision_id WHERE body='{first}'"))
+        .await;
+    let r = write(&g, clean(json!([{"change":"reword","entries":named(number),"body":second}]))).await;
+    assert!(r.ok, "{r:?}");
+    let r = read(&g, list).await;
+    assert!(r.text.contains(&format!(" · {second}\n")), "{}", r.text);
+    let receipts = crate::decisions::store::receipts(&c.app.db, ADMIN, Some(c.project)).await.unwrap();
+    let reworded = receipts.iter().find(|r| r["action"] == "reworded").unwrap();
+    assert_eq!((&reworded["others"][0]["body"], &reworded["entry"]["body"]), (&json!(first), &json!(second)));
 }
 
 /// Every list is there in short lines, with counts where a limit cuts, for

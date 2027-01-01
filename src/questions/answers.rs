@@ -2,6 +2,7 @@
 //! (`person`), so nothing here can lose it: a turn that asked and still runs
 //! gets it live, reviewed work at the end of the step that waits for it, and
 //! otherwise the chat is woken with it (`crate::inbox`).
+use super::LATE;
 use crate::{
     App,
     api::Turn,
@@ -108,6 +109,14 @@ async fn update(app: &App, answer: Uuid, login: &str, turn: Uuid) -> Result<()> 
     Ok(())
 }
 
+/// Whether an update to a running turn is an answer to its question.
+pub(crate) async fn brings(app: &App, input: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT FROM question_answers WHERE id=$1)")
+        .bind(input)
+        .fetch_one(&app.db)
+        .await
+}
+
 #[derive(sqlx::FromRow)]
 struct Last {
     id: Uuid,
@@ -192,8 +201,9 @@ pub(crate) async fn wake(app: &App, answer: Uuid) -> Result<bool> {
         prompt +=
             &format!("\n\nYou asked while working on this request, which was stopped:\n{request}");
     }
+    prompt += &format!("\n{LATE}");
     if reviewed {
-        prompt += "\nThe work that asked this has ended. Check whether its result still fits the answer. If it does not, say what to change and offer to start it.";
+        prompt += "\nThe work that asked this has ended. Check whether its result still fits the answer.";
     }
     let run = match due.project_id {
         project if due.role == "OPS" => {
@@ -286,10 +296,10 @@ pub(crate) async fn read(app: &App, run: Uuid, again: bool) -> sqlx::Result<Stri
     .bind(again)
     .fetch_all(&app.db)
     .await?;
-    Ok(bodies
-        .into_iter()
-        .map(|body| format!("\n{body}\n"))
-        .collect())
+    if bodies.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("\n{}\n{LATE}\n", bodies.join("\n\n")))
 }
 
 /// REV judges this work with every answer given until now (its scope lists
@@ -310,12 +320,13 @@ pub(crate) async fn reviewed(app: &App, run: Uuid) -> sqlx::Result<()> {
 /// What a missed question tells reviewed work.
 fn receipt(questions: &str) -> String {
     format!(
-        "Host receipt, not the person's words: no answer came in time to:\n{questions}Decide this yourself the way the person usually decides: read active decisions with project_records and use only current guidance for this project and the feature in scope. Mark each choice, for example sc liberty took \"Rounded totals to cents\" --why \"No answer came\" --decision \"Decision #4\" --variance \"small: the spec leaves rounding open\". --variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
+        "Host receipt, not the person's words: no answer came in time to:\n{questions}Go on with the choice you recommended, unless a decision in force for this project and the feature in scope says otherwise: look with project_records. Mark each choice, for example sc liberty took \"Rounded totals to cents\" --why \"No answer came\" --decision \"Decision #4\" --variance \"small: the spec leaves rounding open\". --variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
     )
 }
 
 /// After an editing step of reviewed work: wait until each question it asked
-/// is settled or its ten minutes are over, and say how to go on. None when
+/// is settled or its time (`HOLD`) is over, and say how to go on. YOLO work
+/// asks without a time, so nothing holds it. None when
 /// nothing is left to tell, or the work was stopped.
 pub(crate) async fn after_step(
     app: &App,
@@ -368,8 +379,9 @@ pub(crate) async fn after_step(
     .await?;
     let missed: Option<String> = sqlx::query_scalar(
         "WITH missed AS (UPDATE questions SET missed_at=now(),changed_at=now()
-            WHERE run_id=$1 AND status='open' AND missed_at IS NULL AND due_at IS NOT NULL RETURNING number,body)
-         SELECT string_agg('- Q'||number||': '||body||E'\\n','' ORDER BY number) FROM missed",
+            WHERE run_id=$1 AND status='open' AND missed_at IS NULL AND due_at IS NOT NULL RETURNING number,body,options)
+         SELECT string_agg('- Q'||number||': '||body||coalesce((SELECT ' You recommended: '||to_json(o->>'label')::text FROM jsonb_array_elements(options) o
+                WHERE (o->>'recommended')::boolean LIMIT 1),'')||E'\\n','' ORDER BY number) FROM missed",
     )
     .bind(run)
     .fetch_one(&mut *tx)
@@ -377,6 +389,9 @@ pub(crate) async fn after_step(
     tx.commit().await?;
     app.changed_in(What::of(run));
     let mut text = answers.join("\n\n");
+    if !text.is_empty() {
+        text += &format!("\n{LATE}");
+    }
     if let Some(missed) = missed {
         if !text.is_empty() {
             text += "\n\n";

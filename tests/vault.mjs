@@ -2,7 +2,7 @@
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
 import { serve } from './serve.mjs'
-import { launch } from './page.mjs'
+import { launch, settled, until } from './page.mjs'
 
 const [port, json] = process.argv.slice(2)
 const { project, socket, host, owner, member, secrets: fake, mode } = JSON.parse(json)
@@ -10,6 +10,55 @@ const local = 'http://127.0.0.1:' + port
 const servers = []
 const { stash: STASH, stash_new: STASH_NEW, openai: OPENAI, openai_new: OPENAI_NEW } = fake
 const secrets = [STASH, STASH_NEW, OPENAI, OPENAI_NEW]
+
+// The owner's drawer, where the bell's line leads to the Vault page.
+async function bell(page, text) {
+  await page.locator('#workspace-home').click()
+  const nav = page.getByRole('dialog', { name: 'Navigation' })
+  await nav.getByRole('button', { name: 'Global settings', exact: true }).waitFor()
+  const line = nav.getByRole('button', { name: text, exact: true })
+  return { nav, line, leave: () => page.keyboard.press('Escape').then(() => nav.waitFor({ state: 'detached' })) }
+}
+const quiet = (page, text) => until(async () => {
+  const { line, leave } = await bell(page, text)
+  const left = await line.count()
+  await leave()
+  return !left
+}, 'the notice to clear itself')
+// The steps of set, change, recover and start over, after what comes before the new password.
+async function secure(page, name, fill, save) {
+  const form = page.getByRole('dialog', { name, exact: true })
+  const field = form.getByLabel(name === 'Set a password' ? /^Password/ : /^New password/)
+  const suggested = await until(async () => (await field.inputValue()).split(' ').length === 5 && field.inputValue(), 'five words')
+  await fill?.(form)
+  await controls(page)
+  await settled(page)
+  await shot(page, save + '-1')
+  await form.getByRole('button', { name: 'Next' }).click()
+  const code = (await form.getByRole('group', { name: 'Recovery code' }).locator('code').innerText()).replace(/\s/g, '')
+  assert.match(code, /^SFK1(-[0-9A-HJKMNP-TV-Z]{4}){9}$/)
+  await settled(page)
+  await shot(page, save + '-2')
+  // On paper: the code, and neither the password nor the page.
+  await page.emulateMedia({ media: 'print' })
+  const seen = await page.evaluate(() => [...document.querySelectorAll('body *')]
+    .filter(e => e.checkVisibility({ visibilityProperty: true }) && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))
+    .map(e => e.textContent.trim()).join(''))
+  await page.emulateMedia({ media: 'screen' })
+  assert.equal(seen, 'Subfloor recovery code' + code)
+  await form.getByRole('button', { name: 'I saved it' }).click()
+  const group = form.getByLabel(/^Type group \d+ of the recovery code/)
+  const asked = Number((await form.locator('label').innerText()).match(/group (\d+)/)[1])
+  assert(!(await form.innerText()).includes(code.slice(5, 9)))
+  await group.fill('0')
+  await form.getByRole('button', { name: /^(Save password|Reset key)$/ }).click()
+  await form.getByRole('alert').getByText('That is not group').waitFor()
+  await group.fill(code.split('-')[asked - 1].toLowerCase())
+  await controls(page)
+  await settled(page)
+  await shot(page, save + '-3')
+  return { form, code, password: suggested, save: () => form.getByRole('button', { name: /^(Save password|Reset key)$/ }).click() }
+}
 
 const browser = await launch()
 const issues = []
@@ -58,6 +107,111 @@ async function clean(page, allowed = []) {
   }
 }
 
+if (mode === 'password' || mode === 'closed') {
+  // What a person does and sees: wide and on a phone, light and dark.
+  try {
+    const servers = []
+    const ownerUrl = await serve(socket, host, owner, servers)
+    const phone = { width: 390, height: 844 }
+    const page = mode === 'password' ? await open(local, '/?project=' + project) : await open(ownerUrl, '/?project=' + project, phone)
+    const typed = [], answers = []
+    page.on('response', res => { if (res.url().includes('/api/')) answers.push(res.text().catch(() => '')) })
+    const narrow = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+    const look = async value => {
+      assert((await page.request.post(new URL('/api/preferences', page.url()).href, { data: { theme: value } })).ok())
+      await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
+    }
+    const button = name => page.getByRole('button', { name, exact: true })
+    if (mode === 'password') {
+      let at = await bell(page, 'Protect your keys')
+      await at.line.waitFor()
+      await settled(page)
+      await shot(page, 'bell-protect')
+      await at.line.click()
+      const card = page.getByRole('region', { name: 'Protect your keys' })
+      await card.getByText("Your keys can be read from this computer's disk.").waitFor()
+      await shot(page, 'readable')
+      // Going without is a choice: the notice goes, the page goes on saying it.
+      await card.getByRole('button', { name: 'Go without' }).click()
+      await card.getByRole('button', { name: 'Go without' }).waitFor({ state: 'detached' })
+      await quiet(page, 'Protect your keys')
+      await card.getByRole('button', { name: 'Set a password' }).click()
+      const set = await secure(page, 'Set a password', undefined, 'set')
+      typed.push(set.password, set.code)
+      await set.save()
+      await page.getByText('Password set.').waitFor()
+      await card.waitFor({ state: 'detached' })
+      await page.getByRole('article', { name: 'OpenAI', exact: true }).getByText('Replace to be sure').waitFor()
+      await shot(page, 'set-done')
+      console.log('✓ The notice leads to the password; a phrase and a code are suggested, saved, printed alone and checked')
+      for (const given of [async f => f.getByLabel('Password until now').fill('not the example password'), async f => f.getByLabel('Password until now').fill(set.password)]) {
+        await button('Change password').click()
+        const change = await secure(page, 'Change password', given, 'change')
+        typed.push(change.password, change.code)
+        await change.save()
+        if (!typed.changed) {
+          typed.changed = true
+          await change.form.getByRole('alert').getByText('That is not the password.').waitFor()
+          await page.keyboard.press('Escape')
+          await change.form.waitFor({ state: 'detached' })
+        } else {
+          await page.getByText('Password changed. Only the new recovery code works from now on.').waitFor()
+          console.log('SECRET ' + JSON.stringify({ password: change.password, code: change.code }))
+        }
+      }
+    } else {
+      typed.push(fake.password, fake.code)
+      // The header counts it, and Check in leads there too.
+      for (const theme of ['Dark', 'Light']) {
+        await look(theme)
+        const at = await bell(page, 'Vault closed')
+        await at.line.waitFor()
+        await settled(page)
+        await shot(page, 'bell-closed-' + theme)
+        await at.line.click()
+        const closed = page.getByRole('region', { name: 'Vault closed' })
+        await closed.getByLabel('Password', { exact: true }).waitFor()
+        await controls(page)
+        await narrow()
+        await settled(page)
+        await shot(page, 'closed-' + theme)
+      }
+      const closed = page.getByRole('region', { name: 'Vault closed' })
+      const field = closed.getByLabel('Password', { exact: true })
+      assert.deepEqual([await field.getAttribute('type'), await field.getAttribute('autocomplete')], ['password', 'current-password'])
+      // Start over is for the server itself.
+      assert.equal(await button('Reset vault key').count(), 0)
+      await field.fill('not the example password')
+      await closed.getByRole('button', { name: 'Open', exact: true }).click()
+      await closed.getByRole('alert').getByText('That is not the password.').waitFor()
+      if (fake.recover) {
+        await button('Use recovery code').click()
+        const again = await secure(page, 'Use recovery code', f => f.getByLabel('Recovery code', { exact: true }).fill(fake.code), 'recover')
+        await narrow()
+        typed.push(again.password, again.code)
+        await again.save()
+      } else {
+        await field.fill(fake.password)
+        await field.press('Enter')
+      }
+      await closed.waitFor({ state: 'detached' })
+      await page.getByRole('article', { name: 'OpenAI', exact: true }).waitFor()
+      await button('Change password').waitFor()
+      await quiet(page, 'Vault closed')
+      await narrow()
+      await shot(page, 'opened-phone')
+      console.log('✓ On a phone: the notice, one field, ' + (fake.recover ? 'the recovery code' : 'the password') + ', open, and the notice is gone')
+    }
+    const text = await page.content()
+    for (const body of [text, ...await Promise.all(answers)]) for (const value of typed) assert(!body.includes(value), 'a password or code on the page or in an answer')
+    assert.deepEqual(issues, [])
+    await Promise.all(servers.map(s => s.close()))
+  } finally {
+    await browser.close()
+  }
+  process.exit(0)
+}
+
 if (mode === 'locked') {
   // A loose but correct key file: the fix is chmod, so Reset is not offered.
   try {
@@ -89,8 +243,14 @@ try {
   await page.getByText('Global tokens serve every project').waitFor()
   await controls(page)
 
-  // Add a stash token. Its value never shows in the list.
+  // The first token of a new vault asks for a password before it; not now.
   await button('Add token').click()
+  const first = dialog('Set a password')
+  await until(async () => (await first.getByLabel('Password').inputValue()).split(' ').length === 5, 'the suggested phrase')
+  await controls(page)
+  await shot(page, 'first')
+  await first.getByRole('button', { name: 'Not now' }).click()
+  // Add a stash token. Its value never shows in the list.
   let form = dialog('Add token')
   await form.getByLabel('Kind').selectOption('custom')
   await controls(page)

@@ -164,6 +164,7 @@ SCENES = {
     # Keys, decisions and research.
     "vault": suite("vault.check"),
     "vault-ui": suite("vault_ui.check"),
+    "vault-closed": suite("vault_closed", stand_ins=(*PUSH, *OPENCODE), calculators=True, verify=True),
     "exposure": suite("exposure.check"),
     "attention-ui": suite("attention_ui.check"),
     "local-access": suite("local_access.check"),
@@ -209,6 +210,7 @@ SCENES = {
     "sprint-branch": suite("sprint_branch", stand_ins=DRAFT),
     "worktrees": suite("worktrees", stand_ins=DRAFT, env={"SF_TEST_HOLD_WORKTREES": "1"}),
     "releases": suite("releases", stand_ins=PUSH),
+    "release-audit": suite("release_audit", stand_ins=PUSH),
     "acceptance": suite("acceptance", "acceptance_ui", stand_ins=GITHUB),
     "acceptance-pr": suite("acceptance_pr", stand_ins=GITHUB),
     "reviewed-upgrade": suite("upgrade_review", stand_ins=GITHUB),

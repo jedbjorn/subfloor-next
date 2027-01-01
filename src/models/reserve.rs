@@ -472,6 +472,7 @@ pub(super) enum Why {
 pub(super) struct Walk {
     pub chosen: Option<Lead>,
     pub passed: Vec<(Lead, Why)>,
+    vault: Option<Lead>,
     /// The first choice of a saved preset, kept without a usage reading.
     kept: bool,
 }
@@ -486,7 +487,14 @@ pub(super) async fn walk(
 ) -> sqlx::Result<Walk> {
     let mut walk = Walk::default();
     for (n, lead) in std::iter::once(primary).chain(fallback.leads()).enumerate() {
-        let why = if !look.ready(app, login, lead, fallback.standard).await {
+        let why = if matches!(look, Look::Start(_))
+            && super::defaults::vault_waits(app, login, lead).await
+        {
+            if look.capacity(app, login, lead).await? != Capacity::Reserved {
+                walk.vault.get_or_insert_with(|| lead.clone());
+            }
+            Why::Unready
+        } else if !look.ready(app, login, lead, fallback.standard).await {
             Why::Unready
         } else {
             match look.capacity(app, login, lead).await? {
@@ -505,6 +513,39 @@ pub(super) async fn walk(
         walk.passed.push((lead.clone(), why));
     }
     Ok(walk)
+}
+
+/// Where work without a chat of its own stands with its models.
+pub(crate) enum Free {
+    Lead(Lead),
+    /// All are at their limit or the reserve: when one is back, if known.
+    At(Option<i64>),
+    /// None is connected, and how to change that.
+    None(String),
+}
+
+/// The first lead of `policy` that can run now.
+pub(crate) async fn free(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    policy: &Policy,
+) -> sqlx::Result<Free> {
+    let walk = walk(app, login, policy, Look::Start(home)).await?;
+    if let Some(lead) = walk.chosen {
+        return Ok(Free::Lead(lead));
+    }
+    let at = percent(app).await?;
+    let mut back = Vec::new();
+    for (lead, _) in walk.passed.iter().filter(|(_, why)| *why == Why::Full) {
+        let readings = readings(app, login, &lead.provider).await?;
+        back.push(full(lead, &readings, f64::from(at)).and_then(|f| f.until));
+    }
+    Ok(if back.is_empty() {
+        Free::None(stopped(&walk, policy.fallback.standard, at))
+    } else {
+        Free::At(back.into_iter().flatten().min())
+    })
 }
 
 /// What a turn says when no lead of its policy can run now.
@@ -573,7 +614,7 @@ pub async fn choose(
     home: Option<&Path>,
     policy: Policy,
     run: Uuid,
-) -> sqlx::Result<(Option<Lead>, String)> {
+) -> anyhow::Result<(Option<Lead>, String)> {
     let at = percent(app).await?;
     let standard = policy.fallback.standard;
     let walk = walk(app, login, &policy, Look::Start(home)).await?;
@@ -594,10 +635,16 @@ pub async fn choose(
         };
         return Ok((walk.chosen, reason));
     }
-    if let Some((lead, _)) = walk.passed.iter().find(|(_, why)| *why == Why::Full)
-        && held(app, run).await?
-    {
-        return Ok((Some(lead.clone()), over(at)));
+    if let Some((lead, _)) = walk.passed.iter().find(|(_, why)| *why == Why::Full) {
+        if crate::limits::approved(app, run).await? {
+            return Ok((Some(lead.clone()), over(at)));
+        }
+        if walk.vault.is_none() {
+            crate::limits::held(app, run).await?;
+        }
+    }
+    if let Some(lead) = walk.vault {
+        return Err(crate::scheduler::VaultWait(lead).into());
     }
     Ok((None, stopped(&walk, standard, at)))
 }
@@ -704,20 +751,20 @@ pub async fn route(
     login: &str,
     home: Option<&Path>,
     policy: Policy,
-) -> sqlx::Result<Option<Lead>> {
+) -> anyhow::Result<Option<Lead>> {
     let (choice, reason) = choose(app, login, home, policy, run).await?;
-    if reason.is_empty() {
-        return Ok(choice);
-    }
     if let Some(lead) = &choice {
-        sqlx::query("UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1 AND NOT cancel_requested")
+        sqlx::query("UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=nullif($5,'')
+             WHERE id=$1 AND NOT cancel_requested AND ($5<>'' OR (provider,model,effort) IS DISTINCT FROM ($2,$3,$4))")
             .bind(run).bind(&lead.provider).bind(&lead.model).bind(&lead.effort).bind(&reason).execute(&app.db).await?;
     } else {
         sqlx::query("UPDATE runs SET route_reason=$2,progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
              status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,finished_at=now()
              WHERE id=$1 AND status='running'").bind(run).bind(&reason).execute(&app.db).await?;
     }
-    app.private_changed_in(login, What::of(run).on(About::Queue));
+    if !reason.is_empty() {
+        app.private_changed_in(login, What::of(run).on(About::Queue));
+    }
     Ok(choice)
 }
 

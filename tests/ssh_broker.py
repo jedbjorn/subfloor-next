@@ -294,7 +294,34 @@ def check(h, project, fresh):
     print("✓ A vault value in output is removed even where a page cuts it, is not kept with the command, and "
           "both it and an unknown key shape are exposure notices", flush=True)
 
-    # ---- A Windows machine's desktop.
+    # ---- A Windows machine is never lent, by name or by system.
+    machine = testbox.discovered(h, MACHINES["Studio"][0])
+    turn, answers = go([{"tool": "test_box", "args": {"action": "take", "why": "broker check", **which}}
+                        for which in ({"machine": "Studio"}, {"platform": "windows"})]
+                       + [run("Studio", "touch ~/reached"), {"tool": "windows_desktop", "args": {"machine": "Studio", "tool": "observe"}}])
+    lent = "Windows machines are for dev checks only and are never lent as test boxes. Use one as this project's dev target."
+    assert answers == [[False, "This Windows machine first needs a connection the owner approved; DevOps proposes it."],
+                       *[[False, lent]] * 3], answers
+    assert not (hosts / "studio-ssh/reached").exists() and not (hosts / "studio-ssh/attached").exists()
+    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{machine}'") == "idle"
+    print("✓ A Windows machine is never lent: each request says so at once and nothing is sent there", flush=True)
+
+    # ---- A Windows machine's desktop. The app gives no run one now, so the
+    # loan is written by hand: what the tool does with one stays checked.
+    # It lasts as long as the run.
+    sql(f"""CREATE FUNCTION seat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            DELETE FROM box_leases WHERE run_id=NEW.id;
+            IF NEW.status='running' THEN
+                INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,why,phase,until,heartbeat_until,
+                    grant_id,environment_revision)
+                SELECT '{machine}','run',NEW.id,p.id,m.login,'DEV','broker check','held',now()+interval '1 hour',
+                    now()+interval '1 hour',m.grant_id,p.environment_revision
+                FROM projects p JOIN members m ON m.project_id=p.id AND m.login='local' WHERE p.id='{pid}';
+            END IF;
+            RETURN NULL; END $$;
+        CREATE TRIGGER seat AFTER UPDATE ON runs FOR EACH ROW
+            WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION seat()""")
+
     studio = hosts / "studio-ssh"
     desktop = lambda tool="", machine="studio", **args: {"tool": "windows_desktop", "args": {
         "machine": machine, **({"tool": tool, "args": args} if tool else {})}}
@@ -302,7 +329,7 @@ def check(h, project, fresh):
     for selection in (CLAUDE, CODEX, OPENCODE):
         (studio / "typed").unlink(missing_ok=True)
         (studio / "attached").unlink(missing_ok=True)
-        turn, answers = borrowed("Studio", [desktop(), desktop("observe"), desktop("act", action="type", text="Ada"),
+        turn, answers = go([desktop(), desktop("observe"), desktop("act", action="type", text="Ada"),
                             desktop("observe", machine=""), desktop("act", action="fly"),
                             desktop("observe", machine="Builder")], selection)
         ok, manual = answers[0]
@@ -320,26 +347,27 @@ def check(h, project, fresh):
     print("✓ On all three harnesses a build sees a leased Windows desktop and types into it", flush=True)
 
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
-    turn, answers = borrowed("Studio", [desktop("act", action="crash"), desktop("act", action="type", text=value),
+    turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
                         desktop("observe")])
     assert answers[0] == [False, "The desktop of Studio did not answer. The connection closed. Look at it again "
                                  "before you repeat an input."], answers[0]
     assert answers[2][0] and "[redacted secret]" in answers[2][1] and value not in answers[2][1], answers[2]
     assert [r[4] for r in rows(turn)] == ["lost", "exited"] and value not in json.dumps(rows(turn)), rows(turn)
-    returned("Studio")
-    turn = start([take("Studio"), desktop("wait", until="settled")])
+    turn = start([desktop("wait", until="settled")])
     until(lambda: (studio / "waiting").exists())
     tag("Studio", False)
-    assert seen(2)[1] == [False, "Stopped: this run may no longer use Studio."], seen(2)
+    assert seen(1)[0] == [False, "Stopped: this run may no longer use Studio."], seen(1)
     wait(turn, "verified", timeout=60)
     tag("Studio", True)
     returned("Studio")
     (studio / ".signed-out").touch()
-    turn, answers = borrowed("Studio", [desktop("observe")])
+    turn, answers = go([desktop("observe")])
     assert answers == [[False, "Desktop control on Studio did not start. It said: Desktop startup failed on port "
                                "8765: no one is signed in to the desktop"]], answers
     print("✓ A desktop that ends, loses its tag or has nobody signed in says so in one sentence, and a typed vault "
           "value is neither shown nor kept", flush=True)
+
+    sql("DROP TRIGGER seat ON runs; DROP FUNCTION seat()")
 
     # ---- The owner's own Firefox, once FAI Browser is paired on this computer.
     fai = h.state.parent / "fai"

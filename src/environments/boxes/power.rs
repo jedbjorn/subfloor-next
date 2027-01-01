@@ -480,7 +480,10 @@ pub(super) async fn choose(app: &App, machine: Uuid, name: &str) -> Api<()> {
             "This machine is offline and that VM is on. Pick another VM."
         }));
     }
-    if online && says(&target).await.is_some_and(|uuid| uuid != facts.uuid) {
+    if online
+        && manage::shared_route(app, machine).await.is_ok()
+        && says(&target).await.is_some_and(|uuid| uuid != facts.uuid)
+    {
         return Err(bad("This machine is not that VM. Pick another VM."));
     }
     if !link(app, machine, Some((&domain, facts.uuid)), power, "owner").await? {

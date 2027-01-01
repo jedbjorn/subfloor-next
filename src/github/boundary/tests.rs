@@ -297,9 +297,7 @@ fn the_receipt_names_place_kind_and_repair() {
 
 /// The check of a public repository, with made-up details.
 fn public() -> Checker {
-    let mut checker = Checker::sample(&[VAULT]);
-    checker.private = Some(Arc::new(private::tests::known()));
-    checker
+    Checker::sample_public(&[VAULT])
 }
 
 #[tokio::test]

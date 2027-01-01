@@ -721,9 +721,9 @@ async fn devices(Extension(Operator(login)): Extension<Operator>) -> Api {
         .map_err(|_| conflict("Connection checks are busy. Try again shortly."))?;
     let info = tailscale(&["status", "--json"])
         .await
-        .map_err(|_| bad("Check Tailscale on the server."))?;
+        .map_err(|_| bad(crate::runner::boxes::STATUS_FAILED))?;
     if info["BackendState"] != "Running" {
-        return Err(bad("Connect the server to Tailscale first."));
+        return Err(bad(crate::runner::boxes::NOT_CONNECTED));
     }
     Ok(Json(
         json!({"devices":crate::runner::dev::tagged_devices(&info)}),

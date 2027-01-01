@@ -283,6 +283,12 @@ An edit gets one pass of the engine, five minutes after your last edit of that e
 
 **Decisions** lists your decisions by whole project and by stream, and your preferences by this project and global. **Current** and **Retired** filter the list. A retired entry says why it went and what replaced it. **How it is going** counts what the engine did and what you undid or corrected.
 
+### Clean up a list
+
+When one of your lists of decisions in a project holds more than 12, for one stream or for the whole project, a new chat with PLN shows a card first: **Review 14 decisions for Billing**. It names the fullest list. Click it and PLN reads the entries with what you said, asks in the question panel only where its reading could be wrong, and shows the result as before and after. It writes on your yes, everything at once: new lines, several decisions as one, some retired, some moved to another stream or turned into a preference, a mark lifted. What it writes counts as written by hand, and the engine starts no work on it.
+
+One line appears under the reply: **Decisions cleaned up · 14 → 9**. Opened, it names each change with **Edit** and **Undo**. Undo of a combined line brings the originals back. The card is gone when no list is that long, and you can ignore it. You can also ask PLN at any time with `$decisions-maintenance` and the name of the stream.
+
 ### Long records
 
 A decision written directly with the [API or CLI](API.md#shared-project-records-and-environment) and decisions from earlier releases can be longer than one line of 280 characters. A long record is in force as it is. The engine then distils it once: the research model writes what it rules as up to eight short lines, Jev checks each line against the record and that nothing it rules is missing, and the lines take its place. The record is retired and stays readable under its number as **Distilled into**, so specs and flags that cite it still resolve. Its lines show **Distilled from Decision #N** and are entries like any other from then on.
@@ -390,6 +396,7 @@ Inside the drawer each project shows its own [activity and reminders](#switch-pr
 - **Codex signed out**: amber for the server owner.
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber when your reminder to rotate has come and in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
+- **Vault closed**: red for the server owner after a start of the computer, until the [password](#the-vaults-password) is given. **Protect your keys**: amber while the vault has no password.
 - **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
 - **Files to be deleted**: amber three days and red one day before a feature's [evidence](delivery.md#evidence-of-a-feature) goes. It marks the project, not Global settings, and **Check in** lists it.
 - **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
@@ -409,11 +416,28 @@ The server owner keeps provider keys and other secrets in one place: **Global se
 
 ### How keys are handled
 
-- **Stored:** sealed in the database under a key file kept outside it. Names, notes and the last four characters are the only readable parts.
+- **Stored:** sealed in the database under a key file kept outside it, which [a password](#the-vaults-password) locks. Names, notes and the last four characters are the only readable parts.
 - **Used:** by the server only, at the moment of the request, for the runs of the person who added the key. Agents are given a throwaway token or nothing, never the key, and never enter or rotate one for you. What this cannot stop is under [Members' keys](#members-keys) and **Redaction** below.
 - **Rotated:** by you, in one place. The next request uses the new value; the old one stays hidden from agents' text for seven more days. After an [exposure notice](#token-vault), rotate first and look into it afterwards.
 - **Reminded:** **Remind me to rotate it** counts 7, 30, 90, 180 or 365 days from each rotation, then shows **Time to rotate** and an amber mark. It is off unless you choose it, and the key keeps working. `sf vault rotate NAME --remind 90` sets it too.
 - **Retired:** delete the key at the provider first, then here. A deleted entry leaves nothing to restore.
+
+### The vault's password
+
+With a password, a copy of this computer's disk does not open your keys. Without one, whoever has the disk can read them.
+
+1. Under **Global settings → Vault** choose **Set a password**. Take the suggested phrase or type your own, at least 16 characters.
+2. Save the recovery code that follows, away from this computer. It opens the vault if you forget the password. Type back the group it asks for.
+
+The server asks for the password once after this computer starts, not after a restart or an update of Subfloor. Until you give it, the vault is **closed**: open it on the **Vault** page from any of your devices, or on the server with `./scripts/subfloor cli vault open`. Type it only there. Subfloor never asks for it in a chat.
+
+- **While it is closed** nothing fails. Work with Codex and Claude Code goes on. OpenCode, research that needs a key, draft pull requests, merges, releases, and GitHub for projects with a token of their own wait, and go on by themselves after opening. Vault values are not redacted meanwhile: see **Exposure notices** below.
+- **Change password** asks for the old one and gives you a new recovery code. Forgot it? Choose **Use recovery code**. After five wrong tries, each further one costs a minute.
+- **Both lost:** nobody can open the values. **Reset vault key** on the server, or `./scripts/subfloor cli vault reset --yes` there, keeps the names and starts over with a new password. Then paste each value again.
+- **Replace to be sure** stands on every value that was stored before the first password. Subfloor deletes the readable key files it knows of, but an old backup, a snapshot or the disk itself can still hold one. Only a new key at the provider helps, so rotate those.
+- **Go without** keeps the vault as it was and ends the reminder. A server that nobody can open after a start, such as one for tests, needs this.
+
+**What the password does not protect.** While the vault is open, the key is in this computer's memory: an administrator, or a program under the same account outside an agent's sandbox, can get at it. The sign-ins of Codex, Claude Code and `gh`, the server's SSH key for dev machines, the owner token and the files for ntfy and webhooks are files of their own that have to be read without you. For these files, turn on disk encryption.
 
 ### Members' keys
 
@@ -427,17 +451,18 @@ Every project member can keep their own AI provider keys (for [OpenCode](models.
 
 The keys rest on the server under its key file. As with everything there, whoever runs the server's account can reach them, so use a server you trust.
 
-Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
+Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database, again after each change of the password.** A database dump alone cannot open any value. A backup that holds both needs the password or the recovery code too, unless the vault has none. An older `vault.key` belongs to an older database. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
 
+- **The vault is closed:** give the [password](#the-vaults-password).
 - **vault.key is missing:** restore the file and restart, or choose **Reset vault key** and paste each value again with Rotate.
 - **vault.key is not private:** the file is fine but its permissions, owner or links are not. Run `chmod 600` on it and restart. Reset is not offered for this case.
 - **vault.key does not match this database:** restore the matching key file and restart, or reset.
 
 A reset never deletes the old key file: it is kept beside the new one as `vault.key.<time>.old`, so you can still restore it. Names and notes survive a reset.
 
-The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
+The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. Agents cannot read the key file or reach what holds the key. Against other programs under the same account see [the vault's password](#the-vaults-password). Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
 
-A project's **GitHub** token is used for everything the server does on GitHub for that project: pushes, pull requests and merges, [releases](delivery.md#make-a-release) with their tags, checks and Dependabot alerts. A fine-grained token needs these repository permissions, which **Get a key** fills in: **Contents**, **Pull requests** and **Workflows** to write, **Actions**, **Commit statuses** and **Dependabot alerts** to read. The server hands it to one short `gh` command or the push at a time, and never to an agent or another project. Without a GitHub token, or while the vault is locked, the server owner's `gh` login is used. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, each for its owner's runs only.
+A project's **GitHub** token is used for everything the server does on GitHub for that project: pushes, pull requests and merges, [releases](delivery.md#make-a-release) with their tags, checks and Dependabot alerts. A fine-grained token needs these repository permissions, which **Get a key** fills in: **Contents**, **Pull requests** and **Workflows** to write, **Actions**, **Commit statuses** and **Dependabot alerts** to read. The server hands it to one short `gh` command or the push at a time, and never to an agent or another project. Without a GitHub token, or while the vault is locked because its key file is missing or wrong, the server owner's `gh` login is used. While it only waits for the password, the project waits too. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, each for its owner's runs only.
 
 **Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `sf`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
 
@@ -447,6 +472,8 @@ A project's **GitHub** token is used for everything the server does on GitHub fo
 - **Possible GitHub token seen in chat X (command output, …).** Text shaped like a known token (AWS, GitHub, `sk-` keys, Slack, Google, JSON web tokens, private keys, `password=` values) that is not in the vault. In files and command output only a key in its issuer's exact format counts, so example passwords in code stay quiet, and [made-up data](delivery.md#made-up-data) never counts. Information only: **Dismiss** closes it, and **Not a secret** also keeps the same pattern quiet from then on. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.
 
 The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after **Dismiss**, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in `exposure.salt` in the state directory, the kind or vault entry, its length, and where it appeared (a path or the first words of a command, and the line it stood in, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked **Partly unscanned**.
+
+While the vault is closed, its values are not known. Known key formats are still found, and what agents read and write is kept in memory, up to 64 MiB, and compared as soon as the vault opens. Until then its turns are marked **Partly unscanned**; the mark stays if the server ended first or the memory was full. Text saved meanwhile is not redacted afterwards, and a commit on the server can hold a value until the check before it is sent.
 
 **View** opens the notice where it stands: the line that was flagged, the newest place, and **Open in chat** when the chat is yours. The value shows as its length only, with its name and a few words before it. What came after it, and any line above or below that could hold a secret too, is left out and shows as `…`. The server leaves these out before it saves anything. **Open vault** is there when the value belongs to no entry. The lines go when the notice is closed in any way or the chat is deleted, so a reopened or older notice says that the passage was not kept, as does one whose line repeats a part of the value.
 

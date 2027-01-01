@@ -21,7 +21,7 @@ const EMAIL: &str = "email address";
 const HOME: &str = "home folder";
 const MACHINE: &str = "machine name";
 const ADDRESS: &str = "network address";
-pub(super) const WORD: &str = "private word";
+pub(crate) const WORD: &str = "private word";
 
 /// What the server knows, in small letters. Never shown, logged or stored.
 #[derive(Clone, Default)]

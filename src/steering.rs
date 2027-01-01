@@ -368,6 +368,9 @@ impl Inbox {
             update.body = format!("{changed}\n{}", update.body);
         }
         self.bring(&mut update).await;
+        if crate::questions::brings(&self.app, update.id).await? {
+            update.body += &format!("\n{}", crate::questions::LATE);
+        }
         if let Some(open) = crate::questions::still_open(&self.app, self.run).await? {
             update.body += &format!("\n\n(Host note: still open with the person: {open}.)");
         }

@@ -5,7 +5,7 @@ pub(crate) mod boundary;
 pub(crate) mod broker;
 mod checks;
 mod compare;
-mod credential;
+pub(crate) mod credential;
 pub(crate) mod dependabot;
 pub(crate) mod draft;
 pub(crate) mod found;

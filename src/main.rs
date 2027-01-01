@@ -4,6 +4,7 @@ mod analytics;
 mod api;
 mod attention;
 mod attribution;
+mod audit;
 mod auth;
 mod background;
 mod benchmarks;
@@ -273,6 +274,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(admin::routes())
         .merge(analytics::routes())
         .merge(attention::routes())
+        .merge(audit::routes())
         .merge(compaction::routes())
         .merge(position::routes())
         .merge(background::routes())
@@ -401,6 +403,10 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some(runner::opencode::forward::ARG) {
         std::process::exit(runner::opencode::forward::main(&args[1..]));
     }
+    // The vault's keeper, which outlives this server.
+    if args.first().map(String::as_str) == Some(vault::keeper::ARG) {
+        std::process::exit(vault::keeper::main(&args[1..]));
+    }
     // scripts/subfloor update checks and downloads releases through this.
     if args.first().map(String::as_str) == Some("release") {
         std::process::exit(server_update::release::main(&args[1..]));
@@ -450,11 +456,14 @@ async fn clear(app: &App) {
     said("document views", app.markdown.maintain(&app.db).await);
     said("job logs", background::expire(app).await);
     said("releases", releases::expire(app).await);
+    said("audits", audit::expire(app).await);
     said("long texts", full::expire(app).await);
     said("chat files", files::expire(app).await);
 }
 
 async fn daemon() -> Result<()> {
+    // Vault values and keys are in this process.
+    vault::memory::no_core();
     let mut cfg = Config::parse();
     // Before anything can replace the executable on disk.
     server_update::install::detect();
@@ -542,6 +551,7 @@ async fn daemon() -> Result<()> {
     let localhost6 = _held[1].as_ref().map(listen).transpose()?;
     let serve = proxy_listener(&cfg).await?;
     connections::set_proxy_port(serve.local_addr()?.port());
+    runner::confine::own_ports([cfg.port, serve.local_addr()?.port()]);
     sqlx::migrate!().run(&db).await?;
     components::seed(&db, &cfg.state).await?;
     // Sandboxes bind this copy, so rebuilding the checkout under a running
@@ -557,6 +567,7 @@ async fn daemon() -> Result<()> {
         cfg.vault_key_file
             .clone()
             .unwrap_or_else(|| cfg.state.join("vault.key")),
+        &cfg.state,
     )
     .await?;
     vault::scrub::install(&vault).await;
@@ -589,6 +600,7 @@ async fn daemon() -> Result<()> {
     diagnostics::expire(&app).await?;
     background::recover(&app).await?;
     releases::recover(&app).await?;
+    audit::recover(&app).await?;
     resume::alive(&app.db, false).await?;
     harness_updates::recover(&app).await?;
     maintenance::events::recover(&app).await?;
@@ -619,6 +631,7 @@ async fn daemon() -> Result<()> {
     loops.spawn(scheduler::updates(app.clone(), stop.clone()));
     loops.spawn(background::worker(app.clone(), stop.clone()));
     loops.spawn(releases::worker(app.clone(), stop.clone()));
+    loops.spawn(audit::worker(app.clone(), stop.clone()));
     loops.spawn(research::worker(app.clone(), stop.clone()));
     loops.spawn(files::retention::worker(app.clone(), stop.clone()));
     loops.spawn(server_update::worker(app.clone(), stop.clone()));

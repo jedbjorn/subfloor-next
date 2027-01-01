@@ -151,6 +151,11 @@ impl Status {
         readiness(self.backend, self.key(self.backend), self.locked)
     }
 
+    /// The chosen backend's key is there, in the vault.
+    pub(crate) fn needs_vault(&self) -> bool {
+        self.backend != Backend::Native && self.key(self.backend) == Key::Present
+    }
+
     fn json(&self) -> Value {
         let options: Vec<Value> = Backend::ALL
             .into_iter()

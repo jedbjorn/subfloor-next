@@ -25,6 +25,10 @@ pub(crate) const BUSY: &str =
 const HOST_CHECK: Duration = Duration::from_secs(120);
 pub(crate) const ROLLING: &str =
     "A rolling box has no VM the server runs. Check it, accept it or release it instead.";
+/// Windows runs no Tailscale SSH server: none of the shared operations work.
+pub(crate) const DEV_ONLY: &str = "This Windows machine is for dev checks only: check its dev runner, which uses the approved connection.";
+pub(crate) const UNCONNECTED: &str =
+    "This Windows machine first needs a connection the owner approved; DevOps proposes it.";
 pub(crate) const LEASED: &str = "A run holds this box. Release it first.";
 
 pub(crate) struct Registration {
@@ -53,6 +57,22 @@ pub(crate) fn setup_gap(fingerprint: &transport::Fingerprint) -> Option<&'static
         return Some("The box needs working Git, tar and a writable home directory.");
     }
     None
+}
+
+/// Before anything goes over the shared Tailscale SSH route or changes.
+pub(super) async fn shared_route(app: &App, id: Uuid) -> Api<()> {
+    let windows = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT d.* FROM dev_machines d JOIN test_boxes b ON b.machine_id=$1 AND b.platform='windows'
+         WHERE d.id=$1 OR d.id IN (SELECT machine_id FROM box_aliases WHERE box_id=$1)",
+    )
+    .bind(id)
+    .fetch_all(&app.db)
+    .await?;
+    if windows.is_empty() {
+        return Ok(());
+    }
+    let connected = windows.iter().any(|m| m.connected(&app.cfg.state));
+    Err(conflict(if connected { DEV_ONLY } else { UNCONNECTED }))
 }
 
 /// Hold the physical guest, including its dev aliases, through the whole
@@ -141,6 +161,7 @@ async fn reserve_guest(
 /// box waits for that check. None: the host has found the box in order since
 /// the asked revision, which is the answer.
 async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Claim, i64)>> {
+    shared_route(app, id).await?;
     let until = tokio::time::Instant::now() + HOST_CHECK;
     let mut waited = false;
     loop {
@@ -201,13 +222,14 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
     if kind != "tailscale" {
         return Err(bad("Only tagged Tailscale devices can be test boxes."));
     }
+    shared_route(app, id).await?;
     if !transport::valid_account(&reg.account) {
         return Err(bad("Use a Linux account name such as sf-test."));
     }
     inventory::refresh(app).await?;
     let status = transport::status()
         .await
-        .map_err(|_| bad("Check Tailscale on the server."))?;
+        .map_err(|_| bad(transport::STATUS_FAILED))?;
     let current = target(app, id).await;
     match &current {
         Ok(guest) => transport::authorize(&status, guest),
@@ -701,6 +723,7 @@ pub(crate) async fn command(
     command: &str,
 ) -> Api<Command> {
     use crate::environments::broker;
+    shared_route(app, id).await?;
     // Ours before it is read: nobody accepts it or hands it out meanwhile.
     let claim = act(app, id).await?;
     let (target, before) = command_target(app, id, revision).await?;
@@ -1074,7 +1097,7 @@ pub(crate) async fn qualifies(app: &App, id: Uuid) -> Api<bool> {
     let target = target(app, id).await?;
     let status = transport::status()
         .await
-        .map_err(|_| conflict("Check Tailscale on the server."))?;
+        .map_err(|_| conflict(transport::STATUS_FAILED))?;
     transport::authorize(&status, &target).map_err(conflict)
 }
 
@@ -1199,6 +1222,7 @@ async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static
 /// A read-only look: the tailnet tags, and when the box is up and free a
 /// census that proves it answers as its account. Nothing is recorded.
 pub(crate) async fn census(app: &App, id: Uuid) -> Api<String> {
+    shared_route(app, id).await?;
     let (power, leased) = sqlx::query_as::<_, (Option<String>, bool)>(
         "SELECT b.power,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)

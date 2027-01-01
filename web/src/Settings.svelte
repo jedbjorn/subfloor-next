@@ -42,6 +42,7 @@
   let vault = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
   let areas = $derived({ ...attention.levels.areas,
     tokens: (ws.project && attention.levels.projectTokens[ws.project.id]) || 'none',
+    releases: (ws.project && attention.levels.projectReleases[ws.project.id]) || 'none',
     github: (ws.project && attention.levels.projectGithub[ws.project.id]) || 'none' } as Record<string, Level>)
   let theme = $state(ws.data!.preferences.theme)
   let profile = $state(ws.data!.preferences.profile)
@@ -91,7 +92,8 @@
       aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
     <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
       aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
-    <NavItem pressed={ws.route.settings === 'releases'} onclick={() => ws.navigate({ settings: 'releases', preset: undefined })}>Releases</NavItem>
+    <NavItem pressed={ws.route.settings === 'releases'} onclick={() => ws.navigate({ settings: 'releases', preset: undefined })}
+      aria-describedby={areas.releases === 'none' ? undefined : 'settings-releases-status'}>Releases{@render flag('releases')}</NavItem>
   </Tabs>
 {/snippet}
 

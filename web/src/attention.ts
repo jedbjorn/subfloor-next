@@ -3,12 +3,12 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github' | 'exposure' | 'devops' | 'evidence'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github' | 'exposure' | 'devops' | 'evidence' | 'audit'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
   source: string
-  level: 'amber' | 'red'
+  level: 'green' | 'amber' | 'red'
   until?: number
   project?: string
   /** When the condition began (Unix seconds), for "since 14:02". */
@@ -56,6 +56,10 @@ export type Rollup = {
   server: Level
   /** DevOps waits for the owner: a connection to approve or a question. */
   devops: Level
+  /** The audit after a release, per project (Settings → Releases). */
+  projectReleases: Record<string, Level>
+  /** Something public that should not be, not yet settled (Check in). */
+  leak: Level
   /** Secrets seen in an agent's context, not yet handled (Check in). */
   exposure: Level
   /** Feature files about to be deleted (Check in), and the same per project. */
@@ -74,6 +78,12 @@ export function serverLabel(items: AttentionItem[]) {
   if (boxes && addons) return 'Server needs a look'
   if (boxes && server.every(i => i.source === 'test-box-setup')) return 'Test box setup needs attention'
   return addons ? 'Add-on needs a look' : 'Test box needs a look'
+}
+
+/** What the vault as a whole asks of the server owner, and the way to it in the drawer and Check in. */
+export function vaultNotice(items: AttentionItem[]): { text: string; level: Level } | undefined {
+  if (items.some(i => i.source === 'vault-closed')) return { text: 'Vault closed', level: 'red' }
+  if (items.some(i => i.source === 'vault-unprotected')) return { text: 'Protect your keys', level: 'amber' }
 }
 
 /** What the badge on the DevOps entry stands for. */
@@ -95,6 +105,8 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   let devops: Level = 'none'
   let evidence: Level = 'none'
   const projectEvidence: Record<string, Level> = {}
+  const projectReleases: Record<string, Level> = {}
+  let leak: Level = 'none'
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
   for (const item of items) {
     if (update(item)) {
@@ -109,6 +121,9 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
     } else if (item.area === 'evidence') {
       evidence = highest(evidence, item.level)
       if (item.project) projectEvidence[item.project] = highest(projectEvidence[item.project], item.level)
+    } else if (item.area === 'audit') {
+      if (item.level === 'red') leak = 'red'
+      if (item.project) projectReleases[item.project] = highest(projectReleases[item.project], item.level)
     } else if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
       const own = item.area === 'github' ? projectGithub : projectTokens
@@ -118,12 +133,18 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
       settings = highest(settings, item.level)
     }
   }
+  // Good news from an audit never hides what the other settings say.
+  for (const [id, level] of Object.entries(projectReleases)) projectSettings[id] = highest(projectSettings[id], level)
   const drawer = highest(settings, server, exposure, devops, evidence, ...Object.values(activity), ...Object.values(projectSettings))
-  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server, exposure, devops, evidence, projectEvidence }
+  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server, exposure, devops, evidence, projectEvidence, projectReleases, leak }
 }
 
 /** The words for a project's settings badge in the drawer. */
 export function projectSettingsLabel(project: string, levels: Rollup) {
+  const audit = levels.projectReleases[project] ?? 'none'
+  if (audit !== 'none' && highest(audit, levels.projectGithub[project], levels.projectTokens[project]) === audit) {
+    return audit === 'red' ? 'Public leak' : audit === 'amber' ? 'Audit failed' : 'Audit found nothing'
+  }
   const github = levels.projectGithub[project] ?? 'none'
   if (github !== 'none' && highest(github, levels.projectTokens[project]) === github) {
     return github === 'red' ? 'GitHub access lost' : 'GitHub unreachable'

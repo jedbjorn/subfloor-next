@@ -6,6 +6,7 @@ use crate::test_db::app;
 use crate::test_db::Cluster;
 use sqlx::migrate::Migrator;
 
+mod clean_up;
 mod worker;
 
 const OWNER: &str = "owner@example.test";

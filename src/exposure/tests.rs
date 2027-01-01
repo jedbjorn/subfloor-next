@@ -176,6 +176,7 @@ fn findings_store() {
         unshaped_exceptions_are_exact(case().await).await;
         rotation_closes_and_handled_reopens(case().await).await;
         who_sees_and_handles(case().await).await;
+        a_mark_goes_only_when_the_text_was_compared(case().await).await;
         steps_mark_their_envelope_and_titles_are_cleaned(case().await).await;
         places_kept_before_are_cleaned_once(case().await).await;
         passages_hold_no_value_and_go_with_the_warning(case().await).await;
@@ -604,6 +605,21 @@ async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {
         .await
         .unwrap();
     assert_eq!(skipped, 3);
+}
+
+/// Full memory: the turn that found no room stays marked for good.
+async fn a_mark_goes_only_when_the_text_was_compared(c: Case) {
+    let (kept, full) = (
+        c.run(ALICE, Some(c.project), "kept").await,
+        c.run(ALICE, Some(c.project), "full").await,
+    );
+    let most = "a ".repeat(20 << 20);
+    detect::locked_meanwhile(&c.app, [(kept, most.clone()), (full, most)]).await;
+    let marked: Vec<Uuid> = sqlx::query_scalar("SELECT run_id FROM exposure_gaps")
+        .fetch_all(&c.app.db)
+        .await
+        .unwrap();
+    assert_eq!(marked, [full]);
 }
 
 async fn exceptions_quiet_only_matching_warnings(c: Case) {

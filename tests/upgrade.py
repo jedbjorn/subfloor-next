@@ -14,6 +14,7 @@ import urllib.request
 
 import launcher
 import scratch
+import vault_password
 
 # A long decision in force before the upgrade, which rules six matters.
 SIX_MATTERS = """# Six matters
@@ -34,7 +35,8 @@ def check(previous, candidate, base):
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     state=base/"state"
     env={"PATH":os.environ["PATH"],"HOME":str(base),"SF_STATE":str(state),"SF_PORT":str(port),
-         "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false","SF_SCRATCH_SERVER":"1"}
+         "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false","SF_SCRATCH_SERVER":"1","SF_TEST_SMALL_ARGON2":"1"}
+    stashed="sk-example-upgrade-0000000000000000"
     def host(tree, command):
         subprocess.run(["scripts/subfloor",command],cwd=tree,env=env,check=True,timeout=45)
     def fetch(path,data=None):
@@ -65,6 +67,10 @@ def check(previous, candidate, base):
             for table in fields)
         return subprocess.check_output(["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query],
                        env={**env, "PGHOST":str(state/"pg"), "PGDATABASE":"postgres"},timeout=15)
+    def reveals():
+        assert call(f"vault/entries/{entry}/reveal",{})["value"]==stashed
+    def bell():
+        return [i["source"] for i in call("attention")["items"] if i["area"]=="vault"]
     # Use foreground serve for the restart and recovery checks.
     def start(tree):
         proc=subprocess.Popen(["scripts/subfloor","serve"],cwd=tree,env=env)
@@ -146,6 +152,10 @@ With its reasons.$long$,'active',now()-interval '1 day');
         if has_rules:
             sql(f"""INSERT INTO project_rules(project_id,body,changed_by)
                     VALUES('{p}','Never deploy without approval.','local')""")
+        # A vault with its key in a readable file, as every release before the password has it.
+        entry = None
+        if migration(55):
+            entry = call("vault/entries",{"name":"Example stash","kind":"custom","value":stashed})["id"]
         has_records="plan_revision" in call("state")["projects"][0]
         if has_records:
             records=f"projects/{second}"
@@ -225,6 +235,18 @@ With its reasons.$long$,'active',now()-interval '1 day');
             if i:
                 expected.add(new_decision)
             assert {d["id"] for d in snapshot["decisions"]}==expected
+            if entry and i==0:
+                # Stays open and says what is missing, then takes a password.
+                reveals()
+                assert bell()==["vault-unprotected"] and len((state/"vault.key").read_bytes())==32
+                assert call("vault/password",{"password":vault_password.PASSWORD,"code":vault_password.CODE})=={"state":"ready"}
+                assert (state/"vault.key").read_bytes()[:4]==b"SFVK"
+            if entry:
+                # The second start comes by itself: the keeper has the key.
+                reveals()
+                assert bell()==[]
+                if i:
+                    print("✓ The vault of before opens, takes a password, and the next start does not ask for it.")
             if has_rules:
                 assert value(f"SELECT body FROM project_rules WHERE project_id='{p}'")=="Never deploy without approval."
             assert snapshot["runs"][0]["answer"]=="Earlier answer"
@@ -344,6 +366,8 @@ With its reasons.$long$,'active',now()-interval '1 day');
     try:
         assert {item["id"] for item in call("state")["projects"]} == seeded
         assert fingerprint() == previous_data, "The old state changed after restore"
+        if entry:
+            reveals()
     finally:
         stop(previous,proc)
 
@@ -355,6 +379,11 @@ With its reasons.$long$,'active',now()-interval '1 day');
         assert {item["id"] for item in call("state")["projects"]} == seeded | {fresh}
         assert call("state?project="+p)["preferences"] == {**appearance, **converter}
         assert call(f"projects/{p}/plan")["features"][0]["title"] == "New feature"
+        if entry:
+            if bell() == ["vault-closed"]:
+                # Its folder was away for longer than the keeper waits.
+                assert call("vault/open",{"password":vault_password.PASSWORD})=={"state":"ready"}
+            reveals()
     finally:
         stop(candidate,proc)
     print("✓ Restored the pre-upgrade backup on the prior release, then reopened later work on the new host.")

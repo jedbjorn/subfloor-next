@@ -139,6 +139,12 @@ def research_turn():
     assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
     mcp("notifications/initialized", notify=True)
     listed = mcp("tools/list")
+    audit = listed["result"]["tools"][0]["name"] == "look"
+    if audit:
+        # The Release audit: three tools of its own, and none for the web.
+        sys.dont_write_bytecode = True
+        import fixture_audit
+        offered = fixture_audit.TOOLS
     assert [t["name"] for t in listed["result"]["tools"]] == offered, listed
     send({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
           "response": {"commands": [], "agents": [], "models": []}}})
@@ -146,7 +152,7 @@ def research_turn():
     assert user["type"] == "user" and user["message"]["role"] == "user", user
     prompt = user["message"]["content"]
     (config / "research-prompt").write_text(prompt)
-    question = prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
+    question = "" if audit else prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
     session = str(uuid.uuid4())
 
     def emit(kind, **fields):
@@ -193,6 +199,32 @@ def research_turn():
         result(tid, "PostgreSQL 19.1 is current.", {"bytes": 16892, "code": 200, "codeText": "OK",
                                                     "result": "PostgreSQL 19.1 is current.", "durationMs": 9,
                                                     "url": url})
+
+    if audit:
+        def call(tool, arguments):
+            tid, decision = use("mcp__research__" + tool, arguments)
+            assert decision["behavior"] == "allow", decision
+            said = mcp("tools/call", {"name": tool, "arguments": arguments})["result"]
+            result(tid, said["content"], said["content"])
+            return (not said.get("isError"), said["content"][0]["text"],
+                    [part for part in said["content"] if part["type"] == "image"])
+
+        if fixture_audit.steer(config).get("limit"):
+            emit("rate_limit_event", rate_limit_info={"status": "rejected", "rateLimitType": "five_hour",
+                                                      "resetsAt": int(time.time()) + 3600})
+            emit("assistant", message={"role": "assistant", "model": "<synthetic>", "content": [
+                {"type": "text", "text": "You've hit your limit"}]}, parent_tool_use_id=None, error="rate_limit",
+                 is_api_error_message=True)
+            emit("result", subtype="success", is_error=True, result="You've hit your limit", num_turns=1,
+                 api_error_status=429, api_error_type="rate_limit_error")
+            sys.exit(1)
+        said = fixture_audit.read(config, "claude", prompt, call)
+        if said is None:
+            emit("result", subtype="success", is_error=True, result="It broke.", num_turns=1, api_error_status=500)
+            sys.exit(1)
+        emit("result", subtype="success", is_error=False, num_turns=3, result=said,
+             usage={"input_tokens": 900, "output_tokens": 80}, modelUsage={"claude-fixture-medium": {}})
+        sys.exit(0)
 
     def stopped():
         """The host stops the run now; wait for it to close stdin."""

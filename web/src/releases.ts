@@ -1,5 +1,6 @@
 import { api } from './api'
 import type { StatusState } from './lib/ui'
+import type { Audits } from './releaseAudit'
 
 export type ReleaseFinding = { place: string; line: number | null; kind: string | null; stand_in: string | null; name: string | null; key: string | null }
 export type Release = {
@@ -23,6 +24,8 @@ export type Releases = {
   steps: { plan?: { tag: string; build: Step[]; files: string[]; test: Step[] }; problem?: string } | null
   deploys: boolean
   can_edit: boolean
+  /** The leak audits after public releases, for those who may see them. */
+  audits: Audits
   key: { line: string; fingerprint: string } | null
 }
 

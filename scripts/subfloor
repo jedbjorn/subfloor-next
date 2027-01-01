@@ -422,7 +422,11 @@ PY
         stop_daemon
         stop_db
         what="Subfloor"
-        if "$trial"; then what="the trial"; fi
+        if "$trial"; then
+            what="the trial"
+            # The keeper of the vault's key ends within 30 seconds without it.
+            rm -f -- "$SF_STATE/keeper/key.sock"
+        fi
         case "${stopped[*]}" in
             "host database") echo "Stopped $what and its database." ;;
             host) echo "Stopped $what." ;;

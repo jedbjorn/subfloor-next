@@ -45,6 +45,10 @@ fn looks() -> MutexGuard<'static, HashMap<Uuid, Look>> {
     LOOKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub(crate) fn wake() {
+    WAKE.notify_one();
+}
+
 /// Look at this project soon, unless that was done a moment ago.
 pub(crate) fn ask(project: Uuid) {
     let mut looks = looks();
@@ -66,7 +70,7 @@ pub(crate) fn ask(project: Uuid) {
         },
     );
     drop(looks);
-    WAKE.notify_one();
+    wake();
 }
 
 /// How a project's row in the workspace says where it stands with GitHub:
@@ -114,8 +118,10 @@ pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
         (),
         |app, _, ()| {
             Box::pin(async move {
+                let waiting = super::credential::waiting(&app.db).await?;
                 let due: Vec<Uuid> = looks()
                     .iter_mut()
+                    .filter(|(id, _)| !waiting.contains(id))
                     .filter_map(|(id, look)| std::mem::take(&mut look.due).then_some(*id))
                     .collect();
                 for id in due {

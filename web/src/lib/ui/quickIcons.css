@@ -25,7 +25,7 @@
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-start-spec .dash { animation: qi-march .8s linear }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-mini-sprint .hop { animation: qi-hop .7s both; transform-origin: 50% 100% }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-mini-sprint .shade { animation: qi-shade .7s both }
-:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) :is(.i-mini-sprint, .i-start-sprint) .lines { animation: qi-lines .7s var(--ease-out); transform-origin: 100% 50% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) :is(.i-mini-sprint, .i-start-sprint, .i-decisions-maintenance) .lines { animation: qi-lines .7s var(--ease-out); transform-origin: 100% 50% }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-start-sprint .run { animation: qi-run .75s both; transform-origin: 50% 100% }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ui-fix :is(.tile-in, .lady-in) { transform: translate(-3.4px, 1.7px) }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-ui-fix .feelers { animation: qi-feel .6s var(--ease-in-out) .1s; transform-origin: 50% 100% }
@@ -44,6 +44,7 @@
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-add-machine .plus { animation: qi-plus .6s var(--ease-settle) .1s }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-set-up-project .cog { transform: rotate(45deg) }
 :is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-admin-work .span { animation: qi-turn .8s var(--ease-in-out); transform-origin: 14.4% 50% }
+:is(.qi-host:hover, .qi-host:focus-visible, .qi-play) .i-decisions-maintenance .broom { animation: qi-turn .8s var(--ease-in-out); transform-origin: 50% 0 }
 @keyframes qi-scribble { 0%, 100% { transform: none } 22% { transform: translate(-1.7px, .9px) } 48% { transform: translate(1px, -.5px) } 72% { transform: translate(-1px, .5px) } }
 @keyframes qi-march { to { stroke-dashoffset: -11.4 } }
 @keyframes qi-hop {

@@ -9,12 +9,16 @@ branch=$2
 have=$3
 url=$4
 protocol=$5
-case ${#have} in
-    40) format=sha1 ;;
-    64) format=sha256 ;;
+# `*` takes everything the repository shows, and nothing the project has.
+case $branch/${#have} in
+    '*/0') format=sha1 ;;
+    '*/'*) exit 2 ;;
+    */40) format=sha1 ;;
+    */64) format=sha256 ;;
     *) exit 2 ;;
 esac
 case $branch in
+    '*') ;;
     ''|-*|*[!A-Za-z0-9._/-]*|*..*) exit 2 ;;
 esac
 case $protocol in
@@ -31,14 +35,19 @@ git config pack.threads 1
 git config uploadpack.allowAnySHA1InWant false
 # The project's objects through this repository's own alternates file. A
 # ref to a commit the project has makes the fetch send only what is new.
-printf '/objects\n' > objects/info/alternates
-git update-ref refs/haves/base "$have" 2>/dev/null || true
+if [ "$branch" = '*' ]; then
+    set -- '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' '+refs/pull/*/head:refs/pull/*/head'
+else
+    printf '/objects\n' > objects/info/alternates
+    git update-ref refs/haves/base "$have" 2>/dev/null || true
+    set -- "+refs/heads/$branch:refs/heads/subfloor-base"
+fi
 
 helper='!f() { test "$1" = get || exit 0; printf "username=x-access-token\npassword="; cat <&3; printf "\n"; }; f'
 git -c protocol.allow=never -c "protocol.$protocol.allow=always" \
     -c http.followRedirects=false -c credential.helper= -c "credential.helper=$helper" \
     -c credential.interactive=false -c core.askPass= -c fetch.recurseSubmodules=no \
     -c core.alternateRefsCommand=true \
-    fetch --quiet --no-tags --no-write-fetch-head -- "$url" \
-    "+refs/heads/$branch:refs/heads/subfloor-base" 2>/work/err || exit 21
+    fetch --quiet --no-tags --no-write-fetch-head -- "$url" "$@" 2>/work/err || exit 21
+[ "$branch" = '*' ] && exit 0
 git rev-parse --verify "refs/heads/subfloor-base^{commit}"

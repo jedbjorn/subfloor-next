@@ -151,6 +151,9 @@ impl Choice {
             // Inventory is a routing hint. A fresh identity check gates
             // every use, including preparation before the first loan.
             data["shared_test_box"] = json!(true);
+            if self.platform() == "windows" {
+                data["dev_only"] = json!(true);
+            }
         }
         if matches!(who, Who::Server | Who::Adm { owner: true }) {
             data["automatic_pairing"] = json!(

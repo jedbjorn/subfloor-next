@@ -418,6 +418,40 @@ def exercise(h, project, fresh, fake, key, submit):
     assert first(by_hand)["status"] == first(new)["status"] == "active"
     print("✓ Case 9: read as one matter with an entry the person edited by hand, both stand and nothing is combined.", flush=True)
 
+    # A clean-up with the planner asks nobody and starts no pass. What it
+    # wrote is by hand: a later statement combines nothing with it, and can
+    # replace it whole.
+    a = area()
+    first_line, second_line = pair("CU")
+    wordy, twin = (file("About reports", text, card=a["card"]) for text in ("CU: reports go out weekly, I think.", "CU: reports are weekly."))
+    skip(wordy, twin)
+    named = [{"number": first(e)["number"], "revision": first(e)["revision"]} for e in (wordy, twin)]
+    number = int(sql(f"SELECT number FROM stream_numbers WHERE stream_id='{a['stream']}'"))
+    writer()
+    asked, jobs = len(fake.passes), sql("SELECT count(*) FROM entry_jobs")
+    row = submit("Yes, write it", {"action": "clean_up_decisions", "stream": number, "changes": [
+        {"change": "combine", "entries": named, "body": first_line}]}, new=True, role="PLN")
+    assert row["answers"][0][0], row["answers"]
+    later(row["conversation_id"], 10)
+    assert (len(fake.passes), sql("SELECT count(*) FROM entry_jobs")) == (asked, jobs)
+    combined = in_force(a["stream"])[first_line]
+    assert combined["by_hand"] and now(wordy)["id"] == now(twin)["id"] == combined["id"], combined
+    new = file("Only admins get reports", second_line, card=a["card"])
+    later(new["chat"])
+    done(new)
+    assert set(in_force(a["stream"])) == {first_line, second_line} and not written()
+    # It was read as one matter, and the one pass since is that of the new entry.
+    assert fake.asked("2", second_line) and int(sql("SELECT count(*) FROM entry_jobs")) == int(jobs) + 1
+    whole = "CU: reports go out daily and weekly ones stop."
+    fake.on("2", line=whole, scores={"same": .9, "breaks": .9, "left": .1, "adds": .8})
+    new = file("Daily from now on, no weekly reports", whole, card=a["card"])
+    later(new["chat"])
+    done(new)
+    assert first_line not in in_force(a["stream"]) and whole in in_force(a["stream"]), in_force(a["stream"])
+    assert read(combined)["entry"]["retired_why"] == "replaced"
+    print("✓ A clean-up asks neither Jev nor the writer. Its lines are by hand: nothing combines with them, and a later "
+          "statement replaces one whole", flush=True)
+
     # Case 10 and criterion 19: related streams, and their one re-judging.
     c = cases[10]
     cents = c["new"]["line"]

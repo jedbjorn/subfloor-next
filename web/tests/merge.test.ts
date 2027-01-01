@@ -58,6 +58,16 @@ test('after the merge', () => {
   assert.equal(mergeChip(view({ grant: null })), undefined)
 })
 
+test('a merge waiting for the vault uses the server message', () => {
+  const held = 'Waits for the vault password'
+  const paused = view({ held, merge: {
+    state: 'merging', sha: null, at: null, by_host: true, branch_deleted: false, checkout: null, note: null, integration: null,
+  } })
+  const line = { state: 'waiting', label: held }
+  assert.deepEqual(waitLine(paused), line)
+  assert.deepEqual(mergeChip(paused), line)
+})
+
 test('a merge that waits for the person says for what', () => {
   assert.equal(mergeWords({ wait: 'yours' }), 'Ready to merge')
   assert.equal(mergeWords({ wait: 'approval' }), 'Needs your approval on GitHub')

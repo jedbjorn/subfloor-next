@@ -1,10 +1,11 @@
 // The quick starts on the New chat screen: one card per task of a role. PLN and DEV cards open a small dialog, an
-// audit and the flag sweep start with the click, and the other ADM cards fill the message box. The server gives each
+// audit, the flag sweep and a clean-up of decisions start with the click, and the other ADM cards fill the message box. The server gives each
 // its procedure and says what stands in for the person's words when there are none (src/starters.rs, skills/).
-import type { Role } from './api'
+import type { Role, StreamRef } from './api'
 import type { QuickIconName } from './lib/ui/quickIcons'
 import type { Workload } from './models.svelte'
 import { activeDocument, type Plan } from './planning.ts'
+import { streamLabel } from './references.ts'
 
 export type StarterKey = QuickIconName
 export interface StarterCard {
@@ -16,6 +17,8 @@ export interface StarterCard {
   build?: true
   /** `ask`: a dialog with this question. `now`: the click starts it. `box`: fills the message box with `opening`. */
   opens: { ask: string } | 'now' | { opening: string }
+  /** What the click sends. Without it, what the server says for the card. */
+  sends?: string
   /** Only for a project admin. */
   admin?: true
   /** Needs a team. */
@@ -53,31 +56,43 @@ const cards: Record<Role, StarterCard[]> = {
   ],
 }
 
-// Offered where it applies (InstructionFiles.svelte), never on the New chat screen.
-const elsewhere: StarterCard[] = [
-  { key: 'read-instructions', label: 'Instruction files', line: 'Bring over what matters.', workload: 'medium', admin: true,
-    opens: { opening: 'Go through this project’s own instruction files once and put what still holds where every shell finds it.' } },
-]
+// Offered where it applies: a clean-up when the server names a list for it, the instruction files in InstructionFiles.svelte.
+const elsewhere: Partial<Record<Role, StarterCard[]>> = {
+  PLN: [{ key: 'decisions-maintenance', label: 'Decisions maintenance', line: 'Confirm what still holds.', workload: 'medium', opens: 'now' }],
+  ADM: [{ key: 'read-instructions', label: 'Instruction files', line: 'Bring over what matters.', workload: 'medium', admin: true,
+    opens: { opening: 'Go through this project’s own instruction files once and put what still holds where every shell finds it.' } }],
+}
 
-export function starterCards(role: Role, admin: boolean, team = true) {
-  return cards[role].filter(card => (admin || !card.admin) && (team || !card.team))
+/** The person's fullest list of decisions, when it is long enough to clean up. No stream: those for the whole project. */
+export interface CleanUp { stream: StreamRef | null; count: number }
+
+/** The cards of a role. A clean-up, while one is offered, goes first with PLN. */
+export function starterCards(role: Role, admin: boolean, team = true, cleanUp?: CleanUp | null) {
+  const own = cards[role].filter(card => (admin || !card.admin) && (team || !card.team))
+  if (role !== 'PLN' || !cleanUp) return own
+  const [card] = elsewhere.PLN!
+  return [{ ...card, label: 'Review ' + cleanUp.count + ' decisions for ' + (cleanUp.stream?.name ?? 'the whole project'),
+    sends: '$' + card.key + ' ' + (cleanUp.stream ? streamLabel(cleanUp.stream) : 'the whole project') }, ...own]
 }
 
 /** The chosen card, while this person can still have it. */
 export function starterCard(role: Role, admin: boolean, key?: string) {
-  return [...starterCards(role, admin), ...role === 'ADM' && admin ? elsewhere : []].find(card => card.key === key)
+  return [...starterCards(role, admin), ...elsewhere[role] ?? []].find(card => card.key === key && (admin || !card.admin))
 }
 
 /** The card a chat began with, for its icon and name. */
 export function startedWith(key?: string | null) {
-  return [...Object.values(cards).flat(), ...elsewhere].find(card => card.key === key)
+  return [...Object.values(cards), ...Object.values(elsewhere)].flat().find(card => card.key === key)
 }
 
 /** The box says `opening` when nothing is typed. */
 export const openingOf = (card?: StarterCard) => typeof card?.opens === 'object' && 'opening' in card.opens ? card.opens.opening : undefined
 
 /** An audit is a skill, started by its name (src/starters.rs). Words the person had typed go with it. */
-export const withSkill = (card: StarterCard, words: string) => card.opens === 'now' && words ? '$' + card.key + ' ' + words : words
+export function withSkill(card: StarterCard, words: string) {
+  const sends = card.sends ?? (card.opens === 'now' && words ? '$' + card.key : '')
+  return [sends, words].filter(Boolean).join(' ')
+}
 
 const order = { next: 0, in_progress: 1, near_term: 2, long_term: 3 } as Record<string, number>
 /** Features with an agreed spec and criteria that nothing holds up and nobody builds yet. */

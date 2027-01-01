@@ -159,7 +159,7 @@ pub(crate) async fn show(
         "pull_request": pull,
         "repository": work.repository,
         "blocked": blocked,
-        "watch": watch::view(&app.db, run).await?,
+        "watch": watch::view(&app.db, run, &login).await?,
     });
     // Named only when the secret check refused, so the usual answer keeps
     // its shape.
@@ -254,7 +254,7 @@ pub(crate) async fn open(
         return Err(missing());
     }
     let pull = stored(&app, run).await?.ok_or_else(missing)?;
-    let watch = watch::view(&app.db, run).await?;
+    let watch = watch::view(&app.db, run, &login).await?;
     let view = json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch});
     with_replaced(&app, &login, run, view).await
 }

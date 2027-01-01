@@ -1,6 +1,9 @@
 import { api, message, type OpenCodeProfile, type Role, type Run } from './api'
 import { workspace as ws } from './workspace.svelte'
 
+/** A row of Model presets: a role, or the Release audit's own row, which nobody chats with. */
+export type PresetRole = Role | 'AUD'
+
 export const workloads = {
   big: 'Something big', medium: 'Medium feature', quick: 'Quick fix', question: 'Ask a question',
 }
@@ -24,7 +27,7 @@ export function behind(fallback: Fallback) {
 }
 
 export interface Preset extends Lead {
-  role: Role; workload: Workload; fallback: Fallback | null; follow_latest?: boolean
+  role: PresetRole; workload: Workload; fallback: Fallback | null; follow_latest?: boolean
   /** The person's preset for every project. A project's own says nothing. */
   source?: 'global'
 }
@@ -237,12 +240,12 @@ class ModelSettings {
 
   // `from`: the presets to look in. Without it, what the open project works
   // with: its own, else the global ones. Global settings passes the latter.
-  saved(role: Role, workload: Workload, from = ws.data?.presets) {
+  saved(role: PresetRole, workload: Workload, from = ws.data?.presets) {
     return from?.find(p => p.role === role && p.workload === workload)
   }
 
   /** The preset a role uses: its own, or its default models, as `select` in src/models.rs does. */
-  preset(role: Role, workload: Workload, from?: Preset[]): Preset | undefined {
+  preset(role: PresetRole, workload: Workload, from?: Preset[]): Preset | undefined {
     const saved = this.saved(role, workload, from)
     if (saved) return saved
     const row = ws.data?.role_defaults?.roles[role]
@@ -255,7 +258,7 @@ class ModelSettings {
   }
 
   /** Why a role without a saved preset has no model yet. */
-  missing(role: Role, workload: Workload, from?: Preset[]) {
+  missing(role: PresetRole, workload: Workload, from?: Preset[]) {
     const defaults = ws.data?.role_defaults
     if (!defaults || this.preset(role, workload, from)) return
     return defaults.ready ? defaults.connect : 'Reading your models…'
@@ -293,7 +296,7 @@ class ModelSettings {
     return { ...named(value), ...value.more?.length ? { more: value.more.map(named) } : {} }
   }
 
-  resolve(role: Role, selection: Selection, from?: Preset[]) {
+  resolve(role: PresetRole, selection: Selection, from?: Preset[]) {
     const saved = this.preset(role, selection.workload, from)
     const previous = selection.previous
     const missing = !previous && !selection.provider && this.missing(role, selection.workload, from)

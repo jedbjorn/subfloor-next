@@ -18,7 +18,7 @@ use std::{
     ops::Range,
     path::Path,
     sync::{
-        LazyLock, Mutex, OnceLock, PoisonError,
+        LazyLock, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -239,6 +239,24 @@ pub(crate) fn detect(text: &str) -> Vec<Hit> {
 /// `detect` with explicit needles and salt. A vault match wins over any
 /// token shape it overlaps; overlapping matches of one entry are one hit.
 pub(crate) fn detect_with(needles: &Needles, salt: &[u8], text: &str) -> Vec<Hit> {
+    let mut hits = vault_hits(needles, salt, text);
+    let vault = hits.len();
+    for (shape, range) in shapes(text) {
+        let overlaps = |h: &Hit| h.range.start < range.end && range.start < h.range.end;
+        if hits[..vault].iter().any(overlaps) {
+            continue;
+        }
+        hits.push(Hit {
+            kind: Kind::Shape(shape),
+            fingerprint: fingerprint_with(salt, text[range.clone()].trim()),
+            range,
+        });
+    }
+    hits
+}
+
+/// The vault values in `text`, and nothing else.
+fn vault_hits(needles: &Needles, salt: &[u8], text: &str) -> Vec<Hit> {
     let mut hits: Vec<Hit> = Vec::new();
     for (range, tag) in needles.hits(text) {
         let Some(Tag { entry, previous }) = tag else {
@@ -254,18 +272,6 @@ pub(crate) fn detect_with(needles: &Needles, salt: &[u8], text: &str) -> Vec<Hit
         }
         hits.push(Hit {
             kind,
-            fingerprint: String::new(),
-            range,
-        });
-    }
-    let vault = hits.len();
-    for (shape, range) in shapes(text) {
-        let overlaps = |h: &Hit| h.range.start < range.end && range.start < h.range.end;
-        if hits[..vault].iter().any(overlaps) {
-            continue;
-        }
-        hits.push(Hit {
-            kind: Kind::Shape(shape),
             fingerprint: String::new(),
             range,
         });
@@ -377,7 +383,7 @@ pub(crate) enum Direction {
 /// Which chat, run and project a scan belongs to. Missing parts are filled
 /// from the run (or chat) when the finding is recorded; nothing known at all
 /// is a server-wide finding.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Scope {
     pub project: Option<Uuid>,
     pub chat: Option<Uuid>,
@@ -484,6 +490,103 @@ fn gap(scope: Scope) {
     }
 }
 
+/// What was scanned while the vault was locked: its values were not known,
+/// so it is compared with them once the vault is open.
+#[derive(Default)]
+struct Later {
+    items: Vec<Item>,
+    bytes: usize,
+    /// The note on each turn that not all of its text was compared yet.
+    notes: HashMap<Scope, i64>,
+}
+
+static LATER: Mutex<Option<Later>> = Mutex::new(None);
+
+fn later() -> MutexGuard<'static, Option<Later>> {
+    LATER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Later {
+    /// Keep the item, as long as there is room. Without it the turn stays
+    /// noted as partly unscanned, as it does when the server ends first.
+    async fn keep(app: &crate::App, item: Item) {
+        let (scope, size) = (item.at.scope, item.text.len());
+        let known = {
+            let mut later = later();
+            let later = later.get_or_insert_default();
+            if later.bytes + size > BYTES {
+                None
+            } else {
+                later.bytes += size;
+                later.items.push(item);
+                Some(later.notes.contains_key(&scope))
+            }
+        };
+        match known {
+            None => gap(scope),
+            Some(true) => {}
+            Some(false) => {
+                if let Some(note) = note(app, scope, 1).await
+                    && let Some(later) = &mut *later()
+                {
+                    later.notes.insert(scope, note);
+                }
+            }
+        }
+    }
+
+    /// Compare what was kept with the values that are known by now.
+    async fn compare(app: &crate::App) {
+        let Some(Later { items, notes, .. }) = later().take() else {
+            return;
+        };
+        let mut failed = HashSet::new();
+        let mut told = HashSet::new();
+        for Item { at, text } in items {
+            let hits = vault_hits(&scrub::current(), salt(), &text);
+            if !hits.is_empty() && !report(app, &at, &text, hits, Some(&mut told)).await {
+                failed.insert(at.scope);
+            }
+        }
+        let done: Vec<i64> = notes
+            .into_iter()
+            .filter(|(scope, _)| !failed.contains(scope))
+            .map(|(_, note)| note)
+            .collect();
+        if let Err(e) = crate::exposure::compared(app, &done).await {
+            eprintln!(
+                "Could not clear the unscanned turns: {}",
+                crate::exposure::short(&e)
+            );
+        }
+    }
+}
+
+/// The values are gone for good: nothing will be compared with them, and the
+/// notes on the turns stay.
+pub(crate) fn never_compared() {
+    later().take();
+}
+
+async fn note_gaps(app: &crate::App) {
+    let gaps = std::mem::take(&mut *GAPS.lock().unwrap_or_else(PoisonError::into_inner));
+    for (scope, skipped) in gaps {
+        note(app, scope, skipped).await;
+    }
+}
+
+async fn note(app: &crate::App, scope: Scope, skipped: u32) -> Option<i64> {
+    crate::exposure::unscanned(app, scope, skipped)
+        .await
+        .inspect_err(|e| {
+            eprintln!(
+                "Could not note an unscanned turn: {}",
+                crate::exposure::short(e)
+            );
+        })
+        .ok()
+}
+
 /// Hand `text` to the exposure scanner and return at once. Never blocks,
 /// never changes `text` and never fails the caller. Before `start` (unit
 /// tests, the CLI) it does nothing.
@@ -582,14 +685,9 @@ pub(crate) fn start(app: crate::App) {
     tokio::spawn(async move {
         loop {
             let next = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
-            let gaps = std::mem::take(&mut *GAPS.lock().unwrap_or_else(PoisonError::into_inner));
-            for (scope, skipped) in gaps {
-                if let Err(e) = crate::exposure::unscanned(&app, scope, skipped).await {
-                    eprintln!(
-                        "Could not note an unscanned turn: {}",
-                        crate::exposure::short(&e)
-                    );
-                }
+            note_gaps(&app).await;
+            if !scrub::current().unknown() {
+                Later::compare(&app).await;
             }
             let item = match next {
                 Ok(Some(item)) => item,
@@ -597,7 +695,11 @@ pub(crate) fn start(app: crate::App) {
                 Err(_) => continue,
             };
             QUEUED.fetch_sub(item.text.len(), Ordering::SeqCst);
-            scan(&app, item).await;
+            let needles = scrub::current();
+            scan(&app, &needles, &item).await;
+            if needles.unknown() {
+                Later::keep(&app, item).await;
+            }
         }
     });
 }
@@ -681,17 +783,27 @@ fn pattern(text: &str, hit: &Hit, covered: usize) -> Option<Value> {
     Some(pattern)
 }
 
-async fn scan(app: &crate::App, item: Item) {
-    let Item { at, text } = item;
-    let mut hits = if at.real {
+async fn scan(app: &crate::App, needles: &Needles, Item { at, text }: &Item) {
+    let hits = if at.real {
         let path = matches!(at.direction, Direction::File).then_some(at.detail.as_str());
-        real(&scrub::current(), salt(), &text, path.unwrap_or_default())
+        real(needles, salt(), text, path.unwrap_or_default())
     } else {
-        detect(&text)
+        detect_with(needles, salt(), text)
     };
-    if hits.is_empty() {
-        return;
+    if !hits.is_empty() {
+        report(app, at, text, hits, None).await;
     }
+}
+
+/// Record the hits in one text, each once per run and place, also over the
+/// texts that share `told`. False when one could not be recorded.
+async fn report(
+    app: &crate::App,
+    at: &At,
+    text: &str,
+    mut hits: Vec<Hit>,
+    mut told: Option<&mut HashSet<(Scope, String, &'static str)>>,
+) -> bool {
     // A word with its own issuer rule wins over an assignment at the same range.
     hits.sort_by_key(|h| (h.range.start, h.range.end));
     hits.dedup_by(|a, b| a.range == b.range);
@@ -699,7 +811,7 @@ async fn scan(app: &crate::App, item: Item) {
     let hits: Vec<_> = hits
         .into_iter()
         .map(|hit| {
-            let pattern = pattern(&text, &hit, covered);
+            let pattern = pattern(text, &hit, covered);
             covered = covered.max(hit.range.end);
             (pattern, hit)
         })
@@ -748,33 +860,54 @@ async fn scan(app: &crate::App, item: Item) {
         once.entry(hit.fingerprint)
             .or_insert((hit.kind, pattern, hit.range));
     }
-    let mut secrets = None;
+    let (mut secrets, mut all) = (None, true);
     for (fingerprint, (kind, pattern, range)) in once {
         sighting.pattern = pattern;
-        if let Some(run) = at.scope.run
-            && !RECENT
+        let first = match (&mut told, at.scope.run) {
+            (Some(told), _) => told.insert((at.scope, fingerprint.clone(), at.surface)),
+            (None, Some(run)) => RECENT
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .first((run, fingerprint.clone(), at.surface))
-        {
+                .first((run, fingerprint.clone(), at.surface)),
+            (None, None) => true,
+        };
+        if !first {
             continue;
         }
-        let secrets = secrets.get_or_insert_with(|| passage::secrets(&text));
-        sighting.passage = passage::around(&text, &range, secrets);
+        let secrets = secrets.get_or_insert_with(|| passage::secrets(text));
+        sighting.passage = passage::around(text, &range, secrets);
         if let Err(e) = crate::exposure::record(app, at.scope, kind, &fingerprint, &sighting).await
         {
             eprintln!(
                 "Could not record an exposure finding: {}",
                 crate::exposure::short(&e)
             );
+            all = false;
         }
     }
+    all
 }
 
 #[cfg(test)]
 pub(crate) async fn scan_command(app: &crate::App, run: Uuid, text: String) {
     let at = At::new("check", Direction::Command).scope(Scope::run(run));
-    scan(app, Item { at, text }).await;
+    scan(app, &scrub::current(), &Item { at, text }).await;
+}
+
+/// What two turns said while the vault was locked, then the vault opens.
+#[cfg(test)]
+pub(crate) async fn locked_meanwhile(app: &crate::App, said: [(Uuid, String); 2]) {
+    for (run, text) in said {
+        let at = At::new("answer", Direction::Model).scope(Scope::run(run));
+        Later::keep(app, Item { at, text }).await;
+    }
+    note_gaps(app).await;
+    let marked: i64 = sqlx::query_scalar("SELECT count(DISTINCT run_id) FROM exposure_gaps")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(marked, 2);
+    Later::compare(app).await;
 }
 
 #[cfg(test)]

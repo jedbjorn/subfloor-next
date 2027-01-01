@@ -39,6 +39,9 @@ mod tailnet;
 mod test_files;
 #[path = "sf/vault.rs"]
 mod vault;
+#[allow(dead_code)] // The command line makes them, the server reads them.
+#[path = "../vault/code.rs"]
+mod code;
 
 #[derive(Parser)]
 #[command(version, about = "Manage the local Subfloor host")]

@@ -42,9 +42,9 @@ export function describe(state: State, item: Detail, agent = true) {
   return [who, what].filter(Boolean).join(' · ')
 }
 
-export type Group = State | 'files' | 'github' | 'tokens' | 'exposure'
+export type Group = State | 'files' | 'github' | 'tokens' | 'exposure' | 'audit'
 export type Signal = {
-  state: Group; label: string; total: number; lines: string[]; urgent?: boolean
+  state: Group; label: string; total: number; lines: string[]; urgent?: boolean; good?: boolean
   pages?: { state: State; revision: string }
 }
 const order: State[] = ['needs', 'failed', 'result', 'paused', 'running', 'queued']
@@ -82,6 +82,9 @@ export function groups(activity: ProjectActivity | undefined, reminders: Attenti
     } else if (item.area === 'exposure') {
       state = 'exposure'
       line = label = 'Review a secret exposure'
+    } else if (item.area === 'audit') {
+      state = 'audit'
+      line = label = red ? 'Public leak' : item.level === 'amber' ? 'Audit failed' : 'Audit found nothing'
     } else continue
     let row = rows.find(row => row.state === state)
     if (!row) {
@@ -89,6 +92,8 @@ export function groups(activity: ProjectActivity | undefined, reminders: Attenti
       rows.push(row)
     }
     if (red) { row.urgent = true; row.label = label }
+    if (item.level === 'green' && !row.total) row.good = true
+    if (item.level !== 'green') row.good = undefined
     row.total++
     row.lines.push(line)
   }

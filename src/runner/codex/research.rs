@@ -16,11 +16,14 @@
 //! file change, delegation or MCP call during the turn stops the run.
 use super::{
     Interactive, Job, Progress, Reply, cli, decline, error_hint, inspection, process, request_id,
-    rpc, sandbox, session_id, valid_id,
+    rpc, sandbox, session_id, usage_limited, valid_id,
 };
 use crate::{
     models::Telemetry,
-    research::child::{Child, Posture, SOURCE},
+    research::{
+        child::{Child, Posture, SOURCE},
+        web,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -153,6 +156,9 @@ pub(super) async fn invoke(
         "Codex started for research with the configured search client"
     });
     let mut server = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
+    if child.at_desk() {
+        server.discreet();
+    }
     let initialize = json!({
         "clientInfo":{"name":"subfloor","title":"Subfloor","version":env!("CARGO_PKG_VERSION")},
         "capabilities":{"experimentalApi":true}
@@ -249,9 +255,10 @@ async fn listen(
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
             let reply = if fresh {
                 progress.note(match tool {
-                    "web_search" => "Searching the web",
+                    web::WEB_SEARCH => "Searching the web",
                     SOURCE => "Listing its sources",
-                    _ => "Reading a web page",
+                    web::WEB_FETCH => "Reading a web page",
+                    _ => "Looking closer",
                 });
                 let result = child.call(tool, &params["arguments"]).await;
                 crate::research::tool::Reply {
@@ -314,10 +321,14 @@ async fn listen(
             "thread/tokenUsage/updated" => telemetry.codex_request(&params["tokenUsage"]),
             "turn/completed" if params["turn"]["id"] == turn => {
                 let data = &params["turn"];
+                let message = data["error"]["message"].as_str().unwrap_or_default();
+                if data["status"] != "completed" && usage_limited(message, &data["error"]) {
+                    return Err(progress.limited("codex"));
+                }
                 ensure!(
                     data["status"] == "completed",
                     "Codex failed. {}",
-                    error_hint(data["error"]["message"].as_str().unwrap_or_default())
+                    error_hint(message)
                         .unwrap_or("Check the installed model and local Codex login.")
                 );
                 break;
@@ -386,6 +397,22 @@ mod tests {
             let mut older = recorded(native);
             older["features"].as_object_mut().unwrap().remove("goals");
             confirm_config(&older, native).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_desk_gives_exactly_its_own_tools() {
+        let child = Child::desk(crate::audit::tools::desk_for_tests());
+        let tools = child.dynamic_tools();
+        let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["look", "search", "finding"]);
+        assert!(tools.iter().all(|t| t["type"] == "function"));
+        // No web, shell or files: the posture of a search client.
+        assert!(!child.native_mode());
+        confirm_config(&recorded(false), child.native_mode()).unwrap();
+        assert!(confirm_config(&recorded(true), child.native_mode()).is_err());
+        for other in ["source", "web_search", "web_fetch", "shell"] {
+            assert!(!child.offers(other), "{other}");
         }
     }
 

@@ -53,6 +53,8 @@ def check(h, project, fresh):
         soon = (datetime.date.today() + datetime.timedelta(days=5)).isoformat()
         api("vault/entries", {"name": "Deploy hook", "kind": "custom", "value": "sk-test-attention-5d1e",
                               "expires_at": soon})
+        assert items() == [("vault", "vault-unprotected", "amber"), ("vault", "vault-expiry", "amber")]
+        api("vault/without", {})
         assert items() == [("vault", "vault-expiry", "amber")]
         api("vault/entries", {"name": "Fresh deploy", "kind": "custom", "value": "sk-test-attention-9c2a",
                               "project_id": fresh["id"], "expires_at": soon})

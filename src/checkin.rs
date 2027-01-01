@@ -166,6 +166,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if !exposures.is_empty() {
         result["exposures"] = json!(exposures);
     }
+    // What the audit after a release found in the public repository.
+    let leaks = crate::audit::open(&app.db, &login).await?;
+    if !leaks.is_empty() {
+        result["leaks"] = json!(leaks);
+    }
     Ok(Json(result))
 }
 

@@ -116,7 +116,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           CASE WHEN char_length(x.line)<=80 THEN x.line ELSE rtrim(left(x.line,79))||'…' END,
           'status',x.status,'failure',x.failure,'searches',x.searches,'fetches',x.fetches,
           'lead',x.lead,'mode',x.mode,'restarts',nullif(x.restarts,0),
-          'wait_until',extract(epoch FROM x.wait_until)::bigint) ORDER BY x.seq)
+          'wait_until',extract(epoch FROM x.wait_until)::bigint,
+          'held',CASE WHEN x.status='queued' THEN x.held END) ORDER BY x.seq)
  FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
        WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
 ),'result_id',(

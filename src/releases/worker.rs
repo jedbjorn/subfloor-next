@@ -8,7 +8,7 @@ use crate::{
     github::{
         boundary::{self, Checker, Finding, refused},
         broker::Failure,
-        sync,
+        credential, sync,
     },
     loops::{self, AGAIN, REST, run_loop},
     runner::{follow, process, release},
@@ -243,18 +243,34 @@ pub async fn worker(app: App, stop: watch::Receiver<bool>) {
 /// Clean up what was stopped, then claim one that can go on.
 /// The release that goes on now, or how long until the next look.
 async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>> {
+    let waiting = credential::waiting(&app.db).await?;
     let stopped = sqlx::query_scalar::<_, Uuid>(
         "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
             OR (status<>'failed' AND NOT EXISTS(
                 SELECT FROM members m WHERE m.project_id=v.project_id AND m.login=v.login AND m.grant_id=v.grant_id)))
-            AND (retry_at IS NULL OR retry_at<=now())",
+            AND (retry_at IS NULL OR retry_at<=now()) AND project_id<>ALL($1)",
     )
+    .bind(&waiting)
     .fetch_all(&app.db)
     .await?;
     for id in stopped {
         if let Some(mut work) = load(app, id).await? {
             work.clean_up().await?;
         }
+    }
+    // Each step checks its files and texts against the vault's values.
+    let closed = vault::closed().await;
+    let said = sqlx::query(
+        "UPDATE releases SET detail=$1 WHERE status='waiting' AND detail IS DISTINCT FROM $1",
+    )
+    .bind(closed.then_some(vault::WAITS))
+    .execute(&app.db)
+    .await?;
+    if said.rows_affected() > 0 {
+        app.changed();
+    }
+    if closed {
+        return Ok(Err(REST));
     }
     let waiting = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
         "SELECT id,step,after_sprint FROM releases WHERE status='waiting' AND NOT cancel_requested

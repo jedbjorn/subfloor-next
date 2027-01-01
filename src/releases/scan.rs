@@ -23,28 +23,31 @@ pub(super) async fn files(
     files: &Path,
 ) -> Result<Vec<Finding>> {
     let scratch = process::release_scratch()?;
-    let mut cmd = release::unpack(files, scratch.path());
+    unpacked(checker, repo, commit, files, scratch.path()).await
+}
+
+/// The same, with the archives unpacked in a folder of the caller's.
+pub(crate) async fn unpacked(
+    checker: Checker,
+    repo: &Path,
+    commit: &str,
+    files: &Path,
+    scratch: &Path,
+) -> Result<Vec<Finding>> {
+    let mut cmd = release::unpack(files, scratch);
     let (status, _, errors) =
         process::execute(&mut cmd, &[], |p| process::capture(p, 16 << 10)).await?;
     anyhow::ensure!(status.success(), "unpack: {}", errors.display());
-    let (built, inside) = (files.to_owned(), scratch.path().to_owned());
+    let all = places(files, scratch);
     let checker = Arc::new(checker);
     let found = tokio::task::spawn_blocking(move || {
         let mut found = Vec::new();
-        for (root, strip) in [(built, 0), (inside, 1)] {
-            let mut all = Vec::new();
-            walk(&root, &mut all);
-            for path in all {
-                let shown = path.strip_prefix(&root).unwrap_or(&path);
-                // `1/app.tar.gz/bin/app`: which round it came from says nothing.
-                let place: PathBuf = shown.components().skip(strip).collect();
-                read(&checker, &path, &place.to_string_lossy(), &mut found)?;
-            }
+        for (path, place) in all {
+            read(&checker, &path, &place, &mut found)?;
         }
         Ok::<_, std::io::Error>(found)
     })
     .await??;
-    drop(scratch);
     // What the project's own files say in public is not private.
     let mut public = HashSet::new();
     let mut private = HashSet::new();
@@ -70,6 +73,23 @@ pub(super) async fn files(
         }
     }
     Ok(out)
+}
+
+/// Every file and what its archives held, each with its name for a person.
+pub(crate) fn places(files: &Path, scratch: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    for (root, strip) in [(files, 0), (scratch, 1)] {
+        let mut all = Vec::new();
+        walk(root, &mut all);
+        for path in all {
+            let shown = path.strip_prefix(root).unwrap_or(&path);
+            // `1/app.tar.gz/bin/app`: which round it came from says nothing.
+            let place: PathBuf = shown.components().skip(strip).collect();
+            let place = place.to_string_lossy().into_owned();
+            out.push((path, place));
+        }
+    }
+    out
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {

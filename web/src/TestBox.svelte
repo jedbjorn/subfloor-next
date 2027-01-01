@@ -79,7 +79,7 @@
 {#if box && !joining}
   <section class="box" aria-label={'Test box ' + machine.name}>
     <div class="row wrap">
-      <Tag tone="accent">Test box · {boxModes[box.mode]}</Tag>
+      <Tag tone="accent">{box.platform === 'windows' ? 'Dev only' : 'Test box · ' + boxModes[box.mode]}</Tag>
       <strong><Status state={boxStatus(box)} label={boxState(box)} live={false} written/></strong>
       {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
     </div>
@@ -229,7 +229,7 @@
             <button class="link dim" disabled={busy || working} title="Swap the current Fresh image with the one before it"
               onclick={() => act('/previous', { revision: box.revision })}>Use the earlier Fresh image</button>
           {/if}
-          {#if box.mode === 'rolling'}
+          {#if box.mode === 'rolling' && box.platform !== 'windows'}
             <button class="link dim" disabled={busy || working}
               onclick={() => { account = box?.account ?? 'sf-test'; reset = 'rolling'; joining = true }}>Configure test box</button>
           {/if}

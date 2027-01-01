@@ -12,6 +12,8 @@ use std::{
 
 use crate::test_db::Cluster;
 
+mod locked;
+
 struct Case {
     db: PgPool,
     dir: tempfile::TempDir,
@@ -25,7 +27,10 @@ impl Case {
     }
 
     async fn vault(&self) -> Vault {
-        Vault::open(self.db.clone(), self.path()).await.unwrap()
+        let state = self.dir.path().canonicalize().unwrap();
+        Vault::open(self.db.clone(), self.path(), state, None)
+            .await
+            .unwrap()
     }
 
     async fn scalar<T>(&self, sql: &str) -> T
@@ -176,7 +181,15 @@ fn database_paths() {
         base_url_and_scope_are_bound(case().await).await;
         concurrent_rotates_one_wins(case().await).await;
         reset_keeps_a_loose_but_valid_key(case().await).await;
-        reset_failure_after_rename_stays_locked(case().await).await;
+        locked::any_step_can_be_the_last(&mut case).await;
+        locked::a_lost_answer_is_asked_again(case().await).await;
+        locked::what_cannot_be_saved_changes_nothing(case().await).await;
+        locked::a_committed_next_file_survives_a_failed_read(case().await).await;
+        locked::a_database_and_a_file_from_different_times(case().await).await;
+        locked::old_copies_go_and_their_values_are_marked(case().await).await;
+        locked::reset_drops_its_own_readable_copies_after_commit(case().await).await;
+        locked::an_update_keeps_what_it_may_need(case().await).await;
+        locked::a_new_install_and_a_found_file(case().await).await;
         hints_and_kinds(case().await).await;
         entries_belong_to_one_person(case().await).await;
     });
@@ -209,8 +222,7 @@ async fn sealed_rows_without_a_key_record_lock(c: Case) {
     ));
     // No key record was adopted or created on the refused write.
     assert_eq!(c.scalar::<i64>("SELECT count(*) FROM vault_keys").await, 0);
-    let done = v.reset().await.ok().unwrap();
-    assert!(done.kept.is_some());
+    assert!(locked::start_over(&v).await.is_some());
     assert_eq!(v.state().await, State::Ready);
     let open = v.reveal(id, providers::find).await;
     assert!(matches!(open, Err(Failure::Vault(Error::NoValue))));
@@ -292,7 +304,7 @@ async fn resolves_project_overrides_in_sql(c: Case) {
 
     // After a reset both are empty; the project override then falls back to
     // the global entry as soon as that one has a value again.
-    v.reset().await.ok().unwrap();
+    locked::start_over(&v).await;
     assert!(matches!(
         v.resolve(LOCAL, "openai", None, Some(c.project)).await,
         Err(Error::NoValue)
@@ -382,7 +394,7 @@ async fn hooks_fire_after_each_mutation(c: Case) {
     assert_eq!(fired(), 3);
     v.reveal(id, providers::find).await.ok().unwrap();
     assert_eq!(fired(), 3, "reveal changes nothing");
-    v.reset().await.ok().unwrap();
+    locked::start_over(&v).await;
     assert_eq!(fired(), 4);
     v.delete(id, 2, false).await.ok().unwrap();
     assert_eq!(fired(), 5);
@@ -573,7 +585,7 @@ async fn reset_keeps_a_loose_but_valid_key(c: Case) {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     let v = c.vault().await;
     assert_eq!(v.lock().await, Some(Lock::NotPrivate));
-    let kept = v.reset().await.ok().unwrap().kept.unwrap();
+    let kept = locked::start_over(&v).await.unwrap();
     assert!(
         kept.starts_with("vault.key.") && kept.ends_with("Z.old"),
         "{kept}"
@@ -591,52 +603,11 @@ async fn reset_keeps_a_loose_but_valid_key(c: Case) {
         .await;
     assert!(hint.is_none());
     // The kept key is the old one and could be restored by hand.
-    assert!(crypto::load(&kept).is_ok());
-}
-
-async fn reset_failure_after_rename_stays_locked(c: Case) {
-    let v = c.vault().await;
-    let id = add(&v, new("Stash", "custom", None), "sk-test-sync-0").await;
-    let path = c.path();
-    let old = std::fs::read(&path).unwrap();
-    let old_id: Vec<u8> = c.scalar("SELECT key_id FROM vault_keys").await;
-    *crypto::FAIL_SYNC.lock().unwrap() = Some(path.clone());
-    let failed = v.reset().await;
-    *crypto::FAIL_SYNC.lock().unwrap() = None;
-    assert!(matches!(failed, Err(Failure::Vault(Error::Reset))));
-    // The new key is on disk, the database still names the old one, and the
-    // process does not keep sealing with a key that is gone from disk.
-    assert_eq!(v.lock().await, Some(Lock::DifferentKey));
-    assert_ne!(std::fs::read(&path).unwrap(), old);
-    assert_eq!(
-        c.scalar::<Vec<u8>>("SELECT key_id FROM vault_keys").await,
-        old_id
-    );
-    assert_eq!(
-        c.scalar::<i64>("SELECT count(*) FROM vault_entries WHERE sealed IS NOT NULL")
-            .await,
-        1
-    );
     assert!(matches!(
-        v.create(new("Other", "custom", None), "sk-test-sync-1", false)
-            .await,
-        Err(Failure::Vault(Error::Locked(Lock::DifferentKey)))
+        crypto::load(&kept),
+        Ok(crypto::Found::Readable(_))
     ));
-    // A restart reads the same state from disk, and the kept file restores it.
-    assert_eq!(c.vault().await.lock().await, Some(Lock::DifferentKey));
-    let kept = std::fs::read_dir(c.dir.path())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .find(|e| e.file_name().to_string_lossy().ends_with(".old"))
-        .unwrap()
-        .path();
-    std::fs::rename(&kept, &path).unwrap();
-    let v = c.vault().await;
-    assert_eq!(v.state().await, State::Ready);
-    assert_eq!(
-        v.reveal(id, providers::find).await.ok().unwrap().expose(),
-        "sk-test-sync-0"
-    );
+    assert!(crypto::readable_file(&kept));
 }
 
 async fn hints_and_kinds(c: Case) {

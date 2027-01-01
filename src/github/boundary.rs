@@ -227,7 +227,7 @@ async fn hidden(repo: &Repository<'_>) -> bool {
 }
 
 /// What GitHub says about it right now, if it answers.
-async fn asked(repo: &Repository<'_>) -> Option<bool> {
+pub(crate) async fn asked(repo: &Repository<'_>) -> Option<bool> {
     let read = tokio::time::timeout(std::time::Duration::from_secs(10), repo.describe());
     match read.await {
         Ok(Ok(described)) => Some(described["private"] == true),
@@ -287,6 +287,11 @@ impl Checker {
         Ok(checker)
     }
 
+    /// The check of a repository that GitHub just called public.
+    pub(crate) async fn public(repo: &Repository<'_>) -> Result<Self, String> {
+        Self::load_as(repo, false).await
+    }
+
     async fn load_as(repo: &Repository<'_>, hidden: bool) -> Result<Self, String> {
         let (db, repository) = (repo.db, repo.name);
         let needles = crate::vault::scrub::complete()
@@ -324,6 +329,14 @@ impl Checker {
             allowed: HashSet::new(),
             repository: "example/calculator".into(),
         }
+    }
+
+    /// The same that also knows some private details of a server.
+    #[cfg(test)]
+    pub(crate) fn sample_public(values: &[&str]) -> Self {
+        let mut checker = Self::sample(values);
+        checker.private = Some(Arc::new(private::tests::known()));
+        checker
     }
 
     fn matches(&self, text: &str, path: &str) -> Vec<Match> {
@@ -365,6 +378,51 @@ impl Checker {
         found.retain(|m| m.digest.as_ref().is_none_or(|d| !self.allowed.contains(d)));
         found.sort_by_key(|m| m.range.start);
         found
+    }
+
+    /// The same, and values that only show without the zero bytes of text in
+    /// two-byte characters, or that differ in how their lines end.
+    fn everywhere(&self, text: &str, path: &str, names: &mut StandIns) -> Vec<Match> {
+        let mut found = self.matches_as(text, path, names);
+        for dropped in ['\0', '\r'] {
+            if text.contains(dropped) {
+                let short = text.replace(dropped, "");
+                let gone = gone(text, dropped);
+                for mut hit in self.matches_as(&short, path, names) {
+                    hit.range = original(&gone, &hit.range);
+                    found.push(hit);
+                }
+            }
+        }
+        found
+    }
+
+    /// `text` with a numbered mark for everything this check finds in it.
+    pub(crate) fn hide(&self, text: &str, path: &str, marks: &mut Marks) -> String {
+        let found = self.everywhere(text, path, &mut StandIns::default());
+        cover(text, 0..text.len(), &marks.hits(&found), FAKE)
+    }
+
+    /// The same for text that has its marks already, checked again right
+    /// before a model gets it: the vault may hold more by now.
+    pub(crate) fn hide_again(&self, text: &str, path: &str, marks: &mut Marks) -> String {
+        let found = self.everywhere(text, path, &mut StandIns::default());
+        cover(text, 0..text.len(), &marks.hits(&found), MARK)
+    }
+
+    /// What this check makes of one value by itself.
+    pub(crate) fn mark(&self, value: &str) -> Option<Mark> {
+        let found = self.matches(value, "");
+        found.first().map(Mark::of)
+    }
+
+    pub(crate) fn digest(&self, value: &str) -> String {
+        detect::allow_digest(&self.repository, value)
+    }
+
+    /// Whether a person said that this value may stand in the repository.
+    pub(crate) fn allows(&self, digest: &str) -> bool {
+        self.allowed.contains(digest)
     }
 
     /// Text the host sends, with every secret taken out and every private
@@ -479,6 +537,121 @@ impl Checker {
         scan.read(patch.as_bytes()).await?;
         Ok(scan.findings)
     }
+}
+
+// ---------------------------------------------------------------------------
+// The Release audit: the text it reads carries numbers for what is hidden.
+
+/// One hidden value, never the value itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Mark {
+    pub entry: Option<Uuid>,
+    pub digest: Option<String>,
+    /// None for a vault value.
+    pub kind: Option<String>,
+    /// A private detail of this server.
+    pub detail: bool,
+}
+
+impl Mark {
+    fn of(found: &Match) -> Self {
+        let (entry, kind) = match &found.what {
+            What::Vault(entry) => (Some(*entry), None),
+            What::Key(kind) | What::Detail(kind, _) => (None, Some((*kind).to_owned())),
+        };
+        Self {
+            entry,
+            digest: found.digest.clone(),
+            kind,
+            detail: found.detail(),
+        }
+    }
+}
+
+/// The marks given so far: number 1 is the first. One value has one number,
+/// and all look the same.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Marks {
+    pub list: Vec<Mark>,
+    #[serde(skip)]
+    known: HashMap<(Option<Uuid>, Option<String>), usize>,
+}
+
+impl Marks {
+    /// The marks read back from the audit's folder.
+    pub(crate) fn from(list: Vec<Mark>) -> Self {
+        let numbered = list.iter().zip(1..);
+        let known = numbered
+            .map(|(m, n)| ((m.entry, m.digest.clone()), n))
+            .collect();
+        Self { list, known }
+    }
+
+    fn number(&mut self, found: &Match) -> usize {
+        let mark = Mark::of(found);
+        let next = self.list.len() + 1;
+        let key = (mark.entry, mark.digest.clone());
+        let number = *self.known.entry(key).or_insert(next);
+        if number == next {
+            self.list.push(mark);
+        }
+        number
+    }
+
+    fn hits(&mut self, found: &[Match]) -> Vec<(Range<usize>, usize)> {
+        let mut hits: Vec<_> = found
+            .iter()
+            .map(|m| (m.range.clone(), self.number(m)))
+            .collect();
+        hits.sort_by_key(|(r, _)| (r.start, r.end));
+        hits
+    }
+}
+
+/// How a mark begins, and what becomes of text that only looks like one.
+pub(crate) const MARK: &str = "[hidden ";
+const FAKE: &str = "[hidden: ";
+
+/// This part of `text` with its `hits`, in their order, replaced by marks.
+/// One that began before the part is covered without another mark. What looked
+/// like a mark before becomes `same`.
+fn cover(text: &str, part: Range<usize>, hits: &[(Range<usize>, usize)], same: &str) -> String {
+    let mut out = String::with_capacity(part.len());
+    let say = |out: &mut String, text: &str| out.push_str(&text.replace(MARK, same));
+    let mut done = part.start;
+    for (hit, number) in hits {
+        if hit.end <= done || hit.start >= part.end {
+            continue;
+        }
+        if hit.start >= done {
+            say(&mut out, &text[done..hit.start]);
+            out += &format!("{MARK}{number}]");
+        }
+        done = hit.end.min(part.end);
+    }
+    say(&mut out, &text[done..part.end]);
+    out
+}
+
+/// One piece of what a history adds, as the audit's model may read it.
+pub(crate) struct Piece {
+    pub commit: String,
+    /// "commit message", "commit author", "committer" or the file's path,
+    /// with marks for what its name holds.
+    pub place: String,
+    pub file: bool,
+    /// The whole file, by Git's ID.
+    pub blob: Option<String>,
+    /// Number, whether the line is added, and the line. None for a text too
+    /// large to hand over.
+    pub lines: Option<Vec<(usize, bool, String)>>,
+}
+
+/// Who takes what a `Scan` finds and reads, as it goes.
+pub(crate) trait Taker: Send {
+    fn finding(&mut self, finding: Finding);
+    fn marks(&mut self) -> &mut Marks;
+    fn piece(&mut self, piece: Piece);
 }
 
 fn finding(place: String, line: Option<usize>, commit: Option<String>, found: &Match) -> Finding {
@@ -1135,12 +1308,16 @@ type Seen = (
 /// Reads `git log -p` or `git diff` output as it arrives. The hunk header's
 /// own counts say where file content ends, so no content can pass for a
 /// header, a commit or the end.
-pub(super) struct Scan<'a> {
+pub(crate) struct Scan<'a> {
     checker: &'a Checker,
+    taker: Option<&'a mut dyn Taker>,
     pub(super) findings: Vec<Finding>,
     seen: HashSet<Seen>,
     commit: Option<String>,
     place: String,
+    /// The file's path with marks, and its Git ID, for the taker.
+    shown: Option<String>,
+    blob: Option<String>,
     /// A new file whose name has not been checked yet: its first header line.
     unnamed: Option<String>,
     header: String,
@@ -1159,10 +1336,13 @@ impl<'a> Scan<'a> {
     pub(super) fn new(checker: &'a Checker) -> Self {
         Self {
             checker,
+            taker: None,
             findings: Vec::new(),
             seen: HashSet::new(),
             commit: None,
             place: String::new(),
+            shown: None,
+            blob: None,
             unnamed: None,
             header: String::new(),
             hunk: None,
@@ -1175,7 +1355,15 @@ impl<'a> Scan<'a> {
         }
     }
 
-    pub(super) async fn read(&mut self, input: impl AsyncRead + Unpin) -> Result<()> {
+    /// A scan that hands on all it finds and the text it read.
+    pub(crate) fn taking(checker: &'a Checker, taker: &'a mut dyn Taker) -> Self {
+        Self {
+            taker: Some(taker),
+            ..Self::new(checker)
+        }
+    }
+
+    pub(crate) async fn read(&mut self, input: impl AsyncRead + Unpin) -> Result<()> {
         let mut input = BufReader::with_capacity(256 << 10, input);
         let mut piece = Vec::new();
         let mut start = true;
@@ -1265,6 +1453,12 @@ impl<'a> Scan<'a> {
             self.close();
             self.header = trimmed(line);
             self.place.clear();
+            self.shown = None;
+            self.blob = None;
+        } else if let Some(ids) = after(line, &["index "]) {
+            // `a..b mode`, or `a,b..c` in a merge.
+            let after = ids.split_once("..").map(|(_, to)| to);
+            self.blob = after.and_then(|to| to.split(' ').next()).map(Into::into);
         } else if line.starts_with(b"new file mode ") {
             self.unnamed = Some(self.header.clone());
         } else if let Some(name) = after(line, &["rename to ", "copy to "]) {
@@ -1294,8 +1488,20 @@ impl<'a> Scan<'a> {
         for place in ["commit author", "committer"] {
             let who = parts.next().map(trimmed).context("Unexpected patch")?;
             self.whole(place, &who);
+            if let Some(taker) = &mut self.taker {
+                let text = self.checker.hide(&who, "", taker.marks());
+                taker.piece(Piece {
+                    commit: self.commit.clone().unwrap_or_default(),
+                    place: place.to_owned(),
+                    file: false,
+                    blob: None,
+                    lines: Some(vec![(1, true, text)]),
+                });
+            }
         }
         self.place = "commit message".into();
+        self.shown = None;
+        self.blob = None;
         let rest = parts.next().context("Unexpected patch")?.to_vec();
         self.message_line(&rest)
     }
@@ -1333,6 +1539,9 @@ impl<'a> Scan<'a> {
             .unwrap_or(name);
         // A name that holds a value is never repeated, whoever added it.
         let held = self.checker.matches(name, "");
+        if let Some(taker) = &mut self.taker {
+            self.shown = Some(self.checker.hide(name, "", taker.marks()));
+        }
         if new {
             self.whole("a file name", name);
         }
@@ -1363,7 +1572,7 @@ impl<'a> Scan<'a> {
     /// to be read again with what follows.
     fn check(&mut self, done: bool) {
         let checker = self.checker;
-        let mut found = checker.matches_as(&self.text, &self.place, &mut self.names);
+        let mut found = checker.everywhere(&self.text, &self.place, &mut self.names);
         // At a cut, half of a longer name or address can look like a whole
         // one. It is whole in the text before or after this.
         let (start, end) = (self.cut, (!done).then_some(self.text.len()));
@@ -1371,18 +1580,7 @@ impl<'a> Scan<'a> {
             !matches!(m.what, What::Detail(..))
                 || !(start && m.range.start == 0 || end == Some(m.range.end))
         });
-        // Text in two-byte characters, and values that differ only in how
-        // their lines end.
-        for dropped in ['\0', '\r'] {
-            if self.text.contains(dropped) {
-                let short = self.text.replace(dropped, "");
-                let gone = gone(&self.text, dropped);
-                for mut hit in checker.matches_as(&short, &self.place, &mut self.names) {
-                    hit.range = original(&gone, &hit.range);
-                    found.push(hit);
-                }
-            }
-        }
+        self.hand(&found, done);
         for hit in found {
             let first = self
                 .lines
@@ -1419,6 +1617,40 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Give the text just checked to the taker, line by line, with marks.
+    fn hand(&mut self, found: &[Match], done: bool) {
+        let Some(taker) = &mut self.taker else {
+            return;
+        };
+        if !done && self.cut || self.text.is_empty() {
+            return;
+        }
+        // One that came in pieces is handed on as too large, once.
+        let whole = done && !self.cut;
+        if done && self.cut {
+            return;
+        }
+        let lines = whole.then(|| {
+            let hits = taker.marks().hits(found);
+            let ends = self.lines.iter().skip(1).map(|(at, ..)| *at);
+            let ends = ends.chain([self.text.len()]);
+            (self.lines.iter().zip(ends))
+                .map(|((at, number, added), end)| {
+                    let line = cover(&self.text, *at..end, &hits, FAKE);
+                    let line = line.trim_end_matches(['\n', '\r']).to_owned();
+                    (*number, *added, line)
+                })
+                .collect()
+        });
+        taker.piece(Piece {
+            commit: self.commit.clone().unwrap_or_default(),
+            place: self.shown.clone().unwrap_or_else(|| self.place.clone()),
+            file: self.shown.is_some(),
+            blob: self.blob.clone(),
+            lines,
+        });
+    }
+
     fn add(&mut self, place: String, line: Option<usize>, found: &Match) {
         let commit = self.commit.clone();
         let finding = finding(place, line, commit, found);
@@ -1429,7 +1661,11 @@ impl<'a> Scan<'a> {
             finding.entry,
             finding.digest.clone(),
         );
-        if self.findings.len() < 1000 && self.seen.insert(key) {
+        if let Some(taker) = &mut self.taker {
+            if self.seen.insert(key) {
+                taker.finding(finding);
+            }
+        } else if self.findings.len() < 1000 && self.seen.insert(key) {
             self.findings.push(finding);
         }
     }

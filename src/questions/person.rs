@@ -613,6 +613,8 @@ mod tests {
                 .contains("take it as a correction")
         );
         assert!(!say(true, json!({"way":"defer"})).contains("correction"));
+        // What is saved is the plain answer: REV and PLN read it too.
+        assert!(!say(true, json!({"way":"answer","answer":"Postgres"})).contains(super::super::LATE));
     }
 
     #[test]

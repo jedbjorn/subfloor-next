@@ -44,6 +44,8 @@ macro_rules! decision_guidance {
 }
 pub(crate) use decision_guidance;
 
+/// The skill of a clean-up of one list with the planner.
+const CLEAN_UP: &str = "decisions-maintenance";
 const UNSAID: &str = "Only what the person said in this chat can be recorded.";
 
 pub fn routes() -> Router<App> {
@@ -289,6 +291,35 @@ async fn said(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Source>> {
             .fetch_one(db)
             .await?;
     Ok(own.first().filter(|_| !reviewed).map(source).into_iter().collect())
+}
+
+/// What the person said about a clean-up in the turn of `run`: their own
+/// messages since the one that asked for it, the oldest first.
+async fn said_of_clean_up(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Source>> {
+    let own = messages(db, run).await?;
+    let asked = own
+        .iter()
+        .position(|m| crate::skills::asked_for(&m.text, CLEAN_UP))
+        .unwrap_or(0);
+    let since: Vec<Source> = (own[..asked].iter().rev())
+        .filter(|m| !m.text.trim().is_empty())
+        .map(|m| Source {
+            run: m.run,
+            message: m.source.clone(),
+        })
+        .collect();
+    if since.is_empty() {
+        return said(db, run).await;
+    }
+    Ok(since)
+}
+
+/// Write what a person and the planner agreed on for one of their lists.
+pub(crate) async fn clean_up(app: &App, c: &store::CleanUp<'_>) -> Result<String, String> {
+    let said = said_of_clean_up(&app.db, c.run).await.map_err(failed)?;
+    store::clean_up(app, c, &said)
+        .await
+        .map_err(|e| crate::records::refusal(&e))
 }
 
 /// What references point to, read again from the owner's own chats in

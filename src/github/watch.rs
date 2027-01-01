@@ -214,9 +214,12 @@ async fn tick(app: &App, stop: &watch::Receiver<bool>) -> sqlx::Result<f64> {
     )
     .execute(&app.db)
     .await?;
+    let waiting = super::credential::waiting(&app.db).await?;
     let due: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM pull_requests WHERE next_poll_at<=now() ORDER BY next_poll_at LIMIT 16",
+        "SELECT id FROM pull_requests WHERE next_poll_at<=now() AND project_id<>ALL($1)
+         ORDER BY next_poll_at LIMIT 16",
     )
+    .bind(&waiting)
     .fetch_all(&app.db)
     .await?;
     for id in due {
@@ -232,8 +235,9 @@ async fn tick(app: &App, stop: &watch::Receiver<bool>) -> sqlx::Result<f64> {
     }
     let next: Option<f64> = sqlx::query_scalar(
         "SELECT extract(epoch FROM min(next_poll_at)-now())::float8 FROM pull_requests
-         WHERE next_poll_at IS NOT NULL",
+         WHERE next_poll_at IS NOT NULL AND project_id<>ALL($1)",
     )
+    .bind(&waiting)
     .fetch_one(&app.db)
     .await?;
     Ok(next.unwrap_or(f64::MAX))
@@ -280,7 +284,11 @@ async fn poll(app: &App, id: Uuid) {
         let Some(row) = load(&app.db, id).await? else {
             return Ok(());
         };
-        if !row.due {
+        if !row.due
+            || super::credential::waiting(&app.db)
+                .await?
+                .contains(&row.project_id)
+        {
             return Ok(());
         }
         let revision = row.revision.unwrap_or(0);
@@ -719,7 +727,9 @@ pub(crate) async fn hint(
 }
 
 /// The watch state of one pull request as the API, CLI and panels show it.
-const VIEW: &str = "jsonb_build_object(
+fn view_sql() -> String {
+    format!(
+        "jsonb_build_object(
     'number',p.number,'state',p.state,'draft',p.draft,
     'reviewed',p.approved_tree IS NOT NULL AND p.approved_tree=p.pushed_tree,
     'head',coalesce(p.observed_head,p.head_sha),
@@ -732,7 +742,10 @@ const VIEW: &str = "jsonb_build_object(
     'problem',CASE WHEN p.failure_class IS NOT NULL THEN jsonb_build_object(
         'kind',p.failure_class,'since',run_ms(p.failure_since)) END,
     -- One the host didn't open is merged on GitHub. The rest is the same.
-    'merge',CASE WHEN p.branch IS NOT NULL OR p.state='merged' THEN merge_view(p.id) END)";
+    'merge',CASE WHEN p.branch IS NOT NULL OR p.state='merged' THEN {} END)",
+        super::merge::DISPLAY
+    )
+}
 
 /// The run's pull request, if the caller owns the run and is a member.
 async fn owned(db: &PgPool, login: &str, run: Uuid) -> Api<Uuid> {
@@ -750,17 +763,23 @@ async fn owned(db: &PgPool, login: &str, run: Uuid) -> Api<Uuid> {
 }
 
 /// The watch state for this run's pull request, for its own operator.
-pub(crate) async fn view(db: &PgPool, run: Uuid) -> sqlx::Result<Option<Value>> {
+pub(crate) async fn view(db: &PgPool, run: Uuid, login: &str) -> sqlx::Result<Option<Value>> {
     sqlx::query_scalar(&format!(
-        "SELECT {VIEW} FROM pull_requests p WHERE p.run_id=$1"
+        "SELECT {} FROM pull_requests p WHERE p.run_id=$2",
+        view_sql()
     ))
+    .bind(
+        crate::vault::closed()
+            .await
+            .then(|| crate::vault::wait_line(login)),
+    )
     .bind(run)
     .fetch_optional(db)
     .await
 }
 
-async fn detail(db: &PgPool, run: Uuid, id: Uuid) -> Api {
-    let mut data = view(db, run).await?.ok_or_else(missing)?;
+async fn detail(db: &PgPool, run: Uuid, id: Uuid, login: &str) -> Api {
+    let mut data = view(db, run, login).await?.ok_or_else(missing)?;
     let recent = since(db, id, 0).await?;
     let skip = recent.len().saturating_sub(20);
     data["transitions"] = json!(recent[skip..]);
@@ -773,7 +792,7 @@ pub(crate) async fn show(
     Path(run): Path<Uuid>,
 ) -> Api {
     let id = owned(&app.db, &login, run).await?;
-    detail(&app.db, run, id).await
+    detail(&app.db, run, id, &login).await
 }
 
 /// "Check now": read this pull request at once, also after access was lost
@@ -805,7 +824,7 @@ pub(crate) async fn check(
     if asked {
         let _ = tokio::time::timeout(Duration::from_secs(40), poll(&app, id)).await;
     }
-    detail(&app.db, run, id).await
+    detail(&app.db, run, id, &login).await
 }
 
 /// The caller's own pull requests in one project, by run, for the sprint
@@ -816,11 +835,17 @@ pub(crate) async fn project(
     Path(project): Path<Uuid>,
 ) -> Api {
     let rows: Vec<(Uuid, Value)> = sqlx::query_as(&format!(
-        "SELECT p.run_id,{VIEW} FROM pull_requests p JOIN runs r ON r.id=p.run_id
+        "SELECT p.run_id,{} FROM pull_requests p JOIN runs r ON r.id=p.run_id
          JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=p.project_id AND m.login=c.owner_login
-         WHERE p.project_id=$1 AND c.owner_login=$2 ORDER BY p.created_at DESC LIMIT 200"
+         WHERE p.project_id=$2 AND c.owner_login=$3 ORDER BY p.created_at DESC LIMIT 200",
+        view_sql()
     ))
+    .bind(
+        crate::vault::closed()
+            .await
+            .then(|| crate::vault::wait_line(&login)),
+    )
     .bind(project)
     .bind(&login)
     .fetch_all(&app.db)

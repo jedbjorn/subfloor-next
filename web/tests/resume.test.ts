@@ -25,6 +25,7 @@ test('jobs and research show that they started over, and a paused turn is no fai
   assert.equal(jobLabel({ ...job, state: 'lost', restarts: 3 }), 'Interrupted')
   assert.equal(researchLabel({ status: 'running', restarts: 1 }), 'Researching · Restarted')
   assert.equal(researchLabel({ status: 'queued', wait_until: 9 }), 'Paused · usage limit')
+  assert.equal(researchLabel({ status: 'queued', held: 'Waits for the vault password' }), 'Waits for the vault password')
   assert.equal(runState('blocked', { held: true }), 'waiting')
 })
 
