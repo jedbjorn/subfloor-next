@@ -39,16 +39,37 @@ impl Waiting {
                 .clone()
                 .unwrap_or("Opening the pull request".into()),
             Some(number) if self.granted => {
-                if let Some(why) = self.merge_wait.as_deref().and_then(parallel::yours) {
+                if let Some(why) = self.merge_wait.as_deref().and_then(yours) {
                     return format!("#{number} waits for you to merge it: {why}");
                 }
-                format!(
-                    "#{number} {}",
-                    parallel::merging(self.merge_wait.as_deref())
-                )
+                format!("#{number} {}", merging(self.merge_wait.as_deref()))
             }
             Some(number) => format!("Waits for you to merge #{number}"),
         }
+    }
+}
+
+/// What a pull request the person already allowed to merge waits on.
+fn merging(wait: Option<&str>) -> &'static str {
+    match wait {
+        Some("checks_running") => "merges when its checks pass",
+        Some("checks_failed") => "waits: checks failed",
+        Some("approval" | "blocked") => "waits for approval on GitHub",
+        Some("conflicted") => "conflicts with the default branch",
+        Some("behind") => "is behind the default branch",
+        Some("rule" | "refused") => "waits: GitHub refused the merge",
+        Some("head_moved" | "approval_changed") => "waits: it changed since the review",
+        Some("binding" | "authority") => "waits: the merge permission ended",
+        _ => "is merging",
+    }
+}
+
+/// Why a merge that was allowed needs the person's own click after all.
+fn yours(wait: &str) -> Option<&'static str> {
+    match wait {
+        "overlaps" => Some("the default branch changed the same files since the review"),
+        "answered" => Some("your answer came after the review"),
+        _ => None,
     }
 }
 

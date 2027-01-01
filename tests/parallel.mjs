@@ -1,10 +1,10 @@
 // Driven by integration.py --parallel: a sprint's units side by side on the
-// board, in the review and in Check in. Light, dark and phone, with
+// board and in the review. Light, dark and phone, with
 // screenshots when SF_SCREENSHOTS is set.
 import { strict as assert } from 'node:assert'
 import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
-const { project, run, name, pull } = JSON.parse(payload)
+const { project, run, name } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const browser = await launch()
 const issues = []
@@ -28,32 +28,28 @@ try {
         await page.screenshot({ path: `${process.env.SF_SCREENSHOTS}/units-${name}-${part}-${theme.toLowerCase()}${suffix}.png`, animations: 'disabled' })
     }
     assert((await page.request.post(origin + '/api/preferences', { data: { theme } })).ok())
-    for (const [part, at] of [['board', '&tab=sprints'], ['review', '&review=' + run]]) {
+    // A finished sprint is one line on the board.
+    for (const [part, at] of [['board', '&tab=sprints'], ['review', '&review=' + run]].slice(name === 'earlier' ? 1 : 0)) {
       await page.goto(origin + '/?project=' + project + at)
       await page.locator('[data-theme=' + theme + ']').first().waitFor()
       const list = page.locator('.unit-runs').first()
       const unit = n => list.locator('li[data-unit="' + n + '"]')
       await unit(1).waitFor()
       if (name === 'waits') {
-        await unit(2).getByRole('button', { name: 'Merge when ready' }).waitFor()
         const says = async (n, ...words) => { for (const w of words) await unit(n).getByText(w, { exact: false }).first().waitFor() }
         await says(1, 'Import the rates', 'Done')
-        await says(2, 'Ready to merge', 'PR #' + pull, 'Waits for you to merge #' + pull)
+        await says(2, 'Show the totals', 'Done')
         await says(3, 'Which currency is the default?')
         await unit(3).getByLabel('Question for you').waitFor()
         await unit(3).getByRole('button', { name: 'Answer', exact: true }).waitFor()
-        await says(4, 'Not started', 'Starts when you merge #' + pull)
+        await says(4, 'Not started', 'Starts after unit 3')
+      }
+      if (name === 'earlier') {
+        await list.locator('[aria-valuetext="3 of 3 units done"]').waitFor()
+        for (const title of ['Note one', 'Note three']) await list.getByText(title).first().waitFor()
       }
       await list.scrollIntoViewIfNeeded()
       await shot(part)
-    }
-    if (name === 'waits') {
-      await page.getByRole('button', { name: 'Check in', exact: true }).click()
-      const panel = page.getByRole('dialog', { name: 'Check in' })
-      await panel.getByText('PR #' + pull + ' · Ready to merge · starts unit 4').waitFor()
-      // Reached by the pointer, not covered by the card's own link.
-      await panel.getByRole('button', { name: 'Merge when ready' }).first().click({ trial: true })
-      await shot('checkin')
     }
     await page.close()
   }

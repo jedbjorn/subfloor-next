@@ -95,3 +95,46 @@ pub(crate) fn asked(role: &str) -> String {
         _ => "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. When a change is wanted, work out the smallest complete one and say which trade-off you picked.\n".into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_planner_asks_readers_without_a_go() {
+        let told = |text: String| {
+            text.contains("ask a research subagent") && text.contains("needs no go from the person")
+        };
+        assert!(told(planner()) && told(asked("PLN")));
+        for text in [
+            developer(),
+            reviewer(),
+            driver(),
+            asked("DEV"),
+            asked("REV"),
+            asked("ADM"),
+        ] {
+            assert!(!text.contains("research subagent"), "{text}");
+        }
+    }
+
+    /// The general rule comes with PLN's exception, for everyone else whole.
+    #[test]
+    fn the_rule_on_subagents_leaves_the_planner_its_readers() {
+        use crate::helpers::{direction, guidance};
+        assert_eq!(
+            guidance(false),
+            "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed. A model preference alone is not a go. Honor explicit delegation of model choice. Keep your model unless the person directs otherwise. Use delegate_subagent for a scoped assignment, including research in project records. Only DEV in an authorized Build or sprint can delegate edits, in the same candidate. Give separate files to concurrent editors. Ask and review stay read-only. Wait for each result by id, check it and integrate the work yourself. Never send credentials or private logs. Subagents cannot delegate or approve work.\n"
+        );
+        assert!(guidance(false).starts_with(direction(false)));
+        let planner = planner() + &asked("PLN") + direction(true) + &guidance(true);
+        for always in [
+            direction(false),
+            "Ask once",
+            "Keep your model",
+            "every other use",
+        ] {
+            assert!(!planner.contains(always), "{always}");
+        }
+    }
+}

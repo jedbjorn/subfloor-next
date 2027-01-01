@@ -188,20 +188,15 @@ impl Plan {
             return Some(Next::Review(attempt));
         };
         match self.after(assessment.verdict, attempt, &round.tree) {
-            After::Conclude if self.conclusion.is_none() && self.one_branch() => {
-                self.approved_next()
-            }
-            After::Conclude if self.conclusion.is_none() && self.concludes() => {
-                Some(Next::Conclude)
-            }
+            After::Conclude if self.conclusion.is_none() => self.approved_next(),
             After::Repair => Some(Next::Repair(attempt)),
             _ => Some(Next::Settle),
         }
     }
 
     /// The next unit to build where units share the sprint's checkout: one
-    /// at a time, in their planned order. With pull requests of their own
-    /// they run side by side instead (`sprint_step`).
+    /// at a time, in their planned order. With a checkout each they run side by
+    /// side instead (`sprint_step`).
     fn ready_unit(&self) -> Option<usize> {
         let mut units: Vec<_> = self.units.iter().collect();
         units.sort_by_key(|u| u.order);
@@ -486,9 +481,6 @@ impl Sprint<'_> {
             Next::Conclude => {
                 job.session = None;
                 job.inbox = None;
-                if self.plan.parallel {
-                    return self.conclude_merged(job, stop).await;
-                }
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 if !self.plan.is_merged() {
@@ -567,7 +559,7 @@ impl Sprint<'_> {
                 "The maintenance source changed."
             );
         }
-        // A unit with its own pull request starts from the default branch.
+        // A unit with its own checkout starts from the sprint's branch.
         if let Some(spec) = self.plan.plan.as_ref().filter(|_| self.plan.part.is_none()) {
             let checkout = runner::planned_checkout(job).await?;
             ensure!(
@@ -884,11 +876,7 @@ impl Sprint<'_> {
                 .await
             }
             After::Conclude if self.plan.ends_itself() => self.close(job, candidate).await,
-            After::Conclude if self.plan.one_branch() => self.after_approval(job, candidate).await,
-            After::Conclude => {
-                self.save("concluding", "REV approved. Preparing PLN closeout.", None)
-                    .await
-            }
+            After::Conclude => self.after_approval(job, candidate).await,
             After::Repair => Ok(()),
             After::Escalate => self.escalate(attempt).await,
             After::End(stage, status, message) => {
@@ -1329,6 +1317,9 @@ mod tests {
         let sprint = plan(json!({"planner":planner,"plan":spec,"rounds":[red(false)]}));
         assert_eq!(sprint.next(), Some(Next::Repair(0)));
         let sprint = plan(json!({"planner":planner,"plan":spec,"rounds":[red(true)]}));
+        assert_eq!(sprint.next(), Some(Next::Settle));
+        let sprint =
+            plan(json!({"planner":planner,"plan":spec,"stage":"concluding","rounds":[red(true)]}));
         assert_eq!(sprint.next(), Some(Next::Conclude));
     }
 }

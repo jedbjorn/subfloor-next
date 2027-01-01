@@ -69,7 +69,9 @@ impl Case {
 }
 
 async fn ask(grant: &Grant, tool: &str, args: Value) -> Reply {
-    Turn::new(grant, true).call(tool, "call", args).await
+    Turn::new(grant.clone(), true)
+        .call(tool, "call", args)
+        .await
 }
 
 async fn read(grant: &Grant, args: Value) -> Reply {
@@ -159,6 +161,8 @@ fn database_scoping() {
         a_sprint_settles_its_flags(case().await).await;
         delivered_cards_say_so(case().await).await;
         bounded_and_paged(case().await).await;
+        a_streams_context_comes_in_short_lines(case().await).await;
+        a_streams_context_comes_once_per_thread(case().await).await;
     });
 }
 
@@ -882,7 +886,7 @@ async fn flags_features_and_documents_round_trip(c: Case) {
         ]
     );
     // A read-only turn has no write tool; replays answer once.
-    let turn = Turn::new(&g, false);
+    let turn = Turn::new(g.clone(), false);
     assert!(!turn.handles(WRITE) && turn.handles(READ));
     let first = turn.call(READ, "same", json!({"kind": "flag"})).await;
     assert_eq!(turn.replay("same"), first);
@@ -1203,7 +1207,7 @@ async fn bounded_and_paged(c: Case) {
     for name in ["data-leak-audit", "ram-audit", "test-audit"] {
         let args = json!({"kind": "skill", "name": name});
         assert!(read(&g, args.clone()).await.ok);
-        assert!(!Turn::new(&g, false).call(READ, name, args).await.ok);
+        assert!(!Turn::new(g.clone(), false).call(READ, name, args).await.ok);
     }
     let opening = crate::starters::start("test-audit").unwrap().opening;
     for (role, kind, prompt, expected) in [
@@ -1224,7 +1228,7 @@ async fn bounded_and_paged(c: Case) {
         .unwrap();
         assert_eq!(skills.iter().any(|s| s == "test-audit"), expected);
     }
-    let r = Turn::new(&g, false)
+    let r = Turn::new(g.clone(), false)
         .call(READ, "list", json!({"kind": "skill"}))
         .await;
     assert!(
@@ -1247,11 +1251,373 @@ async fn bounded_and_paged(c: Case) {
     let r = read(&g, json!({"kind": "feature"})).await;
     assert!(r.ok && r.text.contains("page 1 of 3 (60 in all)"), "{r:?}");
     // No count of lookups in a turn.
-    let turn = Turn::new(&g, false);
+    let turn = Turn::new(g.clone(), false);
     for n in 0..60 {
         let r = turn
             .call(READ, &n.to_string(), json!({"kind": "stream"}))
             .await;
         assert!(r.ok, "{r:?}");
     }
+}
+
+/// A stream with decisions, related ones, features in every state and flags.
+async fn stream_seven(c: &Case) -> Uuid {
+    let p = c.project;
+    let stream: Uuid = c
+        .scalar(&format!(
+            "INSERT INTO streams(project_id,name,purpose) VALUES('{p}','Billing',E'What is\nbilled.') RETURNING id"
+        ))
+        .await;
+    c.exec(&format!(
+        "INSERT INTO streams(project_id,name) VALUES('{p}','Reports');
+         INSERT INTO features(project_id,stream_id,title,summary,status,updated_at) VALUES
+            ('{p}','{stream}','Invoices','Sends invoices. Then it waits.','next',now()-interval '1 hour'),
+            ('{p}','{stream}','Ideas',repeat('word ',80),'brainstorm',now()-interval '2 hours'),
+            ('{p}','{stream}','Dropped','','retired',now()),
+            ('{p}',NULL,'Elsewhere','','next',now());
+         INSERT INTO features(project_id,stream_id,title,status,updated_at)
+            SELECT '{p}','{stream}','Shipped '||n,'shipped',now()-n*interval '1 day' FROM generate_series(1,12) n;
+         INSERT INTO flags(project_id,stream_id,title,body,priority)
+            SELECT '{p}','{stream}','Small '||n,'','low' FROM generate_series(1,24) n;
+         INSERT INTO flags(project_id,feature_id,title,body,priority)
+            SELECT '{p}',id,'Cents are lost','','high' FROM features WHERE title='Invoices';
+         INSERT INTO flags(project_id,stream_id,title,body,resolved) VALUES('{p}','{stream}','Settled','',true);
+         INSERT INTO decisions(project_id,author,accepted_by,body,status,stream_id,made_on,memory,created_at)
+            SELECT '{p}','{ADMIN}','{ADMIN}','Prices in euros','active','{stream}',id,true,now() FROM features WHERE title='Invoices';
+         INSERT INTO decisions(project_id,author,accepted_by,body,status,stream_id,created_at) VALUES
+            ('{p}','{ADMIN}','{ADMIN}',E'An older record\n'||repeat('LONG ',400),'active','{stream}',now()-interval '1 day'),
+            ('{p}','{MEMBER}','{MEMBER}','What a teammate decided','active','{stream}',now());
+         INSERT INTO decisions(project_id,author,accepted_by,body,status,memory) VALUES
+            ('{p}','{ADMIN}','{ADMIN}','For the whole project','active',true);
+         INSERT INTO decisions(project_id,author,accepted_by,body,status,stream_id,memory)
+            SELECT '{p}','{ADMIN}','{ADMIN}','Related '||n,'active',s.id,true
+            FROM streams s,generate_series(1,12) n WHERE s.name='Reports';
+         INSERT INTO decision_related(decision_id,stream_id,score,set_by)
+            SELECT id,'{stream}',split_part(body,' ',2)::int/20.0,'engine' FROM decisions WHERE body LIKE 'Related %';
+         INSERT INTO preferences(login,body) VALUES('{ADMIN}','A private habit');"
+    ))
+    .await;
+    stream
+}
+
+/// Every list is there in short lines, with counts where a limit cuts, for
+/// the caller and nobody else.
+async fn a_streams_context_comes_in_short_lines(c: Case) {
+    let stream = stream_seven(&c).await;
+    let number = async |kind: &str, title: &str| -> i32 {
+        let (table, name) = match kind {
+            "decision" => ("decisions", "decision_title(body)"),
+            kind => (if kind == "flag" { "flags" } else { "features" }, "title"),
+        };
+        c.scalar(&format!(
+            "SELECT number FROM {kind}_numbers JOIN {table} ON id={kind}_id WHERE {name}='{title}'"
+        ))
+        .await
+    };
+    let admin = c.grant(ADMIN, c.project, "PLN").await;
+    let one = json!({"kind":"context","number":1});
+    let r = read(&admin, one.clone()).await;
+    assert!(r.ok && r.text.len() <= MAX_TEXT, "{}", r.text);
+    let day: String = c
+        .scalar("SELECT to_char(now() AT TIME ZONE 'UTC','FMDD FMMonth YYYY')")
+        .await;
+    let invoices = number("feature", "Invoices").await;
+    let (euros, record) = (
+        number("decision", "Prices in euros").await,
+        number("decision", "An older record").await,
+    );
+    let related = number("decision", "Related 12").await;
+    let start = format!(
+        "{}Stream #1 · Billing: What is billed.
+Read {day}. This chat has it now. Changes come as a note; read one item with its kind and number.
+
+Stream decisions (yours, 2):
+- Decision #{euros} · Prices in euros · from Feature #{invoices}
+- Decision #{record} · An older record
+
+Related decisions (10 of 12):
+- Decision #{related} · Related 12 · from Stream #2
+",
+        read::HEAD
+    );
+    assert!(r.text.starts_with(&start), "{}\n\n{start}", r.text);
+    let features = format!(
+        "
+Teammates: 1 decision in this stream. Read them with kind stream, number 1.
+
+Features (2 open, 10 of 12 shipped, 1 retired):
+- Feature #{invoices} · Invoices · next · Sends invoices.
+- Feature #{} · Ideas · brainstorm · {}word…
+- Feature #{} · Shipped 1 · shipped
+",
+        number("feature", "Ideas").await,
+        "word ".repeat(31),
+        number("feature", "Shipped 1").await
+    );
+    assert!(r.text.contains(&features), "{}\n\n{features}", r.text);
+    let flags = format!(
+        "
+Open flags (20 of 25):
+- Flag #{} · Cents are lost · high priority · Feature #{invoices}
+- Flag #",
+        number("flag", "Cents are lost").await
+    );
+    assert!(r.text.contains(&flags), "{}\n\n{flags}", r.text);
+    for absent in [
+        "LONG",
+        "teammate decided",
+        "whole project",
+        "private habit",
+        "Dropped",
+        "Elsewhere",
+        "Settled",
+        "Related 2 ",
+        "Shipped 11",
+    ] {
+        assert!(!r.text.contains(absent), "{absent}: {}", r.text);
+    }
+
+    // The member's own, and the others' as a count.
+    let member = c.grant(MEMBER, c.project, "DEV").await;
+    let r = read(&member, one.clone()).await;
+    assert!(
+        r.text.contains("(yours, 1):\n- Decision #")
+            && r.text.contains("What a teammate decided")
+            && r.text.contains("Teammates: 2 decisions in this stream.")
+            && !r.text.contains("euros")
+            && !r.text.contains("older record")
+            && !r.text.contains("Related"),
+        "{}",
+        r.text
+    );
+
+    // The card's stream needs no number, and its decisions are in the
+    // session's start. A chat without a card names the stream.
+    let mut carded = c.grant(ADMIN, c.project, "DEV").await;
+    carded.feature = Some(
+        c.scalar("SELECT id FROM features WHERE title='Invoices'")
+            .await,
+    );
+    let r = read(&carded, json!({"kind":"context"})).await;
+    assert!(
+        r.ok && r.text.contains(
+            "\n\nThis session has this stream's decisions from its start.\n\nFeatures (2 open"
+        ) && !r.text.contains("euros")
+            && !r.text.contains("Teammates"),
+        "{}",
+        r.text
+    );
+    let plain = c.grant(ADMIN, c.project, "DEV").await;
+    let r = read(&plain, json!({"kind":"context"})).await;
+    assert!(!r.ok && r.text == context::NO_CARD, "{}", r.text);
+    let r = read(&plain, json!({"kind":"context","number":9})).await;
+    assert!(
+        !r.ok && r.text == "No stream numbered 9 in this project.",
+        "{}",
+        r.text
+    );
+    // Another project's chat has no such stream, and a removed member none at all.
+    let r = read(&c.grant(ADMIN, c.other, "DEV").await, one.clone()).await;
+    assert!(!r.ok && !r.text.contains("Billing"), "{}", r.text);
+    c.exec(&format!(
+        "DELETE FROM members WHERE login='{MEMBER}' AND project_id='{}'",
+        c.project
+    ))
+    .await;
+    let r = read(&c.grant(MEMBER, c.project, "DEV").await, one.clone()).await;
+    assert!(
+        !r.ok && r.text == "Project access was removed.",
+        "{}",
+        r.text
+    );
+
+    // More than one answer holds: whole lines go and the counts say so.
+    c.exec(&format!(
+        "INSERT INTO features(project_id,stream_id,title,summary,status)
+            SELECT '{}','{stream}','Open '||n||repeat(' wide',30),repeat('x',400),'next' FROM generate_series(1,90) n",
+        c.project
+    ))
+    .await;
+    let r = read(&plain, one).await;
+    assert!(
+        r.ok && r.text.len() <= MAX_TEXT && !r.text.contains("Shortened"),
+        "{}",
+        r.text
+    );
+    assert!(
+        r.text.contains("(yours, 2):")
+            && r.text.contains(" of 92 open, 0 of 12 shipped, 1 retired):"),
+        "{}",
+        r.text
+    );
+}
+
+/// The row is the count: for the chat in all its sessions, for a step with
+/// the repair that goes on in its session, and for a subagent.
+async fn a_streams_context_comes_once_per_thread(c: Case) {
+    stream_seven(&c).await;
+    let one = || json!({"kind":"context","number":1});
+    let day: String = c
+        .scalar("SELECT to_char(now() AT TIME ZONE 'UTC','FMDD FMMonth YYYY')")
+        .await;
+    let had = format!(
+        "This chat already has the context of Stream #1, read on {day}. Changes come as a note. Read one item with its kind and number."
+    );
+    let full = |r: &Reply| r.ok && r.text.contains("Open flags (");
+
+    // Two at once in one chat.
+    let g = c.grant(ADMIN, c.project, "PLN").await;
+    let (a, b) = tokio::join!(read(&g, one()), read(&g, one()));
+    assert!(a.ok && b.ok);
+    let (packet, sentence) = if full(&a) { (a, b) } else { (b, a) };
+    assert!(full(&packet), "{}", packet.text);
+    assert_eq!(sentence.text, had);
+    assert_eq!(read(&g, one()).await.text, had);
+    assert_eq!(
+        c.scalar::<i64>("SELECT count(*) FROM stream_contexts")
+            .await,
+        1
+    );
+    // Another stream is another count.
+    assert!(full(&read(&g, json!({"kind":"context","number":2})).await));
+    // A later turn of the chat, in another session, has it too.
+    let chat: Uuid = c
+        .scalar(&format!(
+            "SELECT conversation_id FROM runs WHERE id='{}'",
+            g.run
+        ))
+        .await;
+    c.exec("UPDATE runs SET status='complete'").await;
+    let later: Uuid = c
+        .scalar(&format!(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify) VALUES('{chat}','ask','more','true','true') RETURNING id"
+        ))
+        .await;
+    let fresh = Grant {
+        run: later,
+        launch: Uuid::new_v4(),
+        ..g.clone()
+    };
+    assert_eq!(read(&fresh, one()).await.text, had);
+    // Every kind of turn has the kind, on every harness.
+    for provider in ["codex", "claude", "opencode"] {
+        for kind in ["ask", "build", "sprint", "review"] {
+            let lead = crate::models::Lead {
+                provider: provider.into(),
+                model: None,
+                effort: None,
+            };
+            let job = Job {
+                records: Some(g.clone()),
+                ..Job::bare(
+                    ("codex".as_ref(), "claude".as_ref()),
+                    kind,
+                    &lead,
+                    String::new(),
+                )
+            };
+            let (grant, write) = offered(&job).unwrap();
+            let kinds =
+                Turn::new(grant, write).specs()[0].schema["properties"]["kind"]["enum"].clone();
+            assert!(
+                kinds.as_array().unwrap().contains(&json!("context")),
+                "{provider} {kind}"
+            );
+        }
+    }
+    assert!(GUIDANCE.contains(context_guidance!()) && READ_GUIDANCE.contains(context_guidance!()));
+    // A subagent of it has not, and its lists are not the chat's.
+    let helper = Grant {
+        launch: Uuid::new_v4(),
+        ..g.read_only()
+    };
+    assert!(full(&read(&helper, one()).await));
+    assert_eq!(read(&helper, one()).await.text, had);
+
+    // Reviewed work: DEV builds in the chat's session, REV reads for itself
+    // and a repair goes on in the session of the step that began it.
+    let work = c.grant(ADMIN, c.project, "DEV").await;
+    c.exec(&format!(
+        "UPDATE runs SET kind='build',status='running',delivery='{{}}' WHERE id='{}'",
+        work.run
+    ))
+    .await;
+    let step = async |step: &str, session: Option<Uuid>, before: Option<Uuid>| {
+        c.exec(&format!(
+            "UPDATE runs SET status='complete' WHERE parent_run='{}' AND status='running'",
+            work.run
+        ))
+        .await;
+        let id: Uuid = c
+            .scalar(&format!(
+                "INSERT INTO runs(parent_run,kind,step,prompt,dev,verify,status,created_at)
+                 VALUES('{}','step','{step}','','','','running',clock_timestamp()) RETURNING id",
+                work.run
+            ))
+            .await;
+        let turn = Grant {
+            step: step == "review",
+            session: before,
+            launch: Uuid::new_v4(),
+            ..work.clone()
+        };
+        let reply = read(&turn, one()).await;
+        assert_eq!(read(&turn, one()).await.text, had, "{step}");
+        if let Some(session) = session {
+            c.exec(&format!(
+                "UPDATE runs SET session_id='{session}' WHERE id='{id}'"
+            ))
+            .await;
+        }
+        (id, full(&reply))
+    };
+    let (dev, fixer) = (Uuid::new_v4(), Uuid::new_v4());
+    let work_chat: Uuid = c
+        .scalar(&format!(
+            "SELECT conversation_id FROM runs WHERE id='{}'",
+            work.run
+        ))
+        .await;
+    assert!(step("develop", Some(dev), None).await.1);
+    assert_eq!(
+        c.scalar::<i64>(&format!(
+            "SELECT count(*) FROM stream_contexts WHERE thread='{work_chat}'"
+        ))
+        .await,
+        1
+    );
+    assert!(step("review", Some(Uuid::new_v4()), None).await.1);
+    assert!(!step("repair", Some(dev), Some(dev)).await.1);
+    // One that started fresh reads, and the next one in its session has it.
+    assert!(step("repair", Some(fixer), None).await.1);
+    let (again, read_again) = step("repair", Some(fixer), Some(fixer)).await;
+    assert!(!read_again);
+    // A step that starts over in a new session lost what the first had read.
+    let over = |session| Grant {
+        session,
+        launch: Uuid::new_v4(),
+        ..work.clone()
+    };
+    c.exec(&format!(
+        "UPDATE runs SET session_id=NULL WHERE id='{again}'"
+    ))
+    .await;
+    assert!(full(&read(&over(None), one()).await));
+    assert!(full(&read(&over(None), one()).await));
+    // A unit in a new session began with the chat's own start, which has it.
+    assert!(!step("unit", None, None).await.1);
+
+    // The rows go with the chat.
+    c.exec(&format!(
+        "DELETE FROM runs WHERE parent_run='{0}'; DELETE FROM runs WHERE id='{0}'; DELETE FROM conversations WHERE id='{work_chat}'",
+        work.run
+    ))
+    .await;
+    assert_eq!(
+        c.scalar::<i64>(&format!(
+            "SELECT count(*) FROM stream_contexts WHERE conversation_id='{work_chat}'"
+        ))
+        .await,
+        0
+    );
 }

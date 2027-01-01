@@ -201,8 +201,6 @@ A unit that is stuck or waits for you holds up only the units that need it. **Go
 
 With every unit on the branch, the whole gets one check, one review of how the units fit, one draft PR and one full CI run.
 
-Sprints that were running when this arrived finish the way they started: one PR per unit, or without GitHub one unit after another.
-
 #### Tested once, reviewed once
 
 DEV runs the tests its change touches, the host runs the saved check once per finished candidate, and REV reads the change. Then it merges. A repair is rechecked for the repair only. A tree that did not change keeps the result of its check, and REV judges only what is new, such as DEV's reply to a finding. All tests run once, before a release.

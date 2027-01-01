@@ -150,8 +150,7 @@ def exercise(h):
     delivery["exercise"](root,project,request,wait_for,await_input,update,sql)
     roles["exercise"](root,project,request,update,sql)
     helpers["exercise"](root,project,request,wait_for)
-    # One unit after another: a sprint from before the sprint branch.
-    h.earlier_flow()
+    h.one_checkout(project["id"])  # One unit after another.
     units["exercise"](root,project,request,wait_for,await_input,update,sql)
 
 

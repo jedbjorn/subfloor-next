@@ -224,21 +224,15 @@ pub(crate) async fn leave_out(
     id: Uuid,
     unit: i32,
 ) -> Api<(Vec<i32>, Vec<Uuid>)> {
-    let rows = sqlx::query_as::<_, (i32, Vec<i32>, bool, bool, Option<Uuid>, bool)>(
-        "SELECT w.unit,w.requires,w.state='done' OR w.landed IS NOT NULL,w.kind='build' AND NOT w.skipped,w.unit_run,
-            coalesce(s.delivery->>'flow','')='2'
-         FROM work_items w JOIN runs s ON s.id=w.run_id WHERE w.run_id=$1 ORDER BY w.unit FOR UPDATE OF w",
+    let rows = sqlx::query_as::<_, (i32, Vec<i32>, bool, bool, Option<Uuid>)>(
+        "SELECT w.unit,w.requires,w.state='done' OR w.landed IS NOT NULL,w.kind='build' AND NOT w.skipped,w.unit_run
+         FROM work_items w WHERE w.run_id=$1 ORDER BY w.unit FOR UPDATE OF w",
     )
     .bind(id)
     .fetch_all(&mut **tx)
     .await?;
     if !rows.iter().any(|r| r.0 == unit && !r.2) {
         return Err(conflict("That unit is done or not in this sprint."));
-    }
-    if rows.iter().any(|r| !r.5) {
-        return Err(conflict(
-            "This sprint has a pull request per unit. Cancel it to leave the rest out.",
-        ));
     }
     let needs: Vec<_> = rows.iter().map(|r| (r.0, r.1.as_slice())).collect();
     let out = with_what_needs(&needs, unit);
@@ -514,7 +508,7 @@ pub(super) async fn tell(
             tx.commit().await?;
             app.changed_in(What::project(to.project).on(About::Queue));
             crate::scheduler::wake();
-            Ok("DEV goes on with it in its chat. Its merge waits for your own word.")
+            Ok("DEV goes on with it in its chat.")
         }
         _ => Err(conflict("Reply in its chat.")),
     }

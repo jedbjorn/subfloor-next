@@ -1,4 +1,4 @@
-//! The default branch moved under a unit whose pull request is approved and
+//! The default branch moved under work whose pull request is approved and
 //! still open. The host merges the two (`runner::merged_onto`) and queues the
 //! same work again: its first step moves the worktree. The check that passed
 //! and REV's approval stand when no file was changed on both sides; otherwise
@@ -371,9 +371,9 @@ pub(crate) enum Follow {
     Stuck,
 }
 
-/// The default branch is at `base` now. Queue the unit's work again when its
-/// approved pull request has to follow. `always`: also when nothing overlaps,
-/// because the units of one sprint are built without sight of each other.
+/// The default branch is at `base` now. Queue the work again when its approved
+/// pull request has to follow. `always`: also when nothing overlaps, because
+/// GitHub wants the branch current.
 pub(crate) async fn follow(
     app: &App,
     id: Uuid,

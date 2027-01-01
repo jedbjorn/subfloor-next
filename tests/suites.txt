@@ -103,6 +103,7 @@ role-handoff-ui
 specs-ui
 work-labels
 maintenance
+stream-context
 evidence
 evidence-ui
 outputs

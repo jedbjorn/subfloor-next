@@ -4,9 +4,6 @@
 //! record says about that: which sprints work this way and the plan a unit
 //! starts with. `crate::conductor::parallel` launches and follows them, and
 //! `branch` says how they become one candidate.
-//!
-//! A sprint planned before `branch` has a pull request per unit and concludes
-//! on the merged default branch (`conclude_merged`).
 use super::*;
 use units::State;
 
@@ -28,14 +25,11 @@ pub(crate) struct Part {
     local: bool,
 }
 
-const LOCAL: &str = "One unit of a sprint. Do and judge this unit only, in whichever files it needs: the spec covers the whole sprint, and other units build the rest. Approved units land on the sprint branch, which must keep working with this one on it. The whole is checked, reviewed and merged once, at the end.";
-const UNIT: &str = "One unit of a sprint, with its own pull request. Do and judge this unit only, in whichever files it needs: the spec covers the whole sprint, and the other units have pull requests of their own. The default branch must keep working with this one merged.";
-
+const NOTE: &str = "One unit of a sprint. Do and judge this unit only, in whichever files it needs: the spec covers the whole sprint, and other units build the rest. Approved units land on the sprint branch, which must keep working with this one on it. The whole is checked, reviewed and merged once, at the end.";
 impl Part {
     pub(super) fn describe(&self) -> Value {
-        let note = if self.local { LOCAL } else { UNIT };
         let mut unit =
-            json!({"unit":self.unit,"of":self.of,"note":note,"prior_unit_results":self.results});
+            json!({"unit":self.unit,"of":self.of,"note":NOTE,"prior_unit_results":self.results});
         if let Some(task) = &self.task {
             unit["task"] = json!(task);
         }
@@ -74,13 +68,9 @@ impl Plan {
         self.part.as_ref().is_some_and(|p| p.local)
     }
 
-    /// The step the sprint's own run takes next: a report that is ready, or
-    /// the conclusion once every unit is on the default branch. None while
-    /// it waits for its units.
+    /// The step the sprint's own run takes next while its units build: a
+    /// report that is ready. None while it waits for them.
     pub(super) fn sprint_step(&self) -> Option<Next> {
-        if self.merged.is_some() {
-            return self.conclusion.is_none().then_some(Next::Conclude);
-        }
         let mut reports: Vec<_> = self
             .units
             .iter()
@@ -116,7 +106,7 @@ impl Plan {
             of: self.units.len(),
             task: None,
             results,
-            local: self.one_branch(),
+            local: true,
         });
         plan.without_planner();
         plan.max_units = 1;
@@ -152,99 +142,20 @@ impl Plan {
         self.plan = before.plan;
         self.without_planner();
     }
-
-    /// Every unit is on the default branch, at this commit.
-    pub(crate) fn all_merged(&mut self, commit: &str) {
-        self.merged = Some(commit.to_owned());
-    }
-
-    /// Back to one unit after another in the sprint's own checkout.
-    pub(crate) fn one_by_one(&mut self) {
-        self.parallel = false;
-    }
 }
 
 impl Sprint<'_> {
-    /// Units can run side by side here. Work from before the sprint branch
-    /// also needs what a pull request per unit does: GitHub, drafts, and no
-    /// edits in the sprint's chat that are not on the default branch.
-    pub(super) async fn can_split(&self, initial: &Outcome) -> Result<bool> {
-        if self.plan.one_branch() {
-            return Ok(self.plan.max_units > 1
-                && sqlx::query_scalar::<_, bool>(
-                    "SELECT p.mode<>'solo' FROM runs r JOIN conversations c ON c.id=r.conversation_id
-                     JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
-                )
-                .bind(self.id)
-                .fetch_one(&self.app.db)
-                .await?);
-        }
+    /// Whether units can run side by side here. In a Solo project they go one
+    /// after another.
+    pub(super) async fn can_split(&self) -> Result<bool> {
         Ok(self.plan.max_units > 1
-            && initial.diff.is_empty()
             && sqlx::query_scalar::<_, bool>(
-                "SELECT p.mode<>'solo' AND draft_prs_on(p.draft_prs) AND EXISTS(
-                     SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')
-                 FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                "SELECT p.mode<>'solo' FROM runs r JOIN conversations c ON c.id=r.conversation_id
                  JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
             )
             .bind(self.id)
             .fetch_one(&self.app.db)
             .await?)
-    }
-
-    /// PLN concludes on the merged default branch. The sprint's worktree is
-    /// there already (`conductor::parallel`), its base where PLN planned.
-    pub(super) async fn conclude_merged(
-        &mut self,
-        job: &mut Job,
-        stop: &mut watch::Receiver<bool>,
-    ) -> Result<()> {
-        self.save(
-            "concluding",
-            "Every unit is merged. Preparing PLN closeout.",
-            None,
-        )
-        .await?;
-        let candidate = runner::merged_checkout(job).await?;
-        let units: Vec<Value> = sqlx::query_scalar(
-            "SELECT jsonb_strip_nulls(jsonb_build_object('unit',w.unit,'title',w.title,'pull_request',p.number,
-                'review_rounds',jsonb_array_length(r.delivery->'rounds'),'check',r.delivery#>'{rounds,-1,check}',
-                'verdict',r.delivery#>'{rounds,-1,verdict}','evidence',r.delivery#>'{rounds,-1,evidence}'))
-             FROM work_items w JOIN runs r ON r.id=w.unit_run LEFT JOIN pull_requests p ON p.run_id=r.id
-             WHERE w.run_id=$1 ORDER BY w.position",
-        )
-        .bind(self.id)
-        .fetch_all(&self.app.db)
-        .await?;
-        let (_, route_reason) = self.planner(job).await?;
-        let closing = self
-            .conclusion_prompt(
-                job,
-                &format!(
-                    "REV approved every unit in its own pull request and all are merged. candidate/ is the default branch with them, changes.patch what changed there since base {}, other people's merges included. Judge the whole against the assignment and say in the summary what it still lacks. An investigation report is a private observation: never copy it into shared project material.",
-                    candidate.base
-                ),
-                "",
-                &format!("Units as reviewed: {}", json!(units)),
-            )
-            .await?;
-        self.begin(job, "PLN", None, "conclude", 0, route_reason.as_deref())
-            .await?;
-        self.publish_conclusion(
-            job,
-            &candidate,
-            None,
-            closing,
-            route_reason,
-            stop,
-            "Every unit is merged. PLN concluded the sprint and saved the spec and documentation.",
-        )
-        .await?;
-        if self.plan.conclusion.is_none() {
-            return Ok(());
-        }
-        // What the chat builds next is measured from here.
-        runner::settle_base(&job.worktree).await
     }
 }
 
@@ -312,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sprint_reports_waits_and_concludes_on_the_merge() {
+    fn the_sprint_reports_and_waits_for_its_units() {
         let waiting = sprint(
             json!([
                 unit(1, "build", "active", &[]),
@@ -333,18 +244,16 @@ mod tests {
             unit(1, "build", "done", &[]),
             unit(2, "build", "done", &[1])
         ]);
-        assert_eq!(sprint(units.clone(), json!({})).next(), None);
-        let merged = sprint(units, json!({"merged":"abc"}));
-        assert_eq!(merged.next(), Some(Next::Conclude));
-        // A sprint from before this change goes on one unit after another.
-        let old = sprint(
+        assert_eq!(sprint(units, json!({})).next(), None);
+        // Without that they go one after another.
+        let turns = sprint(
             json!([
                 unit(1, "build", "done", &[]),
                 unit(2, "build", "pending", &[])
             ]),
             json!({"parallel":false}),
         );
-        assert_eq!(old.next(), Some(Next::Unit(2)));
+        assert_eq!(turns.next(), Some(Next::Unit(2)));
     }
 
     #[test]

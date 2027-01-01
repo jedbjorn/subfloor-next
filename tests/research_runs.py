@@ -326,6 +326,7 @@ def exercise(h, api, home, fakes, project, fresh):
 
     claude(h, api, fakes, project)
     opencode(h, api, fakes, project)
+    readers(h, api, project)
 
 
 def lead_tools(h, api, home, project):
@@ -823,3 +824,63 @@ def opencode(h, api, fakes, project):
     print("✓ Client-mode OpenCode research: offline, only the daemon's tools over the key proxy's research "
           "route with a per-run token; tokenless and cross-kind requests refused; no fallback to native",
           flush=True)
+
+
+def readers(h, api, project):
+    """A planner asks about the code without a go or a model: its person's research route answers."""
+    from opencode import DEV
+    path = f"projects/{project['id']}"
+    mine = next(p for p in api("state")["projects"] if p["id"] == project["id"])
+    api(path, {**mine, "mode": "small"})
+    opus = {"provider": "claude", "model": "opus", "workload": "medium"}
+    codex = {"provider": "codex", "model": "gpt-6.3-astra", "workload": "medium"}
+
+    def route(lead):
+        api("research/leads", {"choice": lead and {"lead": lead}}, method="PUT")
+
+    def ask(how, selection=opus, role="PLN"):
+        """The receipts of one turn, and what its subagent brought."""
+        row = h.wait_for(api(path + "/runs", {"kind": "ask", "role": role, "prompt": f"READER {how} please",
+                                              "selection": selection}), "complete")
+        assert (row["provider"], row["model"]) == (selection["provider"], selection["model"]), row
+        calls = (row.get("mixed_helpers") or {}).get("calls", [])
+        assert how == "limit" or all(c["status"] == "complete" and c["input_tokens"] for c in calls), calls
+        return [(c["provider"], c["model"]) for c in calls], row["answer"].split(" READ ", 1)[1]
+
+    flash, sonnet = ("opencode", "deepseek/deepseek-flash"), ("claude", "sonnet")
+    route(None)
+    for lead in (opus, codex, DEV):
+        calls, text = ask("plain", lead)
+        assert calls == [flash] and "deepseek-flash" in text, (calls, text)
+    calls, text = ask("long")
+    assert calls == [flash] and 6144 < int(text.rsplit('"', 1)[1].split()[0]) < 6600, text
+    calls, text = ask("limit")
+    assert calls == [flash] and text.startswith('"OpenCode hit a usage limit'), (calls, text)
+    print("✓ A planner's question about the code runs on the research route, not on its own model, on every harness."
+          " A cited place that does not exist is named, a long answer cut.", flush=True)
+
+    route("sonnet")
+    assert ask("plain")[0] == [sonnet]
+    assert ask("named")[0] == [("codex", "gpt-6.1-sol")]
+    # No other role has it: without a model it is the asking model, as before.
+    for role in ("DEV", "REV"):
+        assert ask("plain", codex, role)[0] == [("codex", "gpt-6.3-astra")]
+    route("flash")
+    h.sql("UPDATE vault_entries SET check_status='rejected' WHERE kind='deepseek'")
+    calls, text = ask("plain")
+    assert not calls and text.startswith('"The provider rejected the DeepSeek or Ollama Cloud key. No subagent started.'), text
+    h.sql("UPDATE vault_entries SET check_status=NULL WHERE kind='deepseek'")
+    print("✓ The person's own pick is used alone, a named model as named. A route that cannot run says why and starts"
+          " nothing.", flush=True)
+
+    sprint = api(path + "/runs", {"kind": "sprint", "prompt": "Fix addition. READER plain", "selection": codex,
+                                  "reviewer": codex, "planner": opus})
+    def planned():
+        row = next(r for r in api("state?conversation=" + sprint["conversation_id"])["runs"] if r["id"] == sprint["id"])
+        return row["delivery"].get("plan") and (row.get("mixed_helpers") or {}).get("calls")
+    call, = until(planned, "the plan", timeout=60)
+    assert (call["provider"], call["model"], call["status"]) == (*flash, "complete"), call
+    api("runs/" + sprint["id"] + "/cancel", {})
+    h.wait_for(sprint, "cancelled")
+    route(None)
+    print("✓ PLN asks in a sprint's planning step too, and its places are looked up in the candidate.", flush=True)

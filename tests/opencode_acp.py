@@ -755,8 +755,10 @@ if "shell" in posture:
     assert posture == FILES | WORK | ({"edit"} & posture) | ({"doom_loop"} & posture), posture
     assert asked == (set() if commands.endswith("full") else {"doom_loop"}), asked
     assert config["websearch"] == {"provider": "exa"}
-    # A review's folder also holds a copy of its own to run things in.
-    assert os.access(".", os.W_OK) is (not closing and (reviewing or "edit" in posture))
+    # A review's folder also holds a copy of its own to run things in. A subagent of such a
+    # step sees the same folder and writes nothing.
+    helping = reviewing and not closing and not os.access(".", os.W_OK)
+    assert os.access(".", os.W_OK) is (not closing and not helping and (reviewing or "edit" in posture))
     shell = subprocess.run([config["shell"], "-c", "env"], capture_output=True, text=True, check=True).stdout
     assert not [l for l in shell.splitlines() if l.startswith(("SF_PROXY", "SF_TOOLS", "OPENCODE_", "XDG_CONFIG", "XDG_DATA"))], shell
 else:
@@ -1013,6 +1015,9 @@ while True:
     if "CONSULT " in request:
         import fixture_helpers
         lead_extra += fixture_helpers.consult(request, lead_call)
+    if "READER " in request and "Role " in prompt[:20]:
+        import fixture_helpers
+        lead_extra += fixture_helpers.reader(request, prompt, lead_call)
     lead_extra += fixture_questions.lead(request, prompt, lead_call)
     limit_seat = "REV" if reviewing else "DEV" if "edit" in allowed else "PLN"
     if f"LIMIT_{limit_seat}_OPENCODE" in prompt:
@@ -1020,7 +1025,10 @@ while True:
                                     "data": {"service": "session", "errorName": "provider.rate-limit",
                                              "status": 429, "retryAfterMs": 3600000}})
         sys.exit(0)
-    if prompt.startswith(("Subfloor. You advise another agent", "Subfloor. You are an attacker", "The agent asks on:")):
+    if commands != "readonly" and helping:
+        assert prompt.startswith("Subfloor. You are a read-only research subagent."), prompt[:80]
+    if prompt.startswith(("Subfloor. You advise another agent", "Subfloor. You are an attacker",
+                          "Subfloor. You are a read-only research subagent.", "The agent asks on:")):
         import fixture_helpers
         answer = fixture_helpers.advice(prompt, resumed)
     elif reviewing:

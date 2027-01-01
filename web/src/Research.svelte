@@ -145,7 +145,7 @@
         </fieldset>
       {/if}
     </div>
-    <p class="small dim">{pick.lead ? 'Research uses only this lead.' : 'Automatic uses the first lead that can run now.'}</p>
+    <p class="small dim">{pick.lead ? 'Research uses only this lead.' : 'Automatic uses the first lead that can run now.'} It also reads code for planners.</p>
     <ul class="leads" aria-label="Research leads">
       {#each leads.leads as lead (lead.id)}
         <li class="row">

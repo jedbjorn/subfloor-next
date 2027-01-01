@@ -536,8 +536,7 @@ pub(crate) async fn sprint_set(
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE pull_requests SET merge_next_at=now() WHERE state='open' AND run_id IN (
-                SELECT $1 UNION ALL SELECT id FROM runs WHERE sprint_run=$1 AND sprint_launched)",
+            "UPDATE pull_requests SET merge_next_at=now() WHERE state='open' AND run_id=$1",
         )
         .bind(run)
         .execute(&mut *tx)
@@ -1040,12 +1039,6 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         }
         Err(_) => return Ok(wait(app, &row, Some(Wait::Github), None).await?),
     }
-    // Another unit was merged since this one last saw the default branch:
-    // the sprint looks at that first, and asks for this merge again.
-    if crate::conductor::parallel::looks_first(&app.db, row.id).await? {
-        crate::conductor::parallel::wake();
-        return Ok(wait(app, &row, Some(Wait::Behind), None).await?);
-    }
     // A word given for the whole sprint does not cover what the person said
     // since: REV sees it first (`conductor::merging`).
     if grant.standing && unread(&app.db, row.run).await? {
@@ -1539,13 +1532,10 @@ pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> 
                 'url','https://github.com/'||p.repository||'/pull/'||p.number,
                 'conversation_id',c.id,'since',run_ms(coalesce(p.merge_checked_at,r.finished_at,p.updated_at)))
                 ||CASE WHEN p.merge_wait IN ('approval','blocked') THEN jsonb_build_object('wait',p.merge_wait)
-                  ELSE jsonb_build_object('wait','yours','why',CASE WHEN p.merge_wait IN ('overlaps','answered') THEN p.merge_wait END,'unit',u.unit,'starts',(
-                    SELECT coalesce(jsonb_agg(n.unit ORDER BY n.position),'[]') FROM work_items n
-                    WHERE n.run_id=u.run_id AND n.state='pending' AND u.unit=ANY(n.requires))) END
+                  ELSE jsonb_build_object('wait','yours','why',CASE WHEN p.merge_wait IN ('overlaps','answered') THEN p.merge_wait END) END
                 ORDER BY coalesce(p.merge_checked_at,r.finished_at,p.updated_at) DESC),'[]')
          FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
          JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
-         LEFT JOIN work_items u ON u.unit_run=r.id
          WHERE p.run_id IN (SELECT run_id FROM waiting_you WHERE login=$1 AND kind='merge') AND p.state='open'",
     )
     .bind(login)

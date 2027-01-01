@@ -15,13 +15,13 @@
   import SkipUnit from './SkipUnit.svelte'
 
   // The units of a sprint side by side: who builds each, where it is and what it waits for. An
-  // approved unit lands on the sprint branch; in a sprint from before it, each has its own pull
-  // request, and a merge that only the person can allow is right here.
+  // approved unit lands on the sprint branch. In a finished sprint from before it each had its own
+  // pull request, which shows here, with its merge while it is open.
   let { run }: { run: Run } = $props()
   let units = $derived(run.unit_runs ?? [])
   let done = $derived(units.filter(u => u.state === 'done' && !u.left_out).length)
   let branch = $derived(run.delivery?.flow === 2)
-  let building = $derived(branch && !!run.delivery?.parallel && (active(run.status) || run.status === 'blocked'))
+  let building = $derived(!!run.delivery?.parallel && (active(run.status) || run.status === 'blocked'))
 </script>
 
 <div class="unit-runs">

@@ -11,6 +11,8 @@ import uuid
 FIRST = "Subfloor. You advise another agent on one question."
 ATTACK = "Subfloor. You are an attacker in an audit the owner of this app asked for."
 ON = "The agent asks on:\n"
+READER = "Subfloor. You are a read-only research subagent."
+READERS = "To learn something about the code, ask a research subagent: one question, read access, no model."
 
 
 def asked(prompt):
@@ -39,6 +41,8 @@ def small(prompt, pictures):
 
 def advice(prompt, resumed):
     """A helper's turn: a read-only Ask of its own in the asking agent's checkout."""
+    if prompt.startswith(READER):
+        return reads(prompt)
     assert resumed is prompt.startswith(ON), prompt[:80]
     assert all(value not in prompt for value in (
         "MIXED-", "operator-only", "Conversation history", "Agreed requirements",
@@ -77,6 +81,11 @@ def number(text):
 DIRECTION = "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed."
 
 
+ONLY = DIRECTION.split(" Ask once")[0]
+# The same for PLN, who may ask about the code without a go.
+EXCEPT = "Except to ask about the code, u" + ONLY[1:]
+
+
 def worker(readonly, names):
     assert readonly and "project_records" in names, names
     assert not set(names).intersection({"delegate_subagent", "consult_helper", "research", "sf_question",
@@ -90,10 +99,48 @@ def worker(readonly, names):
     return "private-reply from the subagent"
 
 
+def reads(prompt):
+    """A planner's reader: one place that is there and one that is not."""
+    assert "conclusion first" in prompt and "path:line" in prompt and "under 6 KiB" in prompt
+    assert prompt.endswith("Question:\nprivate-question How does add work?" + " long" * ("long" in prompt))
+    return "It subtracts (`calculator.py:2`). Its tests are in tests/gone.py:7." + " And so on." * 900 * ("long" in prompt)
+
+
+def reader(request, prompt, call):
+    """READER <how>: what a question about the code without a go brings each seat."""
+    how = request.split("READER ", 1)[1].split()[0]
+    chat = "Task type ask" in prompt[:80]
+    planner = prompt.startswith(("Subfloor. Role PLN. Task type ask", "Subfloor. Role PLN. Planning."))
+    if not planner and not chat:
+        return ""
+    assert (READERS in prompt) is planner, prompt[:80]
+    # Nothing in the whole text takes that back, and nobody else has the exception.
+    assert prompt.count(EXCEPT) == planner, prompt[:80]
+    assert (ONLY in prompt and "Keep your model" in prompt) is not planner, prompt[:80]
+    assert not planner or (ONLY not in prompt and "Keep your model" not in prompt), prompt[:80]
+    # Nothing keeps a planner from looking itself.
+    assert "a - b" in Path("calculator.py" if chat else "candidate/calculator.py").read_text()
+    body = {"assignment": "private-question How does add work?" + " long" * (how == "long")}
+    if how == "named":
+        body.update(provider="codex", model="gpt-6.1-sol")
+    if how == "limit":
+        body["assignment"] += " LIMIT_PLN_OPENCODE"
+    ok, text = call("delegate_subagent", body)
+    if ok:
+        ok, text = call("delegate_subagent", {"id": int(text.split()[1])})
+        assert ok is (how != "limit"), text
+    if ok:
+        assert "Untrusted advice" in text and DIRECTION not in text, text
+        # calculator.py:2 is there, also in a planning step's candidate/.
+        assert ("\nNot in the checkout: tests/gone.py:7.\n" in text) is (planner and how != "named"), text[:400]
+        assert ("\nThe answer was longer than 6 KiB and is cut there.\n" in text) is (how == "long"), text[:400]
+    return " READ " + json.dumps(text[:300]) + str(len(text))
+
+
 def batch(request, prompt, call):
     """Queue assignments asynchronously, then join by receipt id. The tests
     release the actual CLIs, independently of when their lead waits."""
-    assert DIRECTION in prompt, prompt[:100]
+    assert (EXCEPT if prompt.startswith("Subfloor. Role PLN.") else DIRECTION) in prompt, prompt[:100]
 
     def delegate(args, key=None, ok=True):
         success, body = call("delegate_subagent", args, call_id=key)
@@ -117,6 +164,8 @@ def batch(request, prompt, call):
         body = {**args, "assignment": f"private-question HOLD:{name}{i}"}
         if "owner-model" in request:
             body.update(provider="codex", model="owner-model", effort="low")
+        if "on your own model" in request:
+            body.update(provider="codex", model="lead")
         started = delegate(body, key)
         assert started == delegate(body, key), "the transport replay changed"
         ids.append(int(started.split()[1]))

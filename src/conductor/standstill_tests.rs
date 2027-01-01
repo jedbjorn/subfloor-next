@@ -10,14 +10,23 @@ use tokio::sync::{broadcast, watch};
 
 async fn setup(db: sqlx::PgPool) -> Result<App> {
     sqlx::migrate!().run(&db).await?;
+    seed(&db).await?;
+    Ok(app(db))
+}
+
+async fn seed(db: &sqlx::PgPool) -> Result<()> {
     sqlx::raw_sql(
         "INSERT INTO projects(path,name,mode,dev,verify) VALUES ('/sample','Sample','small','Local','true');
          INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
          INSERT INTO operators(login) VALUES ('tester');
          INSERT INTO members(project_id,login,role) SELECT id,'tester','user' FROM projects;
          INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'tester','Sample','DEV' FROM projects;"
-    ).execute(&db).await?;
-    Ok(App {
+    ).execute(db).await?;
+    Ok(())
+}
+
+fn app(db: sqlx::PgPool) -> App {
+    App {
         cfg: Arc::new(Config::parse_from(["subfloord", "--state", "/nonexistent"])),
         db,
         events: broadcast::channel(4).0,
@@ -31,7 +40,7 @@ async fn setup(db: sqlx::PgPool) -> Result<App> {
             operators: false,
         })),
         harness: Arc::default(),
-    })
+    }
 }
 
 fn plan() -> Value {
@@ -456,5 +465,149 @@ async fn stopped_unit(app: &App, action: &str, blocked_check: bool) -> Result<()
         assert_eq!(step, "repair");
         assert_eq!(round["verdict"], "changes_requested");
     }
+    Ok(())
+}
+
+/// An upgraded database may hold open sprints from before the sprint branch.
+/// One with a pull request per unit ends and asks for nothing, unless it had
+/// ended before: then its record stays as it is. One with a
+/// single checkout goes on as work does now. Finished ones are not touched.
+#[tokio::test]
+async fn an_old_sprint_left_open_ends_with_the_update() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("PostgreSQL unavailable");
+        return Ok(());
+    };
+    let db = cluster.pool("postgres").await;
+    let all = sqlx::migrate!();
+    let own = all
+        .migrations
+        .iter()
+        .find(|m| m.description == "old sprints go")
+        .expect("the migration")
+        .version;
+    let mut before = sqlx::migrate!();
+    before.migrations.to_mut().retain(|m| m.version < own);
+    before.run(&db).await?;
+    let app = app(db);
+    let db = &app.db;
+    seed(db).await?;
+    let mut old = plan();
+    old.as_object_mut().unwrap().remove("flow");
+    old["planner"] = json!({"provider":"codex"});
+    let mut apart = old.clone();
+    apart["parallel"] = json!(true);
+    let add = async |title: &str, status: &str, plan: &Value| -> Result<Uuid> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+             SELECT id,'sprint',$1,'Local','true',$2,$3 FROM conversations WHERE title='Sample' RETURNING id",
+        )
+        .bind(title)
+        .bind(status)
+        .bind(plan)
+        .fetch_one(db)
+        .await?)
+    };
+    let open = add("Open", "running", &apart).await?;
+    let done = add("Done", "verified", &apart).await?;
+    let single = add("One checkout", "blocked", &old).await?;
+    let waiting = add("Waiting", "blocked", &apart).await?;
+    let ended = add("Ended", "blocked", &apart).await?;
+    sqlx::query(
+        "UPDATE runs SET progress='It crashed too often.',finished_at='2026-12-01',
+            resume_at=CASE id WHEN $1 THEN now()+interval '1 hour' END WHERE id IN ($1,$2)",
+    )
+    .bind(waiting)
+    .bind(ended)
+    .execute(db)
+    .await?;
+    let record = async || -> Result<Value> {
+        Ok(
+            sqlx::query_scalar("SELECT to_jsonb(r) FROM runs r WHERE id=$1")
+                .bind(ended)
+                .fetch_one(db)
+                .await?,
+        )
+    };
+    let kept = record().await?;
+    sqlx::query(
+        "INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id)
+         SELECT id,n,n,'Unit','Build','build',conversation_id FROM runs,generate_series(1,2) n WHERE id=$1",
+    )
+    .bind(open)
+    .execute(db)
+    .await?;
+    let mut part = plan();
+    part.as_object_mut().unwrap().remove("flow");
+    part["part"] = json!({"sprint":open,"unit":1,"of":2});
+    let units: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item,sprint_launched)
+         SELECT conversation_id,'build','Unit','Local','true',CASE unit WHEN 1 THEN 'verified' ELSE 'blocked' END,
+            $1,run_id,id,true FROM work_items ORDER BY unit RETURNING id",
+    )
+    .bind(part)
+    .fetch_all(db)
+    .await?;
+    // The ended one's last unit had stopped.
+    sqlx::query(
+        "WITH item AS (INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id,state)
+            SELECT id,1,1,'Unit','Build','build',conversation_id,'stopped' FROM runs WHERE id=$1
+            RETURNING id,run_id,conversation_id),
+         unit AS (INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,sprint_run,sprint_item,sprint_launched)
+            SELECT conversation_id,'build','Unit','Local','true','failed',(SELECT delivery FROM runs WHERE id=$2),
+                run_id,id,true FROM item RETURNING id)
+         SELECT 1 FROM unit",
+    )
+    .bind(ended)
+    .bind(units[0])
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "UPDATE work_items w SET unit_run=r.id FROM runs r WHERE r.sprint_item=w.id AND w.run_id=$1",
+    )
+    .bind(ended)
+    .execute(db)
+    .await?;
+    let mut tx = db.begin().await?;
+    let card = standstill::STOPPED_UNIT.card("Unit 2 stopped", "No space left.", "Nothing waits.");
+    standstill::raise(&mut tx, open, card.unit(2, false, None)).await?;
+    tx.commit().await?;
+    assert_eq!(standstill::list(db, "tester").await?.len(), 1);
+
+    all.run(db).await?;
+    let ended_record = record().await?;
+    let state = async |id: Uuid| -> Result<(String, Value)> {
+        Ok(
+            sqlx::query_as("SELECT status,delivery FROM runs WHERE id=$1")
+                .bind(id)
+                .fetch_one(db)
+                .await?,
+        )
+    };
+    assert_eq!(state(open).await?.0, "cancelled");
+    assert_eq!(state(units[0]).await?.0, "verified");
+    assert_eq!(state(units[1]).await?.0, "cancelled");
+    assert!(standstill::list(db, "tester").await?.is_empty());
+    let (status, record) = state(done).await?;
+    assert!(status == "verified" && record["flow"].is_null());
+    let (status, record) = state(single).await?;
+    assert!(status == "blocked" && record["flow"] == 2);
+    assert_eq!(state(waiting).await?.0, "cancelled");
+    assert_eq!(ended_record, kept);
+    // A turn in that unit's chat is work of its own, not a unit of a sprint that is over.
+    let mut tx = db.begin().await?;
+    let chat = sqlx::query_scalar("SELECT conversation_id FROM runs WHERE id=$1")
+        .bind(ended)
+        .fetch_one(&mut *tx)
+        .await?;
+    assert!(parallel::unit_of(&mut tx, chat).await?.is_none());
+    tx.rollback().await?;
+    // Nothing looks after it any more.
+    parallel::tend(&app, open).await?;
+    advance(&app).await?;
+    let steps: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE parent_run IS NOT NULL")
+        .fetch_one(db)
+        .await?;
+    assert_eq!((state(open).await?.0.as_str(), steps), ("cancelled", 0));
     Ok(())
 }

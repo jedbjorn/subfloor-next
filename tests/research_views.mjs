@@ -202,7 +202,7 @@ try {
   assert.equal(await lead.inputValue(), '')
   assert.deepEqual(await lead.locator('option').evaluateAll(els => els.map(e => [e.value, e.textContent.trim(), e.disabled])),
     [['', 'Automatic', false], ['flash', 'DeepSeek Flash', true], ['sol', 'Sol', false], ['sonnet', 'Sonnet', false]])
-  await picker.getByText('Automatic uses the first lead that can run now.', { exact: true }).waitFor()
+  await picker.getByText('Automatic uses the first lead that can run now. It also reads code for planners.', { exact: true }).waitFor()
   const rows = picker.getByRole('list', { name: 'Research leads' })
   const sol = await rows.locator('li').nth(1).innerText()
   assert(sol.includes('Sol · gpt-6.2-sol · medium') && sol.includes('In use'), await rows.innerHTML())
@@ -213,7 +213,7 @@ try {
     .getByRole('button', { name: 'Research', exact: true }).click().then(() => picker.waitFor()))
   await page.getByRole('group', { name: 'Global settings sections' }).getByRole('button', { name: 'Research', exact: true }).click()
   await lead.selectOption('sol')
-  await picker.getByText('Research uses only this lead.', { exact: true }).waitFor()
+  await picker.getByText('Research uses only this lead. It also reads code for planners.', { exact: true }).waitFor()
   const model = picker.getByLabel(/^Model/)
   assert.deepEqual(await model.locator('option').evaluateAll(els => els.map(e => e.textContent.trim())),
     ['Latest', 'gpt-6.2-sol', 'gpt-6.1-sol'])
@@ -228,7 +228,7 @@ try {
   const stored = page.waitForResponse(r => r.url().endsWith('/research/leads') && r.request().method() === 'PUT')
   await lead.selectOption('')
   await stored
-  await picker.getByText('Automatic uses the first lead that can run now.', { exact: true }).waitFor()
+  await picker.getByText('Automatic uses the first lead that can run now. It also reads code for planners.', { exact: true }).waitFor()
   assert.equal((await api('/research/leads')).choice, null)
   console.log('✓ The lead picker offers Automatic or a default, with models and efforts from the server, saved per login')
 

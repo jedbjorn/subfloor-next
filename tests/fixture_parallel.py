@@ -59,7 +59,6 @@ def joined(prompt, scope, tree):
 
 def concluded(prompt, scope, tree):
     """PLN closes a sprint with one branch: what is merged, seen and left out."""
-    assert "Units as reviewed" not in prompt
     names = sorted(p.name for p in Path("candidate").glob("*.txt"))
     number = re.search(r"merged as pull request #(\d+)", prompt)
     left = [u["title"] for u in scope["units"] if u.get("left_out")]
@@ -150,13 +149,3 @@ def repair(prompt, failing):
         told.append("Added the note.")
     assert told, "nothing to repair"
     return " ".join(told)
-
-
-def conclude(prompt, tree):
-    units = json.loads(prompt.split("\nUnits as reviewed: ", 1)[1].splitlines()[0])
-    built = [u for u in units if u.get("verdict")]
-    assert built and all(u["verdict"] == "approved" for u in built), units
-    names = sorted(p.name for p in Path("candidate").iterdir() if p.suffix == ".txt")
-    numbers = " ".join("#%d" % u["pull_request"] for u in built if "pull_request" in u)
-    return json.dumps({**({"left": ""} if "sc conclude built" in prompt else {}), "summary": f"All units are merged: {numbers}. Files: {' '.join(names)}.",
-                       "docs": "# Notes\n\nThe notes are text files next to the calculator."})

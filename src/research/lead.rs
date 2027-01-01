@@ -524,17 +524,18 @@ pub(crate) async fn choice(app: &App, login: &str) -> sqlx::Result<Option<Choice
     Ok(raw.and_then(|v| serde_json::from_value(v).ok()))
 }
 
+/// What to look at: the login's pick alone, else every default.
+fn picks(choice: Option<&Choice>) -> Vec<Pick> {
+    choice.map_or(Pick::ORDER.to_vec(), |c| vec![c.lead])
+}
+
 /// Every default with its status for `login`, plus their pick.
 pub(crate) async fn current(
     app: &App,
     login: &str,
     choice: Option<&Choice>,
 ) -> sqlx::Result<Vec<Status>> {
-    let picks: Vec<Pick> = match choice {
-        Some(c) => vec![c.lead],
-        None => Pick::ORDER.to_vec(),
-    };
-    let facts = facts(app, login, &picks).await?;
+    let facts = facts(app, login, &picks(choice)).await?;
     known(app, login, choice, &facts).await
 }
 
@@ -604,6 +605,16 @@ pub(crate) async fn formed(app: &App, login: &str) -> sqlx::Result<Result<Lead, 
 pub(crate) async fn dispatch(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
     let choice = choice(app, login).await?;
     let statuses = current(app, login, choice.as_ref()).await?;
+    Ok(select(&statuses, choice.as_ref()))
+}
+
+/// The same route for a planner's question about the code. Its subagent runs
+/// in the checkout, so it does not need the sandbox web research runs in.
+pub(crate) async fn reader(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
+    let choice = choice(app, login).await?;
+    let mut facts = facts(app, login, &picks(choice.as_ref())).await?;
+    facts.native = false;
+    let statuses = known(app, login, choice.as_ref(), &facts).await?;
     Ok(select(&statuses, choice.as_ref()))
 }
 

@@ -57,7 +57,7 @@ impl Plan {
     /// A mini-sprint of PLN's at its end, on the default branch or with
     /// nothing to merge.
     pub(super) fn ends_itself(&self) -> bool {
-        self.agreed && (self.stage == "concluding" || !self.one_branch())
+        self.agreed && self.stage == "concluding"
     }
 }
 

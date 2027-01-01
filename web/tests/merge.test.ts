@@ -58,10 +58,8 @@ test('after the merge', () => {
   assert.equal(mergeChip(view({ grant: null })), undefined)
 })
 
-test('a merge that waits for the person names what it starts', () => {
-  assert.equal(mergeWords({ wait: 'yours', starts: [3] }), 'Ready to merge · starts unit 3')
-  assert.equal(mergeWords({ wait: 'yours', starts: [3, 4] }), 'Ready to merge · starts units 3, 4')
-  assert.equal(mergeWords({ wait: 'yours', starts: [] }), 'Ready to merge')
+test('a merge that waits for the person says for what', () => {
+  assert.equal(mergeWords({ wait: 'yours' }), 'Ready to merge')
   assert.equal(mergeWords({ wait: 'approval' }), 'Needs your approval on GitHub')
   assert(yourMerge({ state: 'open', merge: view({ grant: null }) }))
   assert(!yourMerge({ state: 'open', merge: view({}) }) && !yourMerge({ state: 'merged', merge: view({ grant: null }) }))

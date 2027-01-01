@@ -215,7 +215,7 @@ def continuity(h, project):
         sql(f"UPDATE preferences SET project_id='{pid}',revision=revision+1 WHERE body='Keep notes short for {provider}'")
         note = turn()
         head, *lines = note.strip().splitlines()
-        assert head == "This person's decisions and preferences changed. Only these differ; the rest stand.", note
+        assert head == "What this chat was told changed. Only these differ; the rest stand.", note
         assert sorted(lines) == sorted([
             f"- Changed, whole-project decision: Decision #{kept['number']} · Round half up for {provider} "
             "· One case: it changes nothing else",

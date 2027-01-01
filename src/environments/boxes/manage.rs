@@ -20,7 +20,7 @@ pub(crate) const REFUSED: &str = "The test box revision changed before the opera
 pub(crate) const STALE: &str = "The test box changed. Refresh the server inventory.";
 pub(crate) const BUSY: &str =
     "The host is already checking this box. It will be free when that finishes.";
-/// How long a recheck waits for the host's own check. Longer work, such as a
+/// How long a recheck or an accept waits for the host's own check. Longer work, such as a
 /// package update, is answered with BUSY.
 const HOST_CHECK: Duration = Duration::from_secs(120);
 pub(crate) const ROLLING: &str =
@@ -137,7 +137,7 @@ async fn reserve_guest(
     Ok(claim)
 }
 
-/// The guest to recheck, and its revision. Who asks while the host checks the
+/// The guest to recheck or accept, and its revision. Who asks while the host checks the
 /// box waits for that check. None: the host has found the box in order since
 /// the asked revision, which is the answer.
 async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Claim, i64)>> {
@@ -401,7 +401,7 @@ pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: boo
 }
 
 pub(super) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
-    take(app, id, revision, None).await
+    take(app, id, revision, None).await.map(drop)
 }
 
 pub(crate) struct DevOps<'a> {
@@ -410,12 +410,17 @@ pub(crate) struct DevOps<'a> {
     pub review: Option<&'a Value>,
 }
 
-pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<'_>>) -> Api<()> {
+/// False: the host found the box in order by itself, so nothing was taken.
+pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<'_>>) -> Api<bool> {
     let reason = ops.as_ref().map(|o| o.reason);
     if reason.is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control)) {
         return Err(bad("Give a one-line reason to take this machine as it is."));
     }
-    let _claim = act(app, id).await?;
+    // The revision stays the one that was reviewed: what a check found since
+    // is shown before anyone accepts it.
+    let Some((_claim, _)) = look(app, id, revision).await? else {
+        return Ok(false);
+    };
     type Row = (
         String,
         Value,
@@ -435,13 +440,13 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
          WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look' AND b.live",
     ).bind(id).bind(revision).bind(lease::UNKNOWN).fetch_optional(&app.db).await?;
     let Some((reset, look, before, tools, loan, uncertain)) = row else {
-        return changed(app, id).await;
+        return changed(app, id).await.map(|()| false);
     };
     if reset == "snapshots" {
         return Err(conflict("Use Reset now for a snapshot box."));
     }
     if ops.as_ref().is_some_and(|o| o.review != Some(&look)) {
-        return changed(app, id).await;
+        return changed(app, id).await.map(|()| false);
     }
     if let Some(place) = look["credentials"][0].as_str() {
         return Err(sign_in(place));
@@ -514,11 +519,11 @@ pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<
     ).bind(id).bind(revision).bind(json!(after)).bind(json!(after.get("os"))).bind(look)
     .bind(receipt).execute(&app.db).await?;
     if saved.rows_affected() != 1 {
-        return changed(app, id).await;
+        return changed(app, id).await.map(|()| false);
     }
     app.changed_in(What::about(About::Machines));
     lease::poke();
-    Ok(())
+    Ok(true)
 }
 
 fn movable(before: &transport::Fingerprint, after: &transport::Fingerprint) -> Vec<String> {

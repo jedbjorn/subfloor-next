@@ -312,10 +312,8 @@ impl Plan {
         if self.max_units == 1 {
             return String::new();
         }
-        let how = if split && self.one_branch() {
+        let how = if split {
             "Each gets its own worktree and review, and all ready ones run at the same time. An approved unit lands on the sprint's own branch; at the end the whole goes out as one pull request. Cut them so that units side by side touch different code where you can, and so that the branch keeps working after each one. A unit starts once those it comes after are approved, so name only what it really builds on."
-        } else if split {
-            "Each gets its own worktree, pull request and review, and all ready ones run at the same time. Cut them so that each leaves the default branch working when it merges alone, and so that units side by side touch different code where you can. A unit starts once those it comes after are merged, so name only what it really builds on."
         } else {
             "Use as few as make sense. DEV does one ready unit at a time in this single checkout, earlier ones first. The host checks and REV judges the cumulative result once per round."
         };
@@ -669,7 +667,7 @@ impl Sprint<'_> {
             candidate
         } else {
             let candidate = runner::planned_checkout(job).await?;
-            // Beside running units the checkout follows what they merged.
+            // Beside running units the checkout follows what landed on the sprint's branch.
             if let Some(spec) = self.plan.plan.as_ref().filter(|_| !split) {
                 ensure!(
                     candidate.tree == spec.tree(),

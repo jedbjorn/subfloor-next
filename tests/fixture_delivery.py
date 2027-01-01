@@ -97,12 +97,10 @@ def planner(prompt, tree, scope):
         return json.dumps(dict({"left": ""} if "sc conclude built" in prompt else {}, summary="Subtraction already works.",
                                docs=DOCS))
     assert "a + b" in Path("candidate/calculator.py").read_text()
-    apart = "\nUnits as reviewed: " in prompt
-    if apart or "PARALLEL " in request:
+    if "PARALLEL " in request:
         import fixture_parallel
         card = {"left": ""} if "sc conclude built" in prompt else {}
-        done = fixture_parallel.conclude(prompt, tree) if apart else fixture_parallel.concluded(prompt, scope, tree)
-        return json.dumps({**card, **json.loads(done)})
+        return json.dumps({**card, **json.loads(fixture_parallel.concluded(prompt, scope, tree))})
     history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
     assert history[-1]["assessment"]["verdict"]=="approved"
     evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
@@ -179,6 +177,16 @@ def bot_pr(prompt, tree):
         assert "a + b" in changes["repair"] and "a + b" in Path("candidate/calculator.py").read_text()
     return json.dumps(dict(tree=tree, verdict="approved" if evidence["passed"] else "failed",
                            evidence="Reviewed the minimist update against the saved dev check.", gaps="", findings=[]))
+
+
+def context(home, step, resumed, call):
+    """For tests/stream_context.py: each review and repair asks twice for the
+    context of the stream it names, and leaves the answers in a file."""
+    asked = home / "step-context"
+    if asked.exists():
+        got = [call("project_records", {"kind": "context", "number": int(asked.read_text())}) for _ in range(2)]
+        with (home / "step-context.jsonl").open("a") as out:
+            out.write(json.dumps({"step": step, "resumed": resumed, "answers": got}) + "\n")
 
 
 def review(prompt):

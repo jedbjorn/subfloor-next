@@ -200,11 +200,11 @@ impl LeadTools {
                 schema: s.schema,
             }));
         }
-        if self.helpers.is_some() {
+        if let Some(helpers) = &self.helpers {
             specs.push(Spec {
                 name: helpers::DELEGATE,
-                description: "Queue a scoped assignment for a subagent, at the person’s direction only. Pass only the id to wait for the result. Check it yourself.".into(),
-                schema: helpers::Turn::assignment(),
+                description: helpers.delegation().into(),
+                schema: helpers.assignment(),
             });
         }
         if let Some(helpers) = self.helpers.as_ref().filter(|h| h.registers_presets()) {

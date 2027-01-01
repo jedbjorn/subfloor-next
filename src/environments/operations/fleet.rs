@@ -372,10 +372,13 @@ impl Session<'_> {
                     reason: reason.unwrap_or_default(),
                     review: choice.review.as_ref(),
                 };
-                manage::take(self.app, id, revision, Some(ops)).await?;
-                format!(
-                    "Accepted {name} as it is now. It answered with no saved credentials and is idle."
-                )
+                if manage::take(self.app, id, revision, Some(ops)).await? {
+                    format!(
+                        "Accepted {name} as it is now. It answered with no saved credentials and is idle."
+                    )
+                } else {
+                    format!("Nothing is left on {name}. It is idle again.")
+                }
             }
             BoxVerb::Release => {
                 manage::release(self.app, id).await?;
