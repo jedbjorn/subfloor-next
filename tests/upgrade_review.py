@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -27,30 +26,13 @@ def unpack(archive, dest):
     return root
 
 
-def previous_tools(folder, release):
-    """Keep old protocol and native delegation expectations on the old host only."""
-    folder.mkdir(mode=0o700)
-    tools = Path(__file__).resolve().parent
-    for module in tools.glob("fixture_*.py"):
-        shutil.copy2(module, folder)
-    alpha = re.search(r"-0\.4\.0-alpha\.(\d+)-", release)
-    if "-0.3.0-" in release or (alpha and int(alpha[1]) < 36):
-        # Before alpha.36 a review was a closing JSON object for the tree the prompt ended with, not `sc` commands.
-        # Remove this when alpha.36 is the oldest release tested.
-        with (folder / "fixture_delivery.py").open("a") as delivery:
-            delivery.write("""
-
-def review(prompt):
-    return json.dumps({**json.loads(decided(prompt)), "tree": json.loads(prompt.splitlines()[-1])["tree"]})
-""")
-    # Preserve the old fixture expectations for the separate 0.3.0 trial.
-    native = "-0.3.0-" in release or (alpha and int(alpha[1]) < 29)
-    codex = "upgrade-native-codex" if native else "fixture-codex"
-    if alpha and int(alpha[1]) < 16:
-        codex = "upgrade-previous-codex"
-    claude = "upgrade-native-claude" if native else "fixture-claude"
-    return {"SF_CODEX": str(shutil.copy2(tools / "fixture-codex", folder / codex)),
-            "SF_CLAUDE": str(shutil.copy2(tools / "fixture-claude", folder / claude))}
+def previous_tools(folder, _release=None):
+    """The stand-ins for the previous host. check() puts those of its own version here: they know its
+    commands. Without its source (two builds of one version, by hand) it gets this checkout's."""
+    if not folder.exists():
+        print("The previous version gets the stand-ins of this checkout: no --source was given.", flush=True)
+        shutil.copytree(Path(__file__).resolve().parent, folder, ignore=shutil.ignore_patterns("__pycache__"))
+    return {"SF_CODEX": str(folder / "fixture-codex"), "SF_CLAUDE": str(folder / "fixture-claude")}
 
 
 def exercise(h, project):
@@ -118,7 +100,7 @@ def exercise(h, project):
         print("✓ Approval, patch, bundle and integrated results survived upgraded launch", attempt, flush=True)
 
 
-def check(previous, candidate):
+def check(previous, candidate, source=None):
     # Not below /tmp: a harness has a /tmp of its own, so the stand-ins would lose the modules beside them.
     cache = Path.home() / ".cache"
     cache.mkdir(exist_ok=True)
@@ -127,6 +109,8 @@ def check(previous, candidate):
         launch = unpack(previous, root / "previous")
         unpack(candidate, root / "candidate")
         shutil.copytree(Path(__file__).parent, launch / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+        if source:
+            shutil.copytree(source / "tests", launch / "previous-tools")
         home = root / "home"
         home.mkdir(mode=0o700)
         env = {k: os.environ[k] for k in ("PATH", "LANG") if k in os.environ}
@@ -141,5 +125,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--source", type=Path, metavar="FOLDER",
+                        help="the previous version's source: its stand-in agents serve the previous host")
     args = parser.parse_args()
-    check(args.previous.resolve(), args.candidate.resolve())
+    check(args.previous.resolve(), args.candidate.resolve(), args.source and args.source.resolve())

@@ -4,17 +4,22 @@
 Usage: scripts/release/test-upgrade [--earlier FOLDER | --list URL]
 
 Takes the newest three published releases before this one and two old ones.
-Downloads them from GitHub, or takes the
-archives in FOLDER. Run scripts/release/build first.
+Downloads them from GitHub, or takes the archives in FOLDER. With the newest
+comes its source, for stand-in agents that know that version's commands. In
+FOLDER that is subfloor-next-VERSION.tar.gz, as GitHub names it.
+Run scripts/release/build first.
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import sys
+import tarfile
 import tomllib
 import urllib.request
 
@@ -38,6 +43,18 @@ def fetch(url):
     request = urllib.request.Request(url, headers={"User-Agent": "subfloor-next-release-test"})
     with urllib.request.urlopen(request, timeout=300) as answer:
         return answer.read()
+
+
+def unpack_tests(data, dest):
+    """The tests of a source archive, in a new folder. Returns the folder that holds them."""
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as bundle:
+        bundle.extractall(dest, [m for m in bundle if m.name.split("/")[1:2] == ["tests"]], filter="data")
+    tops = list(dest.iterdir())
+    if len(tops) != 1 or not (tops[0] / "tests/fixture-codex").is_file():
+        sys.exit("Issue: The source of the previous release has no stand-in agents in tests/.")
+    return tops[0]
 
 
 def main():
@@ -87,13 +104,19 @@ def main():
             sys.exit(f"Issue: The download of {v} does not match its checksum.")
         archives[v].write_bytes(data)
         Path(f"{archives[v]}.sha256").write_bytes(sums)
+    newest = chosen[0]
+    if args.earlier:
+        path = args.earlier.resolve() / f"subfloor-next-{newest}.tar.gz"
+        data = path.read_bytes() if path.is_file() else None
+    else:
+        data = fetch(f"{package['repository']}/archive/refs/tags/v{newest}.tar.gz")
+    source = ["--source", unpack_tests(data, folder / "source")] if data else []
     print("Upgrades from " + ", ".join(chosen) + " to " + version, flush=True)
 
     def test(script, *paths):
         return [sys.executable, "-B", f"tests/{script}.py", *map(str, paths), str(candidate)]
-    newest = archives[chosen[0]]
-    tests = {"install over the previous release": test("launcher", newest),
-             "reviewed work across the upgrade": test("upgrade_review", newest),
+    tests = {"install over the previous release": test("launcher", archives[newest]),
+             "reviewed work across the upgrade": test("upgrade_review", *source, archives[newest]),
              **{f"upgrade from {v}": test("upgrade", path) for v, path in archives.items()}}
     logs = ROOT / "target/upgrades"
     return finish(run(tests, logs, width()), tests, logs)
