@@ -350,6 +350,13 @@ async function checkIn() {
   await row('Check the export environment').waitFor()
   const steer = body => api('runs/' + active.id + '/steer', {id:crypto.randomUUID(), body})
   await changes.hold()
+  const scoped = reads
+  changes.send({ about: 'machines' })
+  await changes.settled()
+  changes.send({ about: 'decisions', project })
+  await changes.settled()
+  assert.equal(reads, scoped)
+  console.log('✓ Open Check in rereads 0 times for a machine event and a decision event')
   const before = [reads, states]
   await steer('Stream private samples')
   await page.locator('.reply .activity').filter({hasText:/Private sample 8\b/}).waitFor()
@@ -405,8 +412,8 @@ async function checkIn() {
   assert.equal(await row('Adjust discount limits').count(), 0)
   assert.deepEqual(posts.slice(1), [{path:'/api/runs/' + build.id + '/set-aside', body:{}}])
   await button('Close').click()
+  await until(async () => await waiting.getAttribute('aria-label') === '1 question for you', 'the header count after setting aside the build')
   assert.equal(await waiting.locator('.sig-n').innerText(), '1')
-  assert.equal(await waiting.getAttribute('aria-label'), '1 question for you')
   assert.equal(await page.locator('.reply-note').count(), 0)
   assert.match(await page.getByRole('log').innerText(), /Which discount limit applies\?/)
   await page.reload()

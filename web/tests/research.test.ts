@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { counts, leadLabel, reportBody, reportStart, researchMessage, researchTitle } from '../src/research.ts'
+import { counts, leadLabel, reportBody, reportStart, researchMessage, researchModelKey, researchTitle } from '../src/research.ts'
 
 test('receipts read as Research #N with counts and the lead used', () => {
   assert.equal(researchTitle({ number: 4, title: 'What changed in Rust?' }), 'Research #4 · What changed in Rust?')
@@ -11,6 +11,28 @@ test('receipts read as Research #N with counts and the lead used', () => {
   assert.equal(leadLabel({ id: 'sonnet', provider: 'claude', requested: 'sonnet', model: 'sonnet', resolved: 'claude-sonnet-5-5' }),
     'Sonnet · claude-sonnet-5-5')
   assert.equal(leadLabel(null), '')
+})
+
+test('new lead receipts name the model, with the level it used', () => {
+  assert.equal(leadLabel({ id: 'luna', provider: 'codex', requested: 'luna', model: 'gpt-6-luna', effort: 'medium' }),
+    'Luna · gpt-6-luna · medium')
+  assert.equal(leadLabel({ id: 'haiku', provider: 'claude', requested: 'haiku', model: 'haiku', resolved: 'claude-haiku-example', effort: 'low' }),
+    'Haiku · claude-haiku-example · low')
+  const model = 'ollama-cloud/example-kimi:cloud'
+  assert.equal(leadLabel({ id: 'opencode', provider: 'opencode', requested: model, model, effort: 'high' }),
+    'Example Kimi:cloud · high')
+  assert.equal(leadLabel({ id: 'flash', provider: 'opencode', requested: 'deepseek-flash', model: 'deepseek/deepseek-flash' }),
+    'DeepSeek Flash · deepseek/deepseek-flash')
+  assert.equal(leadLabel({ id: 'flash', provider: 'opencode', requested: 'deepseek/deepseek-chat', model: 'deepseek/deepseek-chat' }),
+    'DeepSeek Chat')
+})
+
+test('the picker recognizes an old exact Flash choice as the OpenCode model', () => {
+  const model = 'ollama-cloud/example-kimi:cloud'
+  assert.equal(researchModelKey({ lead: 'flash', model }), researchModelKey({ lead: 'opencode', model }))
+  assert.equal(researchModelKey({ lead: 'flash' }), 'flash')
+  assert.equal(researchModelKey({ lead: 'luna' }), 'luna')
+  assert.equal(researchModelKey(null), '')
 })
 
 test('failures show the fixed sentence for their code', () => {

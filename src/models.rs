@@ -3,6 +3,7 @@
 //! the operator’s own provider CLIs without starting a model turn.
 //! The catalog lists each harness's models for the lead pickers.
 mod catalog;
+pub(crate) use catalog::probe_slot;
 pub(crate) mod defaults;
 mod fresh;
 pub(crate) mod named;
@@ -172,6 +173,11 @@ pub(crate) fn release_family(id: &str) -> Option<&str> {
     presets::families::family(id)
 }
 
+/// The numbered version of a Codex release in the given family.
+pub(crate) fn release_version(id: &str, family: &str) -> Option<[u16; 3]> {
+    presets::families::version(id, family)
+}
+
 fn model_id(id: &str) -> bool {
     id.len() <= 128
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -185,6 +191,10 @@ fn effort_level(s: &str) -> bool {
 }
 
 impl Selection {
+    fn names_model(&self) -> bool {
+        self.provider.is_some() && self.model.is_some()
+    }
+
     pub(crate) fn preset(workload: &str) -> Self {
         Self {
             workload: workload.into(),
@@ -263,6 +273,53 @@ impl Selection {
         }
         Ok(())
     }
+}
+
+/// Read a cold default before reserving a connection for the submission.
+/// The role and workload used here are also checked when the run is assigned.
+pub(crate) async fn prepare_default(
+    app: &App,
+    project: Uuid,
+    login: &str,
+    conversation: Option<Uuid>,
+    role: Option<&str>,
+    selection: Option<&Selection>,
+) -> Api<()> {
+    if !app.cfg.role_defaults()
+        || selection.is_some_and(|s| s.names_model() || s.continue_from.is_some())
+    {
+        return Ok(());
+    }
+    let role = sqlx::query_scalar::<_, String>(
+        "SELECT coalesce(c.role,$4) FROM members m
+         LEFT JOIN conversations c ON c.id=$3 AND c.project_id=m.project_id AND c.owner_login=m.login
+         WHERE m.project_id=$1 AND m.login=$2 AND ($3 IS NULL OR c.id IS NOT NULL)",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(conversation)
+    .bind(role.unwrap_or("DEV"))
+    .fetch_optional(&app.db)
+    .await?;
+    if let Some(role) = role {
+        if defaults::was_read_for(login, &role) {
+            return Ok(());
+        }
+        let saved = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM effective_presets WHERE project_id=$1 AND login=$2 AND role=$3
+             AND ($4::text IS NULL OR workload=$4))",
+        )
+        .bind(project)
+        .bind(login)
+        .bind(&role)
+        .bind(selection.map(|s| s.workload.as_str()))
+        .fetch_one(&app.db)
+        .await?;
+        if !saved {
+            defaults::for_launch(app, login, &role, false).await;
+        }
+    }
+    Ok(())
 }
 
 /// The preset a seat of new work starts from when nobody named one: the
@@ -576,7 +633,13 @@ pub async fn select(
         // `preset()` in web/src/models.svelte.ts shows the same.
         let row = preset.is_none() && app.cfg.role_defaults();
         if row {
-            let choice = defaults::choice(app, login, role).await;
+            let choice = defaults::for_launch(
+                app,
+                login,
+                role,
+                selection.is_some_and(Selection::names_model),
+            )
+            .await;
             if choice.is_none() && !selection.is_some_and(|s| s.provider.is_some()) {
                 return Err(bad(defaults::CONNECT));
             }
@@ -814,7 +877,7 @@ async fn refresh_codex(
 
 // Keep only allowlisted, typed fields from harness-level events. No tool output,
 // transcript, token values, account identifiers or stderr reach this table.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Telemetry {
     model: Option<String>,
     effort: Option<String>,

@@ -18,7 +18,7 @@ SECOND = "demo/office-8108"
 DEV = {"workload": "quick", "provider": "opencode", "model": MODEL}
 CODEX = {"workload": "medium", "provider": "codex"}
 # Made-up values. The key lives only in the vault; OpenCode gets a run token.
-KEY = "demo-fixture-private"
+KEY = "examplepassword-0031"
 ENTRY = "Demo OpenCode"
 NO_KEY = "Add a key with its models in Settings → Vault to use OpenCode."
 
@@ -93,7 +93,7 @@ def legacy(folder, provider="demo", key=KEY, base="http://127.0.0.1:12345/v1", m
     return file
 
 
-PROBE_KEY, PROBE_ROTATED = "sk-test-probe-5b7d9f1a3c", "sk-test-probe-rot-2e4a6c"
+PROBE_KEY, PROBE_ROTATED = "examplepassword-0032", "examplepassword-0033"
 
 
 class Upstream:
@@ -432,7 +432,7 @@ def check(h, project, fresh):
             seen = upstream.seen[-1]
             assert seen["path"] == "/v1/chat/completions"
             assert seen["headers"]["authorization"] == "Bearer " + expected
-            assert "sfp_" not in json.dumps(seen) and "fixture-private" not in json.dumps(seen)
+            assert "sfp_" not in json.dumps(seen) and KEY not in json.dumps(seen)
             assert not set(seen["headers"]) & {"x-opencode-session", "origin", "cookie"}
             token = (home / session(done) / "data/probe-token").read_text()
             # Its shell's own commits name the shell.
@@ -483,10 +483,10 @@ def check(h, project, fresh):
     assert not sql(f"SELECT 1 FROM model_usage WHERE run_id='{queued['id']}'")
     for path in ("connections", "state", "models", "check-in"):
         data = json.dumps(request(path))
-        assert not any(token in data for token in ("fixture-private", "127.0.0.1:12345", "ses_", "sfp_"))
+        assert not any(token in data for token in (KEY, "guest-fixture-private", "127.0.0.1:12345", "ses_", "sfp_"))
     for table in ("runs", "model_usage", "model_presets", "run_inputs", "run_requests"):
         assert not sql(f"""SELECT 1 FROM {table} t WHERE to_jsonb(t)::text
-                         ~ '(fixture-private|127[.]0[.]0[.]1:12345|ses_[a-f0-9]{{32}}|sfp_|sk-test-probe)'""")
+                         ~ '({KEY}|{PROBE_KEY}|{PROBE_ROTATED}|guest-fixture-private|127[.]0[.]0[.]1:12345|ses_[a-f0-9]{{32}}|sfp_)'""")
     edit(models=["office-8107", "office-8108"])
     print("✓ A vault change after queueing stops planning; no credential, token or native ID leaks", flush=True)
 

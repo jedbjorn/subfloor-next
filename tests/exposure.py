@@ -165,7 +165,10 @@ def check(h, project, fresh):
     assert len(items) == len(open_ids) >= 5 and all(i["level"] == "red" for i in items), items
     checkin = api("check-in")
     absent(json.dumps(checkin), every, "check-in")
-    assert {x["id"] for x in checkin["exposures"]} >= open_ids
+    assert {x["id"] for x in checkin["exposures"]} == open_ids
+    assert {x["id"] for x in api("exposure?open=true")["findings"]} == open_ids
+    history = api("exposure?history=true")["findings"]
+    assert {x["id"] for x in history} == {x["id"] for x in findings() if x["status"] == "handled"}
 
     # Rotate from a separate client after the browser is already watching Check in.
     answer = finding(entry("Answer key"))

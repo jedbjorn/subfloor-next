@@ -226,7 +226,13 @@ pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Resul
                 "SELECT EXISTS(SELECT FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
              JOIN conversations c ON c.id=e.conversation_id
              JOIN seat_work w ON w.project_id=c.project_id AND w.role=coalesce(r.seat,c.role)
-             WHERE r.id=$1 AND w.lane=$2)",
+             JOIN runs other ON other.id=w.run_id
+             JOIN runs envelope ON envelope.id=coalesce(other.parent_run,other.id)
+             WHERE r.id=$1 AND w.lane=$2
+               AND (r.parent_run IS NULL OR other.parent_run IS NULL
+                    OR (e.kind<>'sprint' AND e.sprint_run IS NULL)
+                    OR (envelope.kind<>'sprint' AND envelope.sprint_run IS NULL)
+                    OR coalesce(e.sprint_run,e.id)=coalesce(envelope.sprint_run,envelope.id)))",
             )
             .bind(id)
             .bind(lane)

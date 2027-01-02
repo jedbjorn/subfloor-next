@@ -14,17 +14,24 @@
   } = $props()
   let snapshot = $state(untrack(() => fromChat))
   const path = untrack(() => '/projects/' + ws.project!.id + '/spec-reviews/' + review.id)
-  let status = $derived(active(review.status) && ws.data!.conversations.find(t => t.id === review.conversation_id)?.status)
-  let reading = $derived.by(() => {
-    status
-    return api<Report>(path)
+  let loaded = $state.raw<Report>()
+  let error = $state('')
+  let finished = $derived(loaded !== undefined && !active(loaded.status))
+  $effect(() => {
+    if (finished) return
+    ws.here('work')
+    const request = new AbortController()
+    api<Report>(path, undefined, request.signal)
+      .then(result => { if (!request.signal.aborted) { loaded = result; error = '' } })
+      .catch(e => { if (!request.signal.aborted) error = message(e) })
+    return () => request.abort()
   })
 </script>
 
 <Dialog title="Private spec review" {close} large>
-  {#await reading}
-    <Empty role="status">Opening review…</Empty>
-  {:then report}
+  {#if error}<Empty class="bad" role="alert">{error}</Empty>{/if}
+  {#if loaded}
+    {const report = $derived(loaded)}
     {const doc = $derived(ws.plan.docs.find(d => d.id === report.document_id))}
     {const current = $derived(doc && report.current_revision && Math.max(doc.revision, report.current_revision))}
     <div class="report">
@@ -68,7 +75,9 @@
         </div>
       {/key}
     </div>
-  {:catch e}<Empty class="bad" role="alert">{message(e)}</Empty>{/await}
+  {:else if !error}
+    <Empty role="status">Opening review…</Empty>
+  {/if}
 </Dialog>
 
 <style>

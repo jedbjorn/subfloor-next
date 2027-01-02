@@ -502,6 +502,8 @@ def merging(root, method, route, listed, pulls, remote):
     found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})", route)
     if found and remote.exists():
         assert method == "GET"
+        if status := config.get("head_status"):
+            answer(status, {}, {"message": "PRIVATE_ERROR"})
         raw = git("cat-file", "commit", found.group(1))
         if raw.returncode:
             return False

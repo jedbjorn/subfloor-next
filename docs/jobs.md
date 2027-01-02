@@ -16,7 +16,7 @@ sc job kill 1
 
 Substitute the returned numeric ID. These commands are scoped to the agent's chat. An agent can inspect its earlier jobs in that chat. For shell features such as pipelines, provide a shell explicitly after `--`.
 
-As the local server operator, use the packaged CLI directly with the desired project UUID from `./scripts/subfloor cli projects`. The local operator client starts jobs on committed project HEAD.
+As server owner, use the packaged CLI directly with the desired project UUID from `./scripts/subfloor cli projects`. The local CLI starts jobs on committed project HEAD.
 
 ```sh
 ./scripts/sc job start --project PROJECT_ID --label 'Python tests' --timeout 1800 -- python3 -B -m unittest discover

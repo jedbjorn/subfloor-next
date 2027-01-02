@@ -386,7 +386,12 @@ if not resumed:
     if tools and tools[-1]["name"] == "delegate_subagent":
         tools = tools[:-1]
     machines = tools[len(without_machines([t["name"] for t in tools])):]
-    assert not machines or not judging or "sc check help says how" in prompt
+    report = "Read-only report" in prompt
+    assert (not machines or not judging or report
+            or prompt.startswith(("Subfloor. Role REV.", "Subfloor. Role PLN."))
+            or "sc check help says how" in prompt)
+    if report:
+        assert {"run_on_machine", "machine_output", "test_box"} <= {tool["name"] for tool in machines}
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
@@ -518,19 +523,31 @@ if (_home / "holds/limited").exists() and (
         Path("partial.txt").write_text("before the limit\n")
     usage_limit(0 if "LIMIT_RESET_UNKNOWN" in prompt or (_home / "holds/unknown").exists() else 3600)
 perm_note = ""
-if "PERM_APPROVAL" in request and not readonly:
-    # An approval request that reached the host (codex-cli 0.178.0 schema):
-    # the host puts it to the person and answers accept or decline.
+example_approval = ("EXAMPLE_COMMAND" in request or "printf example >> example-command.txt" in request) and not readonly
+example_review = "EXAMPLE_REV_COMMAND" in prompt and reviewing
+if example_approval and (_home / "example-fail-before-command").exists():
+    sys.exit(1)
+if ("PERM_APPROVAL" in request and not readonly) or example_approval or example_review:
+    # An approval request from the provider. On the late turn it asks again
+    # rather than treating the message text as an approval.
+    command = ("python3 -m py_compile calculator.py" if example_review else
+               "printf example >> example-command.txt" if example_approval else "git push --force origin main")
     print(json.dumps({"id":95,"method":"item/commandExecution/requestApproval","params":{
         "threadId":session,"turnId":turn,"itemId":"cmd-perm","approvalId":None,
-        "command":"git push --force origin main","cwd":str(Path.cwd()),
+        "command":command,"cwd":str(Path.cwd()),
         "reason":"Writes outside the sandbox"}}),flush=True)
     decided = json.loads(sys.stdin.readline())
     assert decided["id"] == 95 and set(decided) == {"id", "result"}, decided
     choice = decided["result"]["decision"]
     assert choice in ("accept", "decline"), decided
     if choice == "accept":
-        Path("pushed.txt").write_text("pushed\n")
+        if example_review:
+            subprocess.run(["python3", "-m", "py_compile", "calculator.py"], cwd="work", check=True)
+        elif example_approval:
+            with Path("example-command.txt").open("a") as out:
+                out.write("example")
+        else:
+            Path("pushed.txt").write_text("pushed\n")
     perm_note += " Approval " + choice + "."
 if "LOCAL_ACCESS" in request:
     sys.dont_write_bytecode = True
@@ -828,7 +845,7 @@ fixture_compaction.codex_turn(request, emit, session)
 if "second meter" in request:
     emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
          "windowDurationMins":10080,"resetsAt":int(time.time())+200,"usedPercent":96}})
-if request.startswith("Operator update.") and "then " in request:
+if request.startswith("An update from the person") and "then " in request:
     # The turn that brings an update the last answer had not seen.
     if "then fail" in request:
         sys.exit(2)
@@ -955,7 +972,7 @@ if readonly:
         answer = f"{place} has {len(lines)} lines, the last is {lines[-1]}."
     elif "Plan a calculator correction" in request:
         answer = "Correct addition in calculator.py. Cover positive inputs with a regression test."
-elif request.startswith("Operator update."):
+elif request.startswith("An update from the person"):
     # The update's own turn in the same session.
     Path("calculator.py").write_text(Path("calculator.py").read_text().replace("a - b", "a + b"))
     answer = "Fixed with the update."
@@ -973,7 +990,7 @@ else:
         sys.dont_write_bytecode = True
         import fixture_testbox
         try:
-            fixture_testbox.agent(request)
+            fixture_testbox.agent(request, lead_caller(session, turn, 3000))
         except BaseException:
             import traceback
             Path(request.split()[-1], "error.txt").write_text(traceback.format_exc())

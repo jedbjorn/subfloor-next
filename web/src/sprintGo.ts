@@ -62,11 +62,11 @@ export function sprintScope(command: SprintCommand, plan: Plan, project: Project
     if (project.mode === 'solo') return 'Full sprints need Team mode. Check project settings.'
     if (occupied) return 'A sprint is already underway for this feature.'
     if (feature.status === 'retired' || feature.status === 'shipped') return 'This feature is ' + feature.status + '. Check its Roadmap status.'
-    const criteria = feature.criteria.trim()
+    const criteria = feature.criteria?.trim() ?? ''
     const prompt = featureScope(feature).trim() + (criteria && '\n\nAcceptance criteria\n' + criteria)
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the saved scope and criteria to 32 KiB combined.'
     if (project.dev_paused) return project.dev + ' is paused. Wait for maintenance to finish.'
-    if (!project.verify.trim()) return 'Save a verification command on ' + project.dev + ' for independent review.'
+    if (!project.verify.trim()) return 'Set up a saved check on ' + project.dev + ' for independent review.'
     if (command.drive && !project.live_drive?.trim()) return 'Save a Live drive scenario on ' + project.dev + ' first.'
   }
   return { feature, matches, occupied, specs, drive: command.drive, issue: problem() }

@@ -242,7 +242,7 @@
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
                   <RouteSwitch run={item.id} {delivery}/>
                 {/if}
-                {#if delivery && !delivery.bot_pr && active(item.status) && !item.cancel_requested}<Hold run={item}/>{/if}
+                {#if delivery && !delivery.bot_pr && !item.cancel_requested && (active(item.status) || pullRequests.canResume(item))}<Hold run={item}/>{/if}
                 {#if item.board?.token}<HistoryAction board={item.board} moved={() => filed(item)}/>{/if}
                 {#if asks || item.board?.request === 'question' && !item.question}
                   {const chat = $derived(item.board?.question_chat ?? item.conversation_id)}
@@ -260,7 +260,9 @@
                 {:else}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Chat</button>
                 {/if}
-                {#if active(latest.status)}<span class="grow"></span><Cancel run={latest}/>{/if}
+                {#if item.status === 'blocked' && !item.cancel_requested && !item.question && !item.resume_ms && !item.job_followup}
+                  <Hold run={latest} stopped/><Cancel run={latest}/>
+                {:else if active(latest.status)}<span class="grow"></span><Cancel run={latest}/>{/if}
               </footer>
             </Card>
             {/if}

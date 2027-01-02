@@ -1,9 +1,10 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { Button, Field, Picker, Status, Tag } from './lib/ui'
   import { boxStatus } from './statusMap'
-  import { api, ApiError, message } from './api'
+  import { api, message } from './api'
   import { ops } from './ops.svelte'
-  import { boxModes, boxState, boxCleanup, boxImages, guestTasks, lookWords, notStarted, powerWords, resetReasons, setupIssue, type Machine } from './environments'
+  import { boxState, boxCleanup, boxImages, guestTasks, lookWords, notStarted, powerWords, resetReasons, setupIssue, sleepNote, type Machine } from './environments'
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.
@@ -12,7 +13,6 @@
     owner?: boolean; globalPool?: boolean; now: number; busy?: boolean; changed: () => void
   } = $props()
   let box = $derived(machine.box)
-  let removals = $derived(owner && box?.mode === 'rolling' && box.look?.temporary_removals)
   let working = $state(false)
   let error = $state('')
   let joining = $state(false)
@@ -35,13 +35,11 @@
     error = ''
     try {
       // Adopting a snapshot boots the VM and checks it: allow a few minutes.
-      const result = await api<{ ok: boolean }>('/machines/' + machine.id + '/test-box' + path, body, AbortSignal.timeout(900_000))
-      if (path === '/recheck' && !result.ok) error = 'The box still needs attention. Review the remaining changes.'
+      await api<{ ok: boolean }>('/machines/' + machine.id + '/test-box' + path, body, AbortSignal.timeout(900_000))
       joining = linking = false
       changed()
     } catch (e) {
       error = message(e)
-      if (path === '/accept' && e instanceof ApiError && e.status === 409) changed()
     } finally { working = false }
   }
   async function load<T>(path: string): Promise<T | null> {
@@ -69,9 +67,9 @@
     void act('', reset === 'snapshots' ? { ...body, vm, snapshot } : body)
   }
   function cleanUp() {
-    ops.start(notStarted(box?.look ?? null) ? 'Test machine ' + machine.name + ' did not start. Help me check its VM.' : box?.mode === 'snapshots'
+    ops.start(notStarted(box?.look ?? null) ? 'Test box ' + machine.name + ' did not start. Help me check its VM.' : box?.mode === 'snapshots'
       ? 'Test box ' + machine.name + ' could not be reset. Help me check its VM.'
-      : 'Test box ' + machine.name + ' has changes left after a run. Help me clean it up.')
+      : 'Check the setup of test box ' + machine.name + '.')
   }
   const date = (seconds: number | null) => seconds ? new Date(seconds * 1000).toLocaleDateString() : ''
 </script>
@@ -79,12 +77,26 @@
 {#if box && !joining}
   <section class="box" aria-label={'Test box ' + machine.name}>
     <div class="row wrap">
-      <Tag tone="accent">{box.platform === 'windows' ? 'Dev only' : 'Test box · ' + boxModes[box.mode]}</Tag>
-      <strong><Status state={boxStatus(box)} label={boxState(box)} live={false} written/></strong>
-      {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
+      <Tag tone="accent">{box.mode === 'rolling' ? 'Rolling dev box' : 'Snapshot test box'}</Tag>
+      <strong><Status state={box.sleep_note ? 'offline' : boxStatus(box)} label={box.sleep_note ? sleepNote(box) : boxState(box)} live={false} written/></strong>
+      {#if box.hardware}
+      <p class="small dim">
+        {box.hardware.os || box.platform}
+        {#if box.hardware.memory_bytes} · {Math.round(box.hardware.memory_bytes / 2**30)} GiB{/if}
+        {#each box.hardware.graphics as card} · {card.name}{card.dedicated ? ' (dedicated)' : ''}{/each}
+      </p>
+    {/if}
+    {#if box.capabilities?.length}<p class="small dim">{box.capabilities.join(', ')}</p>{/if}
+    {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
     </div>
+    {#if box.disk_allocated !== undefined && box.disk_allocated !== null}
+      <p class="small dim">VM disks · {(box.disk_allocated / 2**30).toFixed(1)} GiB allocated</p>
+    {/if}
     {#if facts}
       <div class="small dim">{facts}</div>
+    {/if}
+    {#if box.desktop_ready === false}
+      <p class="small warn">The Windows desktop check did not pass. Scripts are available through the box connection.</p>
     {/if}
     {#if box.holder && !box.holder.other}
       <div class="small dim">{[box.holder.project, box.holder.login, box.holder.why].filter(Boolean).join(' · ')}</div>
@@ -94,26 +106,7 @@
       {#if owner && setupIssue(box) && box.look.note}
         <p class="small detail">{box.look.note}</p>
       {/if}
-      {#if removals}
-        <!-- Replace the button with its list. An in-progress click on an
-             older revision must never act on the replacement. -->
-        {#key box.revision}
-          <div class="small" aria-live="polite">
-            <strong>Removed temporary directories</strong>
-            <ul>
-              {#each box.look.residue ?? [] as item}<li>{item}</li>{/each}
-            </ul>
-            {#if box.look.note}<p>Agent's note: {box.look.note}</p>{/if}
-            <p>Accept only if you intended to discard all of these directories. This returns the box to the pool.</p>
-            {#if !box.devops && box.look.residue?.length && !box.look.more && !box.look.credentials?.length}
-              <Button value={box.revision} disabled={busy || working}
-                onclick={event => act('/accept', { revision: Number(event.currentTarget.value) })}>
-                {working ? 'Checking…' : 'Accept listed removals'}
-              </Button>
-            {/if}
-          </div>
-        {/key}
-      {:else if owner && (box.look.residue?.length || box.look.credentials?.length || (box.look.note && !setupIssue(box)))}
+      {#if owner && box.mode === 'snapshots' && (box.look.residue?.length || box.look.credentials?.length || (box.look.note && !setupIssue(box)))}
         <details class="small">
           <summary>Review</summary>
           <ul>
@@ -121,22 +114,17 @@
             {#each box.look.residue ?? [] as item}<li>{item}</li>{/each}
             {#if box.look.more}<li>{box.look.more} more</li>{/if}
           </ul>
-          {#if box.look.note && !setupIssue(box)}<p>Agent's note: {box.look.note}</p>{/if}
+          {#if box.look.note && !setupIssue(box)}<p>{box.look.note}</p>{/if}
         </details>
       {/if}
     {:else if boxCleanup(box, now)}
       <div class="small dim">{boxCleanup(box, now)}</div>
-      {#if owner && box.cleanup?.temporary_removals?.length}
-        <details class="small">
-          <summary>Accepted removals ({box.cleanup.temporary_removals.length})</summary>
-          <ul>{#each box.cleanup.temporary_removals as item}<li>{item}</li>{/each}</ul>
-        </details>
-      {/if}
     {/if}
     {#if globalPool && owner && box.live === false}
       <p class="small warn">Check the test tag and Tailscale connection for {machine.name}, then refresh counts.</p>
-    {:else if globalPool && owner && !removals && box.state === 'needs_look' && !box.devops && box.mode === 'rolling'}
-      <p class="small dim">Resolve the reported changes on {machine.name}, then choose Check again.</p>
+    {/if}
+    {#if owner && box.live === false && machine.revision !== undefined}
+      <Button disabled={busy || working} onclick={() => act('', { revision: machine.revision, remove: true })}>Retire box</Button>
     {/if}
     {#if owner && box.vm}
       <div class="row wrap small dim">
@@ -158,13 +146,13 @@
         <Button disabled={working} onclick={() => linking = false}>Cancel</Button>
         <Button variant="primary" disabled={busy || working || !vm} onclick={() => act('/vm', { vm })}>{working ? 'Checking…' : 'Save'}</Button>
       </div>
-      <p class="small dim">The server then starts it for a loan and shuts it down after. Pause the machine to work on it yourself.</p>
+      <p class="small dim">Pause the box to keep the server from starting or stopping it. <HelpLink page="admin" section="use-test-boxes" label="When the server starts or stops a box"/></p>
     {/if}
     {#if owner && box.missing?.length}
       <p class="small bad">A request is waiting. Other tests can still use this box.</p>
       {#each box.missing as tool}
         <p class="small detail">{tool === 'user_namespaces'
-          ? 'The sandbox check failed. Check Bubblewrap and the guest’s user namespace policy.'
+          ? 'The sandbox check failed. Check Bubblewrap and the box’s user namespace policy.'
           : 'The host found no ' + tool + ' and has no installer for it. Provide it on the box account’s PATH.'}</p>
       {/each}
       <p class="small dim">{box.mode === 'snapshots' ? 'The host checks again when the image changes.' : 'The host checks again automatically.'}</p>
@@ -177,15 +165,15 @@
         </div>
       {:else if (box.state === 'idle' || box.state === 'in_use') && box.platform !== 'windows'}
         <details class="small">
-          <summary>Guest maintenance</summary>
+          <summary>Box maintenance</summary>
           <p>Runs once when idle. The host checks the result without starting a chat.</p>
           <div class="row wrap">
             <Field dense label="Action" class="grow">
-              <Picker label="Guest maintenance action" bind:value={task}>
-                <option value="prepare">Prepare guest</option>
+              <Picker label="Box maintenance action" bind:value={task}>
+                <option value="prepare">Prepare box</option>
                 {#if box.platform === 'linux'}
                   <option value="update">Update packages</option>
-                  {#if box.mode === 'rolling'}<option value="reboot">Restart guest</option>{/if}
+                  {#if box.mode === 'rolling'}<option value="reboot">Restart box</option>{/if}
                 {/if}
               </Picker>
             </Field>
@@ -203,27 +191,14 @@
           <Button variant="primary" disabled={busy || working} onclick={() => act('/reset', { revision: box.revision })}>
             {working ? 'Resetting…' : 'Reset now'}
           </Button>
-        {:else if box.state === 'needs_look' && box.mode === 'rolling'}
-          {#if box.first_login}
-            <Button disabled={busy || working} onclick={() => {
-              account = box?.account ?? 'sf-test'
-              reset = 'rolling'
-              joining = true
-            }}>Change box account</Button>
-          {/if}
-          <Button variant={setupIssue(box) ? 'primary' : 'default'} disabled={busy || working} onclick={() => act('/recheck', { revision: box.revision })}>
-            {working ? 'Checking…' : 'Check again'}
-          </Button>
-          {#if !removals && !setupIssue(box) && notStarted(box.look)}
-            {#if !globalPool}<Button disabled={busy || working} onclick={cleanUp}>Check with DevOps</Button>{/if}
-          {:else if !removals && !setupIssue(box) && box.look?.reason !== 'credentials'}
-            <Button disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
-              {working ? 'Checking…' : 'Accept as normal'}
-            </Button>
-            {#if !globalPool}<Button variant="primary" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>{/if}
-          {/if}
+        {:else if box.first_login && box.state !== 'in_use'}
+          <Button disabled={busy || working} onclick={() => {
+            account = box?.account ?? 'sf-test'
+            reset = 'rolling'
+            joining = true
+          }}>Change box account</Button>
         {:else if box.state === 'in_use'}
-          <Button disabled={busy || working} onclick={() => act('/release')}>Release</Button>
+          <Button disabled={busy || working} onclick={() => act('/release')}>Return box</Button>
         {:else}
           {#if box.previous && box.state === 'idle'}
             <button class="link dim" disabled={busy || working} title="Swap the current Fresh image with the one before it"
@@ -244,7 +219,7 @@
       {#if !box?.first_login}
         <Field dense label="Reset" class="grow">
           <Picker label="Reset" value={reset} onchange={e => chooseMode(e.currentTarget.value as 'rolling' | 'snapshots')}>
-            <option value="rolling">Rolling — checked cleanup</option>
+            <option value="rolling">Rolling</option>
             <option value="snapshots">Snapshots — reset after every run</option>
           </Picker>
         </Field>

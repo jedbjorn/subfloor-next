@@ -151,7 +151,7 @@ pub(crate) async fn offer(
         ""
     };
     let guidance = format!(
-        "\nActive work. You manage these sprints, mini-sprints and quick fixes with sc sprint, only when the operator's current message asks for it: a model for a seat, pause, resume, order, skip, cancel, or tell DEV something. It takes the number of the work. Changing the spec stays theirs, and so does merging, except what starting it already allowed.{paused}\nActive now: {}\nListed models: {}\n",
+        "\nActive work. You manage these sprints, mini-sprints and quick fixes with sc sprint, only when the person's current message asks for it: a model for a seat, pause, resume, order, skip, cancel, or tell DEV something. It takes the number of the work. Changing the spec stays theirs, and so does merging, except what starting it already allowed.{paused}\nActive now: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );
@@ -168,7 +168,7 @@ const HELP: &str = "\
 sc sprint route NUMBER PLN|DEV|REV PROVIDER MODEL [EFFORT] [--unit N]
   Run a seat, or one DEV unit, on a listed model from its next step for the rest of the work.
 sc sprint pause NUMBER [--unit N]
-  Hold it, or one unit. A step that runs finishes first.
+  Hold it, or one unit. A step that runs finishes first. Allowed merges wait until you resume.
 sc sprint resume NUMBER [--unit N]
   Go on, also after a pause for review rounds.
 sc sprint order NUMBER UNIT [UNIT ...]
@@ -178,7 +178,7 @@ sc sprint skip NUMBER UNIT
 sc sprint cancel NUMBER
   Stop all of it for good. To make it wait, pause it.
 sc sprint tell NUMBER \"TEXT\" [--unit N] [--question Q57]
-  Steer DEV, in the operator's sense. --question only when the text answers that open question.";
+  Steer DEV, in the person's sense. --question only when the text answers that open question.";
 
 impl marks::Act for Offer {
     fn word(&self) -> &'static str {
@@ -259,7 +259,7 @@ impl Offer {
                     .await
                     .map_err(why)?;
                 format!(
-                    "{} is paused. A step that runs now finishes first. Merges you allowed still go through.",
+                    "{} is paused. A step that runs now finishes first. Merges you allowed wait until you resume.",
                     what(unit)
                 )
             }

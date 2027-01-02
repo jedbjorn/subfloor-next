@@ -1,7 +1,7 @@
 // Driven by integration.py --bridge-ui. Only loopback and the disposable fixture's private socket.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
-import { collaborator } from './sharing.mjs'
+import { collaborator, collaboratorStatus } from './sharing.mjs'
 import { launch } from './page.mjs'
 
 const [port, payload] = process.argv.slice(2)
@@ -33,8 +33,8 @@ for (const tab of [owner, admin]) {
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const card = (scope, name) => scope.getByRole('article', { name, exact: true })
 const dialog = tab => tab.getByRole('dialog')
-const panel = admin.getByRole('region', { name: 'Dev machine request' })
-const request = owner.getByRole('region', { name: 'Dev machine requests' })
+const panel = admin.getByRole('region', { name: 'Dev box request' })
+const request = owner.getByRole('region', { name: 'Dev box requests' })
 const note = 'Include Git and a POSIX shell for the regression suite.'
 const blocked = 'Pair a Windows device with Revit first.'
 const answer = 'Save your test command and check the runner before switching.'
@@ -72,11 +72,11 @@ async function stale(tab, name) {
 try {
   await admin.goto(guestURL)
   await admin.getByRole('button', { name: /^Switch project, current project / }).waitFor()
-  assert.equal(await button(admin, 'Request a dev machine').count(), 0)
+  assert.equal(await button(admin, 'Request a dev box').count(), 0)
   assert.equal(await button(admin, 'Admin').count(), 0)
   await owner.goto(url + projectURL)
   await button(owner, 'Add environment').waitFor()
-  await button(owner, 'Request a dev machine').click()
+  await button(owner, 'Request a dev box').click()
   await review.getByLabel(/Setup note/).fill('Local owner test')
   await confirm(owner, 'Send request')
   await button(owner, 'Review on Server').waitFor()
@@ -87,14 +87,14 @@ try {
   assert.equal(await button(admin, 'Add environment').count(), 0)
   await button(admin, 'Cancel request').click()
   await confirm(admin, 'Cancel request')
-  await button(admin, 'Request a dev machine').waitFor()
+  await button(admin, 'Request a dev box').waitFor()
   await button(owner, 'Change request').click()
   await stale(owner, 'Save changes')
-  await button(owner, 'Request a dev machine').waitFor()
+  await button(owner, 'Request a dev box').waitFor()
   assert.equal((await api(env)).request, null)
   console.log('✓ Member denial, local owner request, remote cancellation and stale editor protection.')
 
-  await button(admin, 'Request a dev machine').click()
+  await button(admin, 'Request a dev box').click()
   await draft.getByLabel('Machine type').selectOption('tailscale')
   await draft.getByLabel('Operating system').selectOption('windows')
   await draft.getByLabel('Revit add-in').check()
@@ -109,7 +109,7 @@ try {
   await shot(admin)
   await admin.setViewportSize(phone)
   await confirm(admin, 'Send request')
-  await panel.getByText(/Waiting for owner/).waitFor()
+  await panel.getByText(/Waiting for server owner/).waitFor()
   assert.deepEqual((await api(env)).request.packs, ['revit', 'windows'])
   assert.equal((await api('projects/' + other + '/environments')).request, null)
   await owner.goto(serverURL)
@@ -193,7 +193,7 @@ try {
   await button(panel, 'Refresh request').click()
   await panel.getByText(new RegExp(answer)).waitFor()
   await card(admin, 'Local').getByText('Active dev').waitFor()
-  await offered.getByText('No verification command').waitFor()
+  await offered.getByText('No saved check').waitFor()
   await offered.getByText('Not ready', { exact: true }).waitFor()
   const before = (await api(env)).environments
   assert.deepEqual(before.map(e => [e.id, e.verify, e.active, e.packs]), [[local, check, true, []], [vm, '', false, ['linux']]])
@@ -202,7 +202,7 @@ try {
   await admin.setViewportSize(desktop)
   await shot(admin, 'offered')
   await button(panel, 'Set up check').click()
-  await draft.getByLabel(/Verification command/).fill(check + '\necho shared-runner')
+  await draft.getByLabel(/Saved check/).fill(check + '\necho shared-runner')
   await confirm(admin, 'Save changes')
   await offered.getByText(/echo shared-runner/).waitFor()
   await Promise.all([admin.waitForResponse('**/' + vm + '/check'), button(offered, 'Check Shared Linux').click()])
@@ -215,12 +215,17 @@ try {
   await offered.getByText('Active dev').waitFor()
   console.log('✓ Offer, Configure and Check preserve the dev target. Use for dev switches it.')
 
-  // The private socket fixture has no push notifications. The open form must fail closed.
   await button(panel, 'Ask again').click()
-  await draft.getByLabel(/Setup note/).fill('Outdated admin session')
+  const staleNote = 'Example stale administration request'
+  await draft.getByLabel(/Setup note/).fill(staleNote)
+  const staleRequest = (await api(env)).request
   await api('projects/' + project + '/members', { login: guest, role: 'user' })
-  const [denied] = await Promise.all([admin.waitForResponse('**/environments/request'), button(draft, 'Send request').click()])
-  assert.equal(denied.status(), 403)
+  assert.equal(await collaboratorStatus(admin, env + '/request', {
+    action: 'request', revision: staleRequest.revision, note: staleNote, kind: staleRequest.kind,
+    platform: staleRequest.platform, packs: staleRequest.packs,
+  }), 403)
+  await admin.evaluate(() => window.dispatchEvent(new Event('online')))
+  await button(draft, 'Send request').waitFor({ state: 'hidden' })
   await panel.waitFor({ state: 'hidden' })
   await draft.waitFor({ state: 'hidden' })
   assert.equal((await api(env)).request.answer, answer)

@@ -49,7 +49,9 @@ if [[ $home != / ]] && grep -qaF -- "$home/" "$base"/bin/*; then
     echo "Issue: The binaries contain this machine's home path: rebuild them with RUSTFLAGS=--remap-path-prefix=$home=/build." >&2
     exit 1
 fi
-install -m 755 scripts/{sc,subfloor,setup,update,uninstall,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd} "$base/scripts/"
+install -m 755 scripts/{sc,subfloor,setup,update,uninstall,install-launcher,subfloor-dev-runner.cmd} "$base/scripts/"
+target/release/subfloord --print-dev-runner > "$base/scripts/subfloor-dev-runner"
+chmod 755 "$base/scripts/subfloor-dev-runner"
 # The release's version: what the server reports and update compares.
 echo "$SF_VERSION" > "$base/VERSION"
 ln -s scripts/sc "$base/sc"

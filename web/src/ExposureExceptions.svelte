@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { onMount } from 'svelte'
   import { api, message, timestamp, type ExposureDirection, type ExposurePattern } from './api'
   import { directionLabels } from './exposure'
@@ -52,7 +53,7 @@
     {#if settings}
       <h2>Secret warning exceptions</h2>
       {#if server}<p class="small dim">Only for DevOps chats and server text outside projects.</p>{/if}
-      <p class="small dim">Choose “Not a secret” on a warning to add a pattern here. Matches go to History instead of Check in. GitHub checks stay on.</p>
+      <p class="small dim">Choose “Not a secret” on a warning to add an exception. <HelpLink page="workspace" section="members-keys" label="How exposure exceptions work"/></p>
     {:else}
       <h4>Exceptions</h4>
     {/if}

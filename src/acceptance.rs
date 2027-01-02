@@ -30,7 +30,6 @@ pub fn routes() -> Router<App> {
 
 const CHANGED: &str =
     "The handoff, Git checkout or dev settings changed. Refresh and confirm again.";
-const BUSY: &str = "Wait for the other work on this dev machine to finish.";
 
 #[derive(sqlx::FromRow)]
 struct Source {
@@ -124,9 +123,9 @@ impl<'a> Preview<'a> {
             if source.get("bot_pr").is_some() && binding.machine_id != crate::environments::HERE {
                 Some("Use the local Linux dev target for a Dependabot PR candidate.")
             } else if binding.paused {
-                Some("The active dev machine is paused.")
+                Some("The active dev box is paused.")
             } else if !binding.paired {
-                Some("Check the active dev machine's Tailscale test tag and runner setup.")
+                Some("Check the active dev box's Tailscale test tag and runner setup.")
             } else if target["verify"]
                 .as_str()
                 .is_none_or(|v| v.trim().is_empty())
@@ -136,7 +135,6 @@ impl<'a> Preview<'a> {
                 invalid
             }
         });
-        let busy = busy(&mut tx, binding.machine_id).await?;
         let current = sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM acceptance_current WHERE run_id=$1 AND login=$2",
         )
@@ -193,7 +191,7 @@ impl<'a> Preview<'a> {
             tx,
             binding,
             commit: head.map(|h| h.commit),
-            blocked: unavailable.or(busy.then_some(BUSY)),
+            blocked: unavailable,
             checks,
         })
     }
@@ -274,31 +272,16 @@ pub(crate) async fn queue_merged(
             "The server checkout moved after the merge.".into(),
         ));
     }
-    match p.blocked {
-        Some(BUSY) => return Err(NotQueued::Busy),
-        Some(reason) => return Err(NotQueued::Blocked(reason.into())),
-        None => {}
+    if let Some(reason) = p.blocked {
+        return Err(NotQueued::Blocked(reason.into()));
     }
-    let result: sqlx::Result<Option<Uuid>> = async {
-        if p.binding.machine_id == crate::environments::HERE {
-            sqlx::query("SELECT pg_advisory_xact_lock(1820103371)")
-                .execute(&mut *p.tx)
-                .await?;
-        }
-        if busy(&mut p.tx, p.binding.machine_id).await? {
-            return Ok(None);
-        }
-        let id = sqlx::query_scalar("INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
-            VALUES ($1,$2,$3,$4,$5,'',$6,$7,$8) RETURNING id")
-            .bind(run).bind(p.binding.project_id).bind(login).bind(p.binding.machine_id)
-            .bind(request).bind(&p.binding.source).bind(commit).bind(number)
-            .fetch_one(&mut *p.tx).await?;
-        Ok(Some(id))
-    }
-    .await;
+    let result = sqlx::query_scalar("INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
+        VALUES ($1,$2,$3,$4,$5,'',$6,$7,$8) RETURNING id")
+        .bind(run).bind(p.binding.project_id).bind(login).bind(p.binding.machine_id)
+        .bind(request).bind(&p.binding.source).bind(commit).bind(number)
+        .fetch_one(&mut *p.tx).await;
     let id = match result {
-        Ok(Some(id)) => id,
-        Ok(None) => return Err(NotQueued::Busy),
+        Ok(id) => id,
         Err(e)
             if e.as_database_error()
                 .is_some_and(|d| d.is_unique_violation()) =>
@@ -315,7 +298,10 @@ pub(crate) async fn queue_merged(
 // A queued check only affects later positions. A running check holds the
 // worker for everyone until it finishes, even after a stop request.
 async fn queue_changed(app: &App, login: &str, queued_check: Option<Uuid>) -> sqlx::Result<()> {
-    app.private_changed(login);
+    app.private_changed_in(
+        login,
+        crate::changes::What::about(crate::changes::About::Work),
+    );
     let owners = sqlx::query_scalar::<_, String>(
         "SELECT DISTINCT c.owner_login FROM runs r
         JOIN conversations c ON c.id=r.conversation_id
@@ -329,7 +315,10 @@ async fn queue_changed(app: &App, login: &str, queued_check: Option<Uuid>) -> sq
     .fetch_all(&app.db)
     .await?;
     for owner in owners {
-        app.private_changed(&owner);
+        app.private_changed_in(
+            &owner,
+            crate::changes::What::about(crate::changes::About::Work),
+        );
     }
     Ok(())
 }
@@ -348,7 +337,7 @@ async fn cancel(
 ) -> Api {
     let cancelled = sqlx::query_scalar::<_, bool>(
         "UPDATE acceptance_checks a SET cancel_requested=true,
-        detail=CASE WHEN status='queued' THEN 'Cancelled.' ELSE 'Stopping the dev check…' END,
+        detail=CASE WHEN status='queued' THEN 'Cancelled.' ELSE 'Stopping the saved check…' END,
         finished_at=CASE WHEN status='queued' THEN clock_timestamp() END,
         status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'running' END
         FROM members m WHERE a.id=$1 AND a.run_id=$2 AND a.login=$3 AND m.project_id=a.project_id
@@ -362,7 +351,10 @@ async fn cancel(
     if cancelled {
         queue_changed(&app, &login, Some(r.id)).await?;
     } else {
-        app.private_changed(&login);
+        app.private_changed_in(
+            &login,
+            crate::changes::What::about(crate::changes::About::Work),
+        );
     }
     Preview::read(&app, run, &login).await?.finish().await
 }

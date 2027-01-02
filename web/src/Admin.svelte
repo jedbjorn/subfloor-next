@@ -136,9 +136,9 @@
         {#if data.dev.toLowerCase() !== 'local'}
           <small><Status state="warning" label="Remote verification" size="dense" written/></small>
         {:else if data.check_configured}
-          <small class="dim">Verification command saved</small>
+          <small class="dim">Saved check configured</small>
         {:else}
-          <small><Status state="warning" label="No verification command saved" size="dense" written/></small>
+          <small><Status state="warning" label="No saved check" size="dense" written/></small>
         {/if}
       </div>
       <div>

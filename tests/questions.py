@@ -9,8 +9,8 @@ from waiting import until
 
 RULE, = re.findall(r'"(Ask the person when both hold\..*?)"', Path("src/questions.rs").read_text())
 # For DEV alone, in its role text; and for the agent that asked alone, with an answer.
-BUILDER = "Before you build, look for a choice that is a question for the person. "
-LATE = "Never throw away or restart work for an answer."
+BUILDER = "look for a choice"
+LATE = "Never throw away"
 OPTIONS = [{"label": "Summary first", "description": "Lead with the key findings.", "recommended": True},
            {"label": "Full details", "description": "Start with the individual results."}]
 

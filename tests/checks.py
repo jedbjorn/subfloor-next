@@ -126,8 +126,7 @@ def exercise(h, project, fresh):
     patch = api("runs/"+original["id"]+"/patch", raw=True)[1]
     assert b"+    return a + b" in patch
     for script, reason in [
-        ("echo mutation >> calculator.py", "changed project files"),
-        ("echo mutation > build-summary.txt", "changed project files"),
+        ("echo mutation >> calculator.py", 'Project files changed: "calculator.py"'),
         ("printf 'setup\\0output\\n'\nsubfloor-missing-tool", "Missing or non-executable"),
     ]:
         configure([], verify=script)
@@ -135,8 +134,13 @@ def exercise(h, project, fresh):
         assert reason in blocked["verification"] and "remote" not in blocked["progress"]
         assert not blocked["git_handoff"] and blocked["diff"] == original["diff"]
         assert api("runs/"+blocked["id"]+"/patch", raw=True)[1] == patch
-        assert not (work/"build-summary.txt").exists()
         assert "mutation" not in (work/"calculator.py").read_text()
+    configure([], verify="echo example > example-build-summary.txt")
+    generated = run(conversation_id=chat)
+    assert 'The check left new files in its temporary copy: "example-build-summary.txt"' in generated["verification"]
+    assert generated["diff"] == original["diff"]
+    assert api("runs/"+generated["id"]+"/patch", raw=True)[1] == patch
+    assert not (work/"example-build-summary.txt").exists()
     configure([], verify="echo assertion-failed >&2\nexit 7")
     red = run("failed", conversation_id=chat)
     assert "assertion-failed" in red["verification"] and "exit status: 7" in red["verification"]
@@ -266,11 +270,12 @@ python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && ex
 
     for script in ("subfloor-missing-tool", "echo changed >> calculator.py"):
         configure([step("Task", script), step("Must skip")])
-        denied = run("blocked", reviewer=reviewer)
-        only, = denied["delivery"]["rounds"]
+        judged = run("verified", reviewer=reviewer)
+        only, = judged["delivery"]["rounds"]
         receipts(only, ["Task", "Must skip"], "passed blocked skipped")
-        assert only["reviewer"] is None and not denied["git_handoff"]
-        assert "changed" not in (Path(denied["worktree"]) / "calculator.py").read_text()
+        assert only["check"] == "unavailable" and only["verdict"] == "approved"
+        assert only["reviewer"]["provider"] == reviewer["provider"] and judged["git_handoff"]
+        assert "changed" not in (Path(judged["worktree"]) / "calculator.py").read_text()
     configure([step("Types")], verify="false")
     receipts(run("failed"), ["Types"], "failed skipped")
 
@@ -340,10 +345,12 @@ echo checked-on-guest"""
     config.unlink()
     # Both the explicit alias and the independent box route are down.
     (h.state/"fixture-boxes/no-ssh").touch()
-    offline = run("blocked", reviewer=reviewer)
-    receipts(offline["delivery"]["rounds"][0], ["Guest lint"], "blocked skipped")
+    offline = run("verified", reviewer=reviewer)
+    only, = offline["delivery"]["rounds"]
+    receipts(only, ["Guest lint"], "blocked skipped")
+    assert only["check"] == "unavailable" and only["verdict"] == "approved"
     (h.state/"fixture-boxes/no-ssh").unlink()
-    assert "Local dev check" not in offline["verification"]
+    assert "Local saved check" not in offline["verification"]
     print("✓ Paired guest, same candidate in separate workspaces, mutation and no local fallback", flush=True)
 
     # A private guest fixture sends a valid first result again for the

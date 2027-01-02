@@ -98,7 +98,7 @@ async fn set(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    app.changed();
+    app.changed_in(crate::changes::What::about(crate::changes::About::Settings));
     show(State(app), Extension(Operator(login))).await
 }
 
@@ -152,7 +152,7 @@ async fn over(
             "This work is no longer held at the usage reserve. Check the latest turn.",
         ));
     }
-    app.changed();
+    app.changed_in(crate::changes::What::of(id).on(crate::changes::About::Queue));
     crate::scheduler::wake();
     Ok(Json(json!({"ok":true})))
 }

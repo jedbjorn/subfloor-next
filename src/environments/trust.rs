@@ -1,6 +1,6 @@
-//! The connection to a machine for checks, approved by the owner with one
+//! The connection to a machine for checks, approved by the server owner with one
 //! tap. DevOps proposes a tagged device and its dedicated account; the host
-//! reads the host key itself over the tailnet. What the owner sees is what is
+//! reads the host key itself over the tailnet. What the server owner sees is what is
 //! approved: the route takes only the server owner and only the fingerprint
 //! they were shown, and the host checks tag and host key again before it
 //! writes the private entry its SSH client reads
@@ -58,7 +58,7 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Actor) -> Api 
     Ok(Json(json!({ "devices": devices })))
 }
 
-/// Machines that wait for the owner's tap, by name.
+/// Machines that wait for the server owner's tap, by name.
 pub(super) async fn pending(tx: &mut Tx<'_>) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar("SELECT name FROM trusted_devices WHERE state='pending' ORDER BY created_at")
         .fetch_all(&mut **tx)
@@ -120,9 +120,9 @@ impl Proposal {
             .iter()
             .any(|t| t.address.eq_ignore_ascii_case(address))
         {
-            return Err(conflict("The owner already approved this machine."));
+            return Err(conflict("The server owner already approved this machine."));
         }
-        // A machine the owner connected by hand keeps that connection.
+        // A machine the server owner connected by hand keeps that connection.
         let by_hand: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM dev_machines WHERE kind='tailscale' AND lower(address)=lower($1)
              AND runner NOT IN ('',$2))",
@@ -133,7 +133,7 @@ impl Proposal {
         .await?;
         if by_hand {
             return Err(conflict(
-                "The owner set up this machine's connection by hand. Check the machine instead.",
+                "The server owner set up this machine's connection by hand. Check the machine instead.",
             ));
         }
         let at = reach(address).await?;
@@ -162,7 +162,7 @@ impl Proposal {
         Ok(proposal)
     }
 
-    /// Ask the owner. A new proposal for the same machine replaces the one
+    /// Ask the server owner. A new proposal for the same machine replaces the one
     /// that still waits.
     pub(super) async fn save(&self, tx: &mut Tx<'_>, run: Uuid) -> sqlx::Result<()> {
         sqlx::query(
@@ -197,7 +197,7 @@ impl Proposal {
 
     pub(super) fn receipt(&self) -> String {
         format!(
-            "Asked the owner to approve the connection to {} as {} (host key {}). It waits for their tap here in DevOps; go on once they approved.",
+            "Asked the server owner to approve the connection to {} as {} (host key {}). It waits for their tap here in DevOps; go on once they approved.",
             json!(self.name),
             self.account,
             self.fingerprint
@@ -208,7 +208,7 @@ impl Proposal {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Decision {
-    /// `fingerprint` is the one on the owner's screen.
+    /// `fingerprint` is the one on the server owner's screen.
     Approve {
         fingerprint: String,
     },
@@ -242,7 +242,7 @@ async fn decide(
             settle(&app, id, "approved", "removed").await?;
         }
     }
-    app.changed();
+    app.changed_in(crate::changes::What::about(crate::changes::About::Machines));
     Ok(Json(json!({"ok":true})))
 }
 

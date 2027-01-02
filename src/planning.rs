@@ -6,7 +6,7 @@ pub(crate) mod specs;
 pub(crate) mod splits;
 
 use crate::{
-    Api, App,
+    Api, ApiError, App,
     api::text,
     auth::Operator,
     bad,
@@ -15,16 +15,19 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Extension, Path, State},
+    extract::{DefaultBodyLimit, Extension, Path, Query, State},
     routing::{get, post},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 type Actor = Extension<Operator>;
+// Each projected card contributes one independently replaceable value to
+// the list mark. Links have their own mark and do not change in a move.
+const CARD_STAMP: &str = "hashtextextended(concat(f.id,':',f.xmin,':',n.xmin),0)";
 
 pub(crate) struct AskSource {
     pub feature_id: Option<Uuid>,
@@ -89,14 +92,68 @@ async fn index(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(pid): Path<Uuid>,
+    Query(selection): Query<PlanSelection>,
 ) -> Api {
-    let value = sqlx::query_scalar::<_, Value>(include_str!("plan.sql"))
+    Ok(Json(read_plan(&app, &app.db, pid, &login, &selection).await?))
+}
+
+async fn read_plan<'e>(
+    app: &App,
+    db: impl sqlx::PgExecutor<'e>,
+    pid: Uuid,
+    login: &str,
+    selection: &PlanSelection,
+) -> Api<Value> {
+    let collation = crate::api::search_collation(&app.db, !selection.query.trim().is_empty()).await?;
+    let query = include_str!("plan.sql")
+        .replace("/* delivery */", include_str!("plan_delivery.sql"))
+        .replace("/* card stamp */", CARD_STAMP)
+        .replace("/* search collation */", &collation);
+    Ok(sqlx::query_scalar::<_, Value>(&query)
         .bind(pid)
         .bind(login)
-        .bind(teammates::owner(&app))
-        .fetch_one(&app.db)
+        .bind(teammates::owner(app))
+        .bind(parse_parts(selection.parts.as_deref())?)
+        .bind(selection.item)
+        .bind(selection.details)
+        .bind(selection.query.trim())
+        .fetch_one(db)
+        .await?)
+}
+
+#[derive(Default, Deserialize)]
+struct PlanSelection {
+    parts: Option<String>,
+    item: Option<Uuid>,
+    #[serde(default)]
+    details: bool,
+    #[serde(default)]
+    query: String,
+}
+
+fn parse_parts(parts: Option<&str>) -> Api<Option<Vec<&str>>> {
+    let parts = parts.map(|p| p.split(',').collect::<Vec<_>>());
+    if parts.as_ref().is_some_and(|p| p.iter().any(|part| !matches!(*part,
+        "streams" | "features" | "feature_refs" | "chat_features" | "docs" | "doc_refs"
+        | "flags" | "flag_refs" | "runs" | "delivery" | "criteria_matches"
+    ))) {
+        return Err(bad("Unknown plan part."));
+    }
+    Ok(parts)
+}
+
+pub(crate) async fn marks(db: &sqlx::PgPool, pid: Option<Uuid>, login: &str, parts: &str) -> Api<Value> {
+    let query = include_str!("plan_marks.sql").replace("/* delivery */",
+        &include_str!("plan_delivery.sql").replace("$5", "$4"))
+        .replace("/* card stamp */", CARD_STAMP);
+    let value = sqlx::query_scalar::<_, Value>(&query)
+        .bind(pid)
+        .bind(login)
+        .bind(parse_parts(Some(parts))?)
+        .bind(Option::<Uuid>::None)
+        .fetch_optional(db)
         .await?;
-    Ok(Json(value))
+    Ok(value.unwrap_or_else(|| serde_json::json!({})))
 }
 async fn document(
     State(app): State<App>,
@@ -374,31 +431,84 @@ pub(crate) struct Feature {
 }
 pub(crate) const FEATURE_RECEIPT: &str =
     "SELECT feature_reference(project_id,id) FROM features WHERE id=$1";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardMove {
+    id: Uuid,
+    status: String,
+}
+
+enum FeatureSave {
+    Full(Feature),
+    Move(CardMove),
+}
+
+impl FeatureSave {
+    fn read(body: &RawValue) -> Result<Self, axum::extract::rejection::JsonRejection> {
+        let Json(fields) = Json::<Value>::from_bytes(body.get().as_bytes())?;
+        let full = fields.get("id").is_none()
+            || ["title", "stream_id", "summary", "criteria", "blockers", "decisions"]
+                .iter()
+                .any(|field| fields.get(field).is_some());
+        if full {
+            Json::<Feature>::from_bytes(body.get().as_bytes()).map(|Json(card)| Self::Full(card))
+        } else {
+            Json::<CardMove>::from_bytes(body.get().as_bytes()).map(|Json(card)| Self::Move(card))
+        }
+    }
+}
+
 async fn save_feature(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(pid): Path<Uuid>,
-    Json(f): Json<Feature>,
+    Json(body): Json<Box<RawValue>>,
 ) -> Api {
+    let save = FeatureSave::read(&body).map_err(|error| ApiError(error.status(), error.body_text()))?;
     let mut tx = editing(&app, pid, &login).await?;
-    let id = save_feature_in(&mut tx, pid, f).await?;
-    finish(&app, tx, pid, id, FEATURE_RECEIPT).await
-}
-/// Every check of a roadmap save, inside the caller's `editing` lock. Agents
-/// (`records`) save through here as well.
-pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> Api<Uuid> {
-    if let Some(id) = f.stream_id {
-        check_destination(tx, pid, id).await?;
+    match save {
+        FeatureSave::Full(f) => {
+            let id = save_feature_in(&mut tx, pid, f).await?;
+            finish(&app, tx, pid, id, FEATURE_RECEIPT).await
+        }
+        FeatureSave::Move(CardMove { id, status }) => {
+            check_feature_status(&status)?;
+            let previous: i64 = sqlx::query_scalar(&format!(
+                "SELECT {CARD_STAMP} FROM features f JOIN feature_numbers n ON n.feature_id=f.id
+                 WHERE f.project_id=$1 AND f.id=$2",
+            ))
+            .bind(pid)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            settle_on_move(&mut tx, pid, Some(id), &status).await?;
+            move_feature(&mut tx, pid, id, &status).await?;
+            let plan = read_plan(&app, &mut *tx, pid, &login, &PlanSelection {
+                parts: Some("features,delivery".into()), item: Some(id), ..Default::default()
+            }).await?;
+            let mut card = plan["features"][0].clone();
+            card["delivered"] = plan["delivery"][0]["delivered"].clone();
+            card["release"] = plan["delivery"][0]["release"].clone();
+            card["previous_stamp"] = serde_json::json!(previous.to_string());
+            tx.commit().await?;
+            app.changed_in(What::project(pid).on(About::Work));
+            Ok(Json(card))
+        }
     }
+}
+
+fn check_feature_status(status: &str) -> Api<()> {
     if !matches!(
-        f.status.as_str(),
+        status,
         "brainstorm" | "long_term" | "near_term" | "next" | "in_progress" | "shipped" | "retired"
     ) {
         return Err(bad("Unknown roadmap status."));
     }
-    validate("This card's acceptance criteria", &f.criteria, 16384)?;
-    validate("This card's summary", &f.summary, 16384)?;
-    let closed = matches!(f.status.as_str(), "shipped" | "retired");
+    Ok(())
+}
+
+async fn settle_on_move(tx: &mut Tx<'_>, pid: Uuid, id: Option<Uuid>, status: &str) -> sqlx::Result<()> {
     // Moved by hand, a card is where the person wants it: no release ships it
     // from there, and one that a release shipped no longer names it.
     sqlx::query(
@@ -406,11 +516,25 @@ pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> A
          WHERE f.id=$1 AND f.project_id=$2 AND f.status<>$3 AND k.feature_id=f.id
            AND (k.state IN ('asked','built') AND $3<>'in_progress' OR k.state='shipped' AND k.release_id IS NOT NULL)",
     )
-    .bind(f.id)
+    .bind(id)
     .bind(pid)
-    .bind(&f.status)
+    .bind(status)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// Every check of a roadmap save, inside the caller's `editing` lock. Agents
+/// (`records`) save through here as well.
+pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> Api<Uuid> {
+    if let Some(id) = f.stream_id {
+        check_destination(tx, pid, id).await?;
+    }
+    check_feature_status(&f.status)?;
+    validate("This card's acceptance criteria", &f.criteria, 16384)?;
+    validate("This card's summary", &f.summary, 16384)?;
+    let closed = matches!(f.status.as_str(), "shipped" | "retired");
+    settle_on_move(tx, pid, f.id, &f.status).await?;
     let id=sqlx::query_scalar(if f.id.is_some(){
         "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
          WHERE project_id=$6 AND id=$7 RETURNING id"

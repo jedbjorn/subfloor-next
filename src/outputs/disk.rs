@@ -38,6 +38,8 @@ const SCAN_TIME: Duration = Duration::from_millis(500);
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     project_id: Option<Uuid>,
+    #[serde(default)]
+    labels: bool,
 }
 
 pub(super) async fn report(
@@ -135,21 +137,39 @@ pub(super) async fn report(
         // Check current membership after the walk. No other user's names or
         // identifiers, even for the local administrator of a shared project.
         let ids: Vec<_> = measured.iter().map(|tree| tree.id).collect();
-        let own = sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT c.id,c.title FROM conversations c
+        let own = sqlx::query_as::<_, (Uuid, String, Option<Value>)>(
+            "SELECT c.id,c.title,last.work FROM conversations c
              JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+             LEFT JOIN LATERAL (
+                 SELECT jsonb_build_object('kind',coalesce(before.kind,r.kind),'work_ref',w.work_ref) AS work
+                 FROM (SELECT id,kind,job_parent,live_drive FROM runs WHERE conversation_id=c.id
+                       ORDER BY created_at DESC,id DESC LIMIT 1) r
+                 LEFT JOIN LATERAL (
+                     SELECT kind,coalesce(work_of(job_parent),id) AS work FROM runs
+                     WHERE conversation_id=c.id AND live_drive IS NULL AND r.live_drive IS NOT NULL
+                     ORDER BY created_at DESC,id DESC LIMIT 1
+                 ) before ON true
+                 JOIN work_references w ON w.run_id=coalesce(before.work,work_of(r.job_parent),r.id)
+                    AND w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
+                 WHERE $4 AND w.work_ref IS NOT NULL
+             ) last ON true
              WHERE c.project_id=$1 AND c.owner_login=$2 AND c.id=ANY($3)
              ORDER BY array_position($3,c.id) LIMIT 5",
         )
         .bind(project)
         .bind(LOCAL)
         .bind(&ids)
+        .bind(request.labels)
         .fetch_all(&app.db)
         .await?;
-        for (id, title) in own {
+        for (id, title, work) in own {
             if let Some(tree) = measured.iter().find(|tree| tree.id == id) {
-                largest.push(json!({"conversation_id":id,"title":title,
-                    "bytes":tree.bytes,"partial":tree.partial}));
+                let mut row = json!({"conversation_id":id,"title":title,
+                    "bytes":tree.bytes,"partial":tree.partial});
+                if let Some(work) = work {
+                    row["work"] = work;
+                }
+                largest.push(row);
             }
         }
     }

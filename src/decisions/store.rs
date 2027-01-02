@@ -1762,9 +1762,9 @@ pub(crate) async fn write(
 /// record in force says whether it waits for its pass or rests and why; a
 /// distilled one names its lines, and a line the record it came from.
 const DECISION: &str = "jsonb_build_object('id',d.id,'kind','decision','number',n.number,
-    'title',decision_title(d.body),'body',d.body,'project_id',d.project_id,'status',d.status,'memory',d.memory,
-    'later',d.later,'mark',CASE WHEN d.later THEN 'later' ELSE d.read_as END,'by_hand',d.by_hand,
-    'revision',d.revision,'created_at',d.created_at,'stream_id',d.stream_id,'supersedes',d.supersedes,
+    'title',decision_title(d.body),'status',d.status,'memory',d.memory,
+    'mark',CASE WHEN d.later THEN 'later' ELSE d.read_as END,
+    'revision',d.revision,'created_at',d.created_at,
     'mine',coalesce(d.accepted_by,d.author)=$1,
     'author',credit(coalesce(d.accepted_by,d.author),NULL,(SELECT sole_member($3)),$2),
     'features',coalesce(CASE WHEN EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
@@ -1776,11 +1776,14 @@ const DECISION: &str = "jsonb_build_object('id',d.id,'kind','decision','number',
     'retired_why',d.retired_why,'retired_at',d.retired_at,'replaced_by',d.replaced_by,
     'distil',CASE WHEN d.status='active' THEN d.distil END,
     'distil_why',CASE WHEN d.status='active' THEN d.distil_why END,
-    'distilled_from',(SELECT jsonb_build_object('id',o.decision_id,'number',o.number)
-        FROM decision_numbers o WHERE o.decision_id=d.distilled_from),
     'distilled_into',coalesce((SELECT jsonb_agg(jsonb_build_object('id',l.id,'number',o.number) ORDER BY o.number)
         FROM decisions l JOIN decision_numbers o ON o.decision_id=l.id
         WHERE l.distilled_from=d.id AND d.retired_why='distilled'),'[]'))";
+
+const DECISION_DETAIL: &str = "jsonb_build_object('body',d.body,'project_id',d.project_id,
+    'later',d.later,'by_hand',d.by_hand,'stream_id',d.stream_id,'supersedes',d.supersedes,
+    'distilled_from',(SELECT jsonb_build_object('id',o.decision_id,'number',o.number)
+        FROM decision_numbers o WHERE o.decision_id=d.distilled_from))";
 
 /// One preference, for its owner. From `preferences p`.
 const PREFERENCE: &str = "jsonb_build_object('id',p.id,'kind','preference','body',p.body,
@@ -1792,7 +1795,8 @@ const PREFERENCE: &str = "jsonb_build_object('id',p.id,'kind','preference','body
 /// rule their teammates', in force.
 pub(crate) async fn decisions(app: &App, login: &str, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     sqlx::query_scalar(&format!(
-        "SELECT {DECISION} FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+        "SELECT {DECISION}||{DECISION_DETAIL}
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$1
          WHERE d.project_id=$3 AND d.status='active'
            AND entry_read_by($1,coalesce(d.accepted_by,d.author),'decision',d.project_id)
@@ -1821,7 +1825,8 @@ pub(crate) async fn preferences(db: &PgPool, login: &str, project: Option<Uuid>)
 /// The reader's own entries that are no longer in force, the newest first.
 pub(crate) async fn retired(app: &App, login: &str, project: Uuid) -> Api<Value> {
     let decisions: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT {DECISION} FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+        "SELECT {DECISION}||{DECISION_DETAIL}
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$1
          WHERE d.project_id=$3 AND d.status IN ('superseded','obsolete') AND coalesce(d.accepted_by,d.author)=$1
          ORDER BY coalesce(d.retired_at,d.created_at) DESC,n.number LIMIT 500"
@@ -1843,6 +1848,102 @@ pub(crate) async fn retired(app: &App, login: &str, project: Uuid) -> Api<Value>
     Ok(json!({"decisions": decisions, "preferences": preferences}))
 }
 
+#[derive(Default, Deserialize)]
+pub(crate) struct EntryList {
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    retired: bool,
+    feature: Option<Uuid>,
+    entry: Option<Uuid>,
+    stream: Option<Uuid>,
+}
+
+/// Search the stored text before returning the fields the list shows.
+pub(crate) async fn summaries(app: &App, login: &str, project: Option<Uuid>, list: &EntryList) -> Api<Value> {
+    let query = list.query.trim();
+    let collation = crate::api::search_collation(&app.db, !query.is_empty()).await?;
+    let decisions: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT {DECISION} FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+         JOIN members m ON m.project_id=d.project_id AND m.login=$1
+         WHERE d.project_id=$3 AND entry_read_by($1,coalesce(d.accepted_by,d.author),'decision',d.project_id)
+           AND (d.id=$7 OR (CASE WHEN $5 THEN d.status IN ('superseded','obsolete')
+                    AND coalesce(d.accepted_by,d.author)=$1 ELSE d.status='active' END
+                AND ($6::uuid IS NULL OR EXISTS(
+                    SELECT FROM feature_decisions f WHERE f.feature_id=$6 AND f.decision_id=d.id))
+                AND ($8::uuid IS NULL OR EXISTS(
+                    WITH RECURSIVE ancestors AS (
+                        SELECT id,parent_id FROM streams WHERE project_id=$3 AND id=$8
+                        UNION SELECT s.id,s.parent_id FROM ancestors a
+                        JOIN streams s ON s.id=a.parent_id AND s.project_id=$3
+                    )
+                    SELECT FROM ancestors a WHERE a.id=d.stream_id OR EXISTS(
+                        SELECT FROM decision_related r WHERE r.decision_id=d.id
+                            AND r.stream_id=a.id AND r.removed_by IS NULL AND d.stream_id IS NOT NULL)))
+                AND CASE WHEN $4='' THEN true
+                    WHEN $4 ~ '^#[0-9]+$' THEN n.number::text=ltrim(substr($4,2),'0')
+                    ELSE strpos(lower(d.body COLLATE {collation}),lower($4 COLLATE {collation}))>0
+                      OR strpos(lower(('Decision #'||n.number||' · '||decision_title(d.body)) COLLATE {collation}),lower($4 COLLATE {collation}))>0
+                      OR strpos(lower(credit(coalesce(d.accepted_by,d.author),NULL,(SELECT sole_member($3)),$2) COLLATE {collation}),lower($4 COLLATE {collation}))>0
+                      OR EXISTS(SELECT FROM streams s JOIN stream_numbers sn ON sn.stream_id=s.id
+                          WHERE s.id=d.stream_id AND strpos(lower(('Stream #'||sn.number||' · '||s.name) COLLATE {collation}),lower($4 COLLATE {collation}))>0)
+                      OR EXISTS(SELECT FROM jsonb_array_elements(decision_feature_refs(d.id)) f
+                          WHERE strpos(lower(('Feature #'||(f->>'number')||' · '||(f->>'title')) COLLATE {collation}),lower($4 COLLATE {collation}))>0)
+                    END))
+         ORDER BY CASE WHEN $5 THEN coalesce(d.retired_at,d.created_at) ELSE d.created_at END DESC,n.number
+         LIMIT CASE WHEN $5 AND $4='' AND $7 IS NULL THEN 500 END"
+    ))
+    .bind(login)
+    .bind(crate::teammates::owner(app))
+    .bind(project)
+    .bind(query)
+    .bind(list.retired)
+    .bind(list.feature)
+    .bind(list.entry)
+    .bind(list.stream)
+    .fetch_all(&app.db)
+    .await?;
+    let preferences: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('id',p.id,'kind','preference','title',decision_title(p.body),
+            'project_id',p.project_id,'global',p.project_id IS NULL,
+            'status',CASE WHEN p.active THEN 'active' ELSE 'retired' END,
+            'mark',p.mark,'revision',p.revision,'created_at',p.created_at,'mine',true,
+            'retired_why',p.retired_why,'retired_at',p.retired_at,'replaced_by',p.replaced_by)
+         FROM preferences p WHERE p.login=$1 AND (p.project_id IS NULL OR
+             (p.project_id=$2 AND EXISTS(SELECT FROM members WHERE project_id=$2 AND login=$1)))
+           AND (p.id=$6 OR (p.active<>$4 AND $5::uuid IS NULL AND $7::uuid IS NULL
+                AND strpos(lower(p.body COLLATE {collation}),lower($3 COLLATE {collation}))>0))
+         ORDER BY CASE WHEN NOT $4 THEN p.project_id IS NULL END,
+             CASE WHEN $4 THEN coalesce(p.retired_at,p.created_at) ELSE p.created_at END DESC,p.id
+         LIMIT CASE WHEN $4 AND $3='' AND $6 IS NULL THEN 500 END",
+    ))
+    .bind(login)
+    .bind(project)
+    .bind(query)
+    .bind(list.retired)
+    .bind(list.feature)
+    .bind(list.entry)
+    .bind(list.stream)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(json!({"decisions": decisions, "personal_preferences": preferences}))
+}
+
+pub(crate) async fn bodies(app: &App, login: &str, project: Uuid, ids: &[Uuid]) -> Api<Value> {
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',e.id,'revision',e.revision,'body',e.body) FROM entries e
+         JOIN members m ON m.project_id=$2 AND m.login=$1
+         WHERE e.id=ANY($3) AND (e.project_id=$2 OR (e.kind='preference' AND e.project_id IS NULL))
+           AND entry_read_by($1,e.owner,e.kind,e.project_id)",
+    )
+    .bind(login)
+    .bind(project)
+    .bind(ids)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(json!(rows))
+}
+
 async fn shown(app: &App, login: &str, e: &Entry) -> sqlx::Result<Value> {
     if e.preference() {
         return sqlx::query_scalar(&format!(
@@ -1854,7 +1955,8 @@ async fn shown(app: &App, login: &str, e: &Entry) -> sqlx::Result<Value> {
         .await;
     }
     sqlx::query_scalar(&format!(
-        "SELECT {DECISION} FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$4"
+        "SELECT {DECISION}||{DECISION_DETAIL}
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$4"
     ))
     .bind(login)
     .bind(crate::teammates::owner(app))
@@ -1912,19 +2014,17 @@ pub(crate) async fn one(app: &App, login: &str, id: Uuid) -> Api<Value> {
 /// (`shown_at`), and not before. All of them: Undo is on the receipt, and a
 /// backlog can leave hundreds at once.
 pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+    receipts_in_chat(db, login, project, None).await
+}
+
+pub(crate) async fn receipts_in_chat(db: &PgPool, login: &str, project: Option<Uuid>, chat: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
     const BRIEF: &str = "jsonb_build_object('id',x.id,'kind',x.kind,'body',x.body,'current',x.current,
         'revision',x.revision,'number',(SELECT number FROM decision_numbers WHERE decision_id=x.id),
         'global',x.kind='preference' AND x.project_id IS NULL,'stream',stream_reference(x.stream_id))";
     sqlx::query_scalar(&format!(
         "SELECT jsonb_build_object('id',r.id,'action',r.action,'at',r.created_at,'undone',r.undone_at IS NOT NULL,
             'project_id',r.project_id,'conversation_id',r.conversation_id,'held',r.held,
-            'run_id',CASE WHEN r.held THEN (
-                    SELECT t.id FROM own_turns t JOIN conversations c ON c.id=t.conversation_id
-                    WHERE c.owner_login=r.owner AND (r.project_id IS NULL OR c.project_id=r.project_id)
-                      AND t.created_at>r.shown_at
-                    ORDER BY t.created_at,t.id LIMIT 1)
-                ELSE (SELECT t.id FROM runs t WHERE t.conversation_id=r.conversation_id AND t.created_at<=r.created_at
-                    ORDER BY t.created_at DESC,t.id DESC LIMIT 1) END,
+            'run_id',shown.id,
             'entry',(SELECT {BRIEF} FROM entries x WHERE x.id=r.entry_id),
             'others',coalesce((SELECT jsonb_agg({BRIEF} ORDER BY o.place)
                 FROM unnest(r.others) WITH ORDINALITY o(id,place) JOIN entries x ON x.id=o.id),'[]'),
@@ -1934,12 +2034,22 @@ pub(crate) async fn receipts(db: &PgPool, login: &str, project: Option<Uuid>) ->
                         THEN jsonb_build_array(r.detail->'stream') ELSE '[]' END) WITH ORDINALITY v(v,place)) f),'[]'),
             'mark',r.detail->'mark','limit',r.detail->'limit','clean_up',r.detail->'clean_up')
          FROM entry_receipts r
+         LEFT JOIN LATERAL (
+            (SELECT t.id,t.conversation_id FROM own_turns t JOIN conversations c ON c.id=t.conversation_id
+             WHERE r.held AND c.owner_login=r.owner AND (r.project_id IS NULL OR c.project_id=r.project_id)
+               AND t.created_at>r.shown_at ORDER BY t.created_at,t.id LIMIT 1)
+            UNION ALL
+            (SELECT t.id,t.conversation_id FROM runs t WHERE NOT r.held AND t.conversation_id=r.conversation_id
+               AND t.created_at<=r.created_at ORDER BY t.created_at DESC,t.id DESC LIMIT 1)
+         ) shown ON true
          WHERE r.owner=$1 AND (r.project_id IS NULL OR r.project_id=$2)
+           AND ($3::uuid IS NULL OR ((r.held OR r.conversation_id=$3) AND shown.conversation_id=$3))
            AND r.created_at>clock_timestamp()-interval '30 days' AND r.shown_at<=clock_timestamp()
          ORDER BY r.created_at DESC,r.id"
     ))
     .bind(login)
     .bind(project)
+    .bind(chat)
     .fetch_all(db)
     .await
 }

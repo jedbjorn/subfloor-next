@@ -198,25 +198,46 @@ fn late(question: &str) -> String {
     )
 }
 
-/// Whether this turn is the one that follows the person's late yes to exactly
-/// this command. The words alone prove nothing: the question has to have run
-/// out in this chat.
-pub(crate) async fn allowed_later(job: &crate::runner::Job, command: &str) -> sqlx::Result<bool> {
+/// Claim a late Allow for the exact command, in the turn it resumed.
+pub(crate) async fn allowed_later(
+    job: &crate::runner::Job,
+    command: &str,
+) -> sqlx::Result<Option<bool>> {
+    use sha2::{Digest, Sha256};
     let Some(inbox) = &job.inbox else {
-        return Ok(false);
+        return Ok(None);
     };
-    let (prompt, asked) = sqlx::query_as::<_, (String, Vec<String>)>(
-        "SELECT r.prompt,ARRAY(SELECT q.fields#>>'{0,question}' FROM run_questions q
-             JOIN runs b ON b.id=q.run_id AND b.question_set_aside
-             WHERE q.conversation_id=r.conversation_id AND q.run_id<>r.id AND q.status='expired'
-               AND q.fields#>>'{0,header}'='Command' AND q.fields#>>'{0,command}'=$2)
-         FROM runs r WHERE r.id=$1",
+    sqlx::query_scalar(
+        "UPDATE run_questions q SET late_run=NULL
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE q.late_run=$1 AND r.id=$1 AND r.status='running' AND NOT r.cancel_requested
+           AND c.owner_login=$4 AND c.id=q.conversation_id AND m.grant_id=q.grant_id
+           AND (q.run_id<>r.id OR q.stage IS NOT DISTINCT FROM r.delivery->>'stage')
+           AND (q.command_key=$2 OR (q.command_key IS NULL AND q.fields#>>'{0,command}'=$3))
+         RETURNING q.late_allow",
     )
     .bind(inbox.run)
+    .bind(Sha256::digest(command).to_vec())
     .bind(command)
-    .fetch_one(&inbox.app.db)
-    .await?;
-    Ok(asked.iter().any(|question| prompt == late(question)))
+    .bind(&inbox.login)
+    .fetch_optional(&inbox.app.db)
+    .await
+}
+
+pub(crate) async fn late_notice(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT (CASE WHEN late_allow THEN 'The person allowed this command in Check in: '
+                     ELSE 'The person denied this command in Check in: ' END)
+                 || (fields#>>'{0,question}') ||
+                 CASE WHEN late_allow THEN E'\nRun it now and finish the task.' ELSE E'\nSkip it and continue.' END
+         FROM run_questions q JOIN runs r ON r.id=q.late_run
+         WHERE q.late_run=$1 AND (q.run_id<>r.id OR q.stage IS NOT DISTINCT FROM r.delivery->>'stage')
+         ORDER BY q.created_at DESC LIMIT 1",
+    )
+    .bind(run)
+    .fetch_optional(db)
+    .await
 }
 
 /// Keep the person's "always" for this command in the turn's project.
@@ -273,8 +294,7 @@ async fn forget(
 /// A command stopped while the person was away: the turn finished what it
 /// could, and its question waits in Check in with no expiry. Allow starts
 /// a follow-up in the same chat, on the same lead and native session, that
-/// runs it and finishes; Deny closes the question. Only for the chat's
-/// latest turn, unreviewed work, and the chat's owner.
+/// runs it and finishes; Deny closes the question. Only for the chat's owner.
 async fn decide(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -282,24 +302,24 @@ async fn decide(
     Json(decision): Json<Decision>,
 ) -> Api {
     let mut tx = app.db.begin().await?;
-    let found = sqlx::query_as::<_, (Uuid, Uuid, String, Option<String>, String, Option<String>)>(
-        "SELECT c.project_id,c.id,r.kind,r.workload,q.fields#>>'{0,question}',q.fields#>>'{0,command}'
+    let found = sqlx::query_as::<_, (Uuid, Uuid, Option<String>, Uuid, bool)>(
+        "SELECT c.project_id,c.id,q.fields#>>'{0,command}',q.id,r.conducted
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-         JOIN LATERAL (SELECT q.fields FROM run_questions q WHERE q.run_id=r.id AND q.status='expired'
+         JOIN LATERAL (SELECT q.id,q.fields FROM run_questions q WHERE q.run_id=r.id AND q.status='expired'
+             AND q.grant_id=m.grant_id AND q.submitted_at IS NULL
              AND q.fields#>>'{0,header}'='Command'
              AND starts_with(q.fields#>>'{0,question}',rtrim(r.question,'…'))
              ORDER BY q.created_at DESC LIMIT 1) q ON true
-         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='blocked' AND r.delivery IS NULL
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='blocked' AND NOT r.cancel_requested
            AND r.question IS NOT NULL AND NOT r.question_set_aside
-           AND NOT EXISTS(SELECT FROM runs l WHERE l.conversation_id=c.id AND l.created_at>r.created_at)
          FOR UPDATE OF r",
     )
     .bind(id)
     .bind(&login)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, conversation, kind, workload, question, command)) = found else {
+    let Some((project, conversation, command, asked, conducted)) = found else {
         return Err(crate::conflict("This command is no longer waiting."));
     };
     sqlx::query("UPDATE runs SET question_set_aside=true WHERE id=$1")
@@ -310,20 +330,143 @@ async fn decide(
         let command = command.ok_or_else(|| bad("This command can only be allowed once."))?;
         allow_always(&mut *tx, id, &command).await?;
     }
-    let receipt = if decision.allow {
-        let prompt = late(&question);
+    let resumes = conducted || decision.allow;
+    sqlx::query("UPDATE run_questions SET late_pending=$2,late_allow=$3,submitted_at=clock_timestamp() WHERE id=$1")
+        .bind(asked)
+        .bind(resumes)
+        .bind(decision.allow)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let receipt = if resumes {
+        match resume_late(&app, asked).await {
+            Ok(Some(receipt)) => Some(receipt),
+            Ok(None) => {
+                let line = if decision.allow {
+                    "Allowed, waits for the running turn."
+                } else {
+                    "Decision saved. Waiting for the running turn."
+                };
+                pending_line(&app, asked, line).await?;
+                None
+            }
+            Err(error) => {
+                record_resume_error(&app, asked, &error).await?;
+                None
+            }
+        }
+    } else {
+        Some(json!({"ok": true}))
+    };
+    crate::scheduler::wake();
+    app.changed_in(What::project(project).on(About::Queue));
+    Ok(Json(receipt.unwrap_or_else(
+        || json!({"id": id, "conversation_id": conversation, "ok": true}),
+    )))
+}
+
+/// Resume accepted decisions once the chat can take their turn.
+pub(crate) async fn resume_commands(app: &App) -> sqlx::Result<()> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT q.id FROM run_questions q JOIN runs r ON r.id=q.run_id
+           WHERE q.late_pending AND r.status='blocked' AND NOT r.cancel_requested
+           AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=q.conversation_id
+                          AND a.status IN ('queued','running')) ORDER BY q.created_at,q.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for id in ids {
+        if let Err(error) = resume_late(app, id).await {
+            record_resume_error(app, id, &error).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn pending_line(app: &App, asked: Uuid, line: &str) -> sqlx::Result<()> {
+    let owner: Option<String> = sqlx::query_scalar(
+        "UPDATE runs r SET progress=$2 FROM run_questions q,conversations c
+         WHERE q.id=$1 AND q.late_pending AND r.id=q.run_id AND c.id=r.conversation_id
+           AND r.status='blocked' AND NOT r.cancel_requested AND r.progress<>$2
+         RETURNING c.owner_login",
+    )
+    .bind(asked)
+    .bind(line)
+    .fetch_optional(&app.db)
+    .await?;
+    if let Some(owner) = owner {
+        app.private_changed_in(
+            &owner,
+            crate::changes::What::about(crate::changes::About::Work),
+        );
+    }
+    Ok(())
+}
+
+async fn record_resume_error(app: &App, asked: Uuid, error: &crate::ApiError) -> sqlx::Result<()> {
+    let reason = crate::vault::scrub::scrub(&error.1);
+    let reason: String = crate::labels::single_line(&reason)
+        .chars()
+        .take(200)
+        .collect();
+    pending_line(
+        app,
+        asked,
+        &format!("Could not resume the command. {reason}"),
+    )
+    .await
+}
+
+async fn resume_late(app: &App, asked: Uuid) -> crate::Api<Option<Value>> {
+    let mut tx = app.db.begin().await?;
+    let found = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, String, Option<String>, String, bool)>(
+        "SELECT r.id,c.id,c.project_id,c.owner_login,r.kind,r.workload,q.fields#>>'{0,question}',r.conducted
+         FROM run_questions q JOIN runs r ON r.id=q.run_id JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=q.grant_id
+         WHERE q.id=$1 AND q.late_pending AND r.status='blocked' AND NOT r.cancel_requested
+           AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=c.id AND a.status IN ('queued','running'))
+         FOR UPDATE OF q,r SKIP LOCKED",
+    )
+    .bind(asked)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, conversation, project, login, kind, workload, question, conducted)) = found
+    else {
+        return Ok(None);
+    };
+    let (target, receipt) = if conducted {
+        sqlx::query("UPDATE runs SET question=NULL,question_set_aside=false WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        crate::delivery::manage::resume_command(&mut tx, id).await?;
+        crate::delivery::manage::go_on(&mut tx, id).await?;
+        (
+            id,
+            json!({"id": id, "conversation_id": conversation, "ok": true}),
+        )
+    } else {
         let selection =
             crate::models::Selection::continuing(workload.unwrap_or_else(|| "medium".into()), id);
-        let turn = crate::api::Turn::follow_up(conversation, kind, prompt, selection);
-        crate::api::enqueue(&app, &mut tx, project, &login, turn, Uuid::new_v4())
+        let turn = crate::api::Turn::follow_up(conversation, kind, late(&question), selection);
+        let follow = Uuid::new_v4();
+        let receipt = crate::api::enqueue(app, &mut tx, project, &login, turn, follow)
             .await?
-            .0
-    } else {
-        json!({"ok": true})
+            .0;
+        sqlx::query("UPDATE runs SET progress='Command decision sent.' WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        (follow, receipt)
     };
+    sqlx::query("UPDATE run_questions SET late_run=$2,late_pending=false WHERE id=$1")
+        .bind(asked)
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     app.changed_in(What::project(project).on(About::Queue));
-    Ok(Json(receipt))
+    Ok(Some(receipt))
 }
 
 async fn show(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
@@ -379,6 +522,142 @@ pub fn project_choice(value: &Value) -> crate::Api<Option<&'static str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_read_only_step_holds_and_consumes_one_late_command() -> anyhow::Result<()> {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            eprintln!("PostgreSQL unavailable");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::raw_sql(
+            r#"INSERT INTO projects(path,name,mode,dev,verify)
+                VALUES('/home/example/checkout','Example','small','Local','true');
+             INSERT INTO project_environments(project_id,machine_id) SELECT id,machine_id FROM projects;
+             INSERT INTO operators(login) VALUES('example-owner');
+             INSERT INTO members(project_id,login,role) SELECT id,'example-owner','admin' FROM projects;
+             INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'example-owner','Example','DEV' FROM projects;
+             INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,provider,delivery)
+                SELECT id,'sprint','Example','Local','true','running','codex',
+                    '{"stage":"review","reviewer":{"provider":"codex"},"rounds":[],"decisions":"","workload":"medium"}' FROM conversations;"#,
+        )
+        .execute(&db)
+        .await?;
+        let (run, chat, grant) = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
+            "SELECT r.id,c.id,m.grant_id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login",
+        )
+        .fetch_one(&db)
+        .await?;
+        let app = crate::test_db::app(db.clone());
+        let example = std::path::Path::new("example");
+        let mut job = crate::runner::Job::bare(
+            (example, example),
+            "review",
+            &crate::models::Lead {
+                provider: "codex".into(),
+                model: None,
+                effort: None,
+            },
+            String::new(),
+        );
+        job.inbox = Some(crate::steering::Inbox {
+            app: app.clone(),
+            run,
+            signal: app.input.listen(run),
+            login: "example-owner".into(),
+            questions: Some(crate::held::Grant::new(grant, chat, "DEV".into())),
+            rules: None,
+            spoke: Default::default(),
+            opening: Default::default(),
+            place: Default::default(),
+        });
+        job.inbox.as_ref().unwrap().open(true).await?;
+        let command = "printf example";
+        let question = "Run the example command?";
+        let pending = crate::held::open(
+            &job,
+            "example-session",
+            "example-request",
+            vec![crate::held::Field {
+                header: crate::held::COMMAND.into(),
+                question: question.into(),
+                options: vec![crate::held::Choice {
+                    label: "Allow".into(),
+                    description: "Run it.".into(),
+                }],
+                multiple: false,
+                custom: false,
+                min: 1,
+                max: 1,
+                command: None,
+            }],
+            command,
+        )
+        .await?;
+        assert!(pending.is_some());
+        drop(pending);
+        assert!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT commands_open AND NOT input_open FROM runs WHERE id=$1",
+            )
+            .bind(run)
+            .fetch_one(&db)
+            .await?
+        );
+        sqlx::query("UPDATE run_questions SET status='expired',closed_at=now() WHERE run_id=$1")
+            .bind(run)
+            .execute(&db)
+            .await?;
+        sqlx::query("UPDATE runs SET status='blocked',question=$2 WHERE id=$1")
+            .bind(run)
+            .bind(question)
+            .execute(&db)
+            .await?;
+        let active: Uuid = sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,provider)
+             VALUES($1,'ask','Example','Local','true','running','codex') RETURNING id",
+        )
+        .bind(chat)
+        .fetch_one(&db)
+        .await?;
+        let receipt = decide(
+            State(app.clone()),
+            Extension(Operator("example-owner".into())),
+            axum::extract::Path(run),
+            Json(Decision {
+                allow: true,
+                always: false,
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(receipt["id"], json!(run));
+        assert_eq!(allowed_later(&job, command).await?, None);
+        assert!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT late_pending AND late_run IS NULL FROM run_questions WHERE run_id=$1",
+            )
+            .bind(run)
+            .fetch_one(&db)
+            .await?
+        );
+        sqlx::query("UPDATE runs SET status='complete' WHERE id=$1")
+            .bind(active)
+            .execute(&db)
+            .await?;
+        resume_commands(&app).await?;
+        sqlx::query("UPDATE runs SET status='running' WHERE id=$1")
+            .bind(run)
+            .execute(&db)
+            .await?;
+        assert_eq!(allowed_later(&job, "printf other-example").await?, None);
+        assert_eq!(allowed_later(&job, command).await?, Some(true));
+        assert_eq!(allowed_later(&job, command).await?, None);
+        Ok(())
+    }
 
     #[test]
     fn yolo_wins_then_the_project_then_the_server() {

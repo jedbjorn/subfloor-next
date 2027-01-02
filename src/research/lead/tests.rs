@@ -8,30 +8,64 @@ fn row(id: &str, efforts: &[&str]) -> Row {
     }
 }
 
+const EXAMPLE_OLLAMA: &str = "ollama-cloud/example-kimi:cloud";
+const EXAMPLE_PLAIN: &str = "ollama-cloud/example-plain:cloud";
+
+fn key(ids: &[&str]) -> Key {
+    Key {
+        ids: ids.iter().map(|id| id.to_string()).collect(),
+        sealed: true,
+        rejected: false,
+    }
+}
+
+fn pick(lead: Pick, model: Option<&str>, effort: Option<&str>) -> Choice {
+    Choice {
+        lead,
+        model: model.map(String::from),
+        effort: effort.map(String::from),
+    }
+}
+
 fn ready() -> Facts {
     Facts {
         closed: false,
         native: true,
         sandbox: true,
         opencode: OpenCode::Found,
-        flash: FlashKey::Present(vec![
-            "deepseek/deepseek-chat".into(),
-            "deepseek/deepseek-flash".into(),
-        ]),
+        keys: vec![
+            key(&["deepseek/deepseek-chat", "deepseek/deepseek-flash"]),
+            key(&[EXAMPLE_OLLAMA, EXAMPLE_PLAIN]),
+        ],
+        levels: [
+            ("deepseek/deepseek-flash".into(), vec![]),
+            (EXAMPLE_OLLAMA.into(), vec!["high".into(), "low".into()]),
+            (EXAMPLE_PLAIN.into(), vec![]),
+        ]
+        .into(),
         codex: Harness {
             connected: true,
             models: vec![
                 row("gpt-6.2-sol", &["low", "medium", "high"]),
                 row("gpt-6.3-sol", &["high"]),
                 row("gpt-6.3-astra", &["medium"]),
+                row("gpt-6.9-luna", &["medium"]),
+                row("gpt-6.10-luna", &["low", "medium", "high"]),
+                row("gpt-7-luna-preview", &["medium"]),
             ],
         },
         claude: Harness {
             connected: true,
-            models: vec![Row {
-                resolved: Some("claude-sonnet-5-5".into()),
-                ..row("sonnet", &["low", "medium", "high"])
-            }],
+            models: vec![
+                Row {
+                    resolved: Some("claude-sonnet-5-5".into()),
+                    ..row("sonnet", &["low", "medium", "high"])
+                },
+                Row {
+                    resolved: Some("claude-haiku-example".into()),
+                    ..row("haiku", &["low"])
+                },
+            ],
         },
     }
 }
@@ -98,7 +132,7 @@ fn newest_flash_prefers_the_moving_alias_then_the_highest_version() {
 fn automatic_order_is_flash_then_sol_then_sonnet() {
     let facts = ready();
     // Every lead can run research; the first available one is used.
-    let all = statuses(&facts, None, &[]);
+    let all = statuses(&facts, None, &Pick::ORDER);
     assert_eq!(
         all.iter().map(|s| s.pick).collect::<Vec<_>>(),
         [Pick::Flash, Pick::Sol, Pick::Sonnet]
@@ -137,7 +171,9 @@ fn automatic_order_is_flash_then_sol_then_sonnet() {
     assert_eq!(order(&facts, &[]), Ok(Pick::Flash));
     assert_eq!(order(&facts, &[Pick::Flash]), Ok(Pick::Sol));
     let mut no_key = facts.clone();
-    no_key.flash = FlashKey::Missing;
+    no_key
+        .keys
+        .retain(|k| k.ids.contains(&EXAMPLE_OLLAMA.to_owned()));
     assert_eq!(order(&no_key, &[]), Ok(Pick::Sol));
     no_key.codex.connected = false;
     assert_eq!(order(&no_key, &[]), Ok(Pick::Sonnet));
@@ -159,12 +195,13 @@ fn availability_reasons_are_fixed() {
         assert_eq!(reason(&f, Pick::Flash), Some(message));
     }
     f = base.clone();
-    f.flash = FlashKey::Missing;
+    f.keys.clear();
     assert_eq!(reason(&f, Pick::Flash), Some(NO_AI_KEY));
     f = base.clone();
-    f.flash = FlashKey::Rejected;
+    f.keys.truncate(1);
+    f.keys[0].rejected = true;
     assert_eq!(reason(&f, Pick::Flash), Some(AI_KEY_REJECTED));
-    f.flash = FlashKey::Present(vec!["deepseek/deepseek-chat".into()]);
+    f.keys[0] = key(&["deepseek/deepseek-chat"]);
     assert_eq!(reason(&f, Pick::Flash), Some(NO_FLASH));
     f = base.clone();
     f.closed = true;
@@ -190,25 +227,18 @@ fn availability_reasons_are_fixed() {
     assert_eq!(reason(&f, Pick::Sonnet), None);
     assert_eq!(reason(&f, Pick::Flash), None);
     // Usage at 90% skips a lead.
-    let held = statuses(&base, None, &[Pick::Flash]);
-    assert_eq!(held[0].reason, Some(RESERVED));
+    let mut held = statuses(&base, None, &Pick::ORDER);
+    held[0].reason = Some(RESERVED);
     assert_eq!(select(&held, None).map(|l| l.id), Ok(Pick::Sol));
-    let held = statuses(&base, None, &[Pick::Flash, Pick::Sol]);
-    assert_eq!(held[1].reason, Some(RESERVED));
+    held[1].reason = Some(RESERVED);
     assert_eq!(select(&held, None).map(|l| l.id), Ok(Pick::Sonnet));
-    let held = statuses(&base, None, &[Pick::Flash, Pick::Sol, Pick::Sonnet]);
-    assert_eq!(held[2].reason, Some(RESERVED));
+    held[2].reason = Some(RESERVED);
     assert_eq!(select(&held, None), Err(NO_LEAD));
 }
 
 #[test]
 fn a_pick_is_validated_and_used_alone() {
     let facts = ready();
-    let pick = |lead, model: Option<&str>, effort: Option<&str>| Choice {
-        lead,
-        model: model.map(String::from),
-        effort: effort.map(String::from),
-    };
     // Follow latest at a chosen effort.
     let high = pick(Pick::Sol, None, Some("high"));
     let lead = resolve(Pick::Sol, &facts, Some(&high)).unwrap();
@@ -247,18 +277,21 @@ fn a_pick_is_validated_and_used_alone() {
         Some("deepseek/deepseek-chat")
     );
     // A pick is used alone and never falls back to another lead.
-    let all = statuses(&facts, Some(&flash), &[]);
+    let all = statuses(&facts, Some(&flash), &[Pick::Flash]);
     let chosen = select(&all, Some(&flash)).unwrap();
     assert_eq!(chosen.model.as_deref(), Some("deepseek/deepseek-chat"));
     let mut no_sandbox = facts.clone();
     no_sandbox.sandbox = false;
     assert_eq!(
-        select(&statuses(&no_sandbox, Some(&flash), &[]), Some(&flash)),
+        select(
+            &statuses(&no_sandbox, Some(&flash), &[Pick::Flash]),
+            Some(&flash)
+        ),
         Err(NO_OPENCODE_SANDBOX)
     );
     let sol = pick(Pick::Sol, None, None);
     assert_eq!(
-        select(&statuses(&facts, Some(&sol), &[]), Some(&sol))
+        select(&statuses(&facts, Some(&sol), &[Pick::Sol]), Some(&sol))
             .unwrap()
             .id,
         Pick::Sol
@@ -266,7 +299,7 @@ fn a_pick_is_validated_and_used_alone() {
     let mut off = facts.clone();
     off.codex.connected = false;
     assert_eq!(
-        select(&statuses(&off, Some(&sol), &[]), Some(&sol)),
+        select(&statuses(&off, Some(&sol), &[Pick::Sol]), Some(&sol)),
         Err(CODEX_OFF)
     );
 }
@@ -309,23 +342,179 @@ fn messages_are_short_fixed_sentences() {
 #[test]
 fn the_picker_lists_each_defaults_own_models() {
     let ids = |pick| {
-        models(&ready(), pick)
-            .iter()
-            .map(|m| m["id"].as_str().unwrap().to_owned())
+        model_rows(&ready(), pick)
+            .into_iter()
+            .map(|r| r.id)
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(Pick::Flash), ["deepseek/deepseek-flash"]);
-    assert_eq!(ids(Pick::Sol), ["gpt-6.2-sol", "gpt-6.3-sol"]);
-    assert_eq!(ids(Pick::Sonnet), ["sonnet"]);
     assert_eq!(
-        models(&ready(), Pick::Sol)[0]["efforts"],
-        json!(["low", "medium", "high"])
+        ids(Pick::OpenCode),
+        [
+            "deepseek/deepseek-chat",
+            "deepseek/deepseek-flash",
+            EXAMPLE_OLLAMA,
+            EXAMPLE_PLAIN
+        ]
     );
-    // Nothing lists without a key or for a signed-out harness.
+    assert_eq!(ids(Pick::Sol), ["gpt-6.2-sol", "gpt-6.3-sol"]);
+    assert_eq!(ids(Pick::Luna), ["gpt-6.9-luna", "gpt-6.10-luna"]);
+    assert_eq!(ids(Pick::Sonnet), ["sonnet"]);
+    assert_eq!(ids(Pick::Haiku), ["haiku"]);
+    assert_eq!(
+        model_rows(&ready(), Pick::Sol)[0].efforts,
+        ["low", "medium", "high"]
+    );
+    assert_eq!(
+        model_efforts(&ready(), Pick::OpenCode, EXAMPLE_OLLAMA),
+        ["high", "low"]
+    );
+    assert!(model_efforts(&ready(), Pick::OpenCode, EXAMPLE_PLAIN).is_empty());
     let mut keyless = ready();
-    keyless.flash = FlashKey::Missing;
-    assert!(models(&keyless, Pick::Flash).is_empty());
-    let mut signed_out = ready();
-    signed_out.codex.connected = false;
-    assert!(models(&signed_out, Pick::Sol).is_empty());
+    keyless.keys.clear();
+    assert!(model_rows(&keyless, Pick::OpenCode).is_empty());
+}
+
+#[test]
+fn haiku_follows_its_alias_and_luna_its_newest_release() {
+    let facts = ready();
+    let haiku = resolve(
+        Pick::Haiku,
+        &facts,
+        Some(&pick(Pick::Haiku, None, Some("low"))),
+    )
+    .unwrap();
+    assert_eq!(haiku.provider, "claude");
+    assert_eq!(haiku.model.as_deref(), Some("haiku"));
+    assert_eq!(haiku.resolved.as_deref(), Some("claude-haiku-example"));
+    assert_eq!(haiku.run().effort.as_deref(), Some("low"));
+    let luna = resolve(Pick::Luna, &facts, None).unwrap();
+    assert_eq!(luna.provider, "codex");
+    assert_eq!(luna.requested, "luna");
+    assert_eq!(luna.model.as_deref(), Some("gpt-6.10-luna"));
+    assert_eq!(luna.effort.as_deref(), Some("medium"));
+    let exact = pick(Pick::Luna, Some("gpt-6.9-luna"), Some("medium"));
+    assert_eq!(
+        resolve(Pick::Luna, &facts, Some(&exact)).unwrap().model,
+        exact.model
+    );
+    let mut newest = facts.clone();
+    newest.codex.models.push(row("gpt-7-luna", &[]));
+    assert_eq!(
+        resolve(Pick::Luna, &newest, None).unwrap().model.as_deref(),
+        Some("gpt-7-luna")
+    );
+    assert_eq!(
+        resolve(
+            Pick::Luna,
+            &newest,
+            Some(&pick(Pick::Luna, None, Some("high")))
+        ),
+        Err(EFFORT_GONE)
+    );
+}
+
+#[test]
+fn exact_opencode_picks_use_their_own_keys_and_levels() {
+    let mut facts = ready();
+    let ollama = pick(Pick::OpenCode, Some(EXAMPLE_OLLAMA), Some("high"));
+    let deepseek = pick(Pick::OpenCode, Some("deepseek/deepseek-chat"), None);
+    let plain = pick(Pick::OpenCode, Some(EXAMPLE_PLAIN), None);
+    for choice in [&ollama, &deepseek, &plain] {
+        let lead = select(
+            &statuses(&facts, Some(choice), &picks(Some(choice))),
+            Some(choice),
+        )
+        .unwrap();
+        assert_eq!(lead.provider, "opencode");
+        assert_eq!(lead.model, choice.model);
+        assert_eq!(lead.run().effort, choice.effort);
+    }
+    for model in [EXAMPLE_OLLAMA, EXAMPLE_PLAIN] {
+        let unlisted = pick(Pick::OpenCode, Some(model), Some("medium"));
+        assert_eq!(
+            resolve(Pick::OpenCode, &facts, Some(&unlisted)),
+            Err(EFFORT_GONE)
+        );
+    }
+    facts.keys[0].rejected = true;
+    assert_eq!(
+        resolve(Pick::OpenCode, &facts, Some(&deepseek)),
+        Err(AI_KEY_REJECTED)
+    );
+    assert!(resolve(Pick::OpenCode, &facts, Some(&ollama)).is_ok());
+    assert_eq!(
+        select(&statuses(&facts, None, &Pick::ORDER), None)
+            .unwrap()
+            .id,
+        Pick::Sol
+    );
+    facts.closed = true;
+    assert_eq!(
+        resolve(Pick::OpenCode, &facts, Some(&ollama)),
+        Err(AI_KEY_CLOSED)
+    );
+}
+
+#[test]
+fn missing_opencode_levels_keep_the_saved_effort() {
+    let mut facts = ready();
+    facts.levels.remove(EXAMPLE_OLLAMA);
+    let choice = pick(Pick::OpenCode, Some(EXAMPLE_OLLAMA), Some("high"));
+    let lead = resolve(choice.lead, &facts, Some(&choice)).unwrap();
+    assert_eq!(lead.effort, choice.effort);
+}
+
+#[test]
+fn old_choices_and_run_records_still_read() {
+    let facts = ready();
+    for (name, model, effort) in [
+        ("flash", "deepseek/deepseek-flash", None),
+        ("sol", "gpt-6.2-sol", Some("low")),
+        ("sonnet", "sonnet", Some("high")),
+    ] {
+        for stored in [
+            json!({"lead": name}),
+            json!({"lead": name, "model": model, "effort": effort}),
+        ] {
+            let choice: Choice = serde_json::from_value(stored).unwrap();
+            let lead = resolve(choice.lead, &facts, Some(&choice)).unwrap();
+            assert_eq!(lead.model.as_deref(), Some(model));
+        }
+        let stored = json!({"id": name, "provider": "example", "requested": model, "model": model, "effort": effort});
+        let lead: Lead = serde_json::from_value(stored).unwrap();
+        assert_eq!(lead.model.as_deref(), Some(model));
+        assert_eq!(lead.effort.as_deref(), effort);
+    }
+}
+
+#[test]
+fn formed_uses_sol_then_sonnet_for_any_opencode_pick() {
+    let mut facts = ready();
+    for pick in [
+        pick(Pick::Flash, None, None),
+        pick(Pick::OpenCode, Some(EXAMPLE_OLLAMA), Some("high")),
+    ] {
+        let (choice, picks) = formed_route(Some(&pick));
+        assert_eq!(picks, [Pick::Sol, Pick::Sonnet]);
+        assert_eq!(
+            select(&statuses(&facts, choice, &picks), choice)
+                .unwrap()
+                .id,
+            Pick::Sol
+        );
+    }
+    facts.codex.connected = false;
+    let open = pick(Pick::OpenCode, Some(EXAMPLE_OLLAMA), Some("high"));
+    let (choice, picks) = formed_route(Some(&open));
+    assert_eq!(
+        select(&statuses(&facts, choice, &picks), choice)
+            .unwrap()
+            .id,
+        Pick::Sonnet
+    );
+    for id in [Pick::Luna, Pick::Haiku] {
+        let choice = pick(id, None, None);
+        assert_eq!(formed_route(Some(&choice)), (Some(&choice), vec![id]));
+    }
 }

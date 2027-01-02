@@ -1,0 +1,6 @@
+{
+  "name": "example-browser-check",
+  "private": true,
+  "scripts": {"check": "playwright install chromium && playwright test"},
+  "devDependencies": {"@playwright/test": "1.53.2"}
+}

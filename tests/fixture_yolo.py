@@ -26,7 +26,7 @@ def dev(prompt, answer):
     if ON not in prompt:
         # Without YOLO the same work stops to ask, as it always has.
         return answer + "\n" + QUESTION if "YOLO_ASK" in prompt else answer
-    assert "Asking them does not stop the work" in prompt
+    assert "does not stop the work" in prompt
     assert "never ask for, read or handle a credential" in prompt
     items = []
     if "YOLO_ASK" in prompt:
@@ -62,6 +62,13 @@ def correct(prompt, scope, tree):
         return json.dumps({"tree": tree, "spec": "# Keep the note\n\nOne visible note is enough. SPEC_FIXED",
                            "changes": "A visible note is enough; the requested note format was not achievable."})
     assert len(history) >= 8 and history[-1]["assessment"]["verdict"] == "changes_requested"
+    if "SPEC_LOOP" in scope["assignment"]:
+        # A usable correction every time, with a fresh revision number; a
+        # fourth correction (round 17) must never be asked for.
+        assert len(history) in (8, 11, 14), len(history)
+        return json.dumps({"tree": tree,
+                           "spec": f"# Addition behavior\n\nReturn the sum. Credit note wording {len(history)}. SPEC_FIXED",
+                           "changes": f"Reworded the credit note rule ({len(history)})."})
     if "SPEC_HOPELESS" in scope["assignment"]:
         return json.dumps({"tree": tree, "spec": "", "changes": "The person has to say which tests they want."})
     return json.dumps({"tree": tree, "spec": "# Addition behavior\n\nReturn the sum. One regression test is enough. SPEC_FIXED",

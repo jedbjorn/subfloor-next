@@ -16,9 +16,9 @@
   let by = $derived(merge && grantedBy(merge))
   let wait = $derived(merge && watch.state === 'open' ? waitLine(merge) : undefined)
   let after = $derived(merge && mergedLine(merge))
-  let dev = $derived<Line | undefined>(round ? (round.check === 'passed' ? { state: 'done', label: 'Dev check' }
-    : round.unrelated ? { state: 'warning', label: 'Dev check · failure not from this change' }
-    : round.check === 'failed' ? { state: 'failed', label: 'Dev check' } : { state: 'waiting', label: 'Dev check' }) : undefined)
+  let dev = $derived<Line | undefined>(round ? (round.check === 'passed' ? { state: 'done', label: 'Saved check' }
+    : round.unrelated ? { state: 'warning', label: 'Saved check · failure not from this change' }
+    : round.check === 'failed' ? { state: 'failed', label: 'Saved check' } : { state: 'waiting', label: 'Saved check' }) : undefined)
   let ci = $derived<Line>(watch.state !== 'open' && watch.checks.state !== 'green' ? { label: 'CI' }
     : watch.checks.state === 'green' ? { state: 'done', label: 'CI' }
     : watch.checks.state === 'red' ? { state: 'failed', label: 'CI' }

@@ -44,16 +44,14 @@ test('another project shows as its row', () => {
   assert.equal(asked([{ project: 'q' }]).anywhere, 'all')
 })
 
-test('the queue of another project moves the turns that wait here', () => {
-  assert.equal(asked([{ about: 'queue', chats: [] }]).about, 'attention')
-  // The server woke turns somewhere, maybe here.
-  assert.equal(asked([{ about: 'queue' }]).about, 'queue')
+test('a queue change updates positions only for the open project', () => {
   const waiting = state({ conversations: [chat('c1', { status: 'queued' })] })
-  for (const change of [{ about: 'queue' as const, chats: [] }, { project: 'q', about: 'queue' as const, chats: [] }]) {
-    const read = asked([change], waiting)
-    assert.equal(read.about, 'queue')
-    assert.equal('chats' in read, false)
-  }
+  const other = asked([{ project: 'q', about: 'queue', chats: [] }], waiting)
+  assert.equal(other.about, 'attention')
+  assert.equal(other.here, '')
+  const own = asked([{ project: 'p', about: 'queue', chats: ['c2'] }], waiting)
+  assert.equal(own.about, 'queue')
+  assert.equal('chats' in own, false)
 })
 
 test('a part goes over what is there', () => {

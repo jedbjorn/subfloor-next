@@ -1,21 +1,79 @@
 """One-shot setup protocol fixtures, standalone or via integration.py --packs."""
 from contextlib import nullcontext, redirect_stdout
+import base64
 import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import ctypes
 import runpy
-import stat
+import select
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from unittest.mock import patch
+from types import SimpleNamespace
 import uuid
 import xml.etree.ElementTree as xml
 
 RUNNER = "scripts/subfloor-dev-runner"
+
+
+def stand_ins(runner, home):
+    root = home / "example-probe"
+    probes = {"usr/libexec/java_home": "", "usr/bin/xcode-select": 'test "$1" = -p && '}
+    for name, prefix in probes.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/bin/sh\n{prefix}test -f "$0.example-installed"\n')
+        path.chmod(0o700)
+    shell = """uname() { case "$1" in -s) echo Darwin;; -m) echo arm64;; esac; }
+command() {
+    case "$2" in java|git|gcc|python3) echo "/usr/bin/$2";; node) echo /opt/homebrew/bin/node;; *) return 1;; esac
+}
+"""
+    script = shell + Path("src/runner/boxes/probe.sh").read_text()
+
+    def probe():
+        out = subprocess.run(["/bin/sh", "-s", "--", "example", "basic"], input=script, text=True,
+                             env=dict(os.environ, SF_BOX_ROOT=str(root), HOME=str(root)),
+                             check=True, capture_output=True).stdout
+        return {line.removeprefix("os\ttool=") for line in out.splitlines() if line.startswith("os\ttool=")}
+
+    assert probe() == {"node"}
+    (root / "usr/libexec/java_home.example-installed").touch()
+    assert probe() == {"java", "node"}
+    (root / "usr/bin/xcode-select.example-installed").touch()
+    assert probe() == {"java", "node", "git", "gcc", "python3"}
+    executable = runner["executable"]
+    with patch.dict(executable.__globals__, SYSTEM="windows"):
+        with patch("shutil.which", return_value=r"C:\example\Microsoft\WINDOWSAPPS\python.exe"):
+            assert executable("python") is None
+        with patch("shutil.which", return_value=r"C:\example\Python\python.exe"):
+            assert executable("python")
+
+
+def wake_requests(runner):
+    keep = runner["stay_awake"]
+    namespace = keep.__wrapped__.__globals__
+    flags = []
+    def state(flag):
+        flags.append(flag)
+        return 1
+    with patch.dict(namespace, SYSTEM="windows"), \
+            patch.object(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetThreadExecutionState=state)), create=True):
+        with keep():
+            assert flags == [0x80000001]
+        assert flags == [0x80000001, 0x80000000]
+    with patch.dict(namespace, SYSTEM="macos"), patch("subprocess.Popen") as launch:
+        with keep():
+            assert launch.call_args.args[0] == ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())]
+            launch.return_value.terminate.assert_not_called()
+        launch.return_value.terminate.assert_called_once()
+        launch.return_value.wait.assert_called_once()
 
 
 def setup(status, pack, year=""):
@@ -67,16 +125,36 @@ def running(mark):
     return count
 
 
+def large_checkout(invoke, status, home):
+    repo = home / "example-large"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    path = "/".join(["example-" + "x" * 60] * 5 + ["example.bin"])
+    sample = repo / path
+    sample.parent.mkdir(parents=True)
+    with sample.open("wb") as file:
+        for _ in range(65):
+            file.write(os.urandom(1024 * 1024))
+    git = ["git", "-C", str(repo)]
+    subprocess.run(git + ["add", "."], check=True)
+    tree = subprocess.check_output(git + ["write-tree"], text=True).strip()
+    pack = subprocess.check_output(git + ["pack-objects", "--stdout", "--revs", "--threads=1", "-q"],
+                                   input=f"{tree}\n".encode())
+    assert len(pack) > 64 * 1024 * 1024 and len(path) > 260
+    result = invoke(dict(status, operation="verify", run=str(uuid.uuid4()), project=str(uuid.uuid4()),
+                         tree=tree, bytes=len(pack), script=f"test -f '{path}'", packs=[]), extra=pack)
+    assert result["passed"], result
+
+
 def nothing_outlives_a_check(invoke, status, home, scratch):
     """What a check starts ends with it, or with the next request after a hard stop."""
     repo = home / "leftovers"
     git = ["git", "-C", str(repo)]
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     (repo / "file").write_text("text\n")
-    subprocess.run(git + ["add", "file"], check=True)
+    (repo / ".gitignore").write_text("bin/\nobj/\nnode_modules/\n")
+    subprocess.run(git + ["add", "file", ".gitignore"], check=True)
     tree = subprocess.run(git + ["write-tree"], check=True, capture_output=True, text=True).stdout.strip()
-    objects = subprocess.run(git + ["ls-files", "-s"], check=True, capture_output=True, text=True).stdout.split()[1]
-    pack = subprocess.run(git + ["pack-objects", "--stdout", "-q"], input=f"{tree}\n{objects}\n".encode(),
+    pack = subprocess.run(git + ["pack-objects", "--stdout", "--revs", "-q"], input=f"{tree}\n".encode(),
                           check=True, capture_output=True).stdout
     # Test suites often derive their own database from the supplied URL.
     # An empty authority loses two slashes in urlunsplit. The template's
@@ -97,11 +175,15 @@ test "$(psql -XAt "$url" -c 'select current_database()')" = project_test
                            tree=tree, bytes=len(pack), script=database, packs=["postgres"]), extra=pack)
     assert verified["passed"], verified
     print("✓ Private UTF-8 Postgres supports a project-created database and URL round trip", flush=True)
-    script = 'mkdir .cache; for n in 1 2 3 4 5 6; do touch ".cache/example-$n"; done'
-    changed = invoke(dict(status, operation="verify", run=str(uuid.uuid4()), project=str(uuid.uuid4()),
-                          tree=tree, bytes=len(pack), script=script, packs=[]), extra=pack)
-    assert changed["code"] == 0 and not changed["passed"] and not changed["unchanged"], changed
-    assert changed["changed_paths"] == [f".cache/example-{n}" for n in range(1, 6)], changed
+    header = dict(status, operation="verify", project=str(uuid.uuid4()), tree=tree, bytes=len(pack), packs=[])
+    ignored = "mkdir -p bin obj node_modules; touch bin/example obj/example node_modules/example"
+    assert invoke(dict(header, run=str(uuid.uuid4()), script=ignored), extra=pack)["passed"]
+    generated = invoke(dict(header, run=str(uuid.uuid4()), script="touch example-generated"), extra=pack)
+    assert generated["passed"] and generated["untracked_paths"] == ["example-generated"], generated
+    removed = invoke(dict(header, run=str(uuid.uuid4()), script="rm file"), extra=pack)
+    assert not removed["passed"] and removed["changed_paths"] == ["file"], removed
+    edited = invoke(dict(header, run=str(uuid.uuid4()), script=ignored + "; echo example >> file"), extra=pack)
+    assert not edited["passed"] and edited["changed_paths"] == ["file"], edited
     mark, bystander = (f"300.{uuid.uuid4().int}" for _ in range(2))
     script = (f"sleep {mark} & setsid sleep {mark} & (trap '' TERM; setsid sleep {mark} &)\n"
               f"until [ $(grep -lsz '^{mark}$' /proc/[0-9]*/cmdline | wc -l) = 3 ]; do sleep 0.05; done")
@@ -125,23 +207,13 @@ test "$(psql -XAt "$url" -c 'select current_database()')" = project_test
 def synthetic_targets(runner, home, status):
     """Only Windows and Mac process launch and OS locking are simulated."""
     pair = home / ".config/subfloor-next/dev-machine"
-    old = pair.with_name("drive-workspaces")
-    scratch = home / ".sf"
-    old.mkdir(mode=0o700, exist_ok=True)
-    scratch.mkdir(mode=0o700)
-    abandoned = old / "candidate-example1"
-    abandoned.mkdir(mode=0o700, parents=True)
-    (abandoned / "workspace").mkdir()
-    keep = old / "example"
-    keep.touch()
-    (scratch / "c-example1").mkdir(mode=0o700, parents=True)
+    scratch = pair.with_name("drive-workspaces")
     programs = home / "Program Files"
     for year in ("2024", "2026", "2027 Trial", "20XX"):
         path = programs / "Autodesk" / ("Revit " + year) / "Revit.exe"
         path.parent.mkdir(parents=True)
         path.touch()
     main = runner["main"]
-    real_verify = main.__globals__["verify"]
     seen = []
 
     def invoke(request, refuse=False):
@@ -155,10 +227,9 @@ def synthetic_targets(runner, home, status):
             assert not refuse and not list(scratch.iterdir())
             return json.loads(output.getvalue())
 
-    def command(argv, cwd, env, *, limit, timeout):
-        assert cwd.parent == scratch and env["HOME"] == str(home)
-        assert env["EXAMPLE"] == "example" and env["TMPDIR"] == str(cwd)
-        assert limit <= 4096 and timeout <= 20 and "PM2_HOME" not in env
+    def command(argv, cwd, env, *, limit, timeout, end):
+        assert cwd.parent == scratch and Path(env["HOME"]) == home
+        assert end and limit <= 4096 and timeout <= 20 and "PM2_HOME" not in env
         assert "PGHOST" not in env and "DATABASE_URL" not in env
         if argv[0] == "pwsh":
             assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
@@ -175,30 +246,71 @@ def synthetic_targets(runner, home, status):
         assert "xcode-select -p" in argv[-1] and "xcrun clang --version" in argv[-1]
         return 0, "Apple clang version 16.0.0 (clang-123)\nInstalledDir: /private/fixture\n"
 
-    def verify(request, revit, root):
-        assert root.parent == scratch and scratch == home / ".sf"
-        assert len(str(root / "workspace")) <= len(str(home)) + 25
+    def verify(request, revit, root, sdk):
         seen.append(revit.parent.name)
+        assert sdk
         return {"unchanged": True}
 
+    def desktop_check(header, request):
+        assert json.loads(header) == request and request["bytes"] == 1
+        data = io.TextIOWrapper(io.BytesIO(header + b"x"))
+        with patch.object(sys, "stdin", data):
+            main(desktop=True)
+        return True
+
+    def sdks(argv, **kwargs):
+        if "-Command" in argv:
+            assert argv[:3] == ["pwsh", "-NoProfile", "-NonInteractive"]
+            assert "Win32_VideoController" in argv[-1]
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({
+                "os":"example Windows", "memory_bytes":16 * 2**30,
+                "graphics":[{"name":"example GeForce", "dedicated":None}],
+            }).encode())
+
+        if argv == ["/usr/sbin/sysctl", "-n", "hw.memsize"]:
+            return subprocess.CompletedProcess(argv, 0, stdout=b"8589934592\n")
+        if argv == ["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"]:
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({
+                "SPDisplaysDataType":[{"sppci_model":"example GPU","spdisplays_vram_shared":"example"}],
+            }).encode())
+        assert argv[1:] == ["--list-sdks"] and kwargs["timeout"] == 5
+        return subprocess.CompletedProcess(argv, 0, b"8.0.100 [example]\r\n")
+
     fake = dict(PAIR=pair, SYSTEM="windows", SHELL="pwsh", GIT="git", execute=command,
-                runner_slot=lambda: nullcontext(True),
-                private_directory=lambda info: stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700,
-                windows_drive_job=lambda: None, verify=verify)
+                runner_slot=lambda: nullcontext(True), recover_workspaces=lambda: scratch,
+                windows_drive_job=lambda: None, verify=verify, stay_awake=nullcontext,
+                desktop_check=desktop_check)
     with patch.dict(main.__globals__, fake), patch.object(sys, "argv", [RUNNER]), \
-            patch.dict(os.environ, {"ProgramFiles": str(programs), "USERPROFILE": str(home),
-                                    "HOME": str(home), "EXAMPLE": "example"}, clear=True), \
-            patch("shutil.which", side_effect=lambda name: name):
+            patch.dict(os.environ, {"ProgramFiles": str(home / "example (x86)"), "ProgramW6432": str(programs),
+                                    "HOME": str(home), "USERPROFILE": str(home), "TEMP": str(scratch)}), \
+            patch("shutil.which", side_effect=lambda name: name), patch("subprocess.run", side_effect=sdks):
         info = invoke(status)
-        assert not abandoned.exists() and keep.exists()
-        keep.unlink()
-        invoke(status)
-        assert not old.exists()
         assert info["tools"] == ["windows", "revit"] and info["test_packs"] == ["windows", "revit", "browser"]
-        assert info["revit_years"] == ["2024", "2026"]
+        assert info["hardware"]["memory_bytes"] == 16 * 2**30
+        assert info["hardware"]["graphics"] == [{"name":"example GeForce", "dedicated":True}]
+        assert info["dotnet_sdk"] and info["revit_years"] == ["2024", "2026"]
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"")):
+            runtimes = invoke(status)
+            assert not runtimes["dotnet_sdk"] and runtimes["tools"] == ["windows"]
+            invoke(setup(status, "revit"), refuse=True)
+        personal = home / ".dotnet" / "dotnet.exe"
+        personal.parent.mkdir()
+        personal.touch()
+        def personal_sdk(argv, **kwargs):
+            if argv[0] == str(personal):
+                return sdks(argv, **kwargs)
+            return subprocess.CompletedProcess(argv, 0, b"")
+        with patch("subprocess.run", side_effect=personal_sdk):
+            assert invoke(status)["dotnet_sdk"]
+            env = {"PATH": "example"}
+            runner["use_sdk"](env, main.__globals__["dotnet_sdk"]())
+            assert env["PATH"].split(os.pathsep)[0] == str(personal.parent)
+            assert env["DOTNET_ROOT"] == str(personal.parent)
+        personal.unlink()
         with patch("shutil.which", return_value=None):
             missing = invoke(status)
-            assert missing["tools"] == ["windows"] and missing["revit_years"] == info["revit_years"]
+            assert not missing["dotnet_sdk"] and missing["tools"] == ["windows"]
+            assert missing["revit_years"] == info["revit_years"]
             invoke(setup(status, "revit"), refuse=True)
         assert invoke(setup(status, "windows"))["observed"] == "PowerShell 7.4.0 / Git 2.50.0.windows.1"
         invoke(setup(status, "windows", "2024"), refuse=True)
@@ -208,48 +320,82 @@ def synthetic_targets(runner, home, status):
         assert pinned["revit_year"] == "2024"
         assert invoke(setup(status, "revit"))["observed"].startswith("Revit 2026 ")
         for action in ("verify", "drive"):
-            header = dict(status, operation=action, packs=["windows", "revit"], revit_year="2024",
+            header = dict(status, operation=action, packs=["windows", "revit"], revit_year="2024", bytes=1,
                           tree="1"*40, run=str(uuid.uuid4()), project=str(uuid.uuid4()), round=1)
             assert invoke(header)["revit_year"] == "2024"
             invoke(dict(header, revit_year="2025"), refuse=True)
         assert seen == ["Revit 2024", "Revit 2026", "Revit 2024", "Revit 2024"]
         assert not list(programs.rglob("*.addin"))
-
-        def verify_log(argv, cwd, env, request):
-            assert argv[1:-1] == ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
-            assert request["script"] in Path(argv[-1]).read_text(encoding="utf-8-sig")
-            assert env["HOME"] == str(home) and env["EXAMPLE"] == "example"
-            assert env["GIT_CONFIG_GLOBAL"] == "example" and env["GIT_CONFIG_NOSYSTEM"] == "0"
-            return 0, "example"
-
-        tree = "1" * 40
-        header = dict(status, operation="verify", tree=tree, run=str(uuid.uuid4()),
-                      project=str(uuid.uuid4()), packs=["windows"], script="Write-Output 'example'", bytes=1)
-        with tempfile.TemporaryDirectory(dir=scratch) as root, \
-                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"x"))), \
-                patch.object(subprocess, "run") as git, \
-                patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": "example", "GIT_CONFIG_NOSYSTEM": "0"}), \
-                patch.dict(main.__globals__, {"check_log": verify_log, "end_leftovers": lambda _: None}):
-            git.return_value.stdout = tree.encode()
-            checked = real_verify(header, None, Path(root))
-            assert checked["passed"] and "example" in checked["log"]
-            assert all(call.kwargs["env"]["GIT_CONFIG_GLOBAL"] == os.devnull
-                       and call.kwargs["env"]["GIT_CONFIG_NOSYSTEM"] == "1" for call in git.call_args_list)
-
-        scratch = old
         main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
         info = invoke(status)
         assert info["test_packs"] == ["macos", "browser"] and "postgres" in info["tools"]
+        assert info["hardware"]["memory_bytes"] == 8 * 2**30
+        assert info["hardware"]["graphics"] == [{"name":"example GPU", "dedicated":False}]
         invoke(setup(status, "pm2"), refuse=True)
         invoke(setup(status, "postgres"), refuse=True)
         assert invoke(setup(status, "macos"))["observed"] == "Xcode tools / Apple clang 16.0.0"
         for code, output in [(1, "Apple clang version 1.0"), (0, "private"), (0, "x"*9000)]:
             main.__globals__["execute"] = lambda *a, **k: (code, output)
             failed = invoke(setup(status, "macos"))
-            assert not failed["passed"] and failed["observed"] == ""
+            assert not failed["passed"] and failed["observed"] == "" and failed["log"] == output
+
+
+def powershell_command_scope():
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        return
+    helper = Path("scripts/windows-command.ps1").read_text()
+    lines = helper.split("$launch = @(\n", 1)[1].split("\n        ) -join ' '", 1)[0].splitlines()
+    launch = " ".join(line.strip()[1:-1].replace("''", "'") for line in lines)
+    shell = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+    env = dict(os.environ, SF_TASK_MARK="SF-example")
+    with subprocess.Popen([*shell, "-Command", launch], env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            readable, _, _ = select.select([child.stdout], [], [], 5)
+            assert readable
+            ready, pid, stamp = child.stdout.readline().split()
+            assert ready == b"ready" and int(pid) == child.pid and int(stamp) > 0
+            _, error = child.communicate(base64.b64encode(b"exit 7") + b"\n", timeout=10)
+            assert child.returncode == 7 and not error
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+    with tempfile.TemporaryDirectory(prefix="packs-powershell-") as directory:
+        path = Path(directory) / "example.ps1"
+        for command, code, output, denied in [
+            ("$failed=0; function Check($b){ if(!$b){ $script:failed++ } }; Check $false; if ($failed) { exit 1 }",
+             1, b"", False),
+            ("Invoke-ExampleUnknown; 'next'", 0, b"next", False),
+            ("[int]::Parse('x'); 'next'", 0, b"next", False),
+            ("1/$z; 'next'", 0, b"next", False),
+            ("Get-Item -ExampleUnknown; 'next'", 0, b"next", False),
+            ("throw [UnauthorizedAccessException]::new('example denied')", 1, b"", True),
+            ("exit 7", 7, b"", False),
+            ("if ($false) {} else {", 1, b"", False),
+        ]:
+            script = command + "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }"
+            path.write_text(script)
+            on_disk = subprocess.run([*shell, "-File", str(path)], env=env, capture_output=True, timeout=15)
+            in_memory = subprocess.run([*shell, "-Command", launch], env=env, capture_output=True, timeout=15,
+                                       input=base64.b64encode(script.encode()) + b"\n")
+            marker = b"SF-example permission"
+            ready, _, actual = in_memory.stdout.replace(b"\r\n", b"\n").partition(b"\n")
+            frame = ready.split()
+            assert len(frame) == 3 and frame[0] == b"ready" and all(word.isdigit() for word in frame[1:]), (command, in_memory)
+            assert on_disk.returncode == in_memory.returncode == code, (command, in_memory)
+            assert on_disk.stdout.strip() == actual.replace(marker, b"").strip() == output, (command, actual)
+            assert bool(on_disk.stderr) == bool(in_memory.stderr), (command, in_memory)
+            # The flag is advisory. Windows PowerShell may omit it on exit.
+            if denied and Path(shell[0]).stem == "pwsh":
+                assert marker in actual, (command, actual)
+
+    subprocess.run([*shell, "-File", "tests/windows-command-tree.ps1"], check=True, timeout=15)
 
 
 def exercise():
+    powershell_command_scope()
     runner = runpy.run_path(RUNNER)
     with tempfile.TemporaryDirectory(prefix="pg-tools-") as directory:
         root = Path(directory)
@@ -286,7 +432,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.7.6" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == runner["RUNNER_VERSION"] == "1.7.13" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")
@@ -325,7 +471,10 @@ def exercise():
             if pack == "pm2":
                 check_failure_cleanup(runner, home)
         nothing_outlives_a_check(invoke, status, home, scratch)
+        large_checkout(invoke, status, home)
         synthetic_targets(runner, home, status)
+        stand_ins(runner, home)
+        wake_requests(runner)
         print("✓ Paired test protocol and simulated PowerShell, Revit and Xcode tools", flush=True)
 
 

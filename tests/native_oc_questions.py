@@ -128,7 +128,10 @@ def exercise(h, repo):
     h.await_input(cancelled, lambda r:WAITING.is_set() and r["asked"])
     api("runs/"+cancelled["id"]+"/cancel",{})
     stopped = h.wait_for(cancelled, "cancelled")
-    assert stopped["asked"] == {"count":1,"open":1} and tools(calls(CANCEL)[0]) == tools(initial)
+    assert stopped["asked"] == {"count":1,"open":1}, stopped["asked"]
+    # ADM sets boxes up, so it has the Windows desktop in every project.
+    extra = tools(calls(CANCEL)[0]) ^ tools(initial)
+    assert extra == {"subfloor_windows_desktop"}, extra
     api("questions/submit", {"id":str(uuid.uuid4()), "answers":[dict(id=waiting(cancelled)[0]["id"], version=1, agent=True)]})
     print("✓ A stopped ADM turn keeps its question open", flush=True)
 

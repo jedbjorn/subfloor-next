@@ -11,7 +11,7 @@
 | See which agent has a sprint step or put a stopped run in Finished | [Agent handoffs](delivery.md#how-each-role-works) · [Sprint board](delivery.md#progress-and-private-timing) |
 | Read a concluded sprint or mini-sprint report | [Review and offline copies](delivery.md#inspect-and-close) |
 | Let a long check report back in the same chat | [Job follow-up](jobs.md#inspect-jobs-and-continue-automatically) |
-| Use shared test machines and choose defaults across projects | [Test boxes](admin.md#use-test-boxes) · [Global defaults](workspace.md#set-defaults-for-every-project) · [Dependabot](delivery.md#maintain-dependencies-across-projects) |
+| Use shared test boxes and choose defaults across projects | [Test boxes](admin.md#use-test-boxes) · [Global defaults](workspace.md#set-defaults-for-every-project) · [Dependabot](delivery.md#maintain-dependencies-across-projects) |
 | Record a decision or preference, read its receipt or change it | [Decisions and documents](workspace.md#decisions-and-documents) |
 | Set how many entries a list holds or try the cases against the real Jev | [Decisions and preferences on this server](admin.md#decisions-and-preferences-on-this-server) |
 

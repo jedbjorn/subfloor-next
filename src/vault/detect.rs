@@ -111,17 +111,18 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
         .filter(|r| !made_up::key_block(&text[r.clone()]))
         .map(|r| (PRIVATE_KEY, r))
         .collect();
+    found.extend(token_shapes(text));
+    found
+}
+
+fn token_shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
+    let mut found = Vec::new();
     let separators = |c: char| c.is_whitespace() || "\"'`,;()[]{}<>|=:".contains(c);
-    for word in text
-        .split(separators)
-        .map(|w| w.trim_matches(|c: char| ".!?".contains(c)))
-        .filter(|w| w.len() >= 16)
-    {
-        if let Some(kind) = issuers::word(word).filter(|_| !placeholder(word)) {
-            let start = offset(text, word);
-            found.push((kind, start..start + word.len()));
-        }
-    }
+    found.extend(
+        issuers::words(text, separators)
+            .into_iter()
+            .filter(|(_, range)| !placeholder(&text[range.clone()])),
+    );
     let lower = text.to_ascii_lowercase();
     for key in KEYS {
         let mut at = 0;
@@ -622,6 +623,192 @@ pub(crate) fn scrub_owned(at: At, text: String) -> String {
     scrub::scrub_owned(text)
 }
 
+/// The ranges a box must hide before returning text to an agent.
+pub(crate) fn box_ranges(text: &str, extra: &Needles) -> Vec<Range<usize>> {
+    box_ranges_with(text, &scrub::current(), Some(extra), true)
+}
+
+fn box_ranges_with(
+    text: &str, needles: &Needles, extra: Option<&Needles>, private: bool,
+) -> Vec<Range<usize>> {
+    let shaped = if private { shapes(text) } else { token_shapes(text) };
+    let mut ranges: Vec<_> = needles
+        .hits(text)
+        .into_iter()
+        .chain(extra.into_iter().flat_map(|extra| extra.hits(text)))
+        .map(|(range, _)| range)
+        .chain(shaped.into_iter().map(|(_, range)| range))
+        .chain(issuers::real(text, "").into_iter()
+            .filter(|(kind, _)| private || *kind != PRIVATE_KEY)
+            .map(|(_, range)| range))
+        .collect();
+    ranges.sort_unstable_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = merged.last_mut().filter(|last| range.start <= last.end) {
+            last.end = last.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
+}
+
+pub(crate) fn box_output(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for range in box_ranges(text, &Needles::default()) {
+        out.push_str(&text[at..range.start]);
+        out.push_str(scrub::REDACTED);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Scrub a patch without losing line breaks or bytes Git reports as text.
+pub(crate) fn box_patch(bytes: &[u8]) -> Vec<u8> {
+    let keys = without_key_blocks(bytes);
+    let needles = scrub::current();
+    let mut result = Vec::with_capacity(keys.len());
+    for line in keys.split_inclusive(|byte| *byte == b'\n') {
+        let body = line.strip_suffix(b"\n").map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+            .unwrap_or(line);
+        scrub_fragments(body, &needles, &mut result);
+        result.extend(&line[body.len()..]);
+    }
+    result
+}
+
+/// Scrub text in a file without dropping bytes that are not UTF-8.
+pub(crate) fn box_bytes(bytes: &[u8]) -> Vec<u8> {
+    let keys = without_key_blocks(bytes);
+    let needles = scrub::current();
+    let mut result = Vec::with_capacity(keys.len());
+    scrub_fragments(&keys, &needles, &mut result);
+    result
+}
+
+fn scrub_fragments(bytes: &[u8], needles: &Needles, result: &mut Vec<u8>) {
+    for chunk in bytes.utf8_chunks() {
+        let text = chunk.valid();
+        // A compiled file can have millions of fragments too short for a
+        // key format. Exact vault values can still be this short.
+        let short = (text.len() < 16).then(|| needles.scrub(text));
+        if let Some(clean) = short && (matches!(clean, std::borrow::Cow::Borrowed(_)) || !text.contains('\n')) {
+            result.extend_from_slice(clean.as_bytes());
+        } else {
+            let mut at = 0;
+            for range in box_ranges_with(text, needles, None, false) {
+                result.extend(&text.as_bytes()[at..range.start]);
+                result.extend(scrub::REDACTED.bytes());
+                let part = &text.as_bytes()[range.clone()];
+                for newline in memchr::memchr_iter(b'\n', part) {
+                    if newline != 0 && part[newline - 1] == b'\r' {
+                        result.push(b'\r');
+                    }
+                    result.push(b'\n');
+                }
+                at = range.end;
+            }
+            result.extend(&text.as_bytes()[at..]);
+        }
+        result.extend(chunk.invalid());
+    }
+}
+
+/// Look for complete PEM blocks before splitting on newlines or bad bytes.
+/// The detection copy uses one space per bad byte, so ranges still index the
+/// original file. Only a file with a PEM opener needs this pass.
+fn without_key_blocks(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    use std::borrow::Cow;
+    if memchr::memmem::find(bytes, b"-----BEGIN ").is_none() {
+        return Cow::Borrowed(bytes);
+    }
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(std::iter::repeat_n(' ', chunk.invalid().len()));
+    }
+    let mut result = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    for (range, diff) in file_key_blocks(&text) {
+        result.extend(&bytes[at..range.start]);
+        result.extend(scrub::REDACTED.bytes());
+        for (index, line) in bytes[range.clone()].split_inclusive(|b| *b == b'\n').enumerate() {
+            if diff && index != 0 && matches!(line.first(), Some(b'+' | b'-' | b' ')) {
+                result.push(line[0]);
+            }
+            for chunk in line.utf8_chunks() {
+                result.extend(chunk.invalid());
+            }
+            if line.ends_with(b"\r\n") {
+                result.extend(b"\r\n");
+            } else if line.ends_with(b"\n") {
+                result.push(b'\n');
+            }
+        }
+        at = range.end;
+    }
+    result.extend(&bytes[at..]);
+    Cow::Owned(result)
+}
+
+fn file_key_blocks(text: &str) -> Vec<(Range<usize>, bool)> {
+    let line_marker = |at| text[..at].rsplit('\n').next().unwrap_or_default()
+        .as_bytes().first().copied().filter(|b| matches!(b, b'+' | b'-' | b' '));
+    let mut found: Vec<(Range<usize>, bool)> = Vec::new();
+    for (start, opener) in text.match_indices("-----BEGIN ") {
+        let label = start + opener.len();
+        let Some((head, _)) = text[label..].split('\n').next().and_then(|s| s.split_once("-----")) else {
+            continue;
+        };
+        if !(head.ends_with("PRIVATE KEY") || head.ends_with("PRIVATE KEY BLOCK"))
+            || !head.bytes().all(|b| b.is_ascii_uppercase() || b == b' ')
+        {
+            continue;
+        }
+        let body = label + head.len() + 5;
+        let end = format!("-----END {}", &text[label..body]);
+        let side = line_marker(start);
+        // In a diff both versions can share context lines. An END on the
+        // other side cannot close a key, and context belongs to both sides.
+        let (mut old, mut new) = (side == Some(b'+'), side == Some(b'-'));
+        let stop = text[body..].match_indices(&end).find_map(|(at, _)| {
+            let marker = line_marker(body + at);
+            old |= marker != Some(b'+');
+            new |= marker != Some(b'-');
+            (side.is_none() || old && new).then_some(body + at + end.len())
+        }).unwrap_or(text.len());
+        let block = &text[start..stop];
+        let plain = if side.is_some() {
+            // The opening marker stands before the range.
+            let mut lines = block.split('\n');
+            let mut plain = lines.next().unwrap_or_default().to_owned();
+            for line in lines {
+                plain.push('\n');
+                plain.push_str(line.strip_prefix(['+', '-', ' ']).unwrap_or(line));
+            }
+            std::borrow::Cow::Owned(plain)
+        } else {
+            std::borrow::Cow::Borrowed(block)
+        };
+        if made_up::key_block(&plain) {
+            continue;
+        }
+        if let Some((range, diff)) = found.last_mut().filter(|(range, _)| range.end > start) {
+            range.end = range.end.max(stop);
+            *diff |= side.is_some();
+        } else {
+            found.push((start..stop, side.is_some()));
+        }
+        if stop == text.len() {
+            break;
+        }
+    }
+    found
+}
+
 /// One place a secret was seen, as stored (never the value).
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Sighting {
@@ -911,8 +1098,61 @@ pub(crate) async fn locked_meanwhile(app: &crate::App, said: [(Uuid, String); 2]
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Manual timing against the local debug build"]
+    fn scrub_compiled_file() {
+        use std::{io::Read, time::Instant};
+        let mut bytes = Vec::new();
+        std::fs::File::open("target/debug/subfloord").unwrap()
+            .take(30 * 1024 * 1024).read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), 30 * 1024 * 1024);
+        assert!(bytes.starts_with(b"\x7fELF"));
+        let start = Instant::now();
+        let result = std::hint::black_box(box_bytes(&bytes));
+        println!("30 MiB compiled file: {:.3}s, {} bytes after scrubbing",
+                 start.elapsed().as_secs_f64(), result.len());
+    }
+
+    #[test]
+    fn patch_scrubs_key_bodies_and_keeps_diff_lines_and_odd_bytes() {
+        let block = pem();
+        for marker in ['+', '-', ' '] {
+            let diff = block.replace('\n', &format!("\r\n{marker}"));
+            let text = format!("example first\n{marker}{diff}\n+example last\n");
+            let bytes = [b"\xff".as_slice(), text.as_bytes()].concat();
+            let expected = format!("example first\n{marker}[redacted secret]\r\n{marker}\r\n{marker}\n+example last\n");
+            assert_eq!(box_patch(&bytes), [b"\xff".as_slice(), expected.as_bytes()].concat());
+        }
+        let head = block.lines().next().unwrap();
+        let end = block.lines().last().unwrap();
+        let mixed = format!("+{head}\n-{head}\n+Qpw35wkeA\n+{end}\n-Xl8cQAz6A\n-{end}\n example done\n");
+        let masked = box_patch(mixed.as_bytes());
+        assert_eq!(masked, b"+[redacted secret]\n-\n+\n+\n-\n-\n example done\n");
+        let example = format!("-{head}\n-example0123\n-{end}\n");
+        assert_eq!(box_patch(example.as_bytes()), example.as_bytes());
+        let pgp = format!("+{head}\n+Qpw35wkeA\n+{end}\n")
+            .replace("OPENSSH", "PGP").replace("KEY-----", "KEY BLOCK-----");
+        assert_eq!(box_patch(pgp.as_bytes()), b"+[redacted secret]\n+\n+\n");
+    }
+
+    #[test]
+    fn short_binary_fragments_still_scrub_exact_values() {
+        let needles = Needles::new(["example.8"]);
+        let mut result = Vec::new();
+        scrub_fragments(b"\xffexample.8\xfe", &needles, &mut result);
+        assert_eq!(result, b"\xff[redacted secret]\xfe");
+    }
+
+    #[test]
+    fn pulled_values_keep_line_breaks_if_a_vault_value_spans_lines() {
+        let needles = Needles::new(["example\r\n123"]);
+        let mut result = Vec::new();
+        scrub_fragments(b"\xffexample\r\n123\xfe", &needles, &mut result);
+        assert_eq!(result, b"\xff[redacted secret]\r\n\xfe");
+    }
 
     /// Secret-shaped samples, assembled at run time from pieces.
     fn github() -> String {
@@ -936,7 +1176,7 @@ mod tests {
             "eyJhbGciOiJIUzI1", "eyJzdWIiOiIxMjM0", "c2lnbmF0dXJlLXBhcnQ"
         )
     }
-    fn pem() -> String {
+    pub(crate) fn pem() -> String {
         format!(
             "-----BEGIN OPENSSH {0} KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH {0} KEY-----",
             "PRIVATE"
@@ -1004,6 +1244,10 @@ mod tests {
             &["xoxb-", "0000-0000-example"].concat(),
             "eyJexample.example0000.example0000",
             "example-example-0000",
+            "examplepassword1",
+            "ExamplePassword12",
+            "example-password-2",
+            "ghp_example2",
             &key("example"),
             &key("example\nexample0000"),
             &key("example").replace('\n', "\\n"),
@@ -1069,6 +1313,17 @@ mod tests {
             entry,
             previous: false,
         };
+        assert_eq!(detect_with(&held, &[0; 32], &text)[0].kind, kind);
+        assert_eq!(boundary(&held, &text, "")[0].0, kind);
+        let value = "examplepassword1";
+        let held = Needles::tagged([(
+            value,
+            Some(Tag {
+                entry,
+                previous: false,
+            }),
+        )]);
+        let text = format!("token = {value}");
         assert_eq!(detect_with(&held, &[0; 32], &text)[0].kind, kind);
         assert_eq!(boundary(&held, &text, "")[0].0, kind);
     }

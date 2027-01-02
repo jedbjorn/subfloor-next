@@ -414,4 +414,7 @@ if __name__=="__main__":
         previous=launcher.unpack(sys.argv[1],base/"previous")
         candidate=launcher.unpack(sys.argv[2],base/"candidate") if len(sys.argv)>2 else launcher.ROOT
         check(previous,candidate,base)
-        launcher.reap()
+        # Keep the key across the restarts above. Once the fixture is finished,
+        # removing this socket asks the keeper to leave on its next 30-second look.
+        (base / "state/keeper/key.sock").unlink(missing_ok=True)
+        launcher.reap(timeout=35)

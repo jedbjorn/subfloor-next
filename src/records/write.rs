@@ -287,7 +287,7 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
     out.push_str(match r.action {
         "reported" => ". PLN closes it. It shows on this turn.",
         "proposed" => {
-            ". It shows on this turn. It is not a project rule until an admin accepts it."
+            ". It shows on this turn. It is not a project rule until a project admin accepts it."
         }
         _ => ". It shows on this turn.",
     });
@@ -591,7 +591,7 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
     .map_err(crate::ApiError::from)?;
     if frozen {
         return Err(Refused(format!(
-            "Spec #{n} is frozen and cannot change. Save a new draft (save_document without number) to continue it."
+            "Spec #{n} is frozen and cannot change. Save a new draft (save_document without number and with document_kind spec) to continue it."
         )));
     }
     unchanged(a, revision)?;
@@ -702,8 +702,9 @@ async fn propose_rule(g: &Grant, a: &Args) -> Result<String, String> {
     };
     let (_, title, _) = record(g, &mut tx, &receipt).await.map_err(failed)?;
     tx.commit().await.map_err(|e| failed(e.into()))?;
-    g.app.changed_in(What::project(g.project));
+    g.app
+        .changed_in(What::project(g.project).on(crate::changes::About::Settings));
     Ok(format!(
-        "Proposed the project rule: {title}. It waits on Decisions. It is no rule until an admin saves it."
+        "Proposed the project rule: {title}. It waits on Decisions. It is no rule until a project admin saves it."
     ))
 }

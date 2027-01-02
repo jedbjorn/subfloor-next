@@ -316,7 +316,19 @@ def exercise(h, project, fresh):
     current = home/".codex/packages/standalone/current"
     current.unlink()
     current.symlink_to(current.parent/"releases"/f"0.179.0-{platform.machine()}-unknown-linux-musl")
+    example_job = api(f"projects/{project['id']}/jobs", {
+        "label":"Example check","argv":["sleep","20"],"timeout":25,"request_key":str(uuid.uuid4())})
+    until(lambda: api(f"jobs/{example_job['id']}")["state"]=="running")
     api(url,intent("check"))
+    example_lead = {"provider":"codex","workload":"medium","model":"first"}
+    example_build = api(f"projects/{project['id']}/runs", {"kind":"build","prompt":"Fix addition.",
+        "selection":example_lead,"reviewer":example_lead})
+    until(lambda: h.sql(f"SELECT held FROM runs WHERE parent_run='{example_build['id']}' AND status='queued'")
+          == "Waiting for the Codex update")
+    assert row()["state"]=="requested"
+    api(f"runs/{example_build['id']}/cancel", {})
+    h.wait_for(example_build,"cancelled")
+    api(f"jobs/{example_job['id']}/kill",{})
     wait("checked")
     mode.write_text("hold")
     crash = intent("update")

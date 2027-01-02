@@ -207,12 +207,33 @@ pub(crate) fn form(kind: &str) -> String {
     issuer.map_or("", |i| i.prefix).to_owned() + "example0000"
 }
 
-/// The notice check of one word.
-pub(super) fn word(word: &str) -> Option<&'static str> {
-    ISSUERS.iter().find_map(|i| {
-        let rest = word.strip_prefix(i.prefix)?;
-        i.loose.is_some_and(|f| f(rest)).then_some(i.name)
-    })
+/// Token-shaped words, in text order. The prefixes let us skip the other
+/// words without splitting the whole input, which can include binaries.
+pub(super) fn words(
+    text: &str,
+    separator: impl Fn(char) -> bool + Copy,
+) -> Vec<(&'static str, Range<usize>)> {
+    let punctuation = |c: char| ".!?".contains(c);
+    let mut found = Vec::new();
+    for issuer in ISSUERS {
+        let Some(loose) = issuer.loose else { continue };
+        for (start, _) in text.match_indices(issuer.prefix) {
+            let head = text[..start].trim_end_matches(punctuation);
+            if head.chars().next_back().is_some_and(|c| !separator(c)) {
+                continue;
+            }
+            let word = text[start..]
+                .split(separator)
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(punctuation);
+            if word.len() >= 16 && loose(&word[issuer.prefix.len()..]) {
+                found.push((issuer.name, start..start + word.len()));
+            }
+        }
+    }
+    found.sort_unstable_by_key(|(_, range)| range.start);
+    found
 }
 
 /// Real keys in `text` by their issuer's exact format, in text order.

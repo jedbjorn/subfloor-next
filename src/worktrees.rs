@@ -672,27 +672,16 @@ async fn remove(
     }
     ensure!(state.stands().await?, "Its files are changing");
     if merged {
-        if let Some((mut changes, patch)) = left {
-            let (count, size) = (changes.len(), changes.iter().map(|c| c.1).sum::<u64>());
-            changes.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
-            changes.truncate(NAMED);
-            let files: Vec<_> = changes
-                .iter()
-                .map(|(path, size)| {
-                    let dropped = patch.is_none() || state.nested.contains(path);
-                    serde_json::json!({"path": scrub::scrub(path), "size": size, "dropped": dropped})
-                })
-                .collect();
-            sqlx::query(
-                "INSERT INTO worktree_leftovers(run_id,tree,patch,files,count,size) VALUES ($1,$2,$3,$4,$5,$6)",
+        if let Some((changes, patch)) = left {
+            save_leftovers(
+                &mut *tx,
+                chat.run.context("No run to save the worktree edits for.")?,
+                &from,
+                "cleanup",
+                changes,
+                patch,
+                &state.nested,
             )
-            .bind(chat.run)
-            .bind(&from)
-            .bind(patch)
-            .bind(serde_json::Value::Array(files))
-            .bind(i32::try_from(count)?)
-            .bind(i64::try_from(size)?)
-            .execute(&mut *tx)
             .await?;
         }
     } else {
@@ -717,6 +706,120 @@ async fn remove(
     tx.commit().await?;
     pause(app, "recorded").await;
     keep::bury(Some(repo), path).await
+}
+
+async fn save_leftovers<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    run: Uuid,
+    tree: &str,
+    source: &str,
+    mut changes: Vec<(String, u64)>,
+    patch: Option<Vec<u8>>,
+    nested: &[String],
+) -> Result<()> {
+    let (count, size) = (changes.len(), changes.iter().map(|c| c.1).sum::<u64>());
+    changes.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    changes.truncate(NAMED);
+    let files: Vec<_> = changes
+        .iter()
+        .map(|(path, size)| {
+            let dropped = source == "cleanup" && (patch.is_none() || nested.contains(path));
+            serde_json::json!({"path": scrub::scrub(path), "size": size, "dropped": dropped})
+        })
+        .collect();
+    sqlx::query(
+        "INSERT INTO worktree_leftovers(run_id,tree,source,patch,files,count,size)
+         SELECT $1,$2,$3,$4,$5,$6,$7
+         WHERE $3<>'sync' OR NOT EXISTS(SELECT FROM worktree_leftovers
+             WHERE run_id=$1 AND tree=$2 AND source=$3 AND patch=$4)",
+    )
+    .bind(run)
+    .bind(tree)
+    .bind(source)
+    .bind(patch)
+    .bind(serde_json::Value::Array(files))
+    .bind(i32::try_from(count)?)
+    .bind(i64::try_from(size)?)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Keep the later work before Git replaces these files. Return the exact
+/// tree Git must still find when it moves the checkout.
+pub(crate) async fn before_sync(
+    app: &App,
+    run: Uuid,
+    job: &runner::Job,
+    before: &str,
+    tip: &str,
+    tree: &str,
+    restarted: bool,
+) -> Result<String> {
+    let checkout = runner::git::Checkout::prepare(job).await?;
+    let from = if restarted && checkout.base == tip {
+        tree
+    } else {
+        before
+    };
+    let state = keep::State::before_sync(&checkout.path, from).await?;
+    let current = state
+        .tree
+        .as_ref()
+        .context("The later edits are too large for a saved patch.")?;
+    ensure!(
+        state.nested.is_empty(),
+        "A nested checkout has edits a patch cannot save."
+    );
+    if current != from && current != tree {
+        let patch = state
+            .patch()
+            .await?
+            .context("The later edits are too large for a saved patch.")?;
+        ensure!(
+            !scrub::contains_secret(&String::from_utf8_lossy(&patch)),
+            "The later edits contain a vault value. Remove it before syncing."
+        );
+        let mut tx = app.db.begin().await?;
+        save_leftovers(
+            &mut *tx,
+            run,
+            from,
+            "sync",
+            state.changes().await?,
+            Some(patch),
+            &[],
+        )
+        .await?;
+        sqlx::query("DELETE FROM worktree_leftovers WHERE run_id=$1 AND source='publication'")
+            .bind(run)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    Ok(current.clone())
+}
+
+/// A private note about the checkout when its saved tree went to GitHub.
+pub(crate) async fn published(app: &App, run: Uuid, path: &Path, tree: &str) -> Result<()> {
+    let changes = if path.is_dir() {
+        keep::State::read(path, tree, Vec::new())
+            .await?
+            .changes()
+            .await?
+    } else {
+        Vec::new()
+    };
+    let mut tx = app.db.begin().await?;
+    sqlx::query("DELETE FROM worktree_leftovers WHERE run_id=$1 AND source='publication'")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+    if !changes.is_empty() {
+        save_leftovers(&mut *tx, run, tree, "publication", changes, None, &[]).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// A process of this account with its program, its working folder or an open

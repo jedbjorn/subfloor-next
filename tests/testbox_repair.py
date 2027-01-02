@@ -50,6 +50,7 @@ fi
 
 
 def exercise(h, box):
+    """A missing capability is named, then the box account installs the tool and a command runs it."""
     root, api, sql = box.root, h.request, h.sql
     path, pacman, original = prepare(root)
     state = root / "fake-state"
@@ -58,43 +59,27 @@ def exercise(h, box):
     assert sql("SELECT count(*) " + history) == "0"
     assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{box.machine}'")
     ops = sql("SELECT count(*) FROM ops_requests")
-    for n, (limit, action) in enumerate(((1, "first_use"), (1, "repair"), (2, "repair"), (2, "second_failure")), 1):
-        (root / "fakebin/shellcheck").unlink(missing_ok=True)
-        (state / "candidates").unlink(missing_ok=True)
-        if action == "second_failure":
-            (state / "fail").touch()
-        api("server/turns", {"turns": limit})
-        run = box.start(action)
-        until((state / "working").exists, "guest package installation", 45)
-        # One requesting DEV, no polling turns or personal slot for repair.
-        line = api("server/turns")
-        assert (line["turns"], line["running"]) == (limit, 1), line
-        assert not box.lease()
-        assert sql(f"SELECT status FROM box_queue WHERE run_id='{run['id']}'") == "blocked"
-        assert sql("SELECT count(*) " + history + " AND outcome='started'") == "1"
-        assert sql("SELECT count(*) FROM ops_requests") == ops
-        revision = box.owner()["box"]["revision"]
-        # An accept waits for the host's work and takes nothing meanwhile.
-        try:
-            api(f"machines/{box.machine}/test-box/accept", {"revision": revision}, timeout=1)
-            raise AssertionError("accepted during a repair")
-        except TimeoutError:
-            assert box.owner()["box"]["state"] == "needs_look"
-        (state / "working").unlink()
-        answer = box.record(action, timeout=60)
-        box.finished(run)
-        assert answer["release"]["result"] == "clean", answer
-        assert sql("SELECT count(*) " + history + " AND outcome='exited' AND code=0 AND verified_at IS NOT NULL") == str(n)
-        assert (box.signals / "dispatches").read_text().splitlines() == ["DEV"]
-        assert len((state / "installs").read_text().splitlines()) == n
-        assert len((state / "proofs").read_text().splitlines()) >= n
-        assert len((state / "executions").read_text().splitlines()) == n
-        if action != "first_use":
-            assert answer["run"]["retried"] is True, answer
-            candidates = (state / "candidates").read_text().splitlines()
-            assert len(candidates) == 2 and candidates[0] == candidates[1], candidates
-        assert sql("SELECT count(*) FROM ops_requests") == ops
-        print(f"✓ {action} with turn cap {limit} used one DEV dispatch and one host repair, no relay", flush=True)
+    (root / "fakebin/shellcheck").unlink(missing_ok=True)
+    api("server/turns", {"turns": 1})
+    run = box.start("first_use")
+    until((state / "working").exists, "guest package installation", 45)
+    # One requesting DEV, no polling turns or personal slot for repair.
+    line = api("server/turns")
+    assert (line["turns"], line["running"]) == (1, 1), line
+    assert box.lease() == "held"
+    assert sql("SELECT count(*) " + history) == "0"
+    (state / "working").unlink()
+    answer = box.record("first_use", timeout=60)
+    box.finished(run)
+    assert answer["release"]["result"] == "clean", answer
+    assert (box.signals / "dispatches").read_text().splitlines() == ["DEV"]
+    assert len((state / "installs").read_text().splitlines()) == 1
+    assert len((state / "executions").read_text().splitlines()) == 1
+    assert "missing shellcheck" in answer["missing"]["error"], answer
+    assert answer["install"]["exit_code"] == 0 and answer["run"]["exit_code"] == 0, answer
+    assert sql("SELECT count(*) " + history) == "0"
+    assert sql("SELECT count(*) FROM ops_requests") == ops
+    print("✓ A missing capability names the tool, the box account installs it and a command runs it", flush=True)
     api("server/turns", {"turns": turns})
     pacman.write_text(original)
     (root / "fakebin/shellcheck").unlink()

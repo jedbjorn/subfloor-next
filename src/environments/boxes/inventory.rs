@@ -1,6 +1,6 @@
 //! Live designation is the authority. These records keep a stable machine
 //! for leases, existing settings and images, even while the tag is absent.
-use super::{exclusion, lease, repair, snapshot};
+use super::{exclusion, lease};
 use crate::{
     App,
     changes::{About, What},
@@ -40,7 +40,7 @@ pub(super) async fn watch(app: &App) {
 
 /// What `reconcile` reads of an answer: the rest counts bytes and minutes.
 fn facts(status: &Value) -> Value {
-    const READ: [&str; 7] = [
+    const READ: [&str; 8] = [
         "ID",
         "HostName",
         "DNSName",
@@ -48,6 +48,7 @@ fn facts(status: &Value) -> Value {
         "OS",
         "Tags",
         "Online",
+        "LastSeen",
     ];
     let peers = status["Peer"].as_object().into_iter().flatten();
     let peers: Vec<Value> = peers
@@ -100,6 +101,7 @@ struct Guest<'a> {
     address: &'a str,
     platform: &'static str,
     online: bool,
+    last_seen: Option<&'a str>,
 }
 
 pub(super) fn platform(node: &Value) -> &'static str {
@@ -130,6 +132,7 @@ fn guest<'a>(status: &'a Value, node: &'a Value) -> Option<Guest<'a>> {
         address,
         platform,
         online: node["Online"] == true,
+        last_seen: node["LastSeen"].as_str().filter(|value| !value.starts_with("0001-")),
     })
 }
 
@@ -186,42 +189,20 @@ async fn reconcile(db: &sqlx::PgPool, status: &Value) -> sqlx::Result<bool> {
     .await?
     .rows_affected()
         != 0;
-    changed |= lift_unreached(&mut *tx).await?;
+    changed |= lift_rolling(&mut *tx).await?;
     tx.commit().await?;
     Ok(changed)
 }
 
-/// Lift old Windows setup and access marks from failures before guest access.
-/// A repair can reach the guest and leave the same fields with no recorded
-/// command outcome, so require a known pre-access note when a note is present.
-pub(super) async fn lift_unreached(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<bool> {
+/// Old rolling returns may have recorded findings that no longer hold a box.
+pub(super) async fn lift_rolling(db: impl sqlx::PgExecutor<'_>) -> sqlx::Result<bool> {
     Ok(sqlx::query(
         "UPDATE test_boxes b SET state='idle',look=NULL,revision=revision+1
-         WHERE b.live AND b.platform='windows' AND b.reset='rolling' AND b.state='needs_look' AND b.operation IS NULL
-           AND b.look->>'reason' IN ('access','setup')
-           AND b.look-ARRAY['reason','note','at','upkeep','repair','login_refused']='{}'
-           AND (b.look->>'note' IS NULL OR b.look->>'note'=ANY($1))
-           AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
-           AND NOT EXISTS(SELECT FROM box_repairs r WHERE r.machine_id=b.machine_id AND r.revision=b.revision
-                          AND r.outcome<>'refused')",
+         WHERE b.live AND b.reset='rolling' AND b.state='needs_look' AND b.operation IS NULL
+           AND (b.platform='windows' OR b.look->>'reason' IN ('changes','credentials','unreachable')
+                OR b.look->>'ending' IS NOT NULL)
+           AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)",
     )
-    .bind([
-        lease::NOT_LET_IN,
-        lease::NO_CLIENT,
-        lease::NO_ANSWER,
-        transport::OFFLINE,
-        repair::OFFLINE,
-        transport::STATUS_FAILED,
-        transport::NOT_CONNECTED,
-        transport::MISSING,
-        transport::AMBIGUOUS,
-        transport::WRONG_ID,
-        transport::PRODUCTION,
-        transport::MISSING_TAG,
-        snapshot::START_MEMORY,
-        snapshot::START_NO_ANSWER,
-        snapshot::START_FAILED,
-    ])
     .execute(db)
     .await?
     .rows_affected()
@@ -285,14 +266,25 @@ async fn observe(
     let updated = sqlx::query(
         "INSERT INTO test_boxes(machine_id,reset,peer_id,live,online,platform)
          VALUES($1,'rolling',$2,true,$3,$4)
-         ON CONFLICT(machine_id) DO UPDATE SET peer_id=$2,live=true,online=$3,platform=$4
+         ON CONFLICT(machine_id) DO UPDATE SET peer_id=$2,live=true,online=$3,platform=$4,retired_at=NULL
          WHERE (test_boxes.peer_id,test_boxes.live,test_boxes.online,test_boxes.platform)
-            IS DISTINCT FROM ($2,true,$3,$4)",
+            IS DISTINCT FROM ($2,true,$3,$4) OR test_boxes.retired_at IS NOT NULL",
     )
     .bind(id)
     .bind(guest.id)
     .bind(guest.online)
     .bind(guest.platform)
+    .execute(&mut **tx)
+    .await?;
+    let seen = sqlx::query(
+        "WITH seen AS (SELECT CASE WHEN $2 THEN now() ELSE box_seen($3) END AS at)
+         UPDATE test_boxes b SET last_seen=least(now(),seen.at) FROM seen
+         WHERE b.machine_id=$1 AND seen.at IS NOT NULL AND (b.last_seen IS NULL OR
+             b.last_seen < least(now(),seen.at) - CASE WHEN $2 THEN interval '20 seconds' ELSE interval '0' END)",
+    )
+    .bind(id)
+    .bind(guest.online)
+    .bind(guest.last_seen)
     .execute(&mut **tx)
     .await?;
     let mut ids: Vec<_> = aliases
@@ -310,7 +302,13 @@ async fn observe(
             .execute(&mut **tx)
             .await?;
     }
-    Ok(updated.rows_affected() != 0 || !ids.is_empty())
+    let restored = sqlx::query(
+        "UPDATE dev_machines SET forgotten_at=NULL,revision=revision+1
+         WHERE forgotten_at IS NOT NULL
+           AND (id=$1 OR id IN (SELECT machine_id FROM box_aliases WHERE box_id=$1))",
+    ).bind(id).execute(&mut **tx).await?;
+    Ok(updated.rows_affected() != 0 || !guest.online && seen.rows_affected() != 0
+        || !ids.is_empty() || restored.rows_affected() != 0)
 }
 
 #[cfg(test)]
@@ -394,13 +392,13 @@ mod tests {
                 ("example-empty", Some("idle"), Some(8)),
                 ("example-leased", Some("needs_look"), Some(7)),
                 ("example-operation", Some("needs_look"), Some(7)),
-                ("example-reference", Some("needs_look"), Some(7)),
-                ("example-repair-started", Some("needs_look"), Some(7)),
-                ("example-repair-timed_out", Some("needs_look"), Some(7)),
-                ("example-repair-uncertain", Some("needs_look"), Some(7)),
+                ("example-reference", Some("idle"), Some(8)),
+                ("example-repair-started", Some("idle"), Some(8)),
+                ("example-repair-timed_out", Some("idle"), Some(8)),
+                ("example-repair-uncertain", Some("idle"), Some(8)),
                 ("example-snapshot", Some("needs_look"), Some(7)),
-                ("example-snapshot-access", Some("needs_look"), Some(7)),
-                ("example-taken", Some("needs_look"), Some(7)),
+                ("example-snapshot-access", Some("idle"), Some(8)),
+                ("example-taken", Some("idle"), Some(8)),
                 ("example-unusable", None, None),
             ]
         );

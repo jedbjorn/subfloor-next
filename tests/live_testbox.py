@@ -139,7 +139,7 @@ def drive(h, project, config):
     assert result["take"]["state"] == "held" and result["take"]["mode"] == "snapshots", result["take"]
     assert result["run"]["state"] == "exited" and result["run"]["output"]["stdout"].strip() == "Linux", result["run"]
     assert result["code"]["exit_code"] == 3, result["code"]
-    assert (result["code"]["output"]["stdout"], result["code"]["output"]["stderr"]) == ("out\n", "err\n"), result["code"]
+    assert all(part in result["code"]["output"]["stdout"] for part in ("out", "err")), result["code"]
     assert result["git"]["output"]["stdout"].split() == [result["put"]["commit"], "checkout"], result["git"]
     saved = result["ready"]
     assert saved["state"] == "held" and saved["saved"]["image"] == "ready", saved

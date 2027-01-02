@@ -125,7 +125,7 @@ pub(super) async fn list_worktrees(repo: &Path) -> Result<String> {
     .await
 }
 
-pub(super) struct Checkout {
+pub(crate) struct Checkout {
     pub path: PathBuf,
     pub base: String,
 }
@@ -648,11 +648,10 @@ pub(super) async fn merged_onto(
 pub(super) async fn sync(path: &Path, before: Option<&str>, tip: &str, tree: &str) -> Result<()> {
     let path = fs::canonicalize(path).await?;
     top_level(&path).await?;
-    if let Some(before) = before {
+    if before.is_some() {
         ensure!(
-            query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD"
-                && task_tree(&path, true).await? == before,
-            "The worktree has edits since the review"
+            query(&path, &["rev-parse", "--symbolic-full-name", "HEAD"]).await? == "HEAD",
+            "The conversation workspace is on a branch. Inspect it before resuming"
         );
     }
     let mut add = git(&path);
@@ -660,7 +659,15 @@ pub(super) async fn sync(path: &Path, before: Option<&str>, tip: &str, tree: &st
     process::output(&mut add, 16384).await?;
     // The index holds every file of the work, so this also takes away what
     // the merge took away.
-    query(&path, &["read-tree", "--reset", "-u", tree]).await?;
+    if let Some(before) = before {
+        ensure!(
+            query(&path, &["write-tree"]).await? == before,
+            "The checkout changed while saving its edits."
+        );
+        query(&path, &["read-tree", "-m", "-u", before, tree]).await?;
+    } else {
+        query(&path, &["read-tree", "--reset", "-u", tree]).await?;
+    }
     query(&path, &["update-ref", BASE, tip]).await?;
     query(&path, &["reset", "--quiet", "--mixed", tip]).await?;
     let mut list = git(&path);
@@ -870,42 +877,49 @@ impl Checkout {
     // project's object database. List new paths without reading their contents,
     // then have Git verify tracked entries against a fresh, stat-free index.
     pub async fn copy_matches(&self, dir: &Path, tree: &str) -> Result<bool> {
-        Ok(self.copy_changes(dir, tree, false).await?.is_none())
+        Ok(self
+            .copy_changes(dir, tree)
+            .await?
+            .is_some_and(|paths| paths.is_empty()))
     }
 
-    /// A mismatch, with a few changed paths when the caller can report them.
-    pub async fn copy_changes(
+    pub async fn copy_changes(&self, dir: &Path, tree: &str) -> Result<Option<Vec<String>>> {
+        Ok(self.check_copy(dir, tree, false).await?.0)
+    }
+
+    pub(super) async fn check_copy(
         &self,
         dir: &Path,
         tree: &str,
-        report_paths: bool,
-    ) -> Result<Option<Vec<String>>> {
+        allow_new: bool,
+    ) -> Result<(Option<Vec<String>>, Vec<String>)> {
         if !fs::symlink_metadata(dir).await?.is_dir() {
-            return Ok(Some(Vec::new()));
+            return Ok((None, Vec::new()));
         }
         match fs::symlink_metadata(dir.join(".git")).await {
             Ok(meta) if meta.is_file() && meta.len() == 0 => {}
-            Ok(_) => return Ok(Some(Vec::new())),
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Some(Vec::new())),
+            Ok(_) => return Ok((None, Vec::new())),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok((None, Vec::new())),
             Err(err) => return Err(err.into()),
         }
         let scratch = process::scratch()?;
         let index = scratch.path().join("index");
-        let run = |args: &[&str], limit| {
+        let run = |args: &[&str]| {
             let mut cmd = git(&self.path);
             cmd.env("GIT_INDEX_FILE", &index)
                 .env("GIT_WORK_TREE", dir)
                 .args(["-c", "core.splitIndex=false"])
                 .args(args);
-            async move { process::execute(&mut cmd, &[], |p| process::capture(p, limit)).await }
+            async move { process::execute(&mut cmd, &[], |p| process::capture(p, 8192)).await }
         };
-        let (status, _, _) = run(&["read-tree", tree], 1).await?;
+        let (status, _, _) = run(&["read-tree", tree]).await?;
         ensure!(status.success(), "Cannot read the candidate tree");
         // A snapshot removes tracked proof files too. A committed tree with
         // that reserved path would therefore fail the same identity check.
-        let mut changed = false;
-        for args in [
-            &["ls-files", "--cached", "--", ".subfloor-outputs"][..],
+        let mut changed = Vec::new();
+        let mut untracked = Vec::new();
+        for (i, args) in [
+            &["ls-files", "--cached", "-z", "--", ".subfloor-outputs"][..],
             &[
                 "ls-files",
                 "--others",
@@ -915,50 +929,47 @@ impl Checkout {
                 ".",
                 ":(top,exclude).subfloor-outputs",
             ],
-        ] {
-            let (status, paths, _) = run(args, 1).await?;
+        ].into_iter().enumerate() {
+            let list = if i == 1 && allow_new { &mut untracked } else { &mut changed };
+            let (status, paths, _) = run(args).await?;
             ensure!(status.success(), "Cannot check candidate paths");
-            if !paths.bytes.is_empty() {
-                if !report_paths {
-                    return Ok(Some(Vec::new()));
-                }
-                changed = true;
-            }
+            list.extend(
+                paths
+                    .bytes
+                    .split(|byte| *byte == 0)
+                    .filter(|path| !path.is_empty())
+                    .take(5)
+                    .map(|path| String::from_utf8_lossy(path).into_owned()),
+            );
         }
-        let (status, _, _) = run(&["update-index", "--really-refresh"], 1).await?;
+        let (status, _, _) = run(&["update-index", "--really-refresh"]).await?;
         ensure!(
             matches!(status.code(), Some(0 | 1)),
             "Cannot verify tracked files"
         );
-        if !changed && status.success() {
-            return Ok(None);
-        }
-        let mut paths = Vec::new();
-        if report_paths {
-            let (status, names, _) = run(
-                &[
-                    "ls-files", "-m", "-o", "--exclude-standard", "-z", "--",
-                    ".", ":(top,exclude).subfloor-outputs",
-                ],
-                32 * 1024,
-            )
-            .await?;
-            if status.success() {
-                let end = names.bytes.iter().rposition(|&b| b == 0).unwrap_or(0);
-                paths = names.bytes[..end]
-                    .split(|&b| b == 0)
+        if !status.success() {
+            let (diff, paths, _) =
+                run(&["diff-files", "--name-only", "-z", "--no-renames"]).await?;
+            ensure!(diff.success(), "Cannot name changed files");
+            changed.extend(
+                paths
+                    .bytes
+                    .split(|byte| *byte == 0)
                     .filter(|path| !path.is_empty())
                     .take(5)
-                    .map(|path| String::from_utf8_lossy(path).into_owned())
-                    .collect();
+                    .map(|path| String::from_utf8_lossy(path).into_owned()),
+            );
+            if changed.is_empty() {
+                return Ok((None, untracked));
             }
         }
-        Ok(Some(paths))
+        changed.truncate(5);
+        Ok((Some(changed), untracked))
     }
 
     // Export only objects reachable from the exact candidate tree. No refs,
     // commit history, ignored files, host paths or provider state are sent.
-    pub async fn export(&self, tree: &str) -> Result<Vec<u8>> {
+    pub async fn export(&self, tree: &str, scratch: &Path) -> Result<(tempfile::NamedTempFile, u64)> {
         let mut cmd = git(&self.path);
         cmd.args([
             "pack-objects",
@@ -967,15 +978,13 @@ impl Checkout {
             "--quiet",
             "--threads=1",
         ]);
-        let (status, out, _) = process::execute(&mut cmd, format!("{tree}\n").as_bytes(), |p| {
-            process::capture(p, 64 * 1024 * 1024)
-        })
-        .await?;
-        ensure!(
-            status.success() && !out.truncated,
-            "Cannot package this candidate for remote verification (64 MiB limit)"
-        );
-        Ok(out.bytes)
+        let pack = tempfile::NamedTempFile::new_in(scratch)?;
+        let output = tokio::fs::File::from_std(pack.reopen()?);
+        let (status, bytes, errors) = process::execute(&mut cmd, format!("{tree}\n").as_bytes(), |mut p| async move {
+            Ok(tokio::io::copy(&mut p, &mut { output }).await?)
+        }).await?;
+        ensure!(status.success(), "Cannot package the candidate: {}", crate::vault::detect::box_output(&errors.display()));
+        Ok((pack, bytes))
     }
 
     pub async fn patch(&self, tree: &str) -> Result<String> {
@@ -1265,12 +1274,20 @@ mod tests {
         let marker = query(&repo, &["hash-object", "--", extra.to_str().unwrap()]).await?;
         assert!(!objects.lines().any(|id| id == marker));
         assert!(!checkout.copy_matches(&copy, &tree).await?);
+        assert_eq!(
+            checkout.check_copy(&copy, &tree, true).await?,
+            (Some(Vec::new()), vec!["-new file\n☃".to_owned()])
+        );
         // A new path alone is enough, even for an unreadable build output.
         fs::set_permissions(&extra, fs::Permissions::from_mode(0o000))?;
         assert!(!checkout.copy_matches(&copy, &tree).await?);
         fs::set_permissions(&extra, fs::Permissions::from_mode(0o644))?;
         fs::rename(&extra, &tracked)?;
         assert!(!checkout.copy_matches(&copy, &tree).await?);
+        assert_eq!(
+            checkout.check_copy(&copy, &tree, true).await?,
+            (Some(vec![name.to_owned()]), Vec::new())
+        );
 
         fs::write(&tracked, "candidate")?;
         fs::set_permissions(&tracked, fs::Permissions::from_mode(0o755))?;

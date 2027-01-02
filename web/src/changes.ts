@@ -47,23 +47,18 @@ export class Touched {
     const subjects: Subject[] = about ? [about, 'any'] : ['all']
     if (about === 'queue' || about === 'github') subjects.push('work')
     for (const subject of subjects) this.anywhere.add(subject)
-    // The queue moved in a project that is not open, or that this person is
-    // not in. Each waiting turn here says how many are before it, and nothing
-    // else of it shows.
-    const elsewhere = about === 'queue' && (project ? !open : !!chats && !chats.length)
-    if (elsewhere) this.here.add('queue')
-    if (elsewhere ? !queued(data) : !open) {
+    if (!open) {
       // Its row, and what the app shows of every project.
       this.abouts?.add('attention')
       return
     }
     this.abouts?.add(about!)
-    if (!elsewhere) for (const subject of subjects) this.here.add(subject)
+    for (const subject of subjects) this.here.add(subject)
     // Research from its own page shows in no chat.
     if (!subjects.includes('work') && (about !== 'research' || !chats)) return
-    if (!chats || (about === 'queue' && queued(data))) this.chats = null
+    if (!chats || (about === 'queue' && chats.length)) this.chats = null
     else for (const id of chats) this.chats?.add(id)
-    if (!elsewhere && (!chats || chats.includes(data.conversation_id ?? ''))) this.here.add('chat')
+    if (!chats || chats.includes(data.conversation_id ?? '')) this.here.add('chat')
   }
 
   /** What `/state` reads for it. `chat`: the open one, whose turns the answer may carry. */
@@ -74,11 +69,6 @@ export class Touched {
     // Without an open chat the server chooses one, and that takes the whole list.
     if (chat && this.chats && this.chats.size <= 20) params.set('chats', [...this.chats].join(','))
   }
-}
-
-function queued(data: State) {
-  return data.conversations.some(t => t.status === 'queued') ||
-    [...data.sprints, ...data.mini_sprints].some(r => r.status === 'queued' || r.job_followup?.status === 'queued')
 }
 
 function byChat<T>(old: T[], next: T[] | undefined, chats: Set<string>, chat: (row: T) => string, order: (a: T, b: T) => number) {
@@ -95,13 +85,13 @@ export function merge(data: State, part: Partial<State>, asked: URLSearchParams)
   const next = { ...data, ...part,
     projects: projects ? data.projects.map(p => rows.get(p.id) ?? p) : part.projects! }
   const chats = asked.get('chats')
-  if (chats !== null && part.conversations) {
+  if (chats !== null) {
     const only = new Set(chats.split(','))
     const newest = (a: Run, b: Run) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id)
     next.conversations = byChat(data.conversations, part.conversations, only, t => t.id,
-      (a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))!
-    next.sprints = byChat(data.sprints, part.sprints, only, r => r.conversation_id, newest)!
-    next.mini_sprints = byChat(data.mini_sprints, part.mini_sprints, only, r => r.conversation_id, newest)!
+      (a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id)) ?? data.conversations
+    next.sprints = byChat(data.sprints, part.sprints, only, r => r.conversation_id, newest) ?? data.sprints
+    next.mini_sprints = byChat(data.mini_sprints, part.mini_sprints, only, r => r.conversation_id, newest) ?? data.mini_sprints
   }
   return next
 }

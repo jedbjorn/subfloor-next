@@ -224,6 +224,67 @@ impl Vault {
         .await
     }
 
+    pub(crate) async fn box_keys(
+        &self,
+        login: &str,
+        project: Option<Uuid>,
+        names: &[String],
+    ) -> Result<Vec<(String, Secret)>, &'static str> {
+        const MISSING: &str = "A named test key is unavailable in your vault for this project.";
+        let guard = self.reader().await.map_err(|_| MISSING)?;
+        let key = ready(&guard).map_err(|_| MISSING)?;
+        let mut keys = Vec::new();
+        for name in names {
+            let row = sqlx::query_as::<_, Sealed>(
+                "SELECT id,kind,version,project_id,alias,base_url,sealed,
+                        NULL::bytea AS previous,owner_login
+                 FROM vault_entries WHERE owner_login=$1 AND lower(name)=lower($2)
+                   AND test_key AND (project_id IS NULL OR project_id=$3)
+                   AND (expires_at IS NULL OR expires_at>now())
+                   AND ($1=$4 OR EXISTS(SELECT FROM members
+                       WHERE login=$1 AND project_id=$3))
+                 ORDER BY project_id NULLS LAST LIMIT 1",
+            )
+            .bind(login)
+            .bind(name)
+            .bind(project)
+            .bind(LOCAL)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|_| MISSING)?
+            .ok_or(MISSING)?;
+            let value = key
+                .open(
+                    &row.binding(row.version),
+                    row.sealed.as_deref().ok_or(MISSING)?,
+                )
+                .ok_or(MISSING)?;
+            // Keep the command environment under a dedicated namespace.
+            let variable = format!(
+                "SF_TEST_KEY_{}",
+                name.chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>()
+            );
+            if keys.iter().any(|(existing, _)| existing == &variable) {
+                return Err("Test key names must give distinct environment variables.");
+            }
+            if value.len() < 8 || value.contains('\0') {
+                return Err(
+                    "A test key needs at least eight bytes and must be valid in an environment variable.",
+                );
+            }
+            keys.push((variable, Secret::outside(value)));
+        }
+        Ok(keys)
+    }
+
     /// Metadata of `login`'s entries in one scope. Never selects a value column.
     pub(super) async fn list(
         &self,
@@ -237,7 +298,7 @@ impl Vault {
                 'note',note,'expires_at',expires_at,'created_at',created_at,
                 'rotated_at',rotated_at,'last_used_at',last_used_at,'revealed_at',revealed_at,
                 'check_status',check_status,'checked_at',checked_at,'version',version,
-                'revision',revision,'locked',sealed IS NULL,'rotate_days',rotate_days,
+                'revision',revision,'test_key',test_key,'locked',sealed IS NULL,'rotate_days',rotate_days,
                 'was_readable',was_readable AND sealed IS NOT NULL,
                 'rotate_due',sealed IS NOT NULL AND coalesce(
                     coalesce(rotated_at,created_at)+make_interval(days=>rotate_days)<=now(),false),

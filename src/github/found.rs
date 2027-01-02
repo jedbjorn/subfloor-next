@@ -142,7 +142,9 @@ pub(crate) async fn worker(app: App, stop: tokio::sync::watch::Receiver<bool>) {
                                     },
                                 );
                                 if changed || before.is_none_or(|l| l.reason != reason) {
-                                    app.changed_in(What::project(id));
+                                    app.changed_in(
+                                        What::project(id).on(crate::changes::About::Github),
+                                    );
                                 }
                             }
                             Err(e) => eprintln!("Could not connect project {id} to GitHub: {e}"),

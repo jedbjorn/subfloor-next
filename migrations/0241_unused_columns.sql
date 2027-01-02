@@ -1,0 +1,11 @@
+DROP TABLE box_leftovers;
+DROP TABLE box_drift;
+ALTER TABLE box_leases DROP COLUMN before, DROP COLUMN retry_tool;
+ALTER TABLE decisions DROP COLUMN later_changed, DROP COLUMN memory_feature, DROP COLUMN feedback_at, DROP COLUMN positive, DROP COLUMN rejected;
+ALTER TABLE preferences DROP COLUMN feedback_at, DROP COLUMN positive, DROP COLUMN rejected;
+ALTER TABLE machine_requests DROP COLUMN devops_revision;
+ALTER TABLE operators DROP COLUMN history_kib, DROP COLUMN converter_direct;
+ALTER TABLE github_allowed DROP COLUMN allowed_at;
+ALTER TABLE chat_openings DROP COLUMN created_at;
+ALTER TABLE component_installs DROP COLUMN at;
+DROP FUNCTION choose_seat(uuid);

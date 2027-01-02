@@ -60,7 +60,7 @@ applies only to fields that started at 38.8 px. These other changes are intended
 | Type | Body 14 on 1.5. Controls and card text 13. Small and meta 12. Labels 11 in spaced capitals. Codes in mono at 12. Page title 20, `h2` 18, `h3` 15. No half sizes in new code. | `app.css` | D |
 
 Use Inter for text and JetBrains Mono for codes and commands. Headings use `t-h1`, `t-h2` and
-`t-h3`; small text uses `t-small`. Role codes (`DEV`, `PLN1`) are spaced. Operator text stays short.
+`t-h3`; small text uses `t-small`. Role codes (`DEV`, `PLN1`) are spaced. Keep text short.
 
 A standalone search directly above the project list or jobs list uses the
 list's full width. Rows with other controls keep the toolbar search cap.

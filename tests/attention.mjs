@@ -78,6 +78,29 @@ try {
     await flag(segment('Connections'), 'none')
     await flag(segment('Vault'), 'none')
     console.log('✓ Clear: neutral dot, no settings badges')
+    const hidden = await browser.newPage()
+    const hide = Promise.withResolvers()
+    const reads = { attention: 0, exposure: 0 }
+    await hidden.route(/\/api\/(attention$|exposure\?open=true$)/, async route => {
+      const { pathname } = new URL(route.request().url())
+      const name = pathname.split('/').at(-1)
+      const response = await route.fetch()
+      const json = await response.json()
+      if (++reads[name] === 1) {
+        await hide.promise
+        json.refresh_in = 200
+      }
+      await route.fulfill({ response, json })
+    })
+    await hidden.goto(local + '/?project=' + project)
+    await hidden.getByRole('button', { name: 'New chat', exact: true }).first().waitFor()
+    await hidden.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }))
+    hide.resolve()
+    await hidden.waitForFunction(() => performance.getEntriesByType('resource').filter(
+      entry => entry.name.includes('/api/exposure?open=true')).length >= 2 &&
+      performance.getEntriesByType('resource').filter(
+        entry => entry.name.endsWith('/api/attention')).length >= 2)
+    await hidden.close()
   } else if (phase === 'running') {
     const page = await open(local, '/?project=' + project)
     await dot(page, 'blue')

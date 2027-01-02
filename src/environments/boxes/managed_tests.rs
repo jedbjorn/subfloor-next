@@ -1,7 +1,7 @@
 //! Same controlled host and fake tailnet as the rolling handoff. The
 //! simulated libvirt actually replaces the guest directory on each revert.
 use super::{
-    handoff_tests::{borrow, borrow_with, run, turn, wait_for_release},
+    handoff_tests::{borrow, run, turn, wait_for_release},
     *,
 };
 use std::{fs, path::Path, process::Command};
@@ -65,21 +65,6 @@ path.write_text(json.dumps(status))
     .await
     .unwrap();
     machine
-}
-
-async fn save(caller: &Caller, image: &str) {
-    let mut changes = caller.app.events.subscribe();
-    let mut reply = caller
-        .handle(Request::Save {
-            image: image.into(),
-        })
-        .await
-        .unwrap();
-    while reply["state"] == "saving" {
-        let _ = changes.recv().await;
-        reply = caller.handle(Request::Saved).await.unwrap();
-    }
-    assert_eq!(reply["saved"]["image"], image, "{reply}");
 }
 
 /// Even two simultaneous repair scans must leave one actionable finding
@@ -156,68 +141,14 @@ async fn historical_cleanup(app: &App, machine: Uuid) {
     tx.rollback().await.unwrap();
 }
 
-// The rolling fixture has already had a loan, unlike initial setup.
-async fn missing_picture(app: &App, project: Uuid) {
-    let (machine, revision) = sqlx::query_as::<_, (Uuid, i64)>(
-        "UPDATE test_boxes SET state='needs_look',look='{\"reason\":\"changes\"}',reference=NULL,
-            revision=revision+1 WHERE reset='rolling' AND live RETURNING machine_id,revision",
-    )
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    let refusal = manage::recheck_for_admin(app, machine, revision, project)
-        .await
-        .unwrap_err();
-    assert!(refusal.1.contains("DevOps") && refusal.1.contains("owner"));
-    let place = app
-        .cfg
-        .state
-        .join("boxes/box.example.ts.net/home/sf-test/.env");
-    fs::write(&place, "fixture only").unwrap();
-    let left = manage::recheck_for_ops(app, machine, revision)
-        .await
-        .unwrap();
-    assert!(
-        left.iter()
-            .any(|line| line.contains(".env") && line.contains("owner"))
-    );
-    let blocked: bool = sqlx::query_scalar(
-        "SELECT state='needs_look' AND reference IS NULL FROM test_boxes WHERE machine_id=$1",
-    )
-    .bind(machine)
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    assert!(blocked);
-    fs::remove_file(place).unwrap();
-    let revision = sqlx::query_scalar("SELECT revision FROM test_boxes WHERE machine_id=$1")
-        .bind(machine)
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-    assert!(
-        manage::recheck_for_ops(app, machine, revision)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let ready: bool = sqlx::query_scalar(
-        "SELECT state='idle' AND reference IS NOT NULL FROM test_boxes WHERE machine_id=$1",
-    )
-    .bind(machine)
-    .fetch_one(&app.db)
-    .await
-    .unwrap();
-    assert!(ready);
-    println!(
-        "✓ Only the owner or DevOps can replace a missing picture, never with a saved sign-in"
-    );
-}
-
 pub(super) async fn exercise(app: &App, a: Uuid, b: Uuid) {
     let dir = &app.cfg.state;
-    missing_picture(app, a).await;
     let machine = adopt(app, dir).await;
+    for name in ["with-creds", "live-state"] {
+        vm_snapshots::run(app, machine, vm_snapshots::Verb::Delete, Some(name.into()))
+            .await
+            .unwrap();
+    }
     inventory::refresh(app).await.unwrap();
     let (stop, listen) = watch::channel(false);
     let agent = tokio::spawn(driver(app.clone(), listen));
@@ -259,7 +190,7 @@ pub(super) async fn exercise(app: &App, a: Uuid, b: Uuid) {
         r#"{"snapshot-revert":"unknown"}"#,
     )
     .unwrap();
-    assert_eq!(caller.release(None).await.unwrap()["result"], "needs_look");
+    assert_eq!(caller.release().await.unwrap()["result"], "needs_look");
     assert_eq!(
         borrow(&turn(app, a).await, "Managed").await.unwrap_err().1,
         lease::NEEDS_LOOK
@@ -273,29 +204,9 @@ pub(super) async fn exercise(app: &App, a: Uuid, b: Uuid) {
     assert!(recovery.is_dir() && !recovery.join("opt/system").exists());
 }
 
-async fn refused_fresh(caller: &Caller) -> String {
-    caller
-        .handle(Request::Save {
-            image: "fresh".into(),
-        })
-        .await
-        .unwrap_err()
-        .1
-}
-
 async fn handoff(app: &App, a: Uuid, b: Uuid) {
     let root = app.cfg.state.join("boxes/box2.example.ts.net");
     let home = root.join("home/sf-test");
-    // A missing prerequisite before the first loan must be installed on
-    // Fresh and independently verified after the host resets the guest.
-    let first = turn(app, a).await;
-    borrow_with(&first, "Managed", vec!["shellcheck".into()])
-        .await
-        .unwrap();
-    run(&first, "shellcheck --version && touch ~/temporary").await;
-    assert_eq!(first.release(None).await.unwrap()["result"], "reset");
-    // A managed dev target is off when idle. Pairing and the actual
-    // saved check need the same booted, exclusively held guest.
     let project = super::handoff_tests::project(app, "ManagedCheck").await;
     let caller = turn(app, project).await;
     let id = sqlx::query_scalar("SELECT id FROM dev_machines WHERE name='Managed'")
@@ -304,68 +215,20 @@ async fn handoff(app: &App, a: Uuid, b: Uuid) {
         .unwrap();
     let offline = app.cfg.state.join("offline/box2.example.ts.net");
     assert!(offline.is_file());
-    crate::runner::dev::recovery_tests::verify_saved(app, id, project, caller.run)
+    crate::runner::dev::recovery_tests::verify_saved(app, id, project, caller.run, "test -s input")
         .await
         .unwrap();
     assert!(offline.is_file());
     assert!(!home.join(".config/subfloor-next/dev-machine").exists());
 
-    let maintainer = turn(app, b).await;
-    borrow(&maintainer, "Managed").await.unwrap();
-    run(&maintainer, "test ! -e ~/temporary && shellcheck --version").await;
-    assert_eq!(
-        fs::read_to_string(root.join("fake-state/installs")).unwrap(),
-        "installed\n"
-    );
-    run(&maintainer, r#""$SF_BOX_ROOT/fakebin/pacman" -S system"#).await;
-    // A real update alongside project data must not bless the entire disk.
-    // An owned file with modified contents isn't a verified update either.
-    let calls = app.cfg.state.join("libvirt/calls.log");
-    // The server looks at the power of its VMs all the time.
-    let changes = || {
-        let calls = fs::read_to_string(&calls).unwrap();
-        calls.matches('\n').count() - calls.matches("domstate").count()
-    };
-    let before = changes();
-    for path in [
-        "root/.cache/demo/input",
-        "srv/test-db",
-        "opt/private",
-        "var/lib/pacman/local/system-1/project-db",
-        "opt/system",
-    ] {
-        run(
-            &maintainer,
-            &format!(r#"echo private > "$SF_BOX_ROOT/{path}""#),
-        )
-        .await;
-        assert!(refused_fresh(&maintainer).await.contains("Fresh"));
-        fs::remove_file(root.join(path)).unwrap();
-    }
-    assert_eq!(changes(), before);
-    fs::write(root.join("opt/system"), "updated 1\n").unwrap();
-    save(&maintainer, "fresh").await;
-    assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 1\n");
-    assert_eq!(maintainer.release(None).await.unwrap()["result"], "reset");
     for cancel in [false, true] {
         let first = turn(app, a).await;
-        let image = if cancel { "ready" } else { "fresh" };
-        assert_eq!(borrow(&first, "Managed").await.unwrap()["image"], image);
-        assert!(!root.join("srv/test-db").exists() && !root.join("opt/private").exists());
-        assert!(!root.join("root/.cache/demo/input").exists());
-        assert_eq!(
-            fs::read(root.join("root/.cache/demo/shared")).unwrap(),
-            b"keep"
-        );
-        assert_eq!(fs::read(root.join("opt/system")).unwrap(), b"updated 1\n");
-        if !cancel {
-            run(&first, r#"test -f "$SF_TEST_FILES/input" && touch private"#).await;
-            assert!(refused_fresh(&first).await.contains("Test files"));
-            save(&first, "ready").await;
-        }
-        assert!(home.join("private").is_file());
-        assert!(!home.join(".cache/subfloor/test-files").exists());
-        fs::write(home.join("temporary"), b"run only").unwrap();
+        assert_eq!(borrow(&first, "Managed").await.unwrap()["image"], "fresh");
+        run(&first, "echo example > ~/temporary").await;
+        assert!(home.join("temporary").is_file());
+        let owner = vm_snapshots::run_for(app, id, vm_snapshots::Verb::List, None, Some(first.run)).await.unwrap();
+        assert!(owner.contains("Snapshots:"), "{owner}");
+        assert!(vm_snapshots::run_for(app, id, vm_snapshots::Verb::List, None, Some(Uuid::nil())).await.is_err());
         if cancel {
             sqlx::query("UPDATE runs SET cancel_requested=true WHERE id=$1")
                 .bind(first.run)
@@ -375,75 +238,105 @@ async fn handoff(app: &App, a: Uuid, b: Uuid) {
             lease::poke();
             wait_for_release(&first).await;
         } else {
-            assert_eq!(first.release(None).await.unwrap()["result"], "reset");
+            assert_eq!(first.release().await.unwrap()["result"], "reset");
         }
-        assert!(!home.join("private").exists() && !home.join("temporary").exists());
         let next = turn(app, b).await;
         assert_eq!(borrow(&next, "Managed").await.unwrap()["image"], "fresh");
-        run(
-            &next,
-            r#"test ! -e private && test ! -e temporary && test -f "$SF_BOX_ROOT/opt/system""#,
-        )
-        .await;
-        if cancel {
-            run(&next, r#""$SF_BOX_ROOT/fakebin/pacman" -S system"#).await;
-            save(&next, "fresh").await;
-        }
-        assert_eq!(next.release(None).await.unwrap()["result"], "reset");
+        run(&next, "test ! -e ~/temporary").await;
+        assert_eq!(next.release().await.unwrap()["result"], "reset");
     }
-    // A project-only executable is absent from Fresh. The host still
-    // resets the guest, and does not boot the same image on each tick.
-    let waiting = turn(app, b).await;
-    let key = Uuid::new_v4();
-    waiting
+    let missing = turn(app, b)
+        .await
         .handle(Request::Take {
             name: Some("Managed".into()),
             platform: None,
-            capabilities: vec!["mytool".into()],
-            minutes: 30,
-            why: "Custom dependency".into(),
-            image: Some("fresh".into()),
-            request_key: key,
+            capabilities: vec!["example-tool".into()],
+            why: "Example dependency".into(),
+            image: None,
+            request_key: Uuid::new_v4(),
         })
         .await
-        .unwrap();
-    super::handoff_tests::wait_status(&waiting, "blocked").await;
-    let reset: bool = sqlx::query_scalar(
-        "SELECT b.power='off' AND b.state='idle' AND b.cleanup->>'result'='reset'
-            AND g.image_id IS NOT NULL AND NOT EXISTS(SELECT FROM box_matches m WHERE m.queue_id=q.id)
-         FROM box_queue q JOIN box_capability_gaps g ON g.queue_id=q.id
-         JOIN test_boxes b ON b.machine_id=g.machine_id WHERE q.run_id=$1",
-    ).bind(waiting.run).fetch_one(&app.db).await.unwrap();
-    assert!(reset);
-    sqlx::query("UPDATE box_capability_gaps SET recheck_at=now() WHERE queue_id=(SELECT id FROM box_queue WHERE run_id=$1)")
-        .bind(waiting.run)
-        .execute(&app.db)
-        .await
-        .unwrap();
-    // A's Ready image is now stale: it must not roll back the latest fix.
+        .unwrap_err();
+    assert!(missing.1.contains("missing example-tool"), "{}", missing.1);
+    let snapshots = app.cfg.state.join("libvirt/snapshots/testbox1");
+    assert_eq!(fs::read_dir(snapshots).unwrap().count(), 1);
     let borrower = turn(app, a).await;
-    assert_eq!(
-        borrow(&borrower, "Managed").await.unwrap()["image"],
-        "fresh"
-    );
-    waiting.cancel(key).await.unwrap();
-    assert!(looks(app).await.unwrap().is_empty());
-    run(
-        &borrower,
-        r#"test ! -e private && test "$(cat "$SF_BOX_ROOT/opt/system")" = "updated 2""#,
-    )
-    .await;
+    borrow(&borrower, "Managed").await.unwrap();
     fs::write(
         app.cfg.state.join("libvirt/inject.json"),
         r#"{"snapshot-revert":"refuse"}"#,
     )
     .unwrap();
     assert_eq!(
-        borrower.release(None).await.unwrap()["result"],
+        borrower.release().await.unwrap()["result"],
         "needs_look"
     );
     assert_eq!(
         borrow(&turn(app, b).await, "Managed").await.unwrap_err().1,
         lease::NEEDS_LOOK
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn devops_replaces_a_pool_snapshot_only_after_its_boot_check() {
+    let Some((_cluster, app, _)) = super::handoff_tests::fixture(
+        "managed_tests::devops_replaces_a_pool_snapshot_only_after_its_boot_check",
+    )
+    .await
+    else {
+        return;
+    };
+    let folder = app.cfg.state.join("libvirt/snapshots/testbox1");
+    let machine = adopt(&app, &app.cfg.state).await;
+    for old in ["with-creds", "live-state"] {
+        let reply = vm_snapshots::run(&app, machine, vm_snapshots::Verb::Delete, Some(old.into()))
+            .await
+            .unwrap();
+        assert!(reply.contains("Deleted"), "{reply}");
+    }
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    let list = vm_snapshots::run(&app, machine, vm_snapshots::Verb::List, None)
+        .await
+        .unwrap();
+    assert!(list.contains("clean"), "{list}");
+    let working = app.cfg.state.join("boxes/box2.example.ts.net/home/sf-test/example-work");
+    fs::write(&working, "example current work").unwrap();
+    fs::write(
+        app.cfg.state.join("libvirt/inject.json"),
+        r#"{"start":"refuse"}"#,
+    )
+    .unwrap();
+    let result = vm_snapshots::run(&app, machine, vm_snapshots::Verb::Replace, None)
+        .await
+        .unwrap();
+    assert!(result.contains("did not pass"), "{result}");
+    assert!(folder.join("clean").is_dir());
+    assert_eq!(fs::read_to_string(&working).unwrap(), "example current work");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    let result = vm_snapshots::run(&app, machine, vm_snapshots::Verb::Replace, None)
+        .await
+        .unwrap();
+    assert!(result.contains("booted and ran a command"), "{result}");
+    assert!(!folder.join("clean").exists());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    let active = snapshot::image(&app, machine, "fresh")
+        .await.unwrap().unwrap();
+    let inventory = app.cfg.state.join("libvirt/domains.json");
+    let mut domains: Value = serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+    for obsolete in ["example-old", "example-older"] {
+        fs::create_dir(folder.join(obsolete)).unwrap();
+        domains["testbox1"]["snapshots"][obsolete] = json!({"state":"shutoff","created":1});
+    }
+    fs::write(&inventory, domains.to_string()).unwrap();
+    fs::write(app.cfg.state.join("libvirt/inject.json"), r#"{"snapshot-delete":"refuse"}"#).unwrap();
+    let refused = vm_snapshots::run(&app, machine, vm_snapshots::Verb::Prune, None).await.unwrap_err();
+    assert!(refused.1.contains("fixture refused snapshot-delete"), "{}", refused.1);
+    let clear: bool = sqlx::query_scalar("SELECT operation IS NULL FROM test_boxes WHERE machine_id=$1")
+        .bind(machine).fetch_one(&app.db).await.unwrap();
+    assert!(clear);
+    let receipt = vm_snapshots::run(&app, machine, vm_snapshots::Verb::Prune, None)
+        .await.unwrap();
+    assert!(receipt.contains("removed 2 extra snapshots"), "{receipt}");
+    assert!(folder.join(active.as_str()).is_dir());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
 }

@@ -265,7 +265,7 @@ pub(crate) async fn tidy(db: &PgPool) -> sqlx::Result<()> {
 /// with a locked vault's values. Returns the note.
 pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Result<i64> {
     let place = resolve(&app.db, scope).await?;
-    sqlx::query_scalar(
+    let id = sqlx::query_scalar(
         "INSERT INTO exposure_gaps(run_id,conversation_id,project_id,skipped)
          SELECT $1,$2,p.id,$4 FROM (SELECT $3::uuid) x LEFT JOIN projects p ON p.id=$3
          RETURNING id",
@@ -275,7 +275,11 @@ pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Re
     .bind(place.project)
     .bind(skipped.min(i32::MAX as u32) as i32)
     .fetch_one(&app.db)
-    .await
+    .await?;
+    if let Some(owner) = place.owner {
+        app.private_changed_in(&owner, What::about(About::Attention));
+    }
+    Ok(id)
 }
 
 /// These notes are settled: their text was compared with the open vault.
@@ -304,13 +308,19 @@ async fn close_rotated(db: &PgPool) -> sqlx::Result<()> {
 
 /// The latest 200 findings per status this caller may see. The history is
 /// ordered by when each finding was handled, not when it was last seen.
-async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+async fn visible(
+    db: &PgPool,
+    login: &str,
+    only: Option<Uuid>,
+    open: Option<bool>,
+) -> sqlx::Result<Vec<Value>> {
     close_rotated(db).await?;
     let sql = format!(
         "WITH ranked AS (
             SELECT f.id,row_number() OVER (PARTITION BY f.status
                 ORDER BY coalesce(f.handled_at,f.last_seen) DESC,f.id) AS position
             FROM exposure_findings f WHERE exposure_visible(f,$1) AND ($3::uuid IS NULL OR f.id=$3)
+              AND ($4::boolean IS NULL OR (f.status='open')=$4)
          )
          SELECT jsonb_strip_nulls(jsonb_build_object(
             'id',f.id,'project_id',CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,
@@ -344,6 +354,7 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
         .bind(login)
         .bind(login == LOCAL)
         .bind(only)
+        .bind(open)
         .fetch_all(db)
         .await?;
     // A chat title may quote what was pasted first: never send a value back.
@@ -370,9 +381,9 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
     Ok(rows)
 }
 
-/// Findings for Check in and its history.
+/// Open findings for Check in.
 pub(crate) async fn recent(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
-    visible(db, login, None).await
+    visible(db, login, None, Some(true)).await
 }
 
 /// Open findings as (project, first seen) for the attention badge.
@@ -387,8 +398,24 @@ pub(crate) async fn attention(db: &PgPool, login: &str) -> sqlx::Result<Vec<(Opt
     .await
 }
 
-async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
-    let findings = visible(&app.db, &login, None).await?;
+#[derive(Default, serde::Deserialize)]
+struct View {
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    history: bool,
+}
+
+async fn list(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    axum::extract::Query(view): axum::extract::Query<View>,
+) -> Api {
+    if view.history {
+        let findings = visible(&app.db, &login, None, Some(false)).await?;
+        return Ok(Json(json!({"findings": findings})));
+    }
+    let findings = visible(&app.db, &login, None, view.open.then_some(true)).await?;
     let gaps: i64 = {
         let sql = "SELECT count(*) FROM exposure_gaps g LEFT JOIN conversations c ON c.id=g.conversation_id
              LEFT JOIN members m ON m.project_id=g.project_id AND m.login=$1
@@ -400,15 +427,18 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Oper
             .fetch_one(&app.db)
             .await?
     };
-    let unscanned: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT g.run_id FROM exposure_gaps g JOIN conversations c ON c.id=g.conversation_id
-         WHERE g.run_id IS NOT NULL AND c.owner_login=$1 AND g.at>now()-interval '1 day' LIMIT 100",
+    let (unscanned, refresh_in): (Vec<Uuid>, Option<i64>) = sqlx::query_as(
+        "SELECT coalesce(array_agg(run_id),'{}'), run_ms(min(at)+interval '1 day')-run_ms(now())
+         FROM (SELECT g.run_id,min(g.at) AS at FROM exposure_gaps g
+               JOIN conversations c ON c.id=g.conversation_id
+               WHERE g.run_id IS NOT NULL AND c.owner_login=$1 AND g.at>now()-interval '1 day'
+               GROUP BY g.run_id ORDER BY min(g.at),g.run_id LIMIT 100) recent",
     )
     .bind(&login)
-    .fetch_all(&app.db)
+    .fetch_one(&app.db)
     .await?;
     Ok(Json(
-        json!({"findings": findings, "unscanned": gaps, "unscanned_runs": unscanned}),
+        json!({"findings": findings, "unscanned": gaps, "unscanned_runs": unscanned, "refresh_in": refresh_in}),
     ))
 }
 
@@ -449,7 +479,7 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
         .bind(id)
         .fetch_optional(&app.db)
         .await?;
-    let found = visible(&app.db, login, Some(id)).await?;
+    let found = visible(&app.db, login, Some(id), None).await?;
     let Some(finding) = found.into_iter().next() else {
         return Err(missing());
     };
@@ -458,8 +488,14 @@ async fn set_handled(app: &App, login: &str, id: Uuid, handled: bool) -> Api {
         if private {
             app.private_changed_in(login, What::about(About::Attention));
         } else {
-            let project = finding["project_id"].as_str().and_then(|id| id.parse().ok());
-            app.changed_in(project.map_or_else(What::default, What::project).on(About::Attention));
+            let project = finding["project_id"]
+                .as_str()
+                .and_then(|id| id.parse().ok());
+            app.changed_in(
+                project
+                    .map_or_else(What::default, What::project)
+                    .on(About::Attention),
+            );
         }
     }
     if !handled && finding["handled_by"] == "rotation" {
@@ -476,7 +512,7 @@ async fn except(
     Extension(Operator(login)): Extension<Operator>,
     Path(id): Path<Uuid>,
 ) -> Api {
-    let finding = visible(&app.db, &login, Some(id))
+    let finding = visible(&app.db, &login, Some(id), None)
         .await?
         .pop()
         .ok_or_else(missing)?;
@@ -510,7 +546,7 @@ async fn except(
         None => app.private_changed_in(&login, What::about(About::Attention)),
         Some(project) => app.changed_in(What::project(project).on(About::Attention)),
     }
-    let saved = visible(&app.db, &login, Some(id))
+    let saved = visible(&app.db, &login, Some(id), None)
         .await?
         .pop()
         .ok_or_else(missing)?;

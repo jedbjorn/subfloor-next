@@ -30,7 +30,42 @@ def git(repo, *args):
                         "-c", "core.hooksPath=/dev/null", *args)
 
 
+def grant_queries(h, project):
+    pid = project["id"]
+    result = h.sql(f"""BEGIN;
+      UPDATE projects SET merge_deploys=false WHERE id='{pid}';
+      CREATE TEMP TABLE ids AS SELECT gen_random_uuid() AS chat,gen_random_uuid() AS sprint,
+          gen_random_uuid() AS pr,gen_random_uuid() AS direct,gen_random_uuid() AS broad;
+      INSERT INTO conversations(id,project_id,owner_login,role,title)
+          SELECT chat,'{pid}','local','DEV','Example grant lookup' FROM ids;
+      INSERT INTO runs(id,conversation_id,kind,prompt,status,dev,verify)
+          SELECT sprint,chat,'sprint','Example sprint','complete','','' FROM ids;
+      INSERT INTO pull_requests(id,project_id,run_id,repository,number,branch,base_sha,head_sha,pushed_tree,draft,opened_by)
+          SELECT pr,'{pid}',sprint,'example/example',1,'sf/example-grant',repeat('a',40),
+              repeat('b',40),repeat('c',40),false,'local' FROM ids;
+      INSERT INTO merge_grants(id,project_id,kind,sprint_run_id,repository,granted_by,via)
+          SELECT broad,'{pid}','sprint',sprint,'example/example','local','launch' FROM ids;
+      SELECT 'sprint:'||(merge_view(pr)->'grant'->>'kind') FROM ids;
+      UPDATE projects SET merge_deploys=true WHERE id='{pid}';
+      SELECT 'deploy:'||(merge_view(pr)->'grant'='null'::jsonb) FROM ids;
+      INSERT INTO merge_grants(id,project_id,kind,pr_id,repository,granted_by,via)
+          SELECT direct,'{pid}','pr',pr,'example/example','local','button' FROM ids;
+      SELECT 'direct:'||(merge_view(pr)->'grant'->>'kind') FROM ids;
+      UPDATE projects SET merge_deploys=false WHERE id='{pid}';
+      SELECT 'preferred:'||(merge_view(pr)->'grant'->>'kind') FROM ids;
+      UPDATE merge_grants SET revoked_at=now(),revoked_by='local' WHERE id=(SELECT direct FROM ids);
+      SELECT 'revoked:'||(merge_view(pr)->'grant'->>'kind') FROM ids;
+      INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,state,merge_sha,merged_at)
+          SELECT pr,'{pid}',direct,repeat('b',40),repeat('c',40),'off','merged',repeat('d',40),now() FROM ids;
+      SELECT 'recorded:'||(merge_view(pr)->'grant'->>'kind') FROM ids;
+      ROLLBACK;""").splitlines()
+    assert [line for line in result if ":" in line] == [
+        "sprint:sprint", "deploy:true", "direct:pr", "preferred:pr", "revoked:sprint", "recorded:pr"
+    ], result
+
+
 def exercise(h, project, fresh):
+    grant_queries(h, project)
     request, root, repo = h.request, h.state.parent, h.repo
     remote = git_push.remote_root(h) / f"{REPO}.git"
     plan_file, merges_log = root / "watch.json", root / "merge-calls.log"
@@ -208,6 +243,14 @@ def exercise(h, project, fresh):
     cli = h.cli("merge", project["id"], f"#{number}")
     assert cli["merge"]["grant"]["via"] == "cli"
     waits(first, "checks_running")
+    script(number, [{"status": 500}])
+    grant(number)
+    waits(first, "github", "Could not read the pull request: GitHub did not answer")
+    config.write_text(json.dumps({"head_status": 404}))
+    script(number, [green(mergeable="blocked")])
+    grant(number)
+    waits(first, "github", "Could not read the head commit: GitHub refused this sign-in")
+    config.unlink()
     script(number, [{"checks": [run_check("Tests", conclusion="failure")], "mergeable": "clean"}])
     waits(first, "checks_failed")
     script(number, [green(mergeable="behind")])
@@ -393,6 +436,108 @@ def exercise(h, project, fresh):
     print("✓ Merged PRs refuse another grant; only sf/ branches were deleted; the follow setting is admin-only.",
           flush=True)
 
+    # Flag #1: Pause work holds a merge that was already allowed, and the line
+    # says "Paused · not merging". Resume work lets the grant merge by itself.
+    # The separate "Pause merges" control still revokes and gives its own grant.
+    def current_run(run):
+        return next(r for r in request("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])
+
+    feature = request(path + "/features", {"title": "Pause holds merges", "status": "in_progress"})["id"]
+    counter = root / "pull-counter"
+    number = (int(counter.read_text()) if counter.exists() else 6) + 1
+    script(number, [{"checks": [run_check("Tests", "in_progress")], "mergeable": "clean"}])
+    # Base already has `a + b` after the merges above: write one more file with WRITE.
+    extra = "WRITE " + json.dumps({"pause_note.py": "# Held by pause work.\n"})
+    held_merge = request(path + "/runs", {**turn, "kind": "sprint", "prompt": "Correct addition " + extra,
+                                          "planner": {"provider": "codex", "workload": "medium"},
+                                          "feature_id": feature, "merge_approved": True})
+    until(lambda: h.sql(f"SELECT number FROM pull_requests WHERE run_id='{held_merge['id']}'") != "",
+          "the merging sprint's pull request", timeout=120)
+    opened_number = int(h.sql(f"SELECT number FROM pull_requests WHERE run_id='{held_merge['id']}'"))
+    assert opened_number == number, (opened_number, number)
+    until(lambda: current_run(held_merge)["delivery"] and current_run(held_merge)["delivery"].get("stage") == "merging",
+          "the sprint waiting for its merge", timeout=60)
+    allowed_view = api("runs/" + held_merge["id"] + "/merges")
+    assert allowed_view["allowed"] is True and allowed_view["grant"] is not None, allowed_view
+    waits(held_merge, "checks_running")
+    merge_grant = merge_of(held_merge)["grant"]["id"]
+    pr_grants = grants()
+
+    assert request("runs/" + held_merge["id"] + "/hold", {"paused": True}) == {"ok": True, "paused": True}
+    assert current_run(held_merge)["on_hold"] is True
+    script(number, [green()])
+    waits(held_merge, "paused")
+    until(lambda: current_run(held_merge)["progress"] == "Paused · not merging", "the paused merge line", timeout=30)
+    assert merge_of(held_merge)["grant"]["id"] == merge_grant and merge_of(held_merge)["merge"] is None
+    assert api("runs/" + held_merge["id"] + "/merges")["allowed"] is True
+    settle(held_merge, reads=3)
+    assert merge_of(held_merge)["wait"] == "paused" and merge_of(held_merge)["merge"] is None
+    assert number not in [c["number"] for c in merged_calls()]
+    assert number not in [m["number"] for m in request("check-in").get("merges", [])]
+    assert current_run(held_merge)["status"] == "running" and not current_run(held_merge)["cancel_requested"]
+    print("✓ Pausing work holds a merge already allowed with 'Paused · not merging', grant and merge permission kept.", flush=True)
+
+    # "Pause merges" while paused revokes its grant; allowing again keeps the pause.
+    assert api("runs/" + held_merge["id"] + "/merges", {"allow": False})["allowed"] is False
+    until(lambda: (m := merge_of(held_merge))["grant"] is None and m, "Pause merges removed the grant")
+    assert api("runs/" + held_merge["id"] + "/merges", {"allow": True})["allowed"] is True
+    waits(held_merge, "paused")
+    settle(held_merge, reads=2)
+    assert merge_of(held_merge)["merge"] is None and number not in [c["number"] for c in merged_calls()]
+    held_grant = merge_of(held_merge)["grant"]["id"]
+    assert held_grant != merge_grant
+
+    # Resume work: nothing more is clicked, the held grant merges it by itself.
+    assert request("runs/" + held_merge["id"] + "/hold", {"paused": False}) == {"ok": True, "paused": False}
+    went = until(lambda: (m := merge_of(held_merge))["merge"] and m["merge"]["state"] == "merged" and m, "resumed merge", timeout=60)
+    assert went["grant"]["id"] == held_grant and went["grant"]["kind"] == "sprint", went
+    assert h.sql(f"SELECT grant_id::text FROM merges WHERE pull_request=(SELECT id FROM pull_requests WHERE number={number})") == held_grant
+    assert grants() == pr_grants, "Pause work or Resume work changed per-PR grants"
+    h.wait_for(held_merge, "verified", timeout=120)
+    print("✓ Resume work merges by itself on the grant held before; Pause merges separately revoked and gave its own.", flush=True)
+
+    # A Build without PLN can finish while paused in its final review.
+    extra = "WRITE " + json.dumps({"resume_note.py": "# Resume the reviewed Build.\n"})
+    build = request(path + "/runs", {**turn, "prompt": "Correct addition REV_SLOW " + extra})
+    hold = "runs/" + build["id"] + "/hold"
+    h.await_input(build, lambda row: row["delivery"] and row["delivery"]["stage"] == "review", timeout=60)
+    request(hold, {"paused": True})
+    h.wait_for(build, "verified", timeout=120)
+    assert current_run(build)["on_hold"] is True
+    request(hold, {"paused": False}, status=409)
+
+    policy("required", [TESTS])
+    pull = open_pr(build, [{"checks": [run_check("Tests", "in_progress")], "mergeable": "clean"}])
+    build_grant = grant(pull["number"])["merge"]["grant"]["id"]
+    waits(build, "paused")
+    request(hold, {"paused": True}, status=409)
+    shoot(h, project, build, "paused", "Light", resume=True)
+    waits(build, "checks_running")
+    assert merge_of(build)["grant"]["id"] == build_grant
+    assert current_run(build)["status"] == "verified" and current_run(build)["on_hold"] is False
+    request(hold, {"paused": False}, status=409)
+
+    # A fresh CI wait has no card. Once it has taken an hour, retry and
+    # pause both leave the approved work intact.
+    def merge_card():
+        return next((row for row in request("check-in").get("standstills", [])
+                     if row["kind"] == "merging_wait" and row["href"].endswith(build["id"])), None)
+    assert merge_card() is None
+    h.sql(f"UPDATE pull_requests SET merge_wait_since=now()-interval '1 hour' WHERE run_id='{build['id']}'")
+    grant(pull["number"])
+    waited = until(merge_card, "the overdue example CI card", timeout=60)
+    assert waited["buttons"] == {"go": "Try again", "stop": "Stop waiting"}
+    request(f"standstills/{waited['id']}/answer", {"choice": "go"})
+    until(lambda: h.sql(f"SELECT applied_at IS NOT NULL FROM standstills WHERE id='{waited['id']}'") == "t",
+          "the example retry is applied")
+    assert merge_card() is None
+    h.sql(f"UPDATE pull_requests SET merge_wait_since=now()-interval '1 hour' WHERE run_id='{build['id']}'")
+    grant(pull["number"])
+    waited = until(merge_card, "the overdue example CI card again", timeout=60)
+    request(f"standstills/{waited['id']}/answer", {"choice": "stop"})
+    until(lambda: current_run(build)["on_hold"], "example merge pause")
+    assert current_run(build)["status"] == "verified" and merge_of(build)["grant"]["id"] == build_grant
+
     # The token reached only the sandboxed children; every gh call on the closed list.
     login_token = (root / "gh-login-token").read_text()
     calls = calls_file.read_text().splitlines()
@@ -432,8 +577,9 @@ def screenshots(h, project, run):
     reasons = {
         "checks_running": ("pending", None), "checks_failed": ("red", None), "approval": ("green", None),
         "blocked": ("green", None),
+        "github": ("green", "Could not read the head commit: GitHub refused this sign-in"),
         "rule": ("green", "Commits must have verified signatures."), "behind": ("green", None),
-        "conflicted": ("green", None), "head_moved": ("green", None),
+        "conflicted": ("green", None), "head_moved": ("green", None), "paused": ("green", None),
     }
     for name, (ci, reason) in reasons.items():
         value = "NULL" if reason is None else "'" + reason + "'"
@@ -448,6 +594,6 @@ def screenshots(h, project, run):
     print("✓ The per-work line, merged and each waiting reason, in light and dark.", flush=True)
 
 
-def shoot(h, project, run, name, theme):
-    fixture = {"project": project["id"], "run": run["id"], "name": name, "theme": theme}
+def shoot(h, project, run, name, theme, resume=False):
+    fixture = {"project": project["id"], "run": run["id"], "name": name, "theme": theme, "resume": resume}
     subprocess.run(["node", "tests/merge.mjs", str(h.port), json.dumps(fixture)], check=True)

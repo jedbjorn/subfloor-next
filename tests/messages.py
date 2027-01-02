@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 from waiting import ended, until
 
-WOKEN = "Current role message (from a role, not the operator):"
+WOKEN = "Current role message (from a role, not the person):"
 
 
 def exercise(h, project, fresh):
@@ -45,7 +45,8 @@ def exercise(h, project, fresh):
         # One statement, so a wake landing between two counts is not missed.
         until(lambda: sql("""SELECT (SELECT count(*) FROM runs WHERE status IN ('queued','running'))
             + (SELECT count(*) FROM role_messages WHERE wake AND held IS NULL AND woke_run IS NULL
-                AND delivered_run IS NULL)""") == "0", "role messages to settle", timeout)
+                AND delivered_run IS NULL)""") == "0", lambda: sql("""SELECT from_role,to_role,kind,wake,count(*)
+            FROM role_messages GROUP BY from_role,to_role,kind,wake ORDER BY count(*) DESC"""), timeout)
 
     def rows(where):
         return json.loads(sql(f"""SELECT coalesce(json_agg(m ORDER BY m.created_at),'[]') FROM (
@@ -82,10 +83,10 @@ def exercise(h, project, fresh):
     assert sql(f"SELECT role FROM conversations WHERE id='{adm_cid}'") == "ADM"
     text = prompts("ADM")[-1]
     assert WOKEN in text and 'Message from DEV 1 in project "Calculator" · escalation · thread ' + sent["thread_id"] in text
-    assert "DEV is working on" in text and "A role's message woke this turn." in text
+    assert "DEV is working on" in text and "woke this turn" in text
     assert "ADM can run setup for its project when woken by DevOps or a role in the project." in text
     assert "Current operator request:" not in text
-    assert "You can write to DevOps, and DEV only after the operator allows it" in text
+    assert "only after the person allows it" in text
     reply, = rows(f"thread_id='{sent['thread_id']}' AND from_role='ADM'")
     # It only wrote an answer: the task is not done for that.
     assert (reply["kind"], reply["wake"], reply["to_conversation"]) == ("info", False, dev["conversation_id"])
@@ -131,11 +132,11 @@ def exercise(h, project, fresh):
     text = prompts("OPS")[-1]
     assert WOKEN in text and 'Message from ADM in project "Calculator" · escalation' in text
     back, = rows(f"thread_id='{up['thread_id']}' AND from_role='OPS'")
-    assert back["kind"] == "info" and back["to_conversation"] == adm_cid and not back["wake"]
+    assert back["kind"] == "done" and back["to_conversation"] == adm_cid and back["wake"] and back["woke_run"], back
     assert back["body"] == "Use the shared runner image from yesterday."
-    turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    assert "From DevOps · info" in prompts()[-1]
-    print("✓ ADM escalates to DevOps and DevOps's answer comes back on the thread", flush=True)
+    wake = next(r for r in chat(adm_cid) if r["id"] == back["woke_run"])
+    assert wake["status"] == "complete" and wake["role_messages"][0]["place"] == "woke", wake
+    print("✓ DevOps answers a box escalation in prose and wakes the original ADM chat", flush=True)
 
     # ---- DevOps writes to the admins of two projects about one issue.
     issue = "The shared runner image changed; rebuild your dev check once.\nROLE_MSG answer"
@@ -166,13 +167,13 @@ def exercise(h, project, fresh):
     total = count()
     for role, cid, target, line in (
         ("DEV", dev["conversation_id"], {"to": "DEV", "kind": "request", "body": "Pair with me"},
-         "Not sent: DEV can write only to ADM in this project."),
+         "Not sent: DEV can write to ADM in this project or escalate a box blocker to DevOps."),
         ("DEV", dev["conversation_id"], {"to": "DevOps", "kind": "request", "body": "Fix Builder"},
-         "Not sent: DEV can write only to ADM in this project."),
+         "Not sent: DEV can write to ADM in this project or escalate a box blocker to DevOps."),
         ("PLN", pln["conversation_id"], {"to": "REV", "kind": "request", "body": "Review my plan"},
-         "Not sent: PLN can write only to ADM in this project."),
+         "Not sent: PLN can write to ADM in this project or escalate a box blocker to DevOps."),
         ("ADM", adm_cid, {"to": "DEV", "kind": "request", "body": "Use image #7"},
-         "Not sent: ADM can write to DevOps, and to DEV only after you allow it in this chat."),
+         "Not sent: ADM can write to DevOps, and to DEV only after the person allows it in this chat."),
     ):
         row = turn(role, send(target), cid=cid)
         # The role hears why, and says it here.
@@ -182,14 +183,14 @@ def exercise(h, project, fresh):
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     guest = turn("DEV", send({"to": other, "kind": "info", "body": "Other project"}),
                  remote=h.USER)
-    assert guest["answer"] == "Not sent: DEV can write only to ADM in this project." and count() == total
+    assert guest["answer"] == "Not sent: DEV can write to ADM in this project or escalate a box blocker to DevOps." and count() == total
     print("✓ DEV→DEV, DEV→DevOps, PLN→REV, ADM→DEV without permission and a member into another project are refused", flush=True)
 
     # ---- ADM→DEV on the operator's word only, once.
     grants = count("message_grants")
     said = turn("ADM", "ROLE_MSG say allow adm dev\n" + send({"to": "DEV", "kind": "info", "body": "Model says allowed"}),
                 cid=adm_cid)
-    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after you allow it in this chat.")
+    assert "allow adm dev" in said["answer"] and said["answer"].endswith("only after the person allows it in this chat.")
     assert count("message_grants") == grants and count() == total
     api(f"projects/{pid}/messages/allow", {"text": "please allow adm dev"}, status=400)
     api(f"projects/{other}/messages/allow", {}, remote=h.USER, status=404)
@@ -203,7 +204,7 @@ def exercise(h, project, fresh):
     assert down["woke_run"] and down["to_conversation"] == dev["conversation_id"]
     assert sql(f"SELECT used_by FROM message_grants ORDER BY created_at DESC LIMIT 1") == down["id"]
     again = turn("ADM", send({"to": "DEV", "kind": "request", "body": "And once more"}), cid=adm_cid)
-    assert again["answer"].endswith("only after you allow it in this chat.") and not sent_by(again), again["answer"]
+    assert again["answer"].endswith("only after the person allows it in this chat.") and not sent_by(again), again["answer"]
     typed = api(f"projects/{pid}/messages/allow", {"text": "allow adm dev"})
     assert typed["line"] == granted["line"]
     assert sql("SELECT via FROM message_grants ORDER BY created_at DESC LIMIT 1") == "chat"
@@ -253,15 +254,22 @@ def exercise(h, project, fresh):
     assert len(rows("body='The cache lives in /tmp/calc.'")) == 1
     print("✓ The same message sent again is dropped", flush=True)
 
-    def replies(first):
+    def replies(first, escalate=False):
         settle()
         sent, = rows(f"from_run='{first['id']}'")
         assert sent["wake"] and sent["woke_run"]
         back = rows(f"from_run='{sent['woke_run']}' AND to_project IS NOT DISTINCT FROM "
                     f"(SELECT from_project FROM role_messages WHERE id='{sent['id']}')")
         assert len(back) == 2 and back[0]["thread_id"] == sent["thread_id"] != back[1]["thread_id"], back
-        assert all(m["kind"] == "info" and not m["wake"] and not m["woke_run"] for m in back)
-        assert sql(f"SELECT answer FROM runs WHERE id='{sent['woke_run']}'").count("Saved as info") == 2
+        if escalate:
+            assert (back[0]["kind"], back[0]["wake"]) == ("escalation", True) and back[0]["woke_run"]
+            answer, = rows(f"answers_escalation='{back[0]['id']}'")
+            assert answer["from_role"] == "OPS" and answer["wake"] and answer["woke_run"]
+            assert answer["to_conversation"] == sent["to_conversation"]
+            assert back[1]["kind"] == "info" and not back[1]["wake"]
+        else:
+            assert all(m["kind"] == "info" and not m["wake"] and not m["woke_run"] for m in back)
+        assert sql(f"SELECT answer FROM runs WHERE id='{sent['woke_run']}'").count("Saved as info") == (1 if escalate else 2)
         return sent["woke_run"]
 
     woken = replies(turn("ADM", send({"to": "DevOps", "kind": "request", "body": "From ADM\nROLE_MSG reply"}),
@@ -270,8 +278,8 @@ def exercise(h, project, fresh):
     assert other_request["woke_run"] and other_request["kind"] == "request"
     print("✓ Woken DevOps cannot wake ADM back on either thread but wakes another project's ADM", flush=True)
     replies(ops("ROLE_MSG ops " + json.dumps([
-        {"action": "message", "to": "@Calculator", "kind": "request", "body": "From Ops\nROLE_MSG reply"}]), ops_cid))
-    print("✓ Woken ADM requests back to DevOps become info on the original and new threads", flush=True)
+        {"action": "message", "to": "@Calculator", "kind": "request", "body": "From Ops\nROLE_MSG reply"}]), ops_cid), escalate=True)
+    print("✓ Woken ADM can escalate a box blocker back to DevOps and a prose answer wakes ADM", flush=True)
 
     def woken_by(where):
         return int(sql(f"SELECT count(*) FROM role_messages WHERE wake AND created_at>now()-interval '1 hour' AND {where}"))

@@ -226,8 +226,11 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        // Checks that fail only on GitHub are no fault of the spec.
-        if self.plan.yolo && self.plan.maintenance_base.is_none() && !self.plan.red(attempt) {
+        // Checks that fail only on GitHub are no fault of the spec. PLN gets
+        // `respec::LIMIT` corrections; past that, REV still objects and the
+        // work stops for the person like any other YOLO check-in it cannot
+        // settle.
+        if self.plan.may_respec(attempt) {
             return self
                 .save(
                     super::respec::STAGE,
@@ -667,5 +670,170 @@ mod tests {
             step_question("review", true),
             "REV looked at the work twice and marked no result. Nothing finished is lost. Review again, accept the work as it is, or stop?"
         );
+    }
+
+    fn yolo_plan(yolo: bool, made: usize) -> Plan {
+        let rounds: Vec<Value> = (0..17)
+            .map(|i| {
+                json!({
+                    "developer":{"provider":"codex","model":null,"effort":null},
+                    "base":"b","tree":format!("t{i}"),"has_patch":true,"binary_omitted":false,
+                    "check":"passed","verification":"ok",
+                    "verdict":"changes_requested","evidence":"e","gaps":"Credit note rule is missing.",
+                    "findings":[{"severity":"medium","title":"Credit note rule uncovered","body":"Add it."}]
+                })
+            })
+            .collect();
+        let respecs: Vec<Value> = (0..made)
+            .map(|i| json!({"round":8 + 3 * i,"spec":format!("# Spec {i}"),"changes":"change"}))
+            .collect();
+        serde_json::from_value(json!({
+            "stage":"review","yolo":yolo,"legacy":false,"continued_after":14,
+            "reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","rounds":rounds,"respecs":respecs
+        }))
+        .unwrap()
+    }
+
+    fn sprint<'a>(app: &'a App, project: Uuid, id: Uuid, plan: Plan) -> Sprint<'a> {
+        Sprint {
+            chat: None,
+            app,
+            id,
+            login: "example-owner",
+            request: "",
+            decisions: String::new(),
+            work_label: None,
+            scope: None,
+            docs: None,
+            dev_policy: None,
+            target: "",
+            plan,
+            readings_saved: true,
+            sessions: Vec::new(),
+            records: false,
+            project,
+            at: None,
+            carry: None,
+            step: None,
+            restarted: false,
+            broke_off: false,
+            restarts: 0,
+            waited: None,
+            told: false,
+            opening: false,
+            probe: None,
+            failing: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn escalation_stops_yolo_in_check_in_after_three_saved_respecs() -> Result<()> {
+        use crate::test_db::{Cluster, app};
+        use sqlx::types::Json;
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("escalation test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::raw_sql(
+            "INSERT INTO operators(login) VALUES('example-owner');
+             INSERT INTO projects(path,name,mode,dev,verify) VALUES('/home/example/p','Example','small','Local','true');
+             INSERT INTO project_environments(project_id,machine_id,verify)
+                 SELECT id,machine_id,verify FROM projects;
+             INSERT INTO members(project_id,login,role) SELECT id,'example-owner','admin' FROM projects;
+             INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'example-owner','Example','DEV' FROM projects;",
+        )
+        .execute(&db)
+        .await?;
+        let project: Uuid = sqlx::query_scalar("SELECT id FROM projects")
+            .fetch_one(&db)
+            .await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,machine_id,environment_revision,
+                named_checks,packs,pack_versions,revit_year,status,delivery)
+             SELECT c.id,'build','Example',p.dev,p.verify,p.machine_id,p.environment_revision,
+                e.named_checks,e.packs,e.pack_versions,e.revit_year,'running',$1
+             FROM projects p JOIN conversations c ON c.project_id=p.id
+             JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
+             RETURNING id",
+        )
+        .bind(Json(yolo_plan(true, 2)))
+        .fetch_one(&db)
+        .await?;
+        let app = app(db.clone());
+
+        // Two corrections made: the third correction is still allowed.
+        sprint(&app, project, id, yolo_plan(true, 2))
+            .escalate(16)
+            .await?;
+        let (status, stage, progress): (String, String, String) =
+            sqlx::query_as("SELECT status,delivery->>'stage',progress FROM runs WHERE id=$1")
+                .bind(id)
+                .fetch_one(&db)
+                .await?;
+        assert_eq!(status, "running");
+        assert_eq!(stage, "correcting");
+        assert_eq!(
+            progress,
+            "YOLO · PLN corrects the spec after round 17 of review"
+        );
+
+        // Three corrections made and saved: reload from the database as after a
+        // restart, then reach the next escalation point.
+        sqlx::query("UPDATE runs SET delivery=$2 WHERE id=$1")
+            .bind(id)
+            .bind(Json(yolo_plan(true, 3)))
+            .execute(&db)
+            .await?;
+        let saved: Json<Plan> = sqlx::query_scalar("SELECT delivery FROM runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(saved.0.respecs.len(), 3);
+        assert!(!saved.0.may_respec(16));
+        sprint(&app, project, id, saved.0).escalate(16).await?;
+
+        let row: (String, String, String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT status,delivery->>'stage',progress,question,delivery#>>'{respecs,-1,spec}' FROM runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&db)
+        .await?;
+        assert_eq!(row.0, "blocked");
+        assert_eq!(row.1, "escalated");
+        assert_eq!(row.2, "Waiting for you after round 17 of review.");
+        let question = row.3.unwrap_or_default();
+        assert!(question.contains("Round 17 of review"), "{question}");
+        assert!(
+            question.contains("REV still objects: Credit note rule uncovered"),
+            "{question}"
+        );
+        assert_eq!(row.4.as_deref(), Some("# Spec 2"));
+        let plan: Json<Plan> = sqlx::query_scalar("SELECT delivery FROM runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(plan.0.respecs.len(), 3);
+        assert_eq!(plan.0.open_escalation(), Some(17));
+        let last = plan.0.escalations.last().unwrap();
+        assert!(last.choice.is_none() && !last.auto && !last.corrected);
+
+        // Work without YOLO still asks the person at its check-in, as before.
+        sqlx::query("UPDATE runs SET status='running',question=NULL,delivery=$2 WHERE id=$1")
+            .bind(id)
+            .bind(Json(yolo_plan(false, 0)))
+            .execute(&db)
+            .await?;
+        sprint(&app, project, id, yolo_plan(false, 0))
+            .escalate(16)
+            .await?;
+        let status: String = sqlx::query_scalar("SELECT status FROM runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(&db)
+            .await?;
+        assert_eq!(status, "blocked");
+        Ok(())
     }
 }

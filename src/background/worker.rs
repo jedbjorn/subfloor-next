@@ -129,7 +129,10 @@ async fn lost(app: &App, id: i64, owner: &str, mut stop: watch::Receiver<bool>) 
         .execute(&app.db)
         .await;
         if ended.is_ok() {
-            app.private_changed(owner);
+            app.private_changed_in(
+                owner,
+                crate::changes::What::about(crate::changes::About::Work),
+            );
             return;
         }
         tokio::select! {
@@ -156,7 +159,10 @@ async fn next(app: &App, running: usize) -> Result<Next> {
     .await?;
     if !removed.is_empty() {
         for owner in removed {
-            app.private_changed(&owner);
+            app.private_changed_in(
+                &owner,
+                crate::changes::What::about(crate::changes::About::Work),
+            );
         }
         return Ok(Next::Wait(AGAIN));
     }

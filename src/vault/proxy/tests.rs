@@ -68,7 +68,6 @@ impl Keys for Arc<Fake> {
             id: e.id,
             version: e.version,
             project_id: e.project,
-            alias: e.alias.clone(),
             base_url: e.base_url.clone(),
             models: vec![],
             value: Secret(Zeroizing::new(value)),

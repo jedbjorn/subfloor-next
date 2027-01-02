@@ -15,7 +15,6 @@ struct Inventory {
     settings: Option<sqlx::types::Json<Settings>>,
     recheck_box: Option<Uuid>,
     recheck_revision: Option<i64>,
-    review: Option<Value>,
 }
 
 #[derive(Clone, FromRow)]
@@ -39,7 +38,6 @@ pub(super) struct Choice {
     pub settings: Option<Settings>,
     /// The current rolling guest available for host recheck, including aliases.
     pub recheck_box: Option<(Uuid, i64)>,
-    pub review: Option<Value>,
 }
 
 impl Choice {
@@ -151,9 +149,6 @@ impl Choice {
             // Inventory is a routing hint. A fresh identity check gates
             // every use, including preparation before the first loan.
             data["shared_test_box"] = json!(true);
-            if self.platform() == "windows" {
-                data["guidance"] = json!(manage::WINDOWS_TOOLS);
-            }
         }
         if matches!(who, Who::Server | Who::Adm { owner: true }) {
             data["automatic_pairing"] = json!(
@@ -190,9 +185,6 @@ impl Choice {
         }
         if self.recheck_box.is_some() {
             data["test_box_recheck"] = json!(true);
-            if self.platform() != "windows" {
-                data["box_command"] = json!(true);
-            }
         }
         data
     }
@@ -241,7 +233,7 @@ pub(crate) struct Context {
     pub(super) inventory: Vec<Choice>,
     pub(super) requests: Vec<(String, Request)>,
     pub(super) handles: super::server::Handles,
-    /// The owner sent this request from the server itself.
+    /// The server owner sent this request from the server itself.
     pub(super) loopback: bool,
     pub(super) who: Who,
     pub(super) asked: bool,
@@ -357,18 +349,17 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
          EXISTS(SELECT FROM pooled_machines WHERE id=d.id) AS pooled,
          CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work,
          CASE WHEN g.live THEN jsonb_build_object('id',g.machine_id,'peer',g.peer_id,'account',g.account,'platform',g.platform,'reset',g.reset) END AS guest,
-         x.machine_id AS recheck_box,x.revision AS recheck_revision,
-         CASE WHEN $2 AND $1 IS NULL THEN g.look END AS review
+         x.machine_id AS recheck_box,x.revision AS recheck_revision
          FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
          JOIN setup_inventory i ON i.id=d.id LEFT JOIN dev_environments e ON e.machine_id=d.id AND e.project_id=$1
          LEFT JOIN box_aliases a ON a.machine_id=d.id
          LEFT JOIN test_boxes g ON g.machine_id=coalesce(a.box_id,d.id)
          LEFT JOIN test_boxes x ON $5 AND x.machine_id=g.machine_id AND x.live AND x.reset='rolling'
-         WHERE $2 OR e.machine_id IS NOT NULL OR x.machine_id=d.id
+         WHERE d.forgotten_at IS NULL AND ($2 OR e.machine_id IS NOT NULL OR x.machine_id=d.id)
          ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,x.machine_id IS NULL,e.machine_id IS NULL,d.kind<>'local',d.id
          LIMIT CASE WHEN $5 THEN NULL ELSE 48 END"
     ).bind(pid).bind(owner).bind(active).bind(request.offered).bind(matches!(who, Who::Adm { .. })).fetch_all(&mut *tx).await?;
-    // The owner can assess a shared change before acting. Include accepted
+    // The server owner can assess a shared change before acting. Include accepted
     // work even after a project switches away, and prioritize busy targets
     // within the bounded sample. No job labels, prompts, paths or logins.
     let affected = if owner && pid.is_none() {
@@ -412,7 +403,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             .iter()
             .position(|t| t.matches(machine))
             .map(|k| trusted.remove(k));
-        // The owner can choose to save dev checks on a shared guest.
+        // The server owner can choose to save dev checks on a shared guest.
         // Other admins see unassigned rolling guests for repairs only.
         if pid.is_some()
             && row.pooled
@@ -438,7 +429,6 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             registered: Some(row.registration),
             settings,
             recheck_box: row.recheck_box.zip(row.recheck_revision),
-            review: row.review,
         };
         let mut data = choice.describe(active, who);
         if offered {
@@ -463,7 +453,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         inventory.push(choice);
         targets.push(data);
     }
-    // The server picture: what the owner sees across projects, never
+    // The server picture: what the server owner sees across projects, never
     // another person's chat, a secret value or a connection detail.
     let server = owner && pid.is_none();
     let loopback = server
@@ -523,7 +513,6 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
                 registered: None,
                 settings: None,
                 recheck_box: None,
-                review: None,
             };
             targets.push(choice.describe(active, who));
             inventory.push(choice);
@@ -559,7 +548,7 @@ pub(super) async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     }
     if owner && config_problem {
         data["trust_problem"] = json!(
-            "The entries in the owner's own dev_ssh_config cannot be read. Its file must stay private (0600)."
+            "The entries in the server owner's own dev_ssh_config cannot be read. Its file must stay private (0600)."
         );
     }
     if data.to_string().len() > 96 * 1024 {

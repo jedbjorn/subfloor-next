@@ -10,7 +10,7 @@ mod windows;
 pub(crate) use enroll::{Target, approved, trusted_targets, withdrawn};
 
 use super::{check_dev, checks, client::Fault, drive, git::Checkout, process};
-use crate::{Api, App, bad, environments::boxes};
+use crate::{Api, App, bad, environments::boxes::{self, exclusion::{self, Work}}};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -32,25 +32,33 @@ pub(crate) struct Lease {
     _slot: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
-/// Wait for this machine and, away from this computer, a free check slot.
-pub(crate) async fn lease(machine: Uuid) -> Lease {
-    use std::{
-        collections::HashMap,
-        sync::{Arc, LazyLock, Mutex},
+type MachineLock = std::sync::Arc<tokio::sync::Mutex<()>>;
+static MACHINES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<Uuid, MachineLock>>,
+> = std::sync::LazyLock::new(Default::default);
+static SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(
+        crate::scheduler::settings().checks,
+    )));
+
+fn machine_lock(machine: Uuid) -> MachineLock {
+    MACHINES.lock().expect("machine leases").entry(machine).or_default().clone()
+}
+
+async fn try_lease(machine: Uuid, wait_for_slot: bool) -> Result<Lease> {
+    let slot = if wait_for_slot {
+        Some(SLOTS.clone().acquire_owned().await.expect("the check slots stay open"))
+    } else {
+        None
     };
-    static MACHINES: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
-        LazyLock::new(Mutex::default);
-    static SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
-        Arc::new(tokio::sync::Semaphore::new(
-            crate::scheduler::settings().checks,
-        ))
-    });
-    let lock = MACHINES
-        .lock()
-        .expect("machine leases")
-        .entry(machine)
-        .or_default()
-        .clone();
+    let held = machine_lock(machine).try_lock_owned()
+        .map_err(|_| MachineBusy("A check is using this box."))?;
+    Ok(Lease { _machine: held, _slot: slot })
+}
+
+/// Local checks and drives share this host slot.
+pub(crate) async fn lease(machine: Uuid) -> Lease {
+    let lock = machine_lock(machine);
     let held = lock.lock_owned().await;
     let slot = if machine == crate::environments::HERE {
         None
@@ -80,7 +88,12 @@ pub struct Pack {
 const STEP_LIMIT_RUNNER: (u64, u64, u64) = (1, 3, 0);
 /// Nothing replaces a paired runner on its own. A pinned Linux install whose
 /// copy differs from this server's refuses to run until the owner swaps it.
-pub(crate) const STALE_INSTALL: &str = "This machine's dev runner differs from this server's. Replace ~/.config/subfloor-next/bin/subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner (mode 0700), then check the machine.";
+const MANUAL_RUNNER: &str = "subfloor-dev-runner";
+pub(crate) const STALE_INSTALL: &str = "This machine's dev runner differs from this server's. Replace ~/.config/subfloor-next/bin/subfloor-dev-runner on the dev account with scripts/subfloor-dev-runner from this server's release package (mode 0700 on Unix), then check the machine.";
+
+pub(crate) fn bundled_runner() -> &'static [u8] {
+    enroll::RUNNER
+}
 const SHARED_SETUP: &str =
     "The shared runner is not ready. Test setup prepares and checks it on this guest.";
 
@@ -182,7 +195,7 @@ const PACKS: &[Pack] = &[
         platforms: &["linux", "windows", "macos"],
         requires: None,
         summary: "Playwright's pinned Chrome for Testing, prepared by the host. Checks get PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.",
-        setup: "Check the machine: the host prepares the pinned browsers. On Linux, Chrome's system libraries are the operator's to install.",
+        setup: "Check the machine: the host prepares the pinned browsers. On Linux, the person installs Chrome's system libraries.",
     },
 ];
 
@@ -214,6 +227,35 @@ pub fn valid_year(s: &str) -> bool {
     s.len() == 4 && s.starts_with("20") && s.bytes().all(|c| c.is_ascii_digit())
 }
 
+/// Older runners did not say whether dotnet includes an SDK.
+pub(crate) fn revit_missing(probe: &Value, year: &str) -> Option<String> {
+    let sdk = probe["dotnet_sdk"].as_bool()?;
+    let years: Vec<_> = probe["revit_years"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| valid_year(s))
+        .collect();
+    let path = r"C:\Program Files\Autodesk";
+    let revit = if years.is_empty() && year.is_empty() {
+        Some(format!("No Revit installation in {path}."))
+    } else if !year.is_empty() && !years.contains(&year) {
+        let found = if years.is_empty() {
+            "none".into()
+        } else {
+            years.join(", ")
+        };
+        Some(format!("Revit {year} is not in {path}. Found: {found}."))
+    } else {
+        None
+    };
+    match (sdk, revit) {
+        (false, Some(revit)) => Some(format!("No .NET SDK on this machine. {revit}")),
+        (false, None) => Some("No .NET SDK on this machine.".into()),
+        (_, revit) => revit,
+    }
+}
+
 pub fn validate_packs(packs: &[String], platform: &str) -> Api<()> {
     for id in packs {
         let p = PACKS
@@ -242,6 +284,25 @@ pub struct Machine {
     target: Option<Target>,
 }
 
+#[derive(Debug)]
+pub(crate) struct MachineBusy(pub(crate) &'static str);
+
+impl std::fmt::Display for MachineBusy {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for MachineBusy {}
+
+impl MachineBusy {
+    pub(crate) fn check(reply: &Value) -> Result<()> {
+        if reply["busy"] == true {
+            return Err(Self("The paired runner is busy.").into());
+        }
+        Ok(())
+    }
+}
 #[derive(Clone)]
 pub struct Remote {
     pub app: App,
@@ -249,6 +310,7 @@ pub struct Remote {
     pub project: Uuid,
     pub run: Uuid,
     pub acceptance: bool,
+    pub step: Option<Uuid>,
     pub revit_year: String,
 }
 
@@ -275,6 +337,7 @@ fn unreached(status: std::process::ExitStatus, err: &process::Capture) {
 
 /// The one refusal for an address outside the tailnet.
 pub const NOT_TAILNET: &str = "Use the machine’s Tailscale name or tailnet IP.";
+pub(crate) const TAILNET_OFFLINE: &str = "The Tailscale device is offline.";
 
 /// The named production role. Any tag containing "prod" counts the same.
 pub const PROD_TAG: &str = "tag:sf-prod";
@@ -417,9 +480,15 @@ fn tailnet(
     }
     match peer["Online"].as_bool() {
         Some(true) => (Some(true), "Online on Tailscale."),
-        Some(false) => (Some(false), "The Tailscale device is offline."),
+        Some(false) => (Some(false), TAILNET_OFFLINE),
         None => (None, "Tailscale did not report a device status."),
     }
+}
+
+fn busy_probe(unavailable: &impl Fn(&str) -> Value) -> Value {
+    let mut probe = unavailable("The paired runner is busy.");
+    probe["busy"] = json!(true);
+    probe
 }
 
 impl Machine {
@@ -429,6 +498,10 @@ impl Machine {
     }
 
     fn route(&self, status: &Value, trusted: bool) -> (Option<bool>, &'static str) {
+        self.route_for(status, trusted, None)
+    }
+
+    fn route_for(&self, status: &Value, trusted: bool, host_peer: Option<&str>) -> (Option<bool>, &'static str) {
         let answer = tailnet(status, &self.address, trusted.then_some(&self.platform));
         if answer.0 != Some(true) {
             return answer;
@@ -447,7 +520,13 @@ impl Machine {
         let Ok(peer) = super::boxes::identity(status, &self.address) else {
             return (Some(false), super::boxes::WRONG_ID);
         };
-        if boxes::exclusion::peer(self.id).as_deref() != Some(peer) {
+        if let Some(expected) = host_peer {
+            if peer != expected {
+                return (Some(false), super::boxes::WRONG_ID);
+            }
+        } else if !boxes::exclusion::checking(self.id)
+            || boxes::exclusion::peer(self.id).is_some_and(|reserved| reserved != peer)
+        {
             return (Some(false), "The host has not reserved this test box.");
         }
         answer
@@ -491,16 +570,20 @@ impl Machine {
     }
 
     async fn manual_ssh(&self, state: &Path) -> Result<tokio::process::Command> {
-        if let Some(target) = self.tagged_route(state) {
+        self.manual_ssh_for(state, None).await
+    }
+
+    async fn manual_ssh_for(&self, state: &Path, host_peer: Option<&str>) -> Result<tokio::process::Command> {
+        if host_peer.is_none() && let Some(target) = self.tagged_route(state) {
             let mut cmd = super::boxes::connect(&target)
                 .await
                 .map_err(|_| anyhow::anyhow!("Check Tailscale access to the tagged runner."))?;
             cmd.arg(enroll::tagged_run());
             return Ok(cmd);
         }
-        self.check_alias(state).await?;
+        self.check_alias_for(state, host_peer).await?;
         let mut cmd = self.manual(state, false).await?;
-        cmd.arg("subfloor-dev-runner");
+        cmd.arg(MANUAL_RUNNER);
         Ok(cmd)
     }
 
@@ -512,15 +595,26 @@ impl Machine {
         let target = self.target(state)?;
         let (available, why) = self.availability(state, target.is_some()).await;
         ensure!(available == Some(true), why);
+        self.connection(state, target, None).await
+    }
+
+    async fn connection(
+        &self, state: &Path, target: Option<Target>, host_peer: Option<&str>,
+    ) -> Result<tokio::process::Command> {
         if let Some(target) = target {
             return target.connect(state, self);
         }
+        if host_peer.is_none() && let Some(target) = self.tagged_route(state) {
+            return super::boxes::connect(&target)
+                .await
+                .map_err(|_| anyhow::anyhow!("Check Tailscale access to the tagged machine."));
+        }
         ensure!(!self.runner.is_empty(), "Its dev runner is not set up yet.");
-        self.check_alias(state).await?;
+        self.check_alias_for(state, host_peer).await?;
         self.manual(state, false).await
     }
 
-    async fn check_alias(&self, state: &Path) -> Result<()> {
+    async fn check_alias_for(&self, state: &Path, host_peer: Option<&str>) -> Result<()> {
         // The alias must lead to the device just checked, not elsewhere.
         let mut ask = self.manual(state, true).await?;
         let settings = process::output(&mut ask, 256 * 1024).await?;
@@ -529,7 +623,7 @@ impl Machine {
             .find_map(|l| l.strip_prefix("hostname "))
             .unwrap_or_default();
         let status = super::boxes::status().await?;
-        let (available, why) = self.route(&status, false);
+        let (available, why) = self.route_for(&status, false, host_peer);
         ensure!(available == Some(true), why);
         ensure!(
             super::boxes::identity(&status, host) == super::boxes::identity(&status, &self.address),
@@ -574,7 +668,7 @@ impl Machine {
         state: &Path,
         target: Option<&Target>,
         header: Value,
-        pack: Vec<u8>,
+        files: &[(std::path::PathBuf, u64)],
     ) -> Result<Value> {
         let room = header["proof_bytes"]
             .as_u64()
@@ -588,10 +682,9 @@ impl Machine {
         };
         let mut data = serde_json::to_vec(&header)?;
         data.push(b'\n');
-        data.extend_from_slice(&pack);
-        drop(pack);
+        let data = enroll::runner_input(target, data);
         let mut replaced = false;
-        let (status, out) = loop {
+        let (status, out, err) = loop {
             if replaced {
                 self.preflight(state).await?;
             }
@@ -599,8 +692,8 @@ impl Machine {
                 Some(t) => t.ssh(state, self, false)?,
                 None => self.manual_ssh(state).await?,
             };
-            let run = process::execute(&mut cmd, &data, |p| process::capture(p, limit));
-            let (status, out, err) = enroll::while_granted(target, state, run).await?;
+            let run = process::stream_with_errors(&mut cmd, data.clone(), files, limit);
+            let (status, out, err, _) = enroll::while_granted(target, state, run).await?;
             unreached(status, &err);
             if !status.success()
                 && header["operation"] == "status"
@@ -622,10 +715,18 @@ impl Machine {
             {
                 // This server installed it and nobody changed it since:
                 // replace it with the bundled runner, once, and call again.
-                if !replaced && t.replace(state, self).await.unwrap_or(false) {
+                let upgraded = if replaced {
+                    false
+                } else {
+                    match t.replace(state, self).await {
+                        Err(error) if error.is::<MachineBusy>() => return Err(error),
+                        other => other.unwrap_or(false),
+                    }
+                };
+                if upgraded {
                     replaced = true;
                     eprintln!(
-                        "Dev machine {}: replaced the runner this server installed with version {}.",
+                        "Dev box {}: replaced the runner this server installed with version {}.",
                         self.id,
                         enroll::bundled_version()
                     );
@@ -633,19 +734,9 @@ impl Machine {
                 }
                 anyhow::bail!(STALE_INSTALL);
             }
-            break (status, out);
+            break (status, out, err);
         };
-        ensure!(
-            status.success() && !out.truncated,
-            "Runner did not return a bounded response"
-        );
-        let value: Value = serde_json::from_slice(&out.bytes)?;
-        ensure!(
-            value["protocol"] == 1
-                && value["machine"] == self.id.to_string()
-                && value["platform"] == self.platform,
-            "Wrong dev runner identity"
-        );
+        let value = self.read_reply(state, status, &out, &err)?;
         if let Some(t) = target {
             t.current(state)?;
         }
@@ -661,13 +752,34 @@ impl Machine {
         &self,
         db: &sqlx::PgPool,
     ) -> Result<Option<boxes::exclusion::Check>, &'static str> {
+        self.checking_for(db, None).await
+    }
+
+    pub(crate) async fn checking_for(
+        &self,
+        db: &sqlx::PgPool,
+        run: Option<Uuid>,
+    ) -> Result<Option<boxes::exclusion::Check>, &'static str> {
         if self.kind == "local" {
             return Ok(None);
         }
-        boxes::exclusion::begin(db, self.id).await.map(Some)
+        boxes::exclusion::reserve(db, self.id, run)
+            .await
+            .map(Some)
+            .map_err(|denial| denial.message())
     }
 
     pub async fn inspect(&self, state: &Path) -> Value {
+        self.inspect_runner(state, true).await
+    }
+
+    pub(crate) async fn free_runner(&self, state: &Path, inventory: bool) -> Result<Value> {
+        let probe = self.inspect_runner(state, inventory).await;
+        MachineBusy::check(&probe)?;
+        Ok(probe)
+    }
+
+    async fn inspect_runner(&self, state: &Path, inventory: bool) -> Value {
         let target = match self.target(state) {
             Ok(target) => target,
             Err(e) => {
@@ -715,20 +827,14 @@ impl Machine {
         if self.runner.is_empty() && self.tagged_route(state).is_none() {
             return unavailable("Pair a dev runner to run checks here.");
         }
-        let request = json!({"protocol":1,"machine":self.id,"operation":"status"});
+        let request = json!({"protocol":1,"machine":self.id,"operation":"status","inventory":inventory});
         match timeout(
-            Duration::from_secs(10),
-            self.call(state, target.as_ref(), request, vec![]),
+            Duration::from_secs(60),
+            self.call(state, target.as_ref(), request, &[]),
         )
         .await
         {
-            Ok(Ok(v)) if v["busy"] == true => {
-                let mut busy = unavailable(
-                    "The dev machine is busy with another check. Check again after it finishes.",
-                );
-                busy["busy"] = json!(true);
-                busy
-            }
+            Ok(Ok(v)) if v["busy"] == true => busy_probe(&unavailable),
             Ok(Ok(v)) if v["ready"] == true => {
                 let tools: Vec<_> = PACKS
                     .iter()
@@ -789,6 +895,26 @@ impl Machine {
                     "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
                     "test_files":v["test_files"] == 1,
                     "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()});
+                let hardware = &v["hardware"];
+                let graphics: Vec<_> = hardware["graphics"].as_array().into_iter().flatten()
+                    .filter_map(|card| {
+                        let name = card["name"].as_str().filter(|s| s.len() <= 160 && !s.chars().any(char::is_control))?;
+                        Some(json!({"name":crate::vault::detect::box_output(name),"dedicated":card["dedicated"].as_bool()}))
+                    }).take(16).collect();
+                probe["hardware"] = json!({
+                    "os":hardware["os"].as_str().filter(|s| s.len() <= 160 && !s.chars().any(char::is_control))
+                        .map(crate::vault::detect::box_output),
+                    "memory_bytes":hardware["memory_bytes"].as_u64(),
+                    "graphics":graphics
+                });
+                probe["executables"] = json!(v["executables"].as_array().into_iter().flatten()
+                    .filter_map(Value::as_str).filter(|s| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b)))
+                    .take(64).collect::<Vec<_>>());
+                if self.platform == "windows"
+                    && let Some(sdk) = v["dotnet_sdk"].as_bool()
+                {
+                    probe["dotnet_sdk"] = json!(sdk);
+                }
                 // The bundled Linux runner remains online without Bubblewrap
                 // but drops all isolated tests. Only the reserved Tailscale
                 // route can repair this prerequisite during Test setup.
@@ -809,7 +935,12 @@ impl Machine {
             Ok(Ok(_)) => {
                 unavailable("Runner found. Check Git, the shell and free space on the dev target.")
             }
+            Ok(Err(e)) if e.is::<MachineBusy>() => busy_probe(&unavailable),
             Ok(Err(e)) if e.to_string() == STALE_INSTALL => unavailable(STALE_INSTALL),
+            Ok(Err(e)) if ["Dev runner exited ", "The dev runner", "Wrong dev runner identity"]
+                .iter().any(|prefix| e.to_string().starts_with(prefix)) => {
+                unavailable(&e.to_string())
+            }
             Ok(Err(e)) if e.to_string() == SHARED_SETUP => {
                 let mut missing = unavailable(SHARED_SETUP);
                 missing["can_prepare"] = json!(true);
@@ -839,23 +970,14 @@ impl Machine {
         let target = self.preflight(state).await?;
         let mut line = serde_json::to_vec(&header)?;
         line.push(b'\n');
+        let line = enroll::runner_input(target.as_ref(), line);
         let mut cmd = match &target {
             Some(t) => t.ssh(state, self, false)?,
             None => self.manual_ssh(state).await?,
         };
-        let send = process::stream(&mut cmd, line, files, 64 * 1024);
-        let (status, out, sent) = enroll::while_granted(target.as_ref(), state, send).await?;
-        ensure!(
-            status.success() && !out.truncated,
-            "Runner did not return a bounded response"
-        );
-        let value: Value = serde_json::from_slice(&out.bytes)?;
-        ensure!(
-            value["protocol"] == 1
-                && value["machine"] == self.id.to_string()
-                && value["platform"] == self.platform,
-            "Wrong dev runner identity"
-        );
+        let send = process::stream_with_errors(&mut cmd, line, files, 64 * 1024);
+        let (status, out, err, sent) = enroll::while_granted(target.as_ref(), state, send).await?;
+        let value = self.read_reply(state, status, &out, &err)?;
         ensure!(
             sent || value["busy"] == true,
             "The runner closed its input early"
@@ -873,6 +995,36 @@ impl Machine {
         Ok(value)
     }
 
+    fn read_reply(
+        &self, state: &Path, status: std::process::ExitStatus,
+        out: &process::Capture, err: &process::Capture,
+    ) -> Result<Value> {
+        if self.platform == "windows" {
+            super::remote::log_box_setup(err);
+        }
+        let detail = || {
+            let private = [state.to_str().unwrap_or_default(), &self.address, &self.runner];
+            format!("{}{}", super::boxes::output_tail(&out.diagnostic(), &private),
+                super::boxes::output_tail(&err.diagnostic(), &private))
+        };
+        ensure!(status.success(), "Dev runner exited with {status}.{}", detail());
+        ensure!(!out.truncated, "The dev runner's answer exceeded the output limit.{}", detail());
+        let value: Value = serde_json::from_slice(&out.bytes).map_err(|error| {
+            if out.bytes.is_empty() && err.bytes.is_empty() {
+                anyhow::anyhow!("The dev runner did not answer.")
+            } else {
+                anyhow::anyhow!("The dev runner returned an unreadable answer ({error}).{}", detail())
+            }
+        })?;
+        ensure!(
+            value["protocol"] == 1
+                && value["machine"] == self.id.to_string()
+                && value["platform"] == self.platform,
+            "Wrong dev runner identity.{}", detail()
+        );
+        Ok(value)
+    }
+
     /// The runner's `files` operation: the list of a project's test files,
     /// then the objects it asked for, in that order.
     pub(crate) async fn sync_files(
@@ -882,15 +1034,31 @@ impl Machine {
         list: Vec<u8>,
         objects: &[(PathBuf, u64)],
     ) -> Result<Value> {
-        let target = self.preflight(state).await?;
+        self.sync_files_for(state, project, list, objects, None).await
+    }
+
+    pub(crate) async fn sync_files_for(
+        &self, state: &Path, project: Uuid, list: Vec<u8>, objects: &[(PathBuf, u64)],
+        host_peer: Option<&str>,
+    ) -> Result<Value> {
+        let target = if let Some(peer) = host_peer {
+            let target = self.target(state)?;
+            let status = super::boxes::status().await?;
+            let (available, why) = self.route_for(&status, target.is_some(), Some(peer));
+            ensure!(available == Some(true), why);
+            target
+        } else {
+            self.preflight(state).await?
+        };
         let header = json!({"protocol":1,"operation":"files","machine":self.id,"project":project,
             "bytes":list.len()});
         let mut data = serde_json::to_vec(&header)?;
         data.push(b'\n');
         data.extend_from_slice(&list);
+        let data = enroll::runner_input(target.as_ref(), data);
         let mut cmd = match &target {
             Some(t) => t.ssh(state, self, false)?,
-            None => self.manual_ssh(state).await?,
+            None => self.manual_ssh_for(state, host_peer).await?,
         };
         // A reply can name thousands of missing files.
         let send = process::stream(&mut cmd, data, objects, 4 * 1024 * 1024);
@@ -922,7 +1090,8 @@ impl Machine {
         pack: &Pack,
         year: &str,
         version: &Value,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, String)> {
+        let mut output = String::new();
         let observed = if self.kind == "local" {
             super::pack::test(pack.id).await?
         } else {
@@ -930,10 +1099,10 @@ impl Machine {
             let header = json!({"operation":"test","protocol":1,"machine":self.id,"run":run,
                 "pack":pack.id,"version":pack.version,"revit_year":year});
             let target = self.preflight(state).await?;
-            let receipt = self.call(state, target.as_ref(), header, vec![]).await?;
+            let receipt = self.call(state, target.as_ref(), header, &[]).await?;
+            MachineBusy::check(&receipt)?;
             ensure!(
                 receipt["ready"] == true
-                    && receipt["busy"] != true
                     && receipt["run"] == run.to_string()
                     && receipt["pack"] == pack.id
                     && receipt["version"] == pack.version
@@ -951,7 +1120,13 @@ impl Machine {
                         .context("Missing version")?
                         .to_owned(),
                 ),
-                false => None,
+                false => {
+                    if let Some(log) = receipt["log"].as_str() {
+                        output = crate::full::Kept::of(None, "setup", "add-on check", &box_log(log))?
+                            .end(checks::SETUP_LOG);
+                    }
+                    None
+                }
             }
         };
         if let Some(s) = &observed {
@@ -960,7 +1135,7 @@ impl Machine {
                 "Missing or invalid setup version"
             );
         }
-        Ok(observed)
+        Ok((observed, output))
     }
 }
 
@@ -973,6 +1148,73 @@ pub(super) enum Verification<'a> {
 }
 
 impl Remote {
+    pub(crate) async fn alternate(
+        app: &App,
+        run: Uuid,
+        tries: i32,
+        waiting: bool,
+        step: Uuid,
+    ) -> Result<Option<Self>> {
+        if tries == 0 && !waiting {
+            return Ok(None);
+        }
+        #[derive(sqlx::FromRow)]
+        struct Target {
+            project_id: Uuid,
+            revit_year: String,
+            #[sqlx(flatten)]
+            machine: Machine,
+        }
+        let targets = sqlx::query_as::<_, Target>(
+            "SELECT c.project_id,r.revit_year,d.*
+             FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN projects p ON p.id=c.project_id AND p.machine_id=r.machine_id
+             JOIN dev_machines primary_target ON primary_target.id=r.machine_id
+             JOIN project_environments e ON e.project_id=p.id
+             JOIN dev_machines d ON d.id=e.machine_id AND d.platform=primary_target.platform
+             LEFT JOIN box_aliases a ON a.machine_id=d.id
+             LEFT JOIN box_aliases b ON b.machine_id=primary_target.id
+             WHERE r.id=$1 AND NOT r.cancel_requested AND p.environment_revision=r.environment_revision
+                AND coalesce(a.box_id,d.id)<>coalesce(b.box_id,primary_target.id)
+                AND e.verify=r.verify AND e.packs=r.packs
+                AND e.named_checks=r.named_checks AND e.revit_year=r.revit_year
+                AND NOT EXISTS(SELECT FROM machine_maintenance m WHERE m.machine_id=d.id AND m.paused)
+             ORDER BY d.id OFFSET $2 LIMIT $3",
+        )
+        .bind(run)
+        .bind(if waiting { 0 } else { tries - 1 })
+        .bind((!waiting).then_some(1_i64))
+        .fetch_all(&app.db)
+        .await?;
+        for target in targets {
+            let alternative = Self {
+                app: app.clone(),
+                machine: target.machine,
+                project: target.project_id,
+                run,
+                acceptance: false,
+                step: Some(step),
+                revit_year: target.revit_year,
+            };
+            if waiting && alternative.machine.kind != "local" {
+                // A free reservation alone does not make a fitting target
+                // usable. Fall back to the saved target if all runners are busy.
+                if alternative.authorized(Verification::Reviewed).await.is_err() {
+                    continue;
+                }
+                let probe = alternative.machine.checkout(
+                    app, Work::Request, Some(run), Some(alternative.project),
+                    tagged::CheckoutFor::Probe { prepare: false, inventory: false },
+                ).await;
+                if !probe.is_ok_and(|ready| ready.probe["runner"] == true) {
+                    continue;
+                }
+            }
+            return Ok(Some(alternative));
+        }
+        Ok(None)
+    }
+
     pub(super) async fn verify(
         &self,
         checkout: &Checkout,
@@ -1001,28 +1243,29 @@ impl Remote {
             );
         }
         let code = v["code"].as_i64();
+        let log = crate::full::Kept::of(keep.files, &keep.name, "remote saved check", &box_log(log))?;
         if !matches!(mode, Verification::Direct) {
             if v["unchanged"] == false {
-                return Err(candidate_changed(
-                    &v,
-                    "The remote check changed the candidate. Verify a clean build.",
-                    code,
-                ));
+                return Err(checks::Stop::ChangedFiles
+                    .with_output(remote_changes(&v), &log.end(checks::SETUP_LOG)));
             }
             ensure!(
                 code.is_none_or(|code| (code == 0) == passed),
                 "Inconsistent remote verification result"
             );
             if let Some(code @ (126 | 127)) = code {
-                return Err(checks::Stop::Unavailable(code)
-                    .error("Cannot start the remote verification command."));
+                return Err(checks::Stop::Unavailable(code).with_output(
+                    "Cannot start the remote saved check.",
+                    &log.end(checks::SETUP_LOG),
+                ));
             }
         }
         Ok(checks::Execution {
             passed,
             code,
-            head: format!("Remote dev check · {} · {}\n", m.kind, m.platform),
-            log: crate::full::Kept::of(keep.files, &keep.name, "remote dev check", log)?,
+            head: format!("Remote saved check · {} · {}\n", m.kind, m.platform),
+            log,
+            note: if passed { checks::new_paths(receipt_paths(&v, "untracked_paths")) } else { String::new() },
         })
     }
 
@@ -1045,20 +1288,21 @@ impl Remote {
         );
         ensure!(v["unchanged"].is_boolean(), "Missing Live drive result");
         if v["unchanged"] == false {
-            return Err(candidate_changed(
-                &v,
-                "Live drive changed project files. Use a clean build.",
-                v["observation"]["code"].as_i64(),
-            ));
+            let raw = v["observation"]["log"].as_str().unwrap_or_default();
+            let log = crate::full::Kept::of(None, "setup", "live drive", &box_log(raw))?;
+            return Err(checks::Stop::ChangedFiles
+                .with_output(remote_changes(&v), &log.end(checks::SETUP_LOG)));
         }
-        serde_json::from_value(v["observation"].take()).context("Missing Live drive observation")
+        let mut observed: drive::Observation =
+            serde_json::from_value(v["observation"].take()).context("Missing Live drive observation")?;
+        observed.note_new_paths(receipt_paths(&v, "untracked_paths"));
+        Ok(observed)
     }
 
     async fn authorized(&self, mode: Verification<'_>) -> Result<()> {
         let m = &self.machine;
         // Reconfirm the grant just before any project bytes leave the server.
         let valid = if let Verification::Baseline(lease) = mode {
-            ensure!(m.bound() || m.reserved_tagged());
             lease.authorized().await?;
             true
         } else if self.acceptance {
@@ -1069,10 +1313,15 @@ impl Remote {
             sqlx::query_scalar::<_,bool>(
             "SELECT EXISTS(SELECT FROM runs r JOIN conversations c ON r.conversation_id=c.id
              JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
-             JOIN projects p ON p.id=c.project_id JOIN dev_machines d ON d.id=p.machine_id
-             WHERE r.id=$1 AND p.id=$2 AND p.machine_id=$3 AND p.environment_revision=r.environment_revision
+             JOIN projects p ON p.id=c.project_id JOIN dev_machines d ON d.id=$3
+             JOIN project_environments e ON e.project_id=p.id AND e.machine_id=d.id
+             WHERE r.id=$1 AND p.id=$2 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision
+               AND (d.id=p.machine_id OR ($5 AND e.verify=r.verify AND e.packs=r.packs
+                    AND e.named_checks=r.named_checks AND e.revit_year=r.revit_year))
                AND d.revision=$4 AND NOT r.cancel_requested AND r.status='running')"
-        ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.app.db).await?
+        ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision)
+            .bind(matches!(mode, Verification::Reviewed | Verification::Named))
+            .fetch_one(&self.app.db).await?
         };
         ensure!(valid, "Dev settings or project access changed.");
         Ok(())
@@ -1087,57 +1336,60 @@ impl Remote {
         round: Option<usize>,
         mode: Verification<'_>,
     ) -> Result<Value> {
+        let work = if self.acceptance {
+            Work::Acceptance(self.run)
+        } else if let Verification::Baseline(lease) = mode {
+            lease.work()
+        } else if let Some(step) = self.step {
+            Work::Step(step)
+        } else {
+            Work::Run(self.run)
+        };
+        self.execute_once(checkout, tree, script, packs, round, mode, work).await
+    }
+
+    async fn execute_once(
+        &self,
+        checkout: &Checkout,
+        tree: &str,
+        script: &str,
+        packs: &[String],
+        round: Option<usize>,
+        mode: Verification<'_>,
+        work: Work,
+    ) -> Result<Value> {
         let run =
             (!self.acceptance && !matches!(mode, Verification::Baseline(_))).then_some(self.run);
-        let check = self
-            .machine
-            .wait_for_check(&self.app, run, || async {
-                // The tagged identity is reserved only after the wait.
-                if let Verification::Baseline(lease) = mode {
-                    lease.authorized().await
-                } else {
-                    self.authorized(mode).await
-                }
-            })
-            .await?
-            .context("Remote verification requires a dev machine")?;
-        let _lease = lease(self.machine.id).await;
-        self.authorized(mode).await?;
-        if self.machine.platform == "windows" && check.shared() {
-            let reservation = windows::Reservation::begin(self, check).await?;
-            let result = self
-                .checked(checkout, tree, script, packs, (round, mode), None)
-                .await;
-            reservation.finish().await?;
-            return result;
-        }
-        let guard = if round.is_none() && check.shared() {
-            retry::Guard::capture(self, checkout, mode).await
-        } else {
-            None
-        };
+        let mut guard = None;
         let mut retrying = false;
         loop {
-            self.authorized(mode).await?;
-            let prepared = self
-                .machine
-                .prepare_tagged_probe(&self.app, Some(&check), Some(self.project))
-                .await?;
-            let claim = match prepared {
-                Some(loan) => Some(loan),
-                None => check.paired(&self.app, self.project).await?,
+            let checkout_box = || async {
+                self.authorized(mode).await?;
+                self.machine.checkout(&self.app, work, run, Some(self.project),
+                    tagged::CheckoutFor::Check).await
             };
-            let result = self
-                .checked(
-                    checkout,
-                    tree,
-                    script,
-                    packs,
-                    (round, mode),
-                    guard.as_ref().filter(|_| retrying),
-                )
-                .await;
-            let Some(claim) = claim else { return result };
+            let ready = if matches!(mode, Verification::Baseline(_)) {
+                exclusion::brief(checkout_box).await?
+            } else {
+                exclusion::acquire(&self.app, work, checkout_box).await?
+            };
+            self.authorized(mode).await?;
+            if self.machine.platform == "windows" && ready.shared() {
+                let reservation = windows::Reservation::begin(self, ready).await;
+                let result = exclusion::acquire(&self.app, work, || {
+                    self.checked(checkout, tree, script, packs, (round, mode), None, reservation.probe())
+                }).await;
+                reservation.finish().await?;
+                return result;
+            }
+            if !retrying && round.is_none() && ready.shared() {
+                guard = retry::Guard::capture(self, checkout, mode).await;
+            }
+            let result = exclusion::acquire(&self.app, work, || {
+                self.checked(checkout, tree, script, packs, (round, mode),
+                    guard.as_ref().filter(|_| retrying), &ready.probe)
+            }).await;
+            let Some(claim) = &ready.guest else { return result };
             // A managed guest powers down on release. Observe the actual
             // executable before that reset, then change only a clean machine.
             let gap = match (
@@ -1155,7 +1407,7 @@ impl Remote {
                 }
                 _ => None,
             };
-            let released = boxes::lease::release(&self.app, &claim, false).await?;
+            let released = boxes::lease::release(&self.app, claim).await?;
             let Some((guard, tool, machine)) = gap else {
                 return result;
             };
@@ -1166,7 +1418,7 @@ impl Remote {
                 return result;
             }
             guard.check(self, checkout, tree, mode).await?;
-            if !boxes::repair::prerequisites(&self.app, &claim, &[tool.to_owned()]).await? {
+            if !boxes::repair::prerequisites(&self.app, claim, &[tool.to_owned()]).await? {
                 return result;
             }
             guard.check(self, checkout, tree, mode).await?;
@@ -1191,17 +1443,18 @@ impl Remote {
         packs: &[String],
         invocation: (Option<usize>, Verification<'_>),
         retry: Option<&retry::Guard>,
+        probe: &Value,
     ) -> Result<Value> {
         let (round, mode) = invocation;
+        self.authorized(mode).await?;
         let original = (checkout, tree);
         let m = &self.machine;
         let state = &self.app.cfg.state;
         let named =
             round.is_none() && matches!(mode, Verification::Named | Verification::Baseline(_));
-        let probe = m.inspect(state).await;
         if let Verification::Baseline(lease) = mode {
             ensure!(
-                lease.matches(self, tree, packs, &probe),
+                lease.matches(self, tree, packs, probe),
                 "Dev setup changed."
             );
         }
@@ -1217,6 +1470,11 @@ impl Remote {
                 .as_array()
                 .is_some_and(|a| a.iter().any(|v| v == id))
         };
+        if packs.iter().any(|id| id == "revit")
+            && let Some(reason) = revit_missing(&probe, &self.revit_year)
+        {
+            anyhow::bail!("{reason}");
+        }
         // The host prepares the browsers, below; an operator installs nothing.
         ensure!(
             packs.iter().all(|p| p == "browser" || has(p)),
@@ -1256,6 +1514,7 @@ impl Remote {
             ensure!(
                 m.test_setup(state, linux, "", &probe["runner_version"])
                     .await?
+                    .0
                     .is_some(),
                 "The repaired runner could not verify the Linux add-on."
             );
@@ -1273,7 +1532,7 @@ impl Remote {
             let files = super::lockfiles(&checkout.path, tree).await?;
             match project_browsers::wanted(prepared, &files) {
                 Some(version) => {
-                    browser = project_browsers::remote(state, m, &probe, version).await?;
+                    browser = project_browsers::remote(state, m, probe, version).await?;
                 }
                 None => ensure!(has("browser"), "{}", component::NOT_PREPARED),
             }
@@ -1297,7 +1556,8 @@ impl Remote {
             None,
         )
         .await?;
-        let pack = checkout.export(tree).await?;
+        let scratch = super::scratch::create()?;
+        let (pack, bytes) = checkout.export(tree, scratch.path()).await?;
         let target = m.preflight(state).await?;
         if matches!(mode, Verification::Baseline(_)) {
             ensure!(target.is_some() || m.reserved_tagged());
@@ -1306,7 +1566,7 @@ impl Remote {
         // A runner before 1.5.0 has a clock: this is the most it takes. One
         // before 1.3.0 ignores it and keeps its own 15 minutes.
         let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
-            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len(),
+            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":bytes,
             "limit_seconds":31 * 86400});
         // The run and tree are identical across checks, so bind each reply
         // to the individual invocation without transmitting the label.
@@ -1338,7 +1598,7 @@ impl Remote {
             guard.check(self, original.0, original.1, mode).await?;
         }
         let started = std::time::Instant::now();
-        let v = match m.call(state, target.as_ref(), header, pack).await {
+        let v = match m.call(state, target.as_ref(), header, &[(pack.path().to_owned(), bytes)]).await {
             Ok(v) => v,
             // An older runner ends a long step itself, after its own 15 minutes.
             Err(_)
@@ -1349,6 +1609,7 @@ impl Remote {
             }
             Err(e) => return Err(e.context("No verified response from the dev runner")),
         };
+        MachineBusy::check(&v)?;
         if matches!(mode, Verification::Baseline(_)) {
             ensure!(
                 v["runner_version"] == probe["runner_version"]
@@ -1372,14 +1633,18 @@ impl Remote {
     }
 }
 
-fn candidate_changed(value: &Value, detail: &str, code: Option<i64>) -> anyhow::Error {
-    let paths = value["changed_paths"]
-        .as_array()
-        .filter(|_| code == Some(0))
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
-    checks::Stop::changed(detail, paths)
+fn box_log(log: &str) -> String {
+    use crate::vault::detect::{self, At, Direction};
+    detect::seen(At::new("remote saved check", Direction::Command), log);
+    detect::box_output(log)
+}
+
+fn receipt_paths<'a>(receipt: &'a Value, key: &str) -> impl Iterator<Item = String> + 'a {
+    receipt[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned)
+}
+
+fn remote_changes(receipt: &Value) -> String {
+    checks::changed_paths(receipt_paths(receipt, "changed_paths"))
 }
 
 #[cfg(test)]

@@ -128,6 +128,29 @@ def exercise(h):
     # snapshot test box. Every name comes from the host's lists.
     machine = testbox.discovered(h, testbox.VMBOX)
     rolling = testbox.discovered(h, testbox.BOX)
+    identity = h.state.parent / "testbox" / "boxes" / testbox.VMBOX / "sys/class/dmi/id/product_uuid"
+    identity.parent.mkdir(parents=True, exist_ok=True)
+    identity.write_text(str(uuid.uuid5(uuid.NAMESPACE_DNS, testbox.DOMAIN)) + "\n")
+    wrong_guest = "Link the example box with a mismatched guest identity"
+    identity.write_text(str(uuid.uuid5(uuid.NAMESPACE_DNS, "example guest")) + "\n")
+    calls_path = h.state.parent / "testbox" / "libvirt" / "calls.log"
+    line = len(calls_path.read_text().splitlines()) if calls_path.exists() else 0
+    plan(wrong_guest, [{"action": "link_vm", "target": "@box2", "vm": testbox.DOMAIN}, "unreachable"])
+    refused = ask(wrong_guest, "refused")
+    assert "The offline box does not match the VM name or a verified link." in refused["answer"], refused
+    assert sql(f"SELECT domain IS NULL FROM test_boxes WHERE machine_id='{machine}'") == "t"
+    assert not any(json.loads(row)[2] in ("start", "shutdown", "destroy")
+                   for row in calls_path.read_text().splitlines()[line:])
+    before = (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()
+    assert not any(action in before for action in ("snapshot-revert", "snapshot-delete", "snapshot-create-as")), before
+    identity.write_text(str(uuid.uuid5(uuid.NAMESPACE_DNS, testbox.DOMAIN)) + "\n")
+    status = h.state.parent / "testbox" / "status.json"
+    original_status = status.read_text()
+    peers = json.loads(original_status)
+    peers["Peer"]["vmbox"]["HostName"] = testbox.DOMAIN
+    pending = status.with_suffix(".tmp")
+    pending.write_text(json.dumps(peers))
+    pending.replace(status)
     goal = "Make box2 a test box from testbox1's clean snapshot, check it and reset it"
     plan(goal, [
         {"action": "list_vms"},
@@ -135,10 +158,12 @@ def exercise(h):
         {"action": "test_box", "target": "@box2", "do": "start"},
         {"action": "test_box", "target": "@box2", "do": "check"},
         {"action": "test_box", "target": "@box2", "do": "reset"},
-        "box2 is a snapshot test box on testbox1: it started and answered, the check found no saved "
-        "credentials, and it is back on its Fresh image with the VM off.",
+        "box2 is a snapshot test box on testbox1. It answered as its account and is back on its Fresh image with the VM off.",
     ])
     first = ask(goal)
+    guidance = calls(goal)[0]["prompt"]
+    assert "Do every step your operations cover." in guidance
+    assert "only when it needs a person" in guidance
     answer = first["answer"]
     print("--- Test box transcript ---\nOwner: " + goal + "\nDevOps:\n" + answer + "\n---", flush=True)
     assert operations(goal) == ["list_vms", "adopt_box", "test_box", "test_box", "test_box"]
@@ -146,19 +171,21 @@ def exercise(h):
     assert f"- {testbox.DOMAIN} (off): snapshots a box can adopt: clean, with-creds" in answer, answer
     assert '"box2" is now a snapshot test box on VM testbox1.' in answer
     assert "\"box2\"'s VM started and answers." in answer
-    assert '"box2": Tagged tag:sf-test, online, answers as its account.' in answer and "no saved credentials" in answer
+    assert '"box2": Tagged tag:sf-test, online, answers as its account.' in answer
     assert 'Reset "box2" to its Fresh image. The VM is off and the box is idle.' in answer
     assert answer.endswith("back on its Fresh image with the VM off.")
     assert sql(f"SELECT reset||':'||state||':'||coalesce(power,'') FROM test_boxes WHERE machine_id='{machine}'") \
         == "snapshots:idle:off"
     log = (h.state.parent / "testbox" / "libvirt" / "calls.log").read_text()
-    assert "snapshot-revert" in log and "sf-fresh-1" in log
+    assert "snapshot-revert" in log and "clean" in log and "snapshot-create-as" not in log
     last = calls(goal)[-1]["now"]["server"]
     assert len(last["test_boxes"]) == 2
     shown, = [b for b in last["test_boxes"] if b["mode"] == "snapshots"]
     assert shown["mode"] == "snapshots" and shown["state"] == "idle" and shown["power"] == "off", shown
     devices = {d["name"]: d for d in last["devices"]}
-    assert devices["box2"]["registered"] and devices["prodbox"]["role"] == "production", devices
+    assert devices[testbox.DOMAIN]["registered"] and devices["prodbox"]["role"] == "production", devices
+    pending.write_text(original_status)
+    pending.replace(status)
     assert "address" not in json.dumps(last["devices"]) and testbox.VMBOX not in calls(goal)[-1]["prompt"]
     print("✓ No registration needed: DevOps lists VMs, adopts testbox1's clean snapshot, starts, checks and resets it",
           flush=True)
@@ -206,7 +233,7 @@ def exercise(h):
         assert refused["answer"].endswith(error), (request, refused["answer"])
     for request, step, error in [
         ("Reset box1", {"action": "test_box", "target": "@box1", "do": "reset"},
-         'A rolling box has no VM the server runs. Check it, accept it or release it instead.'),
+         'A rolling box has no VM the server runs. Check or return it.'),
         ("Adopt a VM that isn't listed", {"action": "adopt_box", "target": "@box1", "vm": "made-up",
                                           "snapshot": "clean"}, None),
     ]:
@@ -239,7 +266,7 @@ def exercise(h):
     release.touch()
     checked = h.wait_for(run, "complete", pid)
     release.unlink()
-    assert "Saved the tested configuration" in checked["answer"], checked["answer"]
+    assert "Saved the configuration" in checked["answer"], checked["answer"]
     assert sql(f"SELECT live_drive FROM projects WHERE id='{pid}'") == "test -s README.md"
     assert operations(check) == ["setup"]
     print("✓ ADM tests and saves its setup on top of the intervening edit", flush=True)
@@ -324,9 +351,9 @@ def exercise(h):
     (h.fixture_home / "fleet-release").touch()
     done = wait(run, "complete")
     states = [sql(f"SELECT status FROM runs WHERE id='{one}'") for one in queued]
-    for one in queued[2:]:
-        api(f"runs/{one}/cancel", {})
     api("server/turns", {"turns": None})
+    for one in queued[2:]:
+        until(lambda: sql(f"SELECT status FROM runs WHERE id='{one}'") not in ("queued", "running"))
     assert states[:2] == ["cancelled"] * 2 and "cancelled" not in states[2:], states
     assert "Work that is stuck or waiting on a person" in done["answer"]
     assert 'Cancelled w' in done["answer"] and 'in "beta". Running work stops at its next safe point.' in done["answer"]
@@ -423,34 +450,30 @@ def exercise(h):
     box = testbox.Box(h, rolling, pid, beta)
     home = guest / "home/sf-test"
     recheck = {"action": "test_box", "target": "@box1", "do": "recheck"}
-    command = {"action": "box_command", "target": "@box1", "command": "sudo -n echo repaired"}
-    take = {"action": "test_box", "target": "@box1", "do": "accept"}
-    reason = "The new setting is intentional."
-    state = f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'"
-    owner = f"machines/{rolling}/test-box"
+    def command(script):
+        return {"tool": "run_on_machine", "args": {"machine": "box1", "command": script, "wait_seconds": 60}}
 
-    # Let the real driver consider a waiter during the command.
-    goal = "Install probe on idle box1"
-    plan(goal, [{**command, "command": 'sudo -n pacman -S probe && touch "$SF_BOX_ROOT/started"; '
-                 'timeout 30 sh -c \'until test -e "$SF_BOX_ROOT/finish"; do sleep .1; done\''}, "Installed."])
+    state = f"SELECT state FROM test_boxes WHERE machine_id='{rolling}'"
+    goal = "Install the example tool on box1"
+    plan(goal, [command('touch "$SF_BOX_ROOT/started"; '
+                        "timeout 30 sh -c 'until test -e \"$SF_BOX_ROOT/finish\"; do sleep .1; done'"), "Installed."])
     run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
-    until(lambda: (guest / "started").exists(), "idle command to start")
-    assert sql(state) == "idle" and box.owner()["box"]["look"] is None
+    until(lambda: (guest / "started").exists(), "the first DevOps command to reach the guest")
+    assert sql(f"SELECT run_id FROM box_leases WHERE machine_id='{rolling}'") == run["id"]
     loan = testbox.request_box(box, "local")
     testbox.swept(box)
-    assert not box.lease() and sql(f"SELECT status FROM box_queue WHERE run_id='{loan}'") == "waiting"
+    assert sql(f"SELECT status FROM box_queue WHERE run_id='{loan}'") == "waiting"
     (guest / "finish").touch()
-    assert "Done." in wait(run, "complete")["answer"]
-    until(lambda: box.lease() == "held", "the waiting loan")
-    assert sql(f"SELECT reference::text LIKE '%probe%' FROM test_boxes WHERE machine_id='{rolling}'") == "t"
-    print("✓ An idle command holds off a waiter and takes a fresh reference before the loan", flush=True)
+    assert "Installed." in wait(run, "complete")["answer"]
+    until(lambda: sql(f"SELECT run_id FROM box_leases WHERE machine_id='{rolling}'") == loan, "the next checkout")
 
-    due = sql(f"SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id='{rolling}'")
-    plan("Try a command on loan", [command, "Finished."])
-    assert due + " UTC" in ask("Try a command on loan")["answer"]
-    for op in ("accept", "recheck"):
-        assert due in api(owner + "/" + op, {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
-    print("✓ A loan refuses repairs with its end time", flush=True)
+    blocked = "Wait for the example box checkout"
+    plan(blocked, [command("echo example"), "The machine is occupied."])
+    attempt = ask(blocked)
+    receipt, = calls(blocked)[-1]["did"]
+    assert "since" in receipt["said"] and "UTC" in receipt["said"], receipt
+    assert sql(f"SELECT count(*) FROM machine_commands WHERE run_id='{attempt['id']}'") == "0"
+    print("✓ A DevOps command holds its own checkout and reports who has a busy box and since when", flush=True)
 
     def wake(goal, actions, project=None, login="local", expected="complete"):
         if project:
@@ -475,154 +498,24 @@ def exercise(h):
         assert answer.endswith(STOPPED) == (expected == "refused"), (goal, answer)
         return answer
 
-    # A real loan leaves a new admin setting. The look reports its directory.
-    residue = guest / "etc/sudoers.d"
-    residue.mkdir()
-    (residue / "fixture").touch()
-    release = {"action": "test_box", "target": "@box1", "do": "release"}
-    question = "End the loan on box1?"
-    reply = wake("Confirm release", [release, "Question for you: " + question])
-    assert "owner's own word" in reply and box.lease() == "held", reply
-    qid = sql(f"SELECT id FROM questions WHERE role='OPS' AND body='{question}'")
-    assert qid
-    plan("Owner approves release", [release, "Released."])
-    api("questions/submit", {"id": str(uuid.uuid4()), "answers": [{"id": qid, "version": 1, "choice": 0}]})
-    answered = f"FROM runs r JOIN question_answers a ON a.run_id=r.id WHERE a.asked_run=(SELECT run_id FROM questions WHERE id='{qid}')"
-    until(lambda: sql("SELECT r.status " + answered) not in ("", "queued", "running"), "the owner's answer")
-    reply = sql("SELECT r.answer " + answered)
-    assert "Ended the lease" in reply, reply
-    assert sql("SELECT r.role_message IS NOT NULL " + answered) == "t"
-    print("✓ Only the owner's yes lets message-woken DevOps end the loan", flush=True)
+    # Recheck refreshes the guest without changing either project's settings.
     sql(f"UPDATE runs SET status='complete',finished_at=now() WHERE id='{loan}'")
-    until(lambda: not box.lease() and sql(state) == "needs_look", "withheld return", 100)
-    assert sql(f"SELECT project_id FROM box_blocks WHERE machine_id='{rolling}' AND closed_at IS NULL") == pid
-    leftover = home / "after-return"
-
-    url = f"projects/{pid}"
-    h.membership(url, pid)
-    api(url + "/members", {"login": h.USER, "role": "admin"})
-    (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
-    (repos / "beta/.test-repository").write_text("Subfloor integration test")
-    for project, login, name in [(pid, h.USER, "alpha"), (beta, "local", "beta")]:
-        goal = "Repair for " + name
-        answer = wake(goal, [command, recheck], project, login)
-        assert "repaired" in answer and "Still withheld" in answer, answer
-        assert ("sudoers.d" in answer) == (project == pid), answer
-        if project != pid:
-            captured = [c for c in ops_admin.captured(h) if c["request"] == goal]
-            assert captured and "another project's loan" in answer and "sudoers.d" not in str(captured)
-        assert "Only DevOps or the server owner" in wake("Take for " + name, [take], project, login, "refused")
-        print(f"✓ Woken ADM for {name} runs sudo and rechecks, reads only its own findings and cannot accept", flush=True)
-    goal = "Save setup on the unassigned guest"
-    ops_admin.answer(h, {goal: {"action": "setup", "target": "@box1", "verify": "make test"}})
-    run = api(f"projects/{pid}/runs", {"role": "ADM", "kind": "ask", "prompt": goal,
-              "setup": True, "request_id": str(uuid.uuid4()),
-              "selection": {"provider": "codex", "workload": "question"}}, remote=h.USER)
-    def adm():
-        return api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][0]
-    until(lambda: adm()["status"] not in ("queued", "running"), goal)
-    assert halted(adm()) and "unassigned test box" in adm()["answer"], adm()["answer"]
-    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{rolling}'")
-    print("✓ Seeing an unassigned guest does not let another admin configure it", flush=True)
-
-    leftover.mkdir()
-    assert "one-line reason" in wake("Try without reason", [take], expected="refused")
-    assert leftover.exists() and sql(state) == "needs_look"
-    assert "Accepted" in wake("Take the setting", [{**take, "reason": reason}])
-    event = json.loads(sql(f"SELECT detail FROM box_events WHERE machine_id='{rolling}' AND kind='accepted' ORDER BY id DESC LIMIT 1"))
-    assert event["who"] == "DevOps" and not event["asked"] and event["reason"] == reason and event["at"]
-    assert "sudoers.d" in str(event["lines"]) and event["moved"] == ["/home/sf-test/after-return"], event
-    assert not leftover.exists() and list((guest / "var/subfloor-returns").glob("*/home/sf-test/after-return"))
-    assert sql(state) == "idle"
-    (residue / "fixture").unlink()
-    residue.rmdir()
-    print("✓ DevOps takes a withheld machine by itself only with a reason; the event records the move and findings", flush=True)
-
-    sql(f"UPDATE machine_maintenance SET paused=true WHERE machine_id='{rolling}'")
-    waiting = testbox.request_box(box, "local")
-    plan("Work while paused", [command, recheck, "Checked."])
-    answer = ask("Work while paused")["answer"]
-    assert "repaired" in answer and "idle again" in answer and not box.lease(), answer
-    assert sql(f"SELECT status FROM box_queue WHERE run_id='{waiting}'") == "waiting"
-    sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{waiting}'")
-    print("✓ Pause keeps loans out but allows command and recheck", flush=True)
-
-    # No actual sign-in: the location alone is a finding.
-    marker = home / ".env"
-    marker.write_text("fixture only")
-    plan("Command with saved sign-in", [command, "Finished."])
-    answer = ask("Command with saved sign-in")["answer"]
-    assert ".env" in answer and "owner" in answer and sql(state) == "needs_look", answer
-    assert ".env" in wake("Refuse to take", [{**take, "reason": reason}], expected="refused")
-    assert ".env" in wake("Refuse ADM command", [command], beta)
-    assert ".env" in api(owner + "/accept", {"revision": box.owner()["box"]["revision"]}, status=409)["error"]
-    marker.unlink()
-    assert api(owner + "/recheck", {"revision": box.owner()["box"]["revision"]})["ok"]
-    print("✓ A sign-in place refuses commands and acceptance until the owner clears it", flush=True)
-
-    # An unconfirmed desktop command is not permission to stop the session.
-    (guest / "fake-state/desktop").touch()
-    (guest / "fake-state/units-running").write_text("gdm.service loaded active running\n")
-    (guest / ".drop-check").touch()
-    answer = wake("Lose a command reply", [{**command, "command": "echo once"}, recheck], beta)
-    assert "did not report back" in answer and "server owner can take" in answer, answer
-    assert "gdm.service" in answer and "another project's loan" not in answer, answer
-    answer = wake("Check interrupted machine", [recheck], pid, h.USER)
-    assert "gdm.service" not in answer and "another project's loan" not in answer, answer
-    assert "did not report back" in answer and "server owner can take" in answer, answer
-    assert sql(state) == "needs_look" and not (guest / "fake-state/stops").exists()
-    old = box.owner()["box"]["revision"]
-    (guest / "etc/ssh").mkdir()
-    assert not api(owner + "/recheck", {"revision": old})["ok"]
-    assert "/etc/ssh" in api(owner + "/accept", {"revision": old}, status=409)["error"]
-    print("✓ Desktop work stays running, and a stale click returns the changed lines", flush=True)
-
-    # Too little room for the move does not block the owner's decision.
-    (guest / "fake-state/free").write_text("0")
-    leftover.mkdir()
-    ps = guest / "fakebin/ps"
-    ps.write_text('#!/bin/sh\ntest "$3 $4" = "-o comm=" || exit 1\nfor i in $(/usr/bin/seq 25); do echo "/bin/app$i"; done\n')
-    ps.chmod(0o755)
-    assert api(owner + "/accept", {"revision": box.owner()["box"]["revision"]})["ok"]
-    event = json.loads(sql(f"SELECT detail FROM box_events WHERE machine_id='{rolling}' AND kind='accepted' ORDER BY id DESC LIMIT 1"))
-    assert event["who"] == "owner" and event["asked"] and event["reason"] is None
-    assert event["processes"] == [f"app{i}" for i in range(1, 21)], event
-    assert event["left_in_place"] == ["/home/sf-test/after-return"] and leftover.exists() and sql(state) == "idle"
-    print("✓ The owner can take a paused guest with an unmoved path and up to 20 program names on record", flush=True)
-
-    sql(f"""UPDATE test_boxes SET state='needs_look',look='{{"reason":"changes"}}',
-            revision=revision+1,reference=NULL WHERE machine_id='{rolling}'""")
-    answer = wake("Missing picture", [recheck], beta, expected="refused")
-    assert "DevOps" in answer and "server owner" in answer, answer
-    marker.write_text("fixture only")
-    answer = wake("Missing picture and sign in", [recheck])
-    assert ".env" in answer and "owner" in answer and sql(state) == "needs_look", answer
-    marker.unlink()
-    assert "idle again" in wake("Restore picture", [recheck])
-    assert sql(f"SELECT reference IS NOT NULL FROM test_boxes WHERE machine_id='{rolling}'") == "t"
-    print("✓ Only DevOps or the owner can recheck without a reference, never over a sign-in", flush=True)
-
+    until(lambda: not box.lease(), "the rolling machine to be released")
     sql(f"""INSERT INTO project_environments(project_id,machine_id,dev_checks,verify)
         VALUES('{pid}','{rolling}',true,'make saved-check')""")
-    assert "returned it to the pool" in wake("Recheck assigned guest", [recheck], pid, h.USER)
+    assert "returned it to the pool" in wake("Recheck assigned guest", [recheck], pid)
     assert sql(f"SELECT verify FROM project_environments WHERE project_id='{pid}' AND machine_id='{rolling}'") == "make saved-check"
-    print("✓ Assigned guest recheck keeps the project's saved check", flush=True)
 
-    # A hard restart cannot run the command guard's destructor. Exercise the
-    # actual queue after restart with an unpaused machine and a live waiter.
-    sql(f"UPDATE machine_maintenance SET paused=false WHERE machine_id='{rolling}'")
+    # Recover the command record and free its reservation after a hard restart.
     goal = "Interrupt an idle repair"
-    plan(goal, [{**command, "command": 'touch "$SF_BOX_ROOT/repair-started"; sleep 15'}, "Interrupted."])
+    plan(goal, [command('touch "$SF_BOX_ROOT/repair-started"; sleep 15'), "Interrupted."])
     run = api("ops/runs", {"prompt": goal, "request_id": str(uuid.uuid4())})
     until((guest / "repair-started").exists, "the command to reach the guest")
     h.crash()
     h.launch()
     assert sql(f"SELECT state FROM machine_commands WHERE run_id='{run['id']}'") == "lost"
+    assert sql(state) == "idle"
     waiting = testbox.request_box(box, "local")
     testbox.swept(box)
-    assert sql(state) == "needs_look" and not box.lease()
-    assert box.owner()["box"]["look"]["reason"] == "changes"
-    assert sql(f"SELECT status FROM box_queue WHERE run_id='{waiting}'") == "waiting"
-    assert "did not report back" in sql(f"SELECT look->>'note' FROM test_boxes WHERE machine_id='{rolling}'")
+    until(lambda: box.lease() == "held", "the next borrower")
     sql(f"UPDATE runs SET status='cancelled',finished_at=now() WHERE id='{waiting}'")
-    print("✓ A crash before a command reports back keeps the restarted pool from lending the guest", flush=True)

@@ -86,7 +86,7 @@ try {
   await second.page.goto(second.origin + '/?project=' + project + '&global=1')
   await second.button('Research').last().click()
   await second.button('Add Brave key').click()
-  await second.dialog('Add token').waitFor()
+  assert.equal(await second.dialog('Add token').getByLabel('Kind').inputValue(), 'brave')
   await second.page.keyboard.press('Escape')
   await second.button('Delete My DeepSeek').click()
   await second.dialog('Delete My DeepSeek').getByRole('button', { name: 'Delete', exact: true }).click()

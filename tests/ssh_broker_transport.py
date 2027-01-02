@@ -6,20 +6,23 @@ closes its input."""
 import base64
 import json
 import os
-from pathlib import Path
 import re
+import shlex
+from pathlib import Path
 import sys
+from threading import Thread
 import time
 
 HERE = Path(__file__).resolve().parent
 args = sys.argv[1:]
-options = []
 if not args[0].startswith("-"):
     # The same inventory, setup and cleanup as the test-box fixture. For
     # broker operations use our command/desktop simulator and its trace.
     address = args[1].removeprefix("sf-test@") if args[0] == "ssh" else None
     aliases = json.loads((HERE / "aliases.json").read_text())
     alias = next((a for a, host in aliases.items() if host == address), None)
+    if alias == "studio-ssh":
+        sys.exit("Windows does not offer Tailscale SSH")
     if not alias or args[-1].startswith("echo SFEXIT-"):
         transport = str(HERE.parent / "testbox/tailscale")
         os.execv(transport, [transport, *args])
@@ -36,8 +39,6 @@ else:
         print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
         sys.exit(0)
 home = HERE / alias
-if alias == "studio-ssh":
-    assert options[:2] == ["-F", "none"] and "-oUser=example" in options, options
 with (HERE / "ssh.log").open("a") as log:
     log.write(json.dumps([alias, command]) + "\n")
 if (home / ".unknown").exists():
@@ -52,36 +53,69 @@ if command == ["dos-win-mcp attach"]:
     os.execve(sys.executable, [sys.executable, "-I", "-B", str(HERE / "desktop.py")],
               {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
 if alias == "studio-ssh":
-    if command == ["subfloor-dev-runner"]:
-        if Path("example-hang-clear").exists():
-            header = json.loads(sys.stdin.buffer.readline())
-            assert header["operation"] == "files"
-            body = json.loads(sys.stdin.buffer.read(header["bytes"]))
-            assert body == {"files": [], "send": [], "checking": True}
-            Path("example-cleanup-pid").write_text(str(os.getpid()))
-            time.sleep(180)
-            sys.exit(1)
-        os.execv(sys.executable, [sys.executable, "-I", "-B", str(HERE / "windows-runner.py"),
-                                str(HERE / "subfloor-dev-runner"), str(home), str(home / "runner.log")])
-    encoded = command[0].removeprefix("powershell -NoProfile -NonInteractive -EncodedCommand ")
-    bootstrap = base64.b64decode(encoded).decode("utf-16le")
-    assert "-ExecutionPolicy Bypass -File" in bootstrap and "$i.UseShellExecute = $false" in bootstrap
-    assert "$i.Environment" not in bootstrap
-    mark = re.search(r"^\$m = '(SF-[0-9a-f]+)'", bootstrap).group(1)
-    print(f"{mark} start", flush=True)
-    line = sys.stdin.readline().rstrip()
-    if line.startswith("$env:SF_TEST_FILES = "):
-        folder = Path(line.split(" = ", 1)[1].strip("'"))
-        assert (folder / "example.txt").read_bytes() == b"example"
-        line = sys.stdin.readline().rstrip()
-    assert line in ("Write-Output $env:EXAMPLE", "Write-Output 'example hold'")
-    assert sys.stdin.readline().rstrip() == mark
-    if line.endswith("'example hold'"):
-        deadline = time.monotonic() + 25
-        while not Path("example-release").exists():
-            assert time.monotonic() < deadline
-            time.sleep(.025)
-    print(f"example\n\n{mark} 0", flush=True)
-    sys.exit(0)
+    # Stand in for the Windows command line. No sh parses these arguments.
+    if command[0].startswith("powershell "):
+        script = base64.b64decode(command[0].split()[-1]).decode("utf-16le")
+        assert re.search(r"\$q\s*=\s*\$input", script) and "$q.MoveNext()" in script
+        if "while ($q.MoveNext()) {}" in script:
+            sys.stdin.read()
+            sys.exit(0)
+        mark = re.search(r"SF-[0-9a-f]{32}", script)[0]
+        print(mark + " start", flush=True)
+        incoming, outgoing = os.pipe()
+
+        def deliver():
+            with os.fdopen(outgoing, "w", encoding="ascii", buffering=1) as pipe:
+                # The box's input arrives after its PowerShell has started reading.
+                time.sleep(.35)
+                for line in sys.stdin:
+                    pipe.write(line)
+                    if line.strip() == mark + " go":
+                        break
+
+        Thread(target=deliver, daemon=True).start()
+        with os.fdopen(incoming, encoding="ascii") as pipe:
+            wrapper = []
+            for line in pipe:
+                if line.strip() == mark + " run end":
+                    break
+                wrapper.append(line.strip())
+            assert "$admin = $false" in base64.b64decode("".join(wrapper), validate=True).decode("utf-8")
+            helper = []
+            for line in pipe:
+                if line.strip() == mark + " helper end":
+                    break
+                helper.append(line.strip())
+            support = base64.b64decode("".join(helper), validate=True).decode("utf-8")
+            assert "$definition.Principal.RunLevel = 0 # Limited" in support
+            prepare = False
+            chunks = []
+            for line in pipe:
+                if line.strip() == mark:
+                    break
+                if line.strip() == mark + " prepare":
+                    prepare = True
+                    continue
+                if line.strip().startswith(mark + " work "):
+                    continue
+                chunks.append(line.strip())
+            else:
+                sys.exit(1)
+            assert all(len(chunk) <= 1000 for chunk in chunks)
+            data = base64.b64decode("".join(chunks), validate=True).decode("utf-8")
+            answer = re.fullmatch(r"echo '(example [^']+)'; exit (\d+)", data.splitlines()[-1])
+            assert answer, data
+            print(mark + " read", flush=True)
+            if pipe.readline().strip() != mark + " go":
+                sys.exit(1)
+        if prepare:
+            print("\n" + mark + " prepared", flush=True)
+        print(f"{answer[1]}\n\n{mark} {answer[2]}", flush=True)
+        sys.exit(0)
+    if not command[0].startswith("python -IS "):
+        sys.exit("Windows cannot run this command")
+    argv = shlex.split(command[0])
+    os.execve(sys.executable, [sys.executable, *argv[1:]],
+              {"HOME": str(home), "USERPROFILE": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
 os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command[0]],
           {"HOME": str(home), "USER": "dev", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"})

@@ -3,7 +3,7 @@
   import { untrack } from 'svelte'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
-  import { active, api, message, timestamp } from './api'
+  import { api, message, timestamp } from './api'
   import { featureFor } from './planView'
   import { documentLabel, featureLabel, reference } from './references'
   import { reviewStatus, type PlanDoc, type SavedDoc, type SpecReview } from './planning'
@@ -27,11 +27,16 @@
     return api<{ number: number; revision: number; history: PlanDoc[] }>(path + '/history')
   })
   let reading = $derived(selected && api<SavedDoc>(path + '/history/' + selected.revision))
-  // Only watch for turn transitions while this private list is open.
-  let activity = $derived(ws.data!.conversations.filter(t => t.role === 'REV' && active(t.status)).map(t => t.id + t.status).join())
-  let reviews = $derived.by(() => {
-    activity
-    return api<{ revision: number; reviews: SpecReview[] }>(path + '/reviews')
+  let reviews = $state.raw<{ revision: number; reviews: SpecReview[] }>()
+  let reviewsError = $state('')
+  $effect(() => {
+    if (tab !== 'reviews') return
+    ws.here('work')
+    const request = new AbortController()
+    api<NonNullable<typeof reviews>>(path + '/reviews', undefined, request.signal)
+      .then(result => { if (!request.signal.aborted) { reviews = result; reviewsError = '' } })
+      .catch(e => { if (!request.signal.aborted) reviewsError = message(e) })
+    return () => request.abort()
   })
 </script>
 
@@ -60,16 +65,15 @@
           {#if doc.feature_id}<span class="dim small">{featureLabel(stale ? doc.feature_ref : featureFor(doc.feature_id))}</span>{/if}
           <p class="small dim">Your last 50 REV requests and replies · Private</p>
         </div>
-        {#await reviews}
-          <p role="status">Loading reviews…</p>
-        {:then result}
+        {#if reviewsError}<p role="alert" class="alert">{reviewsError}</p>{/if}
+        {#if reviews}
           <div>
-            {#each result.reviews as item (item.id)}
+            {#each reviews.reviews as item (item.id)}
               <button class="entry row" onclick={() => report = item}>
                 <span class="grow">
                   <span class="row wrap small">
                     <strong class="accent">v{item.revision}</strong>
-                    {#if item.revision !== Math.max(current?.revision ?? 0, result.revision)}
+                    {#if item.revision !== Math.max(current?.revision ?? 0, reviews.revision)}
                       <Status state="warning" label="Historical" size="dense" written/>
                     {:else}<span class="dim">Current</span>{/if}
                     <span>{reviewStatus(item)}</span>
@@ -84,7 +88,9 @@
               <p class="small dim">You haven’t requested a review yet.</p>
             {/each}
           </div>
-        {:catch e}<p role="alert" class="alert">{message(e)}</p>{/await}
+        {:else if !reviewsError}
+          <p role="status">Loading reviews…</p>
+        {/if}
       {:else}
         <div>
           <SectionLabel as="p">{stale ? 'Previously opened' : 'Current revision'}</SectionLabel>

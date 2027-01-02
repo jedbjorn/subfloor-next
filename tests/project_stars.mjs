@@ -119,7 +119,7 @@ export async function projectStars(page, browser, url, { project, fresh, north }
   // A server event can schedule a delayed state read. Start with a fresh
   // snapshot and pause pushes until we measure just the hover requests.
   let muted = true
-  await page.routeWebSocket('**/api/events', socket => {
+  await page.routeWebSocket(/\/api\/events(?:\?|$)/, socket => {
     const host = socket.connectToServer()
     host.onMessage(data => { if (!muted) socket.send(data) })
   })

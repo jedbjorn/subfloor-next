@@ -46,7 +46,6 @@ pub const UNREACHABLE: &str =
 pub const SIGNER: &str = "The installer is not signed by the expected publisher.";
 pub const POSTPONED: &str = "The update was postponed because the desktop was in use.";
 pub const FAILED: &str = "The installer did not finish. Check again later.";
-pub const NO_ANSWER: &str = "The machine did not answer during the install. Check again.";
 pub const ELEVATED: &str = "Desktop control is elevated. Reinstall it from an unelevated session.";
 pub const SIGN_IN: &str = "Sign the dev account in to the Windows desktop.";
 pub const LOCKED: &str = "The Windows desktop is locked. Unlock it to continue.";
@@ -76,7 +75,6 @@ pub fn outcome_message(outcome: &str) -> &'static str {
         "checksum" => CHECKSUM,
         "signer" => SIGNER,
         "elevated" => ELEVATED,
-        "no_answer" => NO_ANSWER,
         _ => FAILED,
     }
 }
@@ -139,9 +137,9 @@ async fn states(app: &App) -> sqlx::Result<Vec<State_>> {
 }
 
 /// The newest install attempt per machine and component.
-async fn attempts(app: &App) -> sqlx::Result<Vec<(Uuid, String, String, String)>> {
+async fn attempts(app: &App) -> sqlx::Result<Vec<(Uuid, String, String, String, String)>> {
     sqlx::query_as(
-        "SELECT DISTINCT ON (machine_id,component) machine_id,component,version,outcome
+        "SELECT DISTINCT ON (machine_id,component) machine_id,component,version,outcome,detail
          FROM component_installs ORDER BY machine_id,component,id DESC",
     )
     .fetch_all(&app.db)
@@ -154,7 +152,7 @@ fn line(
     c: &Component,
     observation: &Value,
     state: Option<&State_>,
-    attempt: Option<(&str, &str)>,
+    attempt: Option<(&str, &str, &str)>,
     installing: bool,
     owner: bool,
 ) -> Value {
@@ -192,9 +190,9 @@ fn line(
             "Not installed"
         };
         let refused = attempt
-            .filter(|(version, outcome)| Some(*version) == pinned && *outcome != "installed");
-        let message = if let Some((_, outcome)) = refused {
-            outcome_message(outcome)
+            .filter(|(version, outcome, _)| Some(*version) == pinned && *outcome != "installed");
+        let message = if let Some((_, outcome, detail)) = refused {
+            if detail.is_empty() { outcome_message(outcome) } else { detail }
         } else if let Some(problem) = state.and_then(|s| s.problem.as_deref()) {
             problem_code_message(problem)
         } else {
@@ -251,7 +249,7 @@ pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Res
                 let attempt = attempts
                     .iter()
                     .find(|a| Some(a.0) == id && a.1 == c.id)
-                    .map(|a| (a.2.as_str(), a.3.as_str()));
+                    .map(|a| (a.2.as_str(), a.3.as_str(), a.4.as_str()));
                 let installing = id.is_some_and(upkeep::installing);
                 line(c, &observation, state, attempt, installing, owner)
             })
@@ -489,7 +487,7 @@ mod tests {
             c,
             &seen("0.5.0", "ready", false),
             Some(&state),
-            Some(("0.5.1", "busy")),
+            Some(("0.5.1", "busy", "")),
             false,
             true,
         );
@@ -501,7 +499,7 @@ mod tests {
             c,
             &json!({}),
             Some(&state),
-            Some(("0.5.1", "signer")),
+            Some(("0.5.1", "signer", "")),
             false,
             true,
         );
@@ -513,7 +511,7 @@ mod tests {
             c,
             &json!({}),
             Some(&state),
-            Some(("0.5.0", "signer")),
+            Some(("0.5.0", "signer", "")),
             false,
             true,
         );

@@ -245,7 +245,9 @@ impl Round {
     /// Whether the check stands in no one's way: it passed, or REV judged
     /// that its failure is not from this change.
     pub(super) fn sound(&self) -> bool {
-        self.check == "passed" || self.unrelated().is_some()
+        self.check == "passed"
+            || (self.check == "unavailable" && self.approved())
+            || self.unrelated().is_some()
     }
 
     pub(super) fn proof_guide(&self, job: &Job) -> &'static str {
@@ -267,7 +269,7 @@ impl Round {
 impl Sprint<'_> {
     pub(super) fn evidence(&self, job: &Job, round: &Round) -> Value {
         let mut evidence = json!({"target":self.target,"command":job.verify,"passed":round.check=="passed",
-            "verification":round.verification,"live_drive":self.plan.live_drive,"drive":round.drive});
+            "check_status":round.check,"verification":round.verification,"live_drive":self.plan.live_drive,"drive":round.drive});
         if !round.checks.is_empty() {
             evidence["checks"] = json!(round.checks);
         }
@@ -294,7 +296,7 @@ impl Sprint<'_> {
         let low = if self.plan.maintenance_base.is_some() {
             ""
         } else {
-            " A low finding opens a flag the whole project reads: write it as public, without private requests, identities, paths to operator files, chat, logs, proofs or secrets."
+            " A low finding opens a flag the whole project reads: write it as public, without private requests, identities, paths to the person’s files, chat, logs, proofs or secrets."
         };
         format!(
             r#"{}Mark your review with sc: sc review approve, or sc review finding high "TITLE" "WHAT YOU SAW" for each finding and then sc review changes. sc review help has the rest.{low} Then end your turn with what you checked and saw, in a few plain sentences for people."#,
@@ -318,7 +320,7 @@ impl Sprint<'_> {
         let instructions = match previous.iter().rfind(|r| r.reviewed()) {
             None => String::new(),
             Some(last) => format!(
-                "This is a later review: judge repair.patch, what changed since the last one, against its findings. The updates named in came_during_repair are accepted operator corrections during repair. These are binding requirements. Stay with the original issues, corrections and fix regressions. The last review, and all of them are in scope/{EARLIER} (data): {}",
+                "This is a later review: judge repair.patch, what changed since the last one, against its findings. The updates named in came_during_repair are accepted corrections from the person during repair. These are binding requirements. Stay with the original issues, corrections and fix regressions. The last review, and all of them are in scope/{EARLIER} (data): {}",
                 crate::full::lean(
                     job.full.as_ref(),
                     json!({"assessment":last.assessment,"check":last.check,
@@ -377,7 +379,9 @@ Tests DEV says it ran, passed unless it says otherwise (data; a test that is not
             } else {
                 ""
             },
-            failing = if self.judges_failures(round) {
+            failing = if round.check == "unavailable" && self.plan.maintenance_base.is_none() {
+                "The saved check could not run. Judge the saved changes with the available evidence. A required Live drive still has to pass."
+            } else if self.judges_failures(round) {
                 UNRELATED
             } else {
                 "A failing check or required interaction precludes approval."
@@ -403,11 +407,11 @@ Tests DEV says it ran, passed unless it says otherwise (data; a test that is not
             sync = self.sync_note(previous.len()),
             allowance = if self.plan.repairs == 0 {
                 String::from(
-                    "The operator turned off automatic repair, so a request for changes ends this delivery.",
+                    "The person turned off automatic repair, so a request for changes ends this delivery.",
                 )
             } else {
                 format!(
-                    "This is review round {}. While you request changes, DEV repairs and you review again. After {} rounds that still need repairs, and every {} after that, the operator decides whether to go on.",
+                    "This is review round {}. While you request changes, DEV repairs and you review again. After {} rounds that still need repairs, and every {} after that, the person decides whether to go on.",
                     self.plan.counted(previous.len()).max(1),
                     self.plan.review_rounds,
                     super::escalation::AGAIN_AFTER
@@ -587,7 +591,9 @@ Tests DEV says it ran, passed unless it says otherwise (data; a test that is not
             self.plan.rounds[attempt].route_reason = None;
         }
         self.plan.rounds[attempt].reviewer = Some(by);
-        runner::confirm_delivery(job, candidate).await?;
+        if self.plan.maintenance_base.is_some() {
+            runner::confirm_delivery(job, candidate).await?;
+        }
         let mut assessment = mark.assessment(&said);
         let (additions, advice) = &mut *adviser.given.lock().await;
         let findings = advice.take().map_or(Vec::new(), |a| a.results(&assessment));
@@ -676,7 +682,7 @@ impl Adviser {
         })
     }
 }
-const UNRELATED: &str = r#"The dev check failed. Judge whether this change made it fail: failed_before_this_change says which checks also fail on the base, and work/ is there for one narrow test. Request changes only if you observe a defect from this change. If the check was red before, is flaky, tests the wrong thing or cannot run for reasons unrelated to this change, you may approve when other evidence supports the candidate: sc review approve --unrelated "which test fails, in plain words" --why "why it is not this change". That opens a shared project flag, so write it as public. A skipped check did not run: go by what DEV ran, or run the one narrow test that settles it. A failing required interaction precludes approval."#;
+const UNRELATED: &str = r#"The saved check failed. Judge whether this change made it fail: failed_before_this_change says which checks also fail on the base, and work/ is there for one narrow test. Request changes only if you observe a defect from this change. If the check was red before, is flaky, tests the wrong thing or cannot run for reasons unrelated to this change, you may approve when other evidence supports the candidate: sc review approve --unrelated "which test fails, in plain words" --why "why it is not this change". That opens a shared project flag, so write it as public. A skipped check did not run: go by what DEV ran, or run the one narrow test that settles it. A failing required interaction precludes approval."#;
 
 const UNCHANGED: &str = "This is the tree you judged before: do not review it again. Judge only what is new: the answer to your findings, a failing check on GitHub or what the person said. What was seen failing stays open unless this work cannot clear it.\n";
 

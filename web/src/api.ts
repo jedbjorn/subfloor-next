@@ -139,6 +139,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   limit?: LimitPause
   /** Held at the usage reserve, for the person to let go over. */
   reserve?: boolean
+  machine_wait?: true
+  waiting_check?: string
   /** The role message that woke this turn, when it now needs the person. */
   role_message?: { from_role: string; kind: MessageKind; subject: string }
   /** A command stopped while the person was away: Allow or Deny it here. */
@@ -188,6 +190,9 @@ export interface StandstillItem {
 
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   standstills?: StandstillItem[]
+  releases?: import('./releases').Release[]
+  cli_updates?: { provider: string; revision: string }[]
+  server_update?: boolean
   /** Everything that waits for the person, as the header counts it. */
   waiting?: number
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
@@ -286,7 +291,7 @@ export interface Output {
   result_id?: string
   id: string
   name: string
-  kind: 'image' | 'video' | 'markdown' | 'deck'
+  kind: 'image' | 'video' | 'markdown' | 'deck' | 'archive'
   url: string
   /** Null for evidence of work that still goes on. */
   expires_at: string | null
@@ -465,7 +470,7 @@ export interface DeliveryRound {
   tree: string
   has_patch?: boolean
   binary_omitted?: boolean
-  check: 'pending' | 'passed' | 'failed' | 'blocked'
+  check: 'pending' | 'passed' | 'failed' | 'blocked' | 'unavailable'
   checks?: CheckReceipt[]
   /** The checks that failed, and whether each failed before this change too. */
   before?: { label: string; red: boolean }[]
@@ -595,6 +600,7 @@ type PublishedRecord = Omit<ItemRef, 'title'> & { title: string | null }
 
 export type Leftover = {
   id: string
+  source: 'cleanup' | 'sync' | 'publication'
   saved: boolean
   count: number
   size: number
@@ -840,6 +846,9 @@ export interface Decision extends ItemRef {
   stream_id?: string | null
 }
 
+export type DecisionSummary = Omit<Decision, 'body' | 'project_id' | 'later' | 'by_hand' | 'stream_id' | 'supersedes' | 'distilled_from'>
+export type PreferenceSummary = Omit<Preference, 'body' | 'by_hand'> & { title: string }
+
 /** What approved work meant for its Roadmap card. */
 /** What keeps a built card out of the next release. The chat only where it is the reader's own. */
 export interface CardWait { text: string; url?: string; run_id?: string; conversation_id?: string }
@@ -902,6 +911,9 @@ export interface ServerDefaults {
 export interface State {
   server_ms: number
   questions: number
+  live_board?: number
+  plan_marks?: Record<string, string | null>
+  chat_dispatch?: { title: string; context_stats: Run['context_stats']; cached_input_tokens: number | null; has_units: boolean } | null
   /** Changes with any of the person's questions (`/questions`). */
   questions_mark?: string
   mini_sprints: Run[]
@@ -926,8 +938,8 @@ export interface State {
   runs: Run[]
   linked_run: Run | null
   sprints: Run[]
-  decisions: Decision[]
-  personal_preferences: Preference[]
+  decisions: DecisionSummary[]
+  personal_preferences: PreferenceSummary[]
   /** The owner's receipts of the last 30 days, the newest first. */
   entry_receipts: EntryReceipt[]
   /** The reader's list of decisions that a clean-up is offered for. */

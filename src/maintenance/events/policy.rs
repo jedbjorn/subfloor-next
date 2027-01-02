@@ -122,9 +122,7 @@ pub(crate) async fn change(
         setting.check(&mut tx, &p, Some(&profile.pin)).await?;
         tx.commit().await?;
         {
-            let _slot = intake::READS
-                .try_acquire()
-                .map_err(|_| conflict("Two projects are syncing. Try again shortly."))?;
+            let _slot = intake::READS.acquire().await.expect("intake slots stay open");
             Repository {
                 db: &app.db,
                 project: id,

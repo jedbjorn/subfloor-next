@@ -8,7 +8,7 @@ export const decisions = {
   released: 'Released externally',
 }
 export const statuses = {
-  queued: 'Queued', running: 'Checking on dev', passed: 'Dev check passed',
+  queued: 'Queued', running: 'Checking on dev', passed: 'Saved check passed',
   cancelled: 'Check cancelled', blocked: 'Check blocked', failed: 'Check failed',
 }
 

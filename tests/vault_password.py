@@ -10,9 +10,9 @@ from pathlib import Path
 from waiting import until
 
 # Made-up ones. None may appear in an answer, a log, an event or the database.
-PASSWORD = "first example password words"
-SECOND = "second example password words"
-THIRD = "third example password words"
+PASSWORD = "examplepassword1"
+SECOND = "examplepassword2"
+THIRD = "examplepassword3"
 CODE = "SFK1-000G-40R4-0M30-E209-185G-R38E-1W81-24GK-4GYN"
 SECRETS = [PASSWORD, SECOND, THIRD, CODE, CODE.replace("-", "")[4:]]
 CLOSED = "The vault is closed. Open it with the password on the Vault page."

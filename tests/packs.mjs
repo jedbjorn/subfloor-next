@@ -1,7 +1,7 @@
 // Driven by integration.py --packs-ui with a private runner and a synthetic Windows transport.
 import { strict as assert } from 'node:assert'
 import { unlinkSync, writeFileSync } from 'node:fs'
-import { collaborator } from './sharing.mjs'
+import { collaborator, collaboratorStatus } from './sharing.mjs'
 import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
 const { project, other, vm, win, local, guest, repo, fault } = JSON.parse(payload)
@@ -154,11 +154,16 @@ try {
   await card('Revit add-in', member).getByText('Missing prerequisites').waitFor()
   assert.doesNotMatch(await member.locator('main').innerText(), /Invoices|private-|fixture|make invoices/)
   assert(!paths.some(path => path.includes('/api/machines')))
+  const endpoint = 'projects/' + project + '/environments'
+  const inventory = await (await page.request.get(url + '/api/' + endpoint)).json()
+  const target = inventory.environments.find(e => e.id === win)
   const demote = await page.request.post(url + '/api/projects/' + project + '/members', { data: { login: guest, role: 'user' } })
   assert(demote.ok())
-  const [denied] = await Promise.all([member.waitForResponse('**/' + win + '/test'),
-    button('Test setup', card('Windows', member)).click()])
-  assert.equal(denied.status(), 403)
+  assert.equal(await collaboratorStatus(member, endpoint + '/' + win + '/test', {
+    pack: 'windows', revision: target.settings_revision, machine_revision: target.revision,
+  }), 403)
+  await member.evaluate(() => window.dispatchEvent(new Event('online')))
+  await button('Test setup', card('Windows', member)).waitFor({ state: 'hidden' })
   await card('Windows', member).waitFor({ state: 'hidden' })
   await member.close()
   await choose(local)

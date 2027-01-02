@@ -1,9 +1,9 @@
-use super::Fingerprint;
+use super::Facts;
 
 /// Only repair an observed Linux display manager. Generic service aliases,
 /// other desktops and headless guests keep the ordinary readiness path.
 pub(super) fn needed(
-    facts: &Fingerprint,
+    facts: &Facts,
     managed: bool,
     previous: Option<&str>,
 ) -> Result<bool, &'static str> {
@@ -13,7 +13,7 @@ pub(super) fn needed(
     }
     if managed {
         return Err(
-            "Automatic desktop login is missing from this managed guest. Configure it for the box account in the clean image and verify the session after reset.",
+            "Automatic desktop login is missing from this snapshot box. Configure it for the box account in the clean image and verify the session after reset.",
         );
     }
     if !["gdm", "gdm3", "sddm", "lightdm"]
@@ -65,11 +65,11 @@ mod tests {
 
     #[test]
     fn only_a_known_rolling_display_manager_needs_repair() {
-        let mut fp = Fingerprint::new();
+        let mut fp = Facts::new();
         fp.entry("os".into())
             .or_default()
             .insert("init=systemd".into());
-        let access = |fp: &mut Fingerprint, flag: &str| {
+        let access = |fp: &mut Facts, flag: &str| {
             fp.insert("access".into(), [flag.to_owned()].into());
         };
         access(&mut fp, "admin");

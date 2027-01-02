@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { pickModel, keepUsual, openModels, pickPreset } from './model_field.mjs'
 import { moreOptions } from './launch_options.mjs'
+import { until } from './page.mjs'
 
 // Runs after the linked calculator spec and the Small team project have been set up.
 // All model activity here is handled by fixture-codex and fixture-claude.
@@ -50,7 +51,7 @@ export async function delivery(page, browser, shot) {
     const reply = (await transcript.locator('.markdown').innerText()).trim()
     await handoff.click()
     assert.equal(await scope.inputValue(), reply)
-    assert.match(await criteria.inputValue(), /Two plus three/)
+    await until(async () => /Two plus three/.test(await criteria.inputValue()), 'Saved acceptance criteria')
     await dialog.locator('summary').filter({ hasText: 'Add calculator UI' }).click()
     await dialog.getByText(/Calculator spec/).waitFor()
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()

@@ -334,13 +334,24 @@ def exercise(h, project, fresh):
     # Someone changes the same file: judged and used again before the merge.
     commit("shared.txt", git("show", "main:shared.txt").replace("line 9", "line nine") + "\n")
     commit("outside.txt", "o\n")
+    checkout = Path(current(run)["worktree"])
+    keep = checkout / ".subfloor-outputs" / "keep"
+    keep.parent.mkdir(exist_ok=True)
+    keep.write_text("example.md\n")
+    with (checkout / "shared.txt").open("a") as out:
+        out.write("example later edit\n")
     allow(n)
     done = finished(run, 120)
     rounds = done["delivery"]["rounds"]
     assert len(rounds) == 2 and rounds[-1]["sync"]["both"] == ["shared.txt"] and rounds[-1]["verified"], rounds
     assert steps(run).count("review") == 2 and merged()[before:] == [n]
     shared = git("show", "main:shared.txt")
-    assert "line 5 of the sprint" in shared and "line nine" in shared, shared
+    assert "line 5 of the sprint" in shared and "line nine" in shared and "example later edit" not in shared, shared
+    saved, = [item for item in done["leftovers"] if item["source"] == "sync"]
+    assert saved["saved"] and [file["path"] for file in saved["files"]] == ["shared.txt"]
+    _, patch = request(f"runs/{run['id']}/leftovers/{saved['id']}", raw=True)
+    assert b"+example later edit" in patch
+    assert keep.read_text() == "example.md\n" and b".subfloor-outputs" not in patch
     # GitHub wants the branch current and no file is in both: what passed still stands.
     ci = ci_file.read_text()
     run = sprint(unit("Strict note", write={"strict.txt": "s\n"}), unit("Strict other", write={"strict2.txt": "s\n"}))
@@ -535,6 +546,8 @@ def exercise(h, project, fresh):
     let("colours")
     stage(run, "merging")
     n = until(lambda: watch(run), "its pull request")["number"]
+    checkout = Path(current(run)["worktree"])
+    (checkout / "example-after-review.txt").write_text("example\n")
     qid = answered(run, "Green after all.")
     until(lambda: len(current(run)["delivery"]["rounds"]) == 2, "REV's second look")
     request(path + "/merge-settings", {"merge_deploys": False})
@@ -546,9 +559,10 @@ def exercise(h, project, fresh):
     seen = told("CLAUDE_CONFIG_DIR", "The person answered a question after your approval")
     assert len(seen) == 1 and "Green after all." in seen[0], len(seen)
     # What an answer does to finished work is for who asked, never a reason to approve.
-    assert "Never throw away or restart work" not in seen[0]
+    assert "Never throw away" not in seen[0]
     assert sql(f"SELECT place FROM question_answers WHERE '{qid}'=ANY(questions)") == "read"
     assert merged()[before:] == [n] and git("show", "main:docs/CLAUDE.md") == "Asked for."
+    assert git("show", "main:example-after-review.txt") == "example"
     time.sleep(1)
     assert sql(f"SELECT count(*) FROM runs WHERE conversation_id='{run['conversation_id']}' AND parent_run IS NULL") == "1"
     # Its own check ran for the merge commit once PLN was done.
@@ -681,7 +695,7 @@ def history(h, project, old, new, passed):
     before = review(held)
     assert before["progress"] == original and before["verify"] == ""
     assert before["verification"] == "Original check receipt"
-    assert "A dev check is saved now" in before["check_advice"] and "preserved candidate" in before["check_advice"]
+    assert "A saved check is configured now" in before["check_advice"] and "preserved candidate" in before["check_advice"]
     assert before["work_ref"]["title"] == before["prompt"] == title
     path = "runs/" + held + "/history"
     move = {"history": True, "token": before["board"]["token"]}
@@ -727,15 +741,21 @@ def history(h, project, old, new, passed):
             SELECT 'movable:'||(board_stop('{held}','{pid}','local') ? 'token')::text;
             INSERT INTO questions(project_id,owner_login,role,conversation_id,run_id,position,body)
               SELECT '{pid}','local','DEV',conversation_id,id,2,'Which account?' FROM runs WHERE id='{held}';
+            UPDATE runs SET on_hold=true,job_wake='pending' WHERE id='{held}';
             SELECT 'open:'||(board_stop('{held}','{pid}','local')->>'request');
             INSERT INTO question_answers(submission,owner_login,project_id,role,asked_run,conversation_id,title,body,items,questions)
               SELECT gen_random_uuid(),'local','{pid}','DEV',run_id,conversation_id,'Account','First','[]',ARRAY[id]
               FROM questions WHERE run_id='{held}' AND status='open';
             UPDATE questions SET status='withdrawn',closed_at=now() WHERE run_id='{held}' AND status='open';
             SELECT 'undelivered:'||(board_stop('{held}','{pid}','local')->>'request');
+            DELETE FROM question_answers WHERE asked_run='{held}';
+            SELECT 'pending_job:'||(board_stop('{held}','{pid}','local')->>'request');
+            UPDATE runs SET job_wake='off' WHERE id='{held}';
+            SELECT 'held:'||(board_stop('{held}','{pid}','local')->>'request');
             ROLLBACK;""").splitlines()
         assert [line for line in result if ':' in line] == [
-            "pending:" + action, "movable:true", "open:question", "undelivered:answer"], result
+            "pending:" + action, "movable:true", "open:question", "undelivered:answer",
+            "pending_job:working", "held:paused"], result
     # Use an uncommitted follow-up so that no scheduler can dispatch it.
     assert "t" in sql(f"""BEGIN;
         INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify,job_parent)

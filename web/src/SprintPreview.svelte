@@ -23,7 +23,7 @@
   <span><b>{role}</b> · <NextLead request={route}/></span>
 {/snippet}
 
-<div id="sprint-preview" class="preview small" role="status" aria-label="Sprint preview">
+<div id="sprint-preview" class="preview small" role="status" aria-label="Sprint preview" aria-busy={preview.loading}>
   {#if feature}
     <button class="link title" disabled={busy} onclick={() => openFeature(feature!.id)}>
       {featureLabel(feature)}
@@ -75,12 +75,12 @@
       {@render lead('REV', request.reviewer!)}
     </div>
     {#each openBlockers(feature, ws.plan) as note}<p class="warn">{note}</p>{/each}
-    {#if !feature.criteria.trim()}<p>No acceptance criteria yet. PLN writes them first.</p>{/if}
+    {#if !(feature.has_criteria ?? feature.criteria?.trim())}<p>No acceptance criteria yet. PLN writes them first.</p>{/if}
     <MergeQuestion/>
     <details>
       <summary>Scope and checks · {specs.length} {specs.length === 1 ? 'spec' : 'specs'}</summary>
       {#if feature.summary}<p>{feature.summary}</p>{/if}
-      {#if feature.criteria.trim()}<p><b>Acceptance criteria</b> · {feature.criteria}</p>{/if}
+      {#if feature.criteria?.trim()}<p><b>Acceptance criteria</b> · {feature.criteria}</p>{/if}
       {#each specs as spec}<p>{specLabel(spec)}</p>{/each}
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}

@@ -266,6 +266,9 @@ class EarlierTryTest(unittest.TestCase):
         """One try. Returns the suites that ran, and all it printed."""
         folder = Path(self.enterContext(TemporaryDirectory()))
         env = {k: v for k, v in os.environ.items() if not k.startswith(("RELEASE_", "SF_SUITE"))}
+        # A path outside this checkout names nothing a suite here uses.
+        env["EXAMPLE_ELSEWHERE"] = "/opt/example/scripts/release/version"
+        env["EXAMPLE_PATHS"] = f"config={self.root}/tests/example-config; other=/opt/example/tests/example-other"
         if results:
             (folder / "results").mkdir()
             env |= {"RELEASE_RESULTS": str(folder / "results"), "RELEASE_COMMIT": commit * 8}
@@ -313,7 +316,9 @@ class EarlierTryTest(unittest.TestCase):
         first = self.kept
         for changed, expected in (
                 ([], []),
-                (["tests/idle.py", "scripts/release/version", "tests/suites.txt"], []),
+                (["tests/idle.py", "scripts/release/version", "tests/example-other",
+                  "tests/suites.txt"], []),
+                (["tests/example-config"], ["page"]),
                 (["tests/one.py"], ["one"]),
                 (["tests/both.py"], ["one", "two"]),
                 (["tests/page.py"], ["page"]),

@@ -12,6 +12,9 @@ def check(h, project, fresh):
     url = f"projects/{pid}"
     feature = api(url + "/features", {"title": "Records login", "status": "next",
                                       "summary": "Sign in", "criteria": "A member signs in"})
+    assert "criteria" in api(url + "/features", {"title": "Example card", "status": "next",
+                                                "criteria": []}, status=422)["error"]
+    assert "status" in api(url + "/features", {"id": feature["id"], "status": []}, status=422)["error"]
     doc = api(url + "/docs", {"title": "Runbook", "body": "RUNBOOK_BODY first", "kind": "doc",
                               "feature_id": None})
     # A concluded sprint leaves its spec frozen.
@@ -46,6 +49,7 @@ def exercise(h, api, url, feature, doc, numbers):
     flag = h.sql(f"SELECT resolved||'|'||(feature_id='{feature['id']}')||'|'||body FROM flags WHERE id='{flag_id}'")
     assert flag == "true|true|Blocks sign in\n\nNobody can sign in\n\nResolved: Cleared by the fix", flag
     assert h.sql("SELECT body||' '||revision FROM documents WHERE title='Shipped login'") == "FROZEN_SPEC_BODY 1"
+    assert h.sql("SELECT kind||' '||coalesce(feature_id::text,'') FROM documents WHERE title='Draft after frozen spec'") == f"spec {feature['id']}"
     history = api(f"{url}/docs/{doc['id']}/history")
     assert history["revision"] == 2 and [r["revision"] for r in history["history"]] == [1], history
     assert api(f"{url}/docs/{doc['id']}")["body"] == "RUNBOOK_BODY second"
@@ -55,7 +59,8 @@ def exercise(h, api, url, feature, doc, numbers):
     # The turn shows what its agent wrote, labelled as written.
     got = [(r["kind"], r["action"], r["title"], r["role"]) for r in row["records"]]
     assert got == [("flag", "opened", "Records flag", "PLN"), ("flag", "added", "Records flag", "PLN"), ("flag", "resolved", "Records flag", "PLN"),
-                   ("feature", "moved", "Records login", "PLN"), ("document", "revised", "Runbook", "PLN")], got
+                   ("feature", "moved", "Records login", "PLN"), ("document", "revised", "Runbook", "PLN"),
+                   ("document", "saved", "Draft after frozen spec", "PLN")], got
     assert row["records"][3]["detail"] == "from next to in_progress" and row["records"][3]["number"] == feature["number"]
     print("✓ A lead reads a frozen spec and a doc, opens and resolves a flag, moves its feature, revises a doc "
           "and cannot file an unquoted decision. A frozen spec refuses, a replay writes once, receipts on the turn",

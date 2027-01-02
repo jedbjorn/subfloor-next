@@ -64,7 +64,7 @@ try {
   await storage.getByText(/of 5 GiB/).waitFor()
   assert.deepEqual(checks, [])
   const disk = await read()
-  assert.deepEqual(checks, [{ project_id: project }])
+  assert.deepEqual(checks, [{ project_id: project, labels: true }])
   for (const value of secrets) assert(!(await report.innerHTML()).includes(value))
   const rows = report.getByRole('row')
   const trees = report.getByRole('region', { name: 'My storage in this project' })

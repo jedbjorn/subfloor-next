@@ -70,7 +70,7 @@ impl Case {
     }
 
     async fn list(&self, login: &str) -> Vec<Value> {
-        visible(&self.app.db, login, None).await.unwrap()
+        visible(&self.app.db, login, None, None).await.unwrap()
     }
 
     async fn handle(&self, login: &str, id: &str) -> Result<Value, StatusCodeOnly> {
@@ -214,7 +214,7 @@ async fn passages_hold_no_value_and_go_with_the_warning(c: Case) {
         .unwrap();
         let mut all = rows;
         for login in [LOCAL, ADMIN, ALICE, BOB] {
-            all += &list(State(c.app.clone()), Extension(Operator(login.into())))
+            all += &list(State(c.app.clone()), Extension(Operator(login.into())), Query(View::default()))
                 .await
                 .unwrap()
                 .0
@@ -819,7 +819,7 @@ async fn server_exceptions_belong_only_to_the_owner(c: Case) {
     let _ = remove(LOCAL).await.unwrap();
     detect::scan_command(&c.app, ops, text(1)).await;
     assert_eq!(
-        visible(&c.app.db, LOCAL, Some(id)).await.unwrap()[0]["status"],
+        visible(&c.app.db, LOCAL, Some(id), None).await.unwrap()[0]["status"],
         "open"
     );
 }

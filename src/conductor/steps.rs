@@ -5,6 +5,7 @@ use crate::{
     App,
     changes::{About, What},
 };
+use futures_util::FutureExt;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -20,7 +21,12 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
         }
     };
     let awake = crate::resume::Awake::now();
-    let task = crate::jobs::execute_step(app, &step, shutdown.clone());
+    let task =
+        std::panic::AssertUnwindSafe(crate::jobs::execute_step(app, &step, shutdown.clone()))
+            .catch_unwind()
+            .map(|result| {
+                result.unwrap_or_else(|_| Err(anyhow::anyhow!("The step stopped unexpectedly.")))
+            });
     // No clock bounds conducted work as a whole: each step has its own
     // guard. A host shutdown leaves the step running in its row, so the
     // next start queues it again to resume (`recover`).
@@ -36,6 +42,13 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
     if stopping && result.is_err() {
         return;
     }
+    if let Err(error) = &result
+        && error.is::<crate::runner::dev::MachineBusy>()
+        && super::retry_step(app, parent, id, &error.to_string(), true).await.unwrap_or(false)
+    {
+        app.changed_in(What::around(id).on(About::Queue));
+        return;
+    }
     // The provider's connection did not outlive the computer's sleep.
     if result.is_err()
         && awake.slept()
@@ -43,6 +56,23 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
     {
         app.changed_in(What::of(id).on(About::Queue));
         return;
+    }
+    if let Err(error) = &result {
+        let why = if error.is::<crate::delivery::CleanUpCandidate>() {
+            Some("DEV will try again to remove the key from the local changes.".into())
+        } else if matches!(step.next, crate::delivery::Next::Sync) {
+            Some(format!("Sync will try again. {}", super::reason(error)))
+        } else {
+            None
+        };
+        if let Some(why) = why
+            && super::retry_step(app, parent, id, &why, false)
+                .await
+                .unwrap_or(false)
+        {
+            app.changed_in(What::around(id).on(About::Queue));
+            return;
+        }
     }
     ended(app, id, parent, result, stopping).await;
 }

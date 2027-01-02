@@ -286,8 +286,11 @@ async fn submission(app: &App, login: &str, s: Submission, passed_on: bool) -> A
     tx.commit().await?;
     // A question put off is a flag too, and its answer closes that.
     match project {
-        Some(project) => app.changed_in(What::project(project)),
-        None => app.private_changed(login),
+        Some(project) => app.changed_in(What::project(project).on(crate::changes::About::Work)),
+        None => app.private_changed_in(
+            login,
+            crate::changes::What::about(crate::changes::About::Work),
+        ),
     }
     for (id, _, text, _) in ways.iter().filter(|w| !w.2.is_empty()) {
         seen(
@@ -614,7 +617,9 @@ mod tests {
         );
         assert!(!say(true, json!({"way":"defer"})).contains("correction"));
         // What is saved is the plain answer: REV and PLN read it too.
-        assert!(!say(true, json!({"way":"answer","answer":"Postgres"})).contains(super::super::LATE));
+        assert!(
+            !say(true, json!({"way":"answer","answer":"Postgres"})).contains(super::super::LATE)
+        );
     }
 
     #[test]

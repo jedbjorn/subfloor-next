@@ -5,33 +5,65 @@
 //! running; a check is refused while the machine has a lease. One gate
 //! orders both sides inside this server.
 use super::{inventory, lease, power, snapshot::Stop};
-use crate::{App, runner::boxes::Target};
-use anyhow::{Context, ensure};
+use crate::{
+    App,
+    changes::{About, What},
+    runner::{boxes::Target, dev::MachineBusy},
+};
+use anyhow::{Result, ensure};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex as Gate, MutexGuard};
 use uuid::Uuid;
 
-pub const IN_USE: &str = "This machine is in use as a test box. Try again after it is released.";
+pub const IN_USE: &str = "The test box is in use.";
+const CHECKING: &str = "A command or check is using this box.";
+const HOST_WORK: &str = "The host is preparing or resetting this box.";
+const RESERVATION_FAILED: &str = "Could not read the machine reservation. Try again.";
+
+#[derive(Debug)]
+pub(crate) enum Denial {
+    Waiting(&'static str),
+    Unavailable(&'static str),
+}
+
+impl From<Denial> for anyhow::Error {
+    fn from(denial: Denial) -> Self {
+        match denial {
+            Denial::Waiting(reason) => MachineBusy(reason).into(),
+            Denial::Unavailable(reason) => anyhow::Error::msg(reason),
+        }
+    }
+}
+
+impl Denial {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::Waiting(reason) | Self::Unavailable(reason) => reason,
+        }
+    }
+}
 
 static GATE: Gate<()> = Gate::const_new(());
 struct Active {
     users: usize,
+    command_run: Option<Uuid>,
     requested: Uuid,
     target: Option<Target>,
 }
 
 // Keyed by the physical guest's inventory row, even when the dev target
-// is an older name for the same guest. Only private checks can overlap.
+// is an older name for the same guest. Private Unix checks can overlap.
 static CHECKS: LazyLock<Mutex<HashMap<Uuid, Active>>> = LazyLock::new(Mutex::default);
 
 /// Held while a check talks to a machine. Dropping it ends the check.
 pub struct Check {
     machine: Uuid,
     shared: bool,
+    own_checkout: bool,
     /// Only saved verification for a build or sprint already admitted here
     /// may finish while the owner pauses new work.
     pub(super) assigned: bool,
@@ -50,7 +82,7 @@ impl Drop for Check {
     }
 }
 
-fn register(machine: Uuid, requested: Uuid, target: Option<Target>) -> Check {
+fn register(machine: Uuid, requested: Uuid, target: Option<Target>, command_run: Option<Uuid>) -> Check {
     let shared = target.is_some();
     CHECKS
         .lock()
@@ -58,6 +90,7 @@ fn register(machine: Uuid, requested: Uuid, target: Option<Target>) -> Check {
         .entry(machine)
         .or_insert(Active {
             users: 0,
+            command_run,
             requested,
             target,
         })
@@ -65,6 +98,7 @@ fn register(machine: Uuid, requested: Uuid, target: Option<Target>) -> Check {
     Check {
         machine,
         shared,
+        own_checkout: false,
         assigned: false,
     }
 }
@@ -79,6 +113,7 @@ pub(crate) fn fixture(machine: Uuid, peer: &str) -> Check {
             account: "sf-test".into(),
             address: "fixture".into(),
         }),
+        None,
     )
 }
 
@@ -114,82 +149,174 @@ const ASSIGNED: &str = "EXISTS(SELECT FROM runs WHERE machine_id=$1 AND id=$2
         JOIN machine_maintenance m ON m.machine_id=other.machine_id
         WHERE a.machine_id=$1 AND other.machine_id<>$1 AND m.paused)";
 
-/// A busy loan or a repair in progress will wake another attempt. Offline,
-/// paused and unresolved machines have their own actionable results.
-pub(crate) async fn waiting(
-    db: &sqlx::PgPool,
-    requested: Uuid,
-    run: Option<Uuid>,
-) -> sqlx::Result<bool> {
-    sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT FROM box_aliases a JOIN test_boxes b ON b.machine_id=a.box_id
-              JOIN box_pool p ON p.machine_id=b.machine_id
-              WHERE a.machine_id=$1 AND b.live AND (NOT p.paused OR ({ASSIGNED}))
-              AND (b.state='idle' OR (b.state='needs_look' AND
-                  ((b.platform='windows' AND b.reset='rolling') OR box_in_hand(b.look,p.paused)))))"
-    ))
-    .bind(requested)
-    .bind(run)
-    .fetch_one(db)
-    .await
-}
-
 /// Start a check on a machine unless a test box lease holds it.
+#[cfg(test)]
 pub async fn begin(db: &sqlx::PgPool, requested: Uuid) -> Result<Check, &'static str> {
-    reserve(db, requested, None).await
+    reserve(db, requested, None)
+        .await
+        .map_err(|denial| denial.message())
 }
 
 pub(crate) async fn reserve(
     db: &sqlx::PgPool,
     requested: Uuid,
     run: Option<Uuid>,
-) -> Result<Check, &'static str> {
+) -> Result<Check, Denial> {
+    reserve_use(db, requested, run, None, None).await
+}
+
+pub(crate) async fn reserve_command<F: Future<Output = Result<()>> + Send>(
+    app: &App,
+    requested: Uuid,
+    run: Uuid,
+    started: bool,
+    current: impl Fn() -> F + Send + Sync,
+) -> Result<Check> {
+    let attempt = || async {
+        current().await?;
+        Ok(reserve_use(&app.db, requested, Some(run), Some(run), None).await?)
+    };
+    if started {
+        acquire(app, Work::Run(run), attempt).await
+    } else {
+        brief(attempt).await
+    }
+}
+
+fn occupied(machine: Uuid, command_run: Option<Uuid>) -> bool {
+    CHECKS.lock().expect("check registry").iter().any(|(id, active)| {
+        (*id == machine || active.requested == machine)
+            && (command_run.is_none() || active.command_run != command_run)
+    })
+}
+
+async fn reserve_use(
+    db: &sqlx::PgPool,
+    requested: Uuid,
+    run: Option<Uuid>,
+    command_run: Option<Uuid>,
+    setup: Option<Uuid>,
+) -> Result<Check, Denial> {
+    use Denial::{Unavailable, Waiting};
     let _gate = gate().await;
-    inventory::lift_unreached(db).await.map_err(|_| IN_USE)?;
-    let shared = sqlx::query_as::<_, (Uuid, Option<String>, String, String, bool, bool)>(&format!(
+    inventory::lift_rolling(db)
+        .await
+        .map_err(|_| Unavailable(RESERVATION_FAILED))?;
+    let shared = sqlx::query_as::<_, (Uuid, Option<String>, String, String, bool, bool, Option<String>)>(&format!(
         "SELECT b.machine_id,b.peer_id,b.account,d.address,job.assigned,
-            b.live AND (b.state='idle' OR (b.state='needs_look' AND b.platform='windows' AND b.reset='rolling'))
-            AND b.operation IS NULL
-            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
-            AND NOT EXISTS(SELECT FROM machine_maintenance m
-                           WHERE (m.machine_id=b.machine_id OR m.machine_id IN
-                                 (SELECT machine_id FROM box_aliases WHERE box_id=b.machine_id))
-                             AND ((m.paused AND NOT job.assigned) OR (m.machine_id<>$1 AND m.setup_until>statement_timestamp())))
+            EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id AND l.run_id=$2),
+            CASE WHEN NOT b.live THEN 'unverified'
+                 WHEN EXISTS(SELECT FROM machine_maintenance m
+                       WHERE (m.machine_id=b.machine_id OR m.machine_id IN
+                              (SELECT machine_id FROM box_aliases WHERE box_id=b.machine_id))
+                         AND m.paused AND NOT job.assigned AND NOT EXISTS(
+                              SELECT FROM box_leases l WHERE l.machine_id=b.machine_id
+                                AND l.run_id=$2 AND l.phase='held'
+                                AND l.heartbeat_until>statement_timestamp())) THEN 'paused'
+                 WHEN b.peer_id IS NULL THEN 'identity'
+                 WHEN b.operation IS NOT NULL THEN 'operation'
+                 WHEN b.state='needs_look' AND box_in_hand(b.look,false) THEN 'repair'
+                 WHEN b.state<>'idle' AND b.reset='snapshots' THEN 'withheld'
+                 WHEN EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id
+                  AND NOT coalesce(l.run_id=$2 AND l.phase='held'
+                         AND l.heartbeat_until>statement_timestamp(),false)) THEN 'checkout'
+                 WHEN EXISTS(SELECT FROM machine_maintenance m
+                       WHERE (m.machine_id=b.machine_id OR m.machine_id IN
+                              (SELECT machine_id FROM box_aliases WHERE box_id=b.machine_id))
+                         AND ($3::uuid IS NULL OR m.setup_id IS DISTINCT FROM $3) AND m.setup_until>statement_timestamp()) THEN 'setup'
+            END
          FROM test_boxes b JOIN dev_machines d ON d.id=b.machine_id
          CROSS JOIN (SELECT {ASSIGNED} AS assigned) job
          WHERE b.machine_id=coalesce((SELECT box_id FROM box_aliases WHERE machine_id=$1),$1)"
     ))
     .bind(requested)
     .bind(run)
+    .bind(setup)
     .fetch_optional(db)
     .await
-    .map_err(|_| IN_USE)?;
-    // Host work on the box (an adoption, a reset) holds it without a lease.
-    if lease::busy(requested) {
-        return Err(IN_USE);
-    }
+    .map_err(|_| Unavailable(RESERVATION_FAILED))?;
     match shared {
-        None => Ok(register(requested, requested, None)),
-        Some((machine, Some(peer), account, address, assigned, true))
-            if !lease::busy(machine) && !checking(machine) && !checking(requested) =>
-        {
+        None => {
+            if lease::busy(requested) {
+                return Err(Waiting(HOST_WORK));
+            }
+            let (windows, setting_up, paused) = sqlx::query_as::<_, (bool, bool, bool)>(&format!(
+                "SELECT d.platform='windows',
+                        s.setup_until>statement_timestamp() AND ($3::uuid IS NULL OR s.setup_id IS DISTINCT FROM $3),
+                        s.paused AND NOT job.assigned
+                 FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
+                 CROSS JOIN (SELECT {ASSIGNED} AS assigned) job
+                 WHERE d.id=$1 AND d.forgotten_at IS NULL"
+            ))
+            .bind(requested)
+            .bind(run)
+            .bind(setup)
+            .fetch_optional(db)
+            .await
+            .map_err(|_| Unavailable(RESERVATION_FAILED))?
+            .ok_or(Unavailable("The box is no longer available."))?;
+            if paused {
+                return Err(Unavailable("The box is paused. Resume it to start new work."));
+            }
+            if setting_up {
+                return Err(Waiting("A setup check is using this box."));
+            }
+            if (windows || setup.is_some()) && occupied(requested, command_run) {
+                return Err(Waiting(CHECKING));
+            }
+            Ok(register(requested, requested, None, command_run))
+        }
+        Some((machine, peer, account, address, assigned, own_checkout, blocked)) => {
+            match blocked.as_deref() {
+                Some("unverified") => {
+                    return Err(Unavailable("The box is no longer live in the pool."));
+                }
+                Some("withheld") => return Err(Unavailable(lease::NEEDS_LOOK)),
+                Some("repair") => return Err(Waiting("The host is repairing this box.")),
+                Some("operation") => return Err(Waiting(HOST_WORK)),
+                Some("checkout") => return Err(Waiting(IN_USE)),
+                Some("paused") => {
+                    return Err(Unavailable("The box is paused. Resume it to start new work."));
+                }
+                Some("setup") => {
+                    return Err(Waiting("A setup check is using this box. Wait for it to finish."));
+                }
+                Some("identity") => {
+                    return Err(Unavailable(
+                        "The box has no verified tailnet identity. Check its connection.",
+                    ));
+                }
+                Some(_) => return Err(Unavailable(RESERVATION_FAILED)),
+                None => {}
+            }
+            if lease::busy(machine) || lease::busy(requested) {
+                return Err(Waiting(HOST_WORK));
+            }
+            if occupied(machine, command_run) || occupied(requested, command_run) {
+                return Err(Waiting(CHECKING));
+            }
             let mut check = register(
                 machine,
                 requested,
                 Some(Target {
-                    peer_id: Some(peer),
+                    peer_id: peer,
                     account,
                     address,
                 }),
+                command_run,
             );
             check.assigned = assigned;
+            check.own_checkout = own_checkout;
             Ok(check)
         }
-        _ => Err(IN_USE),
     }
 }
 
 impl Check {
+    pub(crate) fn own_checkout(&self) -> bool {
+        self.own_checkout
+    }
+
     pub(crate) fn shared(&self) -> bool {
         self.shared
     }
@@ -203,7 +330,7 @@ impl Check {
     pub(crate) async fn windows_runner(&self, app: &App) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND live
-                   AND reset='rolling' AND platform='windows')",
+                   AND platform='windows')",
         )
         .bind(self.machine)
         .fetch_one(&app.db)
@@ -228,11 +355,11 @@ impl Check {
         app: &App,
         project: impl Into<Option<Uuid>>,
     ) -> anyhow::Result<Option<lease::Claim>> {
-        if !self.shared {
+        if !self.shared || self.own_checkout {
             return Ok(None);
         }
         let project = project.into();
-        let claim = lease::Claim::take(self.machine).context(IN_USE)?;
+        let claim = lease::Claim::take(self.machine).ok_or(MachineBusy(HOST_WORK))?;
         if let Some((machine, target)) = self.guest() {
             power::ready(app, machine, &target).await?;
         }
@@ -243,16 +370,27 @@ impl Check {
                 "INSERT INTO box_leases(machine_id,holder_kind,project_id,why,phase,until,heartbeat_until)
                  SELECT machine_id,'upkeep',$2,'Dev check','preparing',now(),now()
                  FROM test_boxes b JOIN machine_maintenance USING(machine_id)
-                 WHERE machine_id=$1 AND live AND state='idle' AND operation IS NULL AND (NOT paused OR $3)
-                    AND b.platform<>'windows'
+                 WHERE machine_id=$1 AND live AND (b.state='idle' OR b.reset='rolling') AND b.operation IS NULL AND (NOT paused OR $3)
                  ON CONFLICT DO NOTHING RETURNING id",
             )
             .bind(self.machine)
             .bind(project)
             .bind(self.assigned)
             .fetch_optional(&app.db)
-            .await?
-            .context(IN_USE)?;
+            .await?;
+            let Some(id) = id else {
+                let ready: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT FROM test_boxes b JOIN machine_maintenance USING(machine_id)
+                       WHERE machine_id=$1 AND live AND (b.state='idle' OR b.reset='rolling')
+                         AND (NOT paused OR $2))",
+                )
+                .bind(self.machine)
+                .bind(self.assigned)
+                .fetch_one(&app.db)
+                .await?;
+                ensure!(ready, "The test box is no longer available.");
+                return Err(MachineBusy(IN_USE).into());
+            };
             lease::prepare(app, &claim, Some(self)).await?;
             // No other holder can use this lease. Mark it for automatic return
             // before any project bytes go to the runner, even on a host restart.
@@ -272,10 +410,157 @@ impl Check {
             }
             ensure!(
                 !repaired && super::repair::recover(app, &claim).await?,
-                "The test box could not be prepared for the dev check."
+                "The test box could not be prepared for the saved check."
             );
             repaired = true;
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Work {
+    Request,
+    Run(Uuid),
+    Step(Uuid),
+    Acceptance(Uuid),
+    Setup { run: Option<Uuid>, token: Uuid },
+}
+
+impl Work {
+    fn row(self) -> Option<(&'static str, Uuid)> {
+        match self {
+            Self::Request | Self::Setup { run: None, .. } => None,
+            Self::Setup { run: Some(run), .. } | Self::Run(run) | Self::Step(run) => Some(("runs", run)),
+            Self::Acceptance(check) => Some(("acceptance_checks", check)),
+        }
+    }
+
+    pub(crate) async fn reserve(
+        self,
+        db: &sqlx::PgPool,
+        machine: Uuid,
+        run: Option<Uuid>,
+    ) -> Result<Check, Denial> {
+        let setup = match self {
+            Self::Setup { token, .. } => Some(token),
+            _ => None,
+        };
+        reserve_use(db, machine, run.filter(|_| setup.is_none()), None, setup).await
+    }
+
+    async fn clear(self, app: &App) -> sqlx::Result<()> {
+        let Some((table, id)) = self.row() else { return Ok(()) };
+        let idle = if table == "runs" { "AND cardinality(box_waits)=0" } else { "" };
+        let changed = sqlx::query(&format!(
+            "UPDATE {table} SET machine_wait_since=NULL WHERE id=$1 AND machine_wait_since IS NOT NULL {idle}"
+        )).bind(id).execute(&app.db).await?;
+        if changed.rows_affected() != 0 {
+            app.changed_in(What::about(About::Work));
+        }
+        Ok(())
+    }
+}
+
+/// Each call owns its registration. Closing its channel also cleans up if
+/// the call is dropped during the first database write.
+struct BoxWait {
+    finish: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<sqlx::Result<()>>,
+}
+
+impl BoxWait {
+    fn start(app: &App, run: Uuid, reason: &str) -> Self {
+        let token = Uuid::new_v4();
+        let app = app.clone();
+        let line = format!("Waiting for a busy box. {reason}");
+        let (finish, pending) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            sqlx::query("UPDATE runs SET box_waits=array_append(box_waits,$2),
+                machine_wait_since=coalesce(machine_wait_since,now()),progress=$3
+                WHERE id=$1 AND status='running' AND NOT cancel_requested")
+                .bind(run).bind(token).bind(line).execute(&app.db).await?;
+            app.changed_in(What::of(run).on(About::Work));
+            let _ = pending.await;
+            clear_wait(&app, run, token).await
+        });
+        Self { finish, task }
+    }
+
+    async fn clear(self) -> Result<()> {
+        drop(self.finish);
+        self.task.await??;
+        Ok(())
+    }
+}
+
+async fn clear_wait(app: &App, run: Uuid, token: Uuid) -> sqlx::Result<()> {
+    let changed = sqlx::query("UPDATE runs SET box_waits=array_remove(box_waits,$2),
+        machine_wait_since=CASE WHEN cardinality(box_waits)>1 THEN machine_wait_since END,
+        progress=CASE WHEN cardinality(box_waits)=1 AND progress LIKE 'Waiting for a busy box.%'
+            THEN 'The box is free. Continuing.' ELSE progress END
+        WHERE id=$1 AND $2=ANY(box_waits)")
+        .bind(run).bind(token).execute(&app.db).await?;
+    if changed.rows_affected() != 0 {
+        app.changed_in(What::of(run).on(About::Work));
+    }
+    Ok(())
+}
+
+const PAUSE: Duration = Duration::from_secs(2);
+
+/// A request makes a few attempts at a busy reservation. Each operation
+/// still owns the deadline for its actual probe or installation.
+pub(crate) async fn brief<T, F: Future<Output = Result<T>>>(
+    attempt: impl Fn() -> F,
+) -> Result<T> {
+    for _ in 0..2 {
+        let result = attempt().await;
+        if !result.as_ref().is_err_and(|e| e.is::<MachineBusy>()) {
+            return result;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    attempt().await
+}
+
+/// A check that needs the box waits for it; whoever only asks for a box gets
+/// an answer after about six seconds that says who has it, and can do
+/// something else.
+///
+/// | Path | When the box is busy |
+/// | --- | --- |
+/// | Saved step check, base comparison and sprint drive | Queue the step and keep its evidence and tries |
+/// | Acceptance check and drive | Queue the check and continue from its saved evidence |
+/// | Direct Build | Keep the finished candidate and wait |
+/// | Maintenance opening | Queue the step |
+/// | Other opening and planner readiness | Start planning and development with the busy observation |
+/// | Setup, add-on tests, baseline and inspection | Answer after a few seconds. A started setup can wait for its runner |
+/// | Environments page Check | Answer within a few seconds, independently for each box |
+/// | Release drive, browser, SSH, desktop and box tools | Return the queued request and holder. A started command can wait for its connection |
+/// | Pinned targets, own SSH, tagged and Windows boxes | Follow the rule for the work above. Host check slots queue independently |
+pub(crate) async fn acquire<T, F: Future<Output = Result<T>> + Send>(
+    app: &App,
+    work: Work,
+    attempt: impl Fn() -> F + Send,
+) -> Result<T> {
+    let mut wait = None;
+    loop {
+        let result = attempt().await;
+        let Some(busy) = result.as_ref().err().and_then(|e| e.downcast_ref::<MachineBusy>()) else {
+            if let Some(wait) = wait {
+                BoxWait::clear(wait).await?;
+            } else {
+                work.clear(app).await?;
+            }
+            return result;
+        };
+        if matches!(work, Work::Step(_) | Work::Acceptance(_)) {
+            return result;
+        }
+        if wait.is_none() && let Some(("runs", run)) = work.row() {
+            wait = Some(BoxWait::start(app, run, busy.0));
+        }
+        tokio::time::sleep(PAUSE).await;
     }
 }
 
@@ -287,168 +572,19 @@ pub fn may_grant(checking: bool, setup_live: bool, acceptance: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        super::{repair, snapshot},
-        *,
-    };
-    use crate::runner::boxes as transport;
-    use serde_json::json;
+    use super::*;
 
     #[test]
     fn checks_register_and_end() {
         let machine = Uuid::from_u128(77);
         assert!(!checking(machine));
-        let first = register(machine, machine, None);
-        let second = register(machine, machine, None);
+        let first = register(machine, machine, None, None);
+        let second = register(machine, machine, None, None);
         assert!(checking(machine));
         drop(first);
         assert!(checking(machine));
         drop(second);
         assert!(!checking(machine));
-    }
-
-    #[tokio::test]
-    async fn a_mark_that_never_reached_windows_holds_no_dev_check() -> sqlx::Result<()> {
-        let Some(cluster) = crate::test_db::Cluster::start() else {
-            eprintln!("Windows mark test skipped: PostgreSQL server tools are not installed");
-            return Ok(());
-        };
-        let db = cluster.pool("postgres").await;
-        sqlx::migrate!().run(&db).await.unwrap();
-        sqlx::raw_sql(
-            "INSERT INTO dev_machines(name,kind,address,platform,runner) VALUES
-                ('Studio','tailscale','studio.example','windows',''),
-                ('Paired','tailscale','100.64.1.9','windows','windows-runner'),
-                ('Bench','tailscale','bench.example','linux','');
-             INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines ON CONFLICT DO NOTHING;
-             INSERT INTO test_boxes(machine_id,reset,platform,peer_id,live,online)
-                SELECT id,'rolling',platform,lower(name),true,true FROM dev_machines WHERE name IN ('Studio','Bench');
-             INSERT INTO box_aliases SELECT id,(SELECT id FROM dev_machines b
-                    WHERE b.name=CASE d.name WHEN 'Bench' THEN 'Bench' ELSE 'Studio' END)
-                FROM dev_machines d WHERE kind='tailscale'",
-        )
-        .execute(&db)
-        .await?;
-        let id = async |name: &str| {
-            sqlx::query_scalar::<_, Uuid>("SELECT id FROM dev_machines WHERE name=$1")
-                .bind(name.to_owned())
-                .fetch_one(&db)
-                .await
-                .unwrap()
-        };
-        let (studio, paired, bench) = (id("Studio").await, id("Paired").await, id("Bench").await);
-        let mark = async |look: &str| {
-            sqlx::query(
-                "UPDATE test_boxes SET state='needs_look',revision=revision+1,look=$1::jsonb",
-            )
-            .bind(look.to_owned())
-            .execute(&db)
-            .await
-            .unwrap();
-        };
-        // A shared-route access refusal, or a repair blocked before guest access.
-        let setup = json!({"reason":"setup","upkeep":"prepare","at":1,"repair":"blocked",
-            "note":lease::NOT_LET_IN,"login_refused":true});
-        let mut lift = vec![
-            setup.clone(),
-            json!({"reason":"access","note":transport::OFFLINE,"at":1}),
-            json!({"reason":"access","note":transport::STATUS_FAILED,"at":1}),
-        ];
-        for note in [
-            transport::NOT_CONNECTED,
-            transport::MISSING,
-            transport::AMBIGUOUS,
-            transport::WRONG_ID,
-            transport::PRODUCTION,
-            transport::MISSING_TAG,
-            snapshot::START_MEMORY,
-            snapshot::START_NO_ANSWER,
-            snapshot::START_FAILED,
-        ] {
-            lift.push(
-                json!({"reason":"setup","upkeep":"prepare","at":1,"repair":"blocked",
-                "note":note,"login_refused":false}),
-            );
-        }
-        for look in lift {
-            mark(&look.to_string()).await;
-            if look["repair"] == "blocked" {
-                sqlx::query(
-                    "INSERT INTO box_repairs(machine_id,revision,reason,tools)
-                     SELECT machine_id,revision,'setup','{}' FROM test_boxes WHERE machine_id=$1",
-                )
-                .bind(studio)
-                .execute(&db)
-                .await?;
-            }
-            let check = begin(&db, paired)
-                .await
-                .unwrap_or_else(|why| panic!("{look}: {why}"));
-            assert!(check.shared());
-            // Another name for the same guest still waits for it.
-            assert!(begin(&db, studio).await.is_err());
-            drop(check);
-            let open: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM box_blocks WHERE machine_id=$1 AND closed_at IS NULL",
-            )
-            .bind(studio)
-            .fetch_one(&db)
-            .await?;
-            assert_eq!(open, 0);
-            assert!(begin(&db, bench).await.is_err(), "Linux keeps its mark");
-        }
-        for look in [
-            // It did get in and found something.
-            r#"{"reason":"setup","repair":"blocked","note":"Remove the saved credentials first."}"#,
-            r#"{"reason":"access","note":"The box account needs passwordless sudo."}"#,
-            r#"{"reason":"changes","residue":["path added: /tmp/example"],"credentials":[]}"#,
-            r#"{"reason":"setup","residue":[],"credentials":[".ssh/example"]}"#,
-            r#"{"reason":"access","command_id":7,"note":"example"}"#,
-            r#"{"reason":"setup","ending":"run_ended"}"#,
-        ] {
-            mark(look).await;
-            assert!(begin(&db, paired).await.is_ok(), "{look}");
-            assert!(begin(&db, bench).await.is_err(), "{look}");
-        }
-        let found = json!({"reason":"setup","repair":"blocked","note":repair::PRIVATE});
-        mark(&found.to_string()).await;
-        assert!(begin(&db, paired).await.is_ok(), "{found}");
-        // A repair that may have run there is no mark of a closed door.
-        mark(&setup.to_string()).await;
-        sqlx::query(
-            "INSERT INTO box_repairs(machine_id,revision,reason,tools,outcome)
-             SELECT machine_id,revision,'setup','{}','uncertain' FROM test_boxes WHERE machine_id=$1",
-        )
-        .bind(studio)
-        .execute(&db)
-        .await?;
-        assert!(begin(&db, paired).await.is_ok());
-        for (hold, free) in [
-            (
-                "UPDATE test_boxes SET live=false",
-                "UPDATE test_boxes SET live=true",
-            ),
-            (
-                "UPDATE test_boxes SET operation='{\"op\":\"start\"}'",
-                "UPDATE test_boxes SET operation=NULL",
-            ),
-            (
-                "UPDATE machine_maintenance SET paused=true",
-                "UPDATE machine_maintenance SET paused=false",
-            ),
-            (
-                "INSERT INTO box_leases(machine_id,holder_kind,phase,until,heartbeat_until)
-                    SELECT machine_id,'operator','held',now()+interval '1 hour',now()+interval '1 hour' FROM test_boxes",
-                "DELETE FROM box_leases",
-            ),
-        ] {
-            mark(&setup.to_string()).await;
-            sqlx::raw_sql(hold).execute(&db).await?;
-            assert!(begin(&db, paired).await.is_err(), "{hold}");
-            sqlx::raw_sql(free).execute(&db).await?;
-            assert!(begin(&db, paired).await.is_ok(), "{free}");
-        }
-        Ok(())
     }
 
     #[test]

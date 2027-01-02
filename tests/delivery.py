@@ -10,6 +10,18 @@ import context_integrity
 from waiting import until
 
 
+def retry_unavailable_check(h, turn):
+    # Let the conductor write each retry before advancing its deadline.
+    for tries in range(1, 4):
+        until(lambda: h.sql(f"""WITH due AS (
+            UPDATE runs SET retry_at=now() WHERE parent_run='{turn['id']}' AND step='check'
+                AND status='queued' AND tries={tries} RETURNING id
+            ) SELECT EXISTS(SELECT FROM due)""") == "t", f"unavailable check retry {tries}")
+        # A settings event wakes the scheduler to read the new deadline.
+        h.request("preferences", {})
+    return h.wait_for(turn, "verified")
+
+
 def exercise(h, project):
     request, wait, sql = h.request, h.wait_for, h.sql
     pid = project["id"]
@@ -127,6 +139,7 @@ def exercise(h, project):
     first, second = reverted["delivery"]["rounds"]
     assert first["has_patch"] and not second["has_patch"] and not reverted["diff"]
     assert first["check"]=="passed" and second["check"]=="failed"
+    assert second["verdict"]=="failed" and usage(reverted)=="lead,review,repair,recheck"
     patch(reverted,2,status=404)
     request("runs/"+reverted["id"]+"/patch",status=404)
     original_patch = patch(reverted,1)
@@ -160,8 +173,15 @@ def exercise(h, project):
         else:
             assert result["delivery"]["stage"]=="blocked" and "verdict" not in receipt
     request(url,{**team,"verify":"exit 23"})
-    failed = verify("Must not review","failed",selection=claude)
-    assert usage(failed)=="lead" and failed["delivery"]["rounds"][0]["check"]=="failed"
+    failed = verify("Review an example failed check EXAMPLE_RED_CHECK","blocked",selection=claude)
+    receipt, = failed["delivery"]["rounds"]
+    assert usage(failed)=="lead,review" and receipt["check"]=="failed" and receipt["verdict"]=="stalled"
+    request(url,{**team, "verify":"example-missing-verification-command"})
+    unavailable = retry_unavailable_check(h, launch("Review an example unavailable check", selection=claude))
+    receipt, = unavailable["delivery"]["rounds"]
+    assert receipt["check"] == "unavailable" and receipt["verdict"] == "approved", receipt
+    assert "Cannot" in receipt["verification"] and usage(unavailable) == "lead,review"
+    assert sql(f"SELECT tries FROM runs WHERE parent_run='{unavailable['id']}' AND step='check'") == "3"
     request(url,team)
     print("✓ Repaired and rechecked or escalated after one fix, unmarked reviews left to the person and red checks blocked",flush=True)
 
@@ -325,10 +345,15 @@ def exercise(h, project):
             path = Path(run["worktree"])
             assert path.parent == h.state/"worktrees"
             (path/"calculator.py").write_text("changed after capture")
+            done = wait(delayed,"verified")
+            assert done["diff"] == run["diff"] and done["verification"] == run["verification"]
+            assert done["delivery"]["stage"] == "approved"
+            assert (path/"calculator.py").read_text() == "changed after capture"
+            continue
         stale = wait(delayed,"cancelled" if case in ("cancel","restart") else "blocked")
         assert stale["diff"]==run["diff"] and stale["verification"]==run["verification"]
         assert stale["delivery"]["stage"]!="approved"
-    print("✓ Saved evidence after cancellation, a review resumed after restart, candidate drift and target revision changes",flush=True)
+    print("✓ Review keeps its saved evidence after a restart or a checkout edit. Target changes still stop it",flush=True)
 
     # A paired dev runner, invoked by the local fixture only. Changing its
     # registration during REV must invalidate the result even under the same ID.
@@ -575,11 +600,12 @@ def exercise_roles(h, project):
     assert usage(rejected)=="lead,review,review" and "verdict" not in rejected["delivery"]["rounds"][0]
     assert not rejected["delivery"]["escalations"][-1].get("accept") and not rejected["git_handoff"]
     request("runs/"+rejected["id"]+"/escalation",{"choice":"accept","round":1},status=400)
-    for script in ("no-such-interpreter-subfloor","+","echo changed > calculator.py"):
+    for script in ("example-missing-command", "+", "echo changed > calculator.py"):
         request(url,{**team,"verify":script})
-        unavailable=verify("Unusable command","blocked",**quick)
-        assert usage(unavailable)=="lead" and unavailable["delivery"]["rounds"][0]["check"]=="blocked"
-    print("✓ REV can diagnose a red test, cannot override it, and receives no turn when the check cannot run",flush=True)
+        unavailable=retry_unavailable_check(h, launch("Unusable command",**quick))
+        assert usage(unavailable)=="lead,review"
+        assert unavailable["delivery"]["rounds"][0]["check"]=="unavailable"
+    print("✓ REV judges unavailable checks and still requires a reason to approve a red check",flush=True)
 
     request(url,{**team,"verify":"grep 'a - b' calculator.py"})
     for lead in (codex,claude):

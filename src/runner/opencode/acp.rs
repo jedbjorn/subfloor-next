@@ -765,7 +765,7 @@ pub(super) async fn prompt<'a>(
         if id == 4
             && let Some(inbox) = inbox
         {
-            inbox.open().await?;
+            inbox.open(job.kind == "review").await?;
         }
         let mut answer = Answer::new(progress);
         let mut taps = super::super::taps::Taps::default();

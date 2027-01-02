@@ -190,7 +190,9 @@ def exercise(h, project, fresh):
     sha = land(first)
     tidy(first)
     shown = current(first)
-    left, = shown["leftovers"]
+    # Publication may record edits that are still in the worktree. The
+    # receipt for removing the worktree is a separate record.
+    left, = (row for row in shown["leftovers"] if row["source"] == "cleanup")
     names = sorted(f["path"] for f in left["files"])
     assert left["saved"] and names == ["calculator.py", "extra.bin", "notes.txt", "shared/away", "shared/tracked.md"], left
     patch = request(f"runs/{first['id']}/leftovers/{left['id']}", raw=True)[1]
@@ -336,7 +338,7 @@ def exercise(h, project, fresh):
     (folder(big) / "huge.bin").write_bytes(secrets.token_bytes(60 << 20))
     land(big)
     tidy(big)
-    left, = current(big)["leftovers"]
+    left, = (row for row in current(big)["leftovers"] if row["source"] == "cleanup")
     assert not left["saved"] and left["files"] == [{"path": "huge.bin", "size": 60 << 20, "dropped": True}], left
     request(f"runs/{big['id']}/leftovers/{left['id']}", status=404)
     print("✓ A removal that fails is tried again. Leftovers over the limit are named with their size and not kept.", flush=True)

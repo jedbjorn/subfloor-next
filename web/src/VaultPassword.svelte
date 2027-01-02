@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { onMount } from 'svelte'
   import Copy from '@lucide/svelte/icons/copy'
   import Printer from '@lucide/svelte/icons/printer'
@@ -84,7 +85,7 @@
       {:else if mode === 'recover'}
         <Field label="Recovery code"><input class="mono" bind:value={old} required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SFK1-…" data-focus/></Field>
       {:else if mode === 'reset'}
-        <p>Start a new key and drop every stored value. Names and notes stay. Paste each value again with Rotate. A password-protected key file or one that might belong to another database stays beside the new one.</p>
+        <p>Reset deletes every stored value and keeps names and notes. Add the values again with Rotate. <HelpLink page="workspace" section="the-vaults-password" label="What a vault reset does"/></p>
         <Field label="Type reset to confirm"><input bind:value={confirm} autocomplete="off" data-focus/></Field>
       {/if}
       <Field label={mode === 'set' ? 'Password' : 'New password'} hint="At least 16 characters. Asked once after this computer starts.">

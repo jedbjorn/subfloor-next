@@ -89,7 +89,7 @@
           {/if}
           <p>DEV · {describeLead(lead)} · REV · Medium feature · Up to one repair</p>
           {#if action !== 'prepare'}<p>PR checks · CI {ciModes[project.ci]}</p>{/if}
-          <p>Dev check · {project.dev} · <code>{project.verify}</code></p>
+          <p>Saved check · {project.dev} · <code>{project.verify}</code></p>
           <CheckSequence labels={project.check_labels}/>
           {#if project.mode === 'drive'}<p>Live drive · {project.live_drive}</p>{/if}
         </div>

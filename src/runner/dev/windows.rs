@@ -1,9 +1,13 @@
 //! An explicitly paired Windows account uses the runner's file protocol.
-//! Keep physical exclusion through cleanup without dispatching a POSIX
-//! command or granting a test-box lease to the project.
-use super::{Machine, Remote, boxes::exclusion::Check};
+//! Keep physical exclusion through best-effort cleanup.
+use super::{
+    Machine, Remote,
+    boxes::exclusion::Check,
+    tagged::Ready,
+};
 use crate::{App, environments::boxes::power, test_files};
 use anyhow::{Result, ensure};
+use std::time::Duration;
 
 impl Machine {
     pub(super) async fn windows_runner(&self, app: &App, check: &Check) -> Result<()> {
@@ -18,7 +22,8 @@ impl Machine {
             // The tailnet comes up before the runner of the account that
             // signs in after it.
             for _ in 0..30 {
-                if self.inspect(&app.cfg.state).await["runner"] == true {
+                let probe = self.inspect(&app.cfg.state).await;
+                if probe["runner"] == true || probe["busy"] == true {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -30,40 +35,48 @@ impl Machine {
 
 pub(super) struct Reservation<'a> {
     remote: &'a Remote,
-    check: Option<Check>,
+    ready: Option<Ready>,
 }
 
 impl<'a> Reservation<'a> {
-    pub(super) async fn begin(remote: &'a Remote, check: Check) -> Result<Self> {
-        remote.machine.windows_runner(&remote.app, &check).await?;
+    pub(super) async fn begin(remote: &'a Remote, ready: Ready) -> Self {
         // A previous interrupted transfer is recorded before its first byte.
-        test_files::clear_windows(&remote.app, &remote.machine, None).await?;
-        Ok(Self {
-            remote,
-            check: Some(check),
-        })
+        if !ready.own_checkout() {
+            let _ = tokio::time::timeout(Duration::from_secs(8),
+                test_files::clear_native(&remote.app, &remote.machine, Some(remote.project), None)).await;
+        }
+        Self { remote, ready: Some(ready) }
+    }
+
+    pub(super) fn probe(&self) -> &serde_json::Value {
+        &self.ready.as_ref().expect("active checkout").probe
     }
 
     pub(super) async fn finish(mut self) -> Result<()> {
-        let result = test_files::clear_windows(&self.remote.app, &self.remote.machine, None).await;
-        self.check.take();
-        result
+        if let Some(ready) = self.ready.take() {
+            if !ready.own_checkout() {
+                let _ = tokio::time::timeout(Duration::from_secs(8),
+                    test_files::clear_native(&self.remote.app, &self.remote.machine, None, None)).await;
+            }
+            ready.finish(&self.remote.app).await?;
+        }
+        Ok(())
     }
 }
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         // Cancellation drops the verification future. Keep the reservation
-        // until the host finishes its own cleanup. A failed cleanup stays
-        // recorded and must succeed before the next check can start.
-        if let Some(check) = self.check.take() {
+        // while it attempts bounded cleanup. A later checkout can retry it.
+        if let Some(ready) = self.ready.take() {
             let app = self.remote.app.clone();
             let machine = self.remote.machine.clone();
             tokio::spawn(async move {
-                let _check = check;
-                if test_files::clear_windows(&app, &machine, None).await.is_err() {
-                    eprintln!("Windows runner cleanup still needs verification.");
+                if !ready.own_checkout() {
+                    let _ = tokio::time::timeout(Duration::from_secs(8),
+                        test_files::clear_native(&app, &machine, None, None)).await;
                 }
+                let _ = ready.finish(&app).await;
             });
         }
     }

@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const INTERRUPTED: &str = "The server went down three times in a row during this dev check.";
+const INTERRUPTED: &str = "The server went down three times in a row during this saved check.";
 const STALE: &str = "Access, approval, GitHub or dev settings changed during the check.";
 
 /// Reauthorize interrupted checks on the same commit. A saved drive
@@ -49,6 +49,7 @@ struct Check {
     commit_id: String,
     number: Option<i32>,
     drive: Option<sqlx::types::Json<crate::runner::drive::Receipt>>,
+    passed: Option<bool>,
 }
 
 const CURRENT: &str = "SELECT a.* FROM acceptance_checks a
@@ -90,26 +91,30 @@ async fn watch_check(db: &PgPool, check: &Check) -> Result<()> {
     }
 }
 
-// The single integration worker can run other checks while the host
-// repairs a guest. When the repair finishes, execute the usual authorization
-// and HEAD checks, even if the repair failed or the tag was withdrawn.
+#[derive(Debug)]
+struct Unavailable(String);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
 pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Result<Duration> {
     let check = sqlx::query_as::<_, Check>(
-        "UPDATE acceptance_checks SET status='running',detail='Confirming the integrated commit…'
+        "UPDATE acceptance_checks SET status='running',retry_at=NULL,detail=CASE WHEN machine_wait_since IS NULL
+            THEN 'Confirming the integrated commit…' ELSE detail END
         WHERE id=(SELECT a.id FROM acceptance_checks a WHERE a.status='queued'
-            AND NOT EXISTS(
-                SELECT FROM box_aliases x JOIN test_boxes b ON b.machine_id=x.box_id
-                JOIN box_pool p ON p.machine_id=b.machine_id
-                WHERE x.machine_id=a.machine_id AND b.live AND b.state='needs_look'
-                  AND NOT (b.platform='windows' AND b.reset='rolling')
-                  AND NOT p.paused AND box_in_hand(b.look,p.paused))
+            AND (a.retry_at IS NULL OR a.retry_at<=now())
             ORDER BY a.created_at,a.id LIMIT 1 FOR UPDATE SKIP LOCKED)
         AND status='queued' RETURNING *",
     )
     .fetch_optional(&app.db)
     .await?;
     let Some(check) = check else {
-        // One that waits for its box to be looked after.
+        // A queued retry may be due before the next request arrives.
         let waits: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM acceptance_checks WHERE status='queued')",
         )
@@ -117,7 +122,10 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Resu
         .await?;
         return Ok(if waits { LOOK } else { REST });
     };
-    app.private_changed(&check.login);
+    app.private_changed_in(
+        &check.login,
+        crate::changes::What::about(crate::changes::About::Work),
+    );
     let interrupted = async {
         if !*shutdown.borrow() {
             let _ = shutdown.changed().await;
@@ -134,6 +142,42 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Resu
     // A check that failed or was cancelled measured what it measured.
     crate::benchmarks::store(&app.db, &measured, check.run_id, "DEV").await;
     if let Err(e) = result {
+        let busy = e.downcast_ref::<crate::runner::dev::MachineBusy>();
+        let borrowed = busy.is_some();
+        if borrowed || e.is::<Unavailable>() {
+            let mut tx = app.db.begin().await?;
+            let active = sqlx::query_scalar::<_, bool>(
+                "SELECT status='running' AND NOT cancel_requested FROM acceptance_checks WHERE id=$1 FOR UPDATE",
+            )
+            .bind(check.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let retry = if !active {
+                false
+            } else if borrowed {
+                crate::resume::borrowed(&mut tx, "acceptance_checks", check.id).await?
+            } else {
+                crate::resume::later(&mut *tx, "acceptance_checks", check.id, Some(3), None).await?
+            };
+            if retry {
+                sqlx::query(
+                    "UPDATE acceptance_checks SET status='queued',detail=$2,
+                    machine_wait_since=CASE WHEN $3 THEN machine_wait_since END WHERE id=$1",
+                )
+                .bind(check.id)
+                .bind(match busy {
+                    Some(reason) => format!("Will try again. {reason}"),
+                    None => format!("Will try again. {e}"),
+                })
+                .bind(borrowed)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                super::queue_changed(app, &check.login, None).await?;
+                return Ok(AGAIN);
+            }
+            tx.commit().await?;
+        }
         // Only our own operator-facing messages cross this boundary.
         let detail = if e.is::<sqlx::Error>() {
             "Could not save the dev evidence.".to_string()
@@ -163,7 +207,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> Resu
 
 #[cfg(test)]
 #[tokio::test]
-async fn acceptance_admits_marked_rolling_windows() -> Result<()> {
+async fn acceptance_queue_respects_the_next_retry() -> Result<()> {
     let Some(cluster) = crate::test_db::Cluster::start() else {
         eprintln!("Acceptance queue test skipped: PostgreSQL server tools are not installed");
         return Ok(());
@@ -176,8 +220,11 @@ async fn acceptance_admits_marked_rolling_windows() -> Result<()> {
             ('example-linux','tailscale','linux.example','linux'),
             ('example-windows','tailscale','windows.example','windows');
          INSERT INTO machine_maintenance(machine_id) SELECT id FROM dev_machines ON CONFLICT DO NOTHING;
-         INSERT INTO test_boxes(machine_id,platform,reset,peer_id,live,online,state,look)
-            SELECT id,platform,'rolling',name,true,true,'needs_look',jsonb_build_object('reason','access')
+         INSERT INTO test_boxes(machine_id,platform,reset,peer_id,live,online,state,look,hypervisor_id,domain)
+            SELECT id,platform,CASE WHEN platform='linux' THEN 'snapshots' ELSE 'rolling' END,
+                name,true,true,'needs_look',jsonb_build_object('reason','access'),
+                CASE WHEN platform='linux' THEN (SELECT id FROM dev_machines WHERE kind='local') END,
+                CASE WHEN platform='linux' THEN name END
             FROM dev_machines WHERE name LIKE 'example-%';
          INSERT INTO box_aliases SELECT machine_id,machine_id FROM test_boxes;
          INSERT INTO projects(path,name,mode,dev,verify)
@@ -201,6 +248,12 @@ async fn acceptance_admits_marked_rolling_windows() -> Result<()> {
     )
     .execute(&app.db)
     .await?;
+    sqlx::query(
+        "UPDATE acceptance_checks SET retry_at=now()+interval '1 minute'
+        WHERE machine_id IN (SELECT machine_id FROM test_boxes WHERE platform='linux')",
+    )
+    .execute(&app.db)
+    .await?;
     // Stop after claiming a row, before any work on a checkout or machine.
     let (_shutdown, stop) = watch::channel(true);
     assert_eq!(next(&app, stop).await?, AGAIN);
@@ -212,7 +265,10 @@ async fn acceptance_admits_marked_rolling_windows() -> Result<()> {
     .await?;
     assert_eq!(
         statuses,
-        [("linux".into(), "queued".into()), ("windows".into(), "running".into())],
+        [
+            ("linux".into(), "queued".into()),
+            ("windows".into(), "running".into())
+        ],
     );
     Ok(())
 }
@@ -237,7 +293,10 @@ impl Check {
         .bind(detail)
         .fetch_one(&app.db)
         .await?;
-        app.private_changed(&self.login);
+        app.private_changed_in(
+            &self.login,
+            crate::changes::What::about(crate::changes::About::Work),
+        );
         Ok(())
     }
 
@@ -348,6 +407,7 @@ impl Check {
                 project: self.project_id,
                 run: self.id,
                 acceptance: true,
+                step: None,
                 revit_year: target["revit_year"].as_str().unwrap_or_default().into(),
             })
         };
@@ -356,49 +416,63 @@ impl Check {
         snapshot.measured = measured.clone();
         snapshot.tests = Some(crate::test_files::Project::of(app, self.project_id));
         authorized(&app.db, self.id).await?;
-        self.stage(app, "Running the saved dev check…").await?;
+        self.stage(app, "Running the saved check…").await?;
         let unavailable = if self.machine_id == environments::HERE {
             "Could not verify an unchanged copy. Check the saved command and local add-ons."
         } else {
-            "Could not verify on the selected dev machine. Check runner availability, pairing and add-ons."
+            "Could not verify on the selected dev box. Check runner availability, pairing and add-ons."
         };
-        let (passed, log, receipts) = if let Some(named) = target.get("named_checks") {
-            // Each invocation prepares a fresh copy from the same Git objects.
-            // Recheck the grant and HEAD at every boundary, even on failure.
-            let snapshot = &snapshot;
-            let evidence = checks::run(
-                verify,
-                named,
-                self.tree()?,
-                |script, _, limit| async move {
-                    authorized(&app.db, self.id).await?;
-                    let result = snapshot.verify_named(app, self.id, &script, limit).await;
-                    authorized(&app.db, self.id).await?;
-                    result.context(unavailable)
-                },
-                |_| false,
-            )
-            .await
-            .context(STALE)?;
-            authorized(&app.db, self.id).await?;
-            (
-                (!evidence.blocked).then_some(evidence.passed),
-                evidence.log,
-                json!(evidence.checks),
-            )
+        let passed = if let Some(passed) = self.passed {
+            passed
         } else {
-            let (passed, log) = snapshot
-                .verify(app, self.id, verify)
+            let (passed, log, receipts) = if let Some(named) = target.get("named_checks") {
+                // Each invocation prepares a fresh copy from the same Git objects.
+                // Recheck the grant and HEAD at every boundary, even on failure.
+                let snapshot = &snapshot;
+                let evidence = checks::run(
+                    verify,
+                    named,
+                    self.tree()?,
+                    |script, _, limit| async move {
+                        authorized(&app.db, self.id).await?;
+                        let result = snapshot.verify_named(app, self.id, &script, limit).await;
+                        authorized(&app.db, self.id).await?;
+                        result.context(unavailable)
+                    },
+                    |_| false,
+                )
                 .await
-                .context(unavailable)?;
-            (Some(passed), log, json!([]))
+                .context(STALE)?;
+                authorized(&app.db, self.id).await?;
+                (
+                    (!evidence.blocked || evidence.checks.iter().any(|check| check.status == "failed"))
+                        .then_some(evidence.passed),
+                    evidence.log,
+                    json!(evidence.checks),
+                )
+            } else {
+                let (passed, log) = snapshot
+                    .verify(app, self.id, verify)
+                    .await
+                    .map_err(|error| {
+                        if error.is::<crate::runner::dev::MachineBusy>() {
+                            error
+                        } else {
+                            Unavailable(crate::vault::scrub::scrub_owned(format!(
+                                "{unavailable} {error}"
+                            )))
+                            .into()
+                        }
+                    })?;
+                (Some(passed), log, json!([]))
+            };
+            sqlx::query("UPDATE acceptance_checks SET passed=$2,log=$3,checks=$4 WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
+                .bind(self.id).bind(passed).bind(log.replace('\0',"�").chars().take(100000).collect::<String>())
+                .bind(receipts).fetch_one(&app.db).await?;
+            passed.ok_or_else(|| Unavailable(unavailable.into()))?
         };
-        sqlx::query("UPDATE acceptance_checks SET passed=$2,log=$3,checks=$4 WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
-            .bind(self.id).bind(passed).bind(log.replace('\0',"�").chars().take(100000).collect::<String>())
-            .bind(receipts).fetch_one(&app.db).await?;
-        let passed = passed.context(unavailable)?;
         if !passed {
-            return self.failed(app, "The saved dev check failed.").await;
+            return self.failed(app, "The saved check failed.").await;
         }
         if !live.is_empty() {
             authorized(&app.db, self.id).await?;
@@ -428,7 +502,7 @@ impl Check {
             .fetch_optional(&mut *tx)
             .await?
             .context(STALE)?;
-        sqlx::query("UPDATE acceptance_checks SET status='passed',finished_at=clock_timestamp(),detail='Saved dev checks passed.'
+        sqlx::query("UPDATE acceptance_checks SET status='passed',finished_at=clock_timestamp(),detail='Saved checks passed.'
             WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
             .bind(self.id).fetch_one(&mut *tx).await?;
         sqlx::query(

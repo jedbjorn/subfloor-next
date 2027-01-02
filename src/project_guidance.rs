@@ -8,7 +8,7 @@
 //! what holds where every shell finds it: checks, decisions and proposed
 //! rules. The server owner's projects also count the files in the folders
 //! above them, below the home folder.
-use crate::{App, auth::LOCAL, runner};
+use crate::{App, auth::LOCAL, files::ProjectRoots, runner};
 use sqlx::PgPool;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -69,10 +69,10 @@ fn folder(found: [Option<String>; 2], label: &str) -> Vec<String> {
 }
 
 /// A file in `dir`, unless a link leads outside `within`.
-fn read(dir: &Path, name: &str, within: &Path) -> Option<String> {
+fn read(dir: &Path, name: &str, within: &Path, roots: &ProjectRoots) -> Option<String> {
     let path = dir.join(name).canonicalize().ok()?;
     let meta = path.metadata().ok()?;
-    if !path.starts_with(within) || !meta.is_file() {
+    if !path.starts_with(within) || !roots.allows(&path) || !meta.is_file() {
         return None;
     }
     if meta.len() > READ_LIMIT {
@@ -98,27 +98,31 @@ fn parents(project: &Path, home: &Path) -> Vec<PathBuf> {
 }
 
 fn parent_docs(project: &Path, home: &Path) -> Vec<String> {
+    let roots = ProjectRoots::default();
     parents(project, home)
         .iter()
         .flat_map(|dir| {
             let label = format!("~/{}/", dir.strip_prefix(home).unwrap_or(dir).display());
-            folder(NAMES.map(|n| read(dir, n, home)), &label)
+            folder(NAMES.map(|n| read(dir, n, home, &roots)), &label)
         })
         .collect()
 }
 
 /// The files with something written by hand, outermost folder first.
-async fn written(repo: &Path, login: &str) -> Vec<String> {
+async fn written(repo: &Path, login: &str, roots: &ProjectRoots) -> Vec<String> {
     let Ok(repo) = repo.canonicalize() else {
         return Vec::new();
     };
+    if !roots.allows(&repo) {
+        return Vec::new();
+    }
     let mut files = Vec::new();
     if login == LOCAL
         && let Some(home) = std::env::var_os("HOME").and_then(|h| Path::new(&h).canonicalize().ok())
     {
         files = parent_docs(&repo, &home);
     }
-    let mut found = NAMES.map(|name| read(&repo, name, &repo));
+    let mut found = NAMES.map(|name| read(&repo, name, &repo, roots));
     // Tracked, but not in the checkout just now.
     if found.iter().any(Option::is_none)
         && let Ok(base) = runner::base_revision(&repo, Path::new("")).await
@@ -145,7 +149,7 @@ pub(crate) async fn waiting(app: &App, project: Uuid, login: &str) -> sqlx::Resu
     .fetch_optional(&app.db)
     .await?;
     Ok(match path {
-        Some(path) => written(path.as_ref(), login).await,
+        Some(path) => written(path.as_ref(), login, &ProjectRoots::of(app, login).await?).await,
         None => Vec::new(),
     })
 }
@@ -197,7 +201,7 @@ mod tests {
             std::fs::write(home.join(path), text).unwrap();
         }
         std::os::unix::fs::symlink("../private", project.join("AGENTS.md")).unwrap();
-        assert!(read(&project, "AGENTS.md", &project).is_none());
+        assert!(read(&project, "AGENTS.md", &project, &ProjectRoots::default()).is_none());
         assert_eq!(parent_docs(&project, &home), ["~/work/CLAUDE.md"]);
         assert!(parents(Path::new("/srv/app"), &home).is_empty());
     }

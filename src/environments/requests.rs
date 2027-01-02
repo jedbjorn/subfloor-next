@@ -1,10 +1,10 @@
 //! A project admin can ask for one additional dev target. An owner offer
 //! creates an inactive project environment with the requested requirements.
-use super::{Actor, Tx, attach, lock_admin, validate_request};
+use super::{Actor, Tx, attach, lock_admin, settings::configure_packs, validate_request};
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
-    bad, conflict, denied, runner,
+    bad, conflict, denied,
 };
 use axum::{
     Json,
@@ -80,7 +80,10 @@ pub(super) async fn edit(
     let admins = apply(&mut tx, pid, &login, edit.revision, edit.action, &edit.note).await?;
     tx.commit().await?;
     for admin in admins {
-        app.private_changed(&admin);
+        app.private_changed_in(
+            &admin,
+            crate::changes::What::project(pid).on(crate::changes::About::Machines),
+        );
     }
     Ok(Json(json!({"ok":true})))
 }
@@ -118,9 +121,7 @@ pub(super) async fn apply(
             mut packs,
         } => {
             validate_request(&kind, &platform)?;
-            packs.sort();
-            packs.dedup();
-            runner::dev::validate_packs(&packs, &platform)?;
+            configure_packs(&mut packs, &[], &platform)?;
             sqlx::query(
                 "INSERT INTO machine_requests(project_id,requester,kind,platform,packs,note,status,requested_at)
                  VALUES($1,$2,$3,$4,$5,$6,'pending',statement_timestamp())

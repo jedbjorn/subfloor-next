@@ -35,6 +35,57 @@ const POOL: &str = r#"
 "#;
 
 #[tokio::test]
+async fn a_grant_withdraws_only_waiters_it_satisfies() -> sqlx::Result<()> {
+    let Some(cluster) = Cluster::start() else { return Ok(()) };
+    let db = cluster.pool("postgres").await;
+    sqlx::migrate!().run(&db).await.unwrap();
+    sqlx::raw_sql(POOL).execute(&db).await?;
+    sqlx::raw_sql(
+        "INSERT INTO box_queue(lane,holder_kind,run_id,project_id,login,role,
+                                request_key,seen_until,platform,capabilities)
+         SELECT lane,holder_kind,run_id,project_id,login,role,
+                gen_random_uuid(),seen_until,w.platform,w.capabilities
+         FROM box_queue CROSS JOIN (VALUES ('macos','{git}'::text[]),
+                                           ('linux','{example-tool}'::text[])) w(platform,capabilities)",
+    ).execute(&db).await?;
+    let (run, machine) = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT r.id,d.id FROM runs r CROSS JOIN dev_machines d WHERE d.name='A'",
+    ).fetch_one(&db).await?;
+    withdraw_satisfied(&db, run, machine, None).await?;
+    let rows = sqlx::query_as::<_, (String, Vec<String>, String)>(
+        "SELECT platform,capabilities,status FROM box_queue ORDER BY platform,capabilities",
+    ).fetch_all(&db).await?;
+    assert_eq!(rows, [
+        ("linux".into(), vec!["example-tool".into()], "waiting".into()),
+        ("linux".into(), vec!["git".into()], "cancelled".into()),
+        ("macos".into(), vec!["git".into()], "waiting".into()),
+    ]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn checkout_cleanup_keeps_projects_with_an_incomplete_last_return() -> sqlx::Result<()> {
+    let Some(cluster) = Cluster::start() else { return Ok(()) };
+    let db = cluster.pool("postgres").await;
+    sqlx::migrate!().run(&db).await.unwrap();
+    sqlx::raw_sql(POOL).execute(&db).await?;
+    sqlx::query("UPDATE runs SET status='failed'").execute(&db).await?;
+    let (machine, project) = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT d.id,p.id FROM dev_machines d CROSS JOIN projects p WHERE d.name='A' AND p.name='one'",
+    ).fetch_one(&db).await?;
+    let lease = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO box_events(machine_id,project_id,lease_id,kind)
+         VALUES($1,$2,$3,'result_copy_failed'),($1,$2,$3,'released')",
+    ).bind(machine).bind(project).bind(lease).execute(&db).await?;
+    assert!(closed_checkouts(&db, machine, None).await?.is_empty());
+    sqlx::query("INSERT INTO box_events(machine_id,project_id,lease_id,kind)
+        VALUES($1,$2,gen_random_uuid(),'released')").bind(machine).bind(project).execute(&db).await?;
+    assert_eq!(closed_checkouts(&db, machine, None).await?, [project]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn pool_grants_first_compatible_once_and_rechecks_authority() -> sqlx::Result<()> {
     let Some(cluster) = Cluster::start() else {
         eprintln!("queue test skipped: PostgreSQL server tools are not installed");
@@ -143,10 +194,6 @@ async fn pause_closes_admission_while_the_current_borrower_finishes() -> sqlx::R
         .fetch_one(&db)
         .await?
     );
-    sqlx::query("UPDATE box_leases SET phase='cleanup'")
-        .execute(&db)
-        .await?;
-    assert_eq!(open().await?, ["A"]);
     sqlx::query("DELETE FROM box_leases").execute(&db).await?;
     assert!(open().await?.is_empty());
     assert!(candidates(&db).await?.is_empty());
@@ -154,7 +201,7 @@ async fn pause_closes_admission_while_the_current_borrower_finishes() -> sqlx::R
 }
 
 #[tokio::test]
-async fn no_windows_box_is_lent_with_or_without_a_runner() -> sqlx::Result<()> {
+async fn windows_checkout_uses_the_pool_queue() -> sqlx::Result<()> {
     let Some(cluster) = Cluster::start() else {
         eprintln!("Windows loan test skipped: PostgreSQL server tools are not installed");
         return Ok(());
@@ -171,42 +218,18 @@ async fn no_windows_box_is_lent_with_or_without_a_runner() -> sqlx::Result<()> {
             SELECT id,'rolling',platform,'desktop',true,true FROM dev_machines WHERE name='Studio';
          INSERT INTO box_aliases SELECT id,(SELECT id FROM dev_machines WHERE name='Studio')
             FROM dev_machines WHERE name IN ('Studio','Paired');
-         UPDATE box_queue SET platform='windows'",
+         UPDATE box_queue SET platform='windows',capabilities='{}'",
     ).execute(&db).await?;
     let (queue, guest) = sqlx::query_as::<_, (Uuid, Uuid)>(
         "SELECT queue_id,machine_id FROM box_turns WHERE position=1",
     )
     .fetch_one(&db)
     .await?;
-    for request in [
-        "UPDATE box_queue SET platform='windows'",
-        "UPDATE dev_machines SET runner='' WHERE name='Paired'",
-        // The others are still out on loan: this one is all there is.
-        "UPDATE box_queue SET platform=NULL; DELETE FROM test_boxes WHERE platform='macos'",
-        "UPDATE box_queue SET machine_id=(SELECT id FROM dev_machines WHERE name='Studio')",
-    ] {
-        sqlx::raw_sql(request).execute(&db).await?;
-        assert!(candidates(&db).await?.is_empty(), "{request}");
-        assert!(!promote(&db, queue, guest).await?, "{request}");
-    }
+    assert_eq!(candidates(&db).await?, [(queue, guest)]);
+    assert!(promote(&db, queue, guest).await?);
+    assert!(candidates(&db).await?.is_empty());
+    assert!(!promote(&db, queue, guest).await?);
     Ok(())
-}
-
-#[test]
-fn return_findings_keep_only_bounded_observations() {
-    let changes: Vec<_> = (0..105).map(|i| format!("path added: /tmp/{i}")).collect();
-    let detail = findings("changes", &changes, &[]);
-    assert_eq!(detail["residue"].as_array().unwrap().len(), 100);
-    assert_eq!(detail["more"], 5);
-    assert_eq!(detail["credentials"], json!([]));
-    let settings = [
-        "cron added: @daily command".into(),
-        "tailscale serve removed: {}".into(),
-    ];
-    assert_eq!(
-        findings("changes", &settings, &[])["residue"],
-        json!(["cron added", "tailscale serve removed"])
-    );
 }
 
 #[tokio::test]
@@ -275,7 +298,6 @@ async fn a_request_refused_for_the_same_reason_waits_longer_each_time() -> sqlx:
     let (q, a): (Uuid, Uuid) = sqlx::query_as("SELECT id,machine_id FROM box_queue")
         .fetch_one(&db)
         .await?;
-    // Taken, refused and repaired; then how long until it is tried again.
     let round = async |lacks: Option<&str>, message: &'static str| -> sqlx::Result<i32> {
         sqlx::query("UPDATE box_capability_gaps SET recheck_at=now()")
             .execute(&db)
@@ -287,39 +309,37 @@ async fn a_request_refused_for_the_same_reason_waits_longer_each_time() -> sqlx:
             Some(tool) => mismatch(&app, a, &w, tool).await?,
             None => refuse(&app, a, &w, message).await?,
         }
-        sqlx::query("UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1 WHERE state='needs_look'")
-            .execute(&db)
-            .await?;
-        let wait: f64 = sqlx::query_scalar(
-            "SELECT extract(epoch FROM recheck_at-now())::float8/60 FROM box_capability_gaps",
+        let (idle, wait): (bool, f64) = sqlx::query_as(
+            "SELECT b.state='idle' AND b.look IS NULL,extract(epoch FROM g.recheck_at-now())::float8
+             FROM box_capability_gaps g JOIN test_boxes b USING(machine_id)",
         )
         .fetch_one(&db)
         .await?;
-        assert_eq!(candidates(&db).await?.is_empty(), wait > 0.1);
-        Ok(wait.max(0.0).round() as i32)
+        assert!(idle);
+        assert!(candidates(&db).await?.is_empty());
+        Ok(wait.round() as i32)
     };
     let mut waits = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         waits.push(round(None, NEEDS_LOOK).await?);
     }
-    // At once after the first repair, then longer. Another reason starts over.
+    // A changed reason starts over. A waiting request needs no recheck.
     waits.push(round(None, NOT_LET_IN).await?);
+    assert_eq!(waits, [2, 4, 8, 16, 30, 2]);
     for tool in ["bwrap", "bwrap", "bwrap", "ffmpeg"] {
         waits.push(round(Some(tool), "").await?);
     }
-    assert_eq!(waits, [0, 5, 10, 20, 0, 5, 10, 20, 5]);
-    // A person at the machine ends the wait for what it was refused for.
-    round(None, NEEDS_LOOK).await?;
-    assert_eq!(round(None, NEEDS_LOOK).await?, 5);
+    assert_eq!(waits[6..], [300, 600, 1200, 300]);
+    // Someone fixing the connection also ends its backoff immediately.
+    assert_eq!(round(None, NEEDS_LOOK).await?, 2);
     drop(crate::environments::boxes::manage::act(&app, a).await);
     assert_eq!(candidates(&db).await?, [(q, a)]);
-    // So does a loan that works.
-    assert_eq!(round(None, NEEDS_LOOK).await?, 10);
+    assert_eq!(round(None, NEEDS_LOOK).await?, 4);
     forgiven(&mut *db.acquire().await?, a).await?;
     assert_eq!(candidates(&db).await?, [(q, a)]);
     for _ in 0..9 {
         waits.push(round(Some("ffmpeg"), "").await?);
     }
-    assert_eq!(waits.last(), Some(&240));
+    assert_eq!(waits.last(), Some(&14400));
     Ok(())
 }

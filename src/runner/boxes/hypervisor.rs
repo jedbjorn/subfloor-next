@@ -73,6 +73,7 @@ impl Owned {
     pub fn fresh(generation: u32) -> Self {
         Self(Snapshot(format!("sf-fresh-{}", generation.max(1))))
     }
+    #[cfg(test)]
     pub fn ready(project: Uuid, generation: u32) -> Self {
         let id = project.simple().to_string();
         Self(Snapshot(format!(
@@ -196,6 +197,7 @@ pub trait Hypervisor {
         domain: &Domain,
         snapshot: &Snapshot,
     ) -> impl Future<Output = Outcome<()>> + Send;
+    #[cfg(test)]
     fn delete(&self, domain: &Domain, name: &Owned) -> impl Future<Output = Outcome<()>> + Send;
 }
 
@@ -205,11 +207,166 @@ pub enum Provider {
 }
 
 impl Provider {
+    pub(crate) async fn capture(&self, domain: &Domain) -> Outcome<Vec<u8>> {
+        const MAX: usize = 16 * 1024 * 1024;
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+        let Self::LibvirtLocal(provider) = self;
+        let Ok(dir) = tempfile::tempdir() else { return Outcome::Refused; };
+        let file = dir.path().join("screen");
+        let Some(path) = file.to_str() else { return Outcome::Refused; };
+        match provider.call(Op::Capture(domain, path)).await {
+            Outcome::Done(_) => {}
+            Outcome::Refused => return Outcome::Refused,
+            Outcome::Unknown => return Outcome::Unknown,
+        }
+        let Ok(file) = tokio::fs::File::open(&file).await else { return Outcome::Refused; };
+        let mut bytes = Vec::new();
+        if file.take(MAX as u64 + 1).read_to_end(&mut bytes).await.is_err() || bytes.len() > MAX {
+            return Outcome::Refused;
+        }
+        if bytes.starts_with(PNG) {
+            return Outcome::Done(bytes);
+        }
+        // QEMU may return a PPM image. Decode just that format and emit PNG.
+        if !bytes.starts_with(b"P6\n") {
+            return Outcome::Refused;
+        }
+        let mut cmd = process::command(std::path::Path::new("/usr/bin/ffmpeg"), dir.path());
+        cmd.args(["-nostdin", "-v", "error", "-max_pixels", "16777216", "-f", "image2pipe", "-c:v", "ppm", "-i", "pipe:0",
+            "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"]);
+        match timeout(Duration::from_secs(8), process::execute(&mut cmd, &bytes, |pipe| process::capture(pipe, MAX))).await {
+            Ok(Ok((status, png, _))) if status.success() && !png.truncated && png.bytes.starts_with(PNG) => Outcome::Done(png.bytes),
+            _ => Outcome::Refused,
+        }
+    }
+
     /// The provider for a box's hypervisor record: this server's own
     /// libvirt, or nothing yet for any other host.
     pub fn for_box(hypervisor: Uuid) -> Option<Self> {
         (hypervisor == crate::environments::HERE).then(|| Self::LibvirtLocal(LibvirtLocal::new()))
     }
+}
+
+impl Provider {
+    pub(crate) async fn current_snapshot(&self, domain: &Domain) -> Outcome<Snapshot> {
+        let Self::LibvirtLocal(provider) = self;
+        match provider.call(Op::Current(domain)).await {
+            Outcome::Done(name) => Snapshot::parse(name.trim()).map_or(Outcome::Refused, Outcome::Done),
+            Outcome::Refused => Outcome::Refused,
+            Outcome::Unknown => Outcome::Unknown,
+        }
+    }
+
+    pub(crate) async fn allocated(&self, domain: &Domain) -> Outcome<u64> {
+        let Self::LibvirtLocal(provider) = self;
+        match provider.call(Op::Disk(domain)).await {
+            Outcome::Done(rows) => disk_allocation(&rows).map_or(Outcome::Refused, Outcome::Done),
+            Outcome::Refused => Outcome::Refused,
+            Outcome::Unknown => Outcome::Unknown,
+        }
+    }
+
+    /// Mapped data bytes in the snapshot's disk view, including blocks shared
+    /// with other snapshots. The hypervisor does not promise reclaimable bytes.
+    pub(crate) async fn snapshot_bytes(&self, domain: &Domain, snapshot: &Snapshot) -> Option<u64> {
+        let Self::LibvirtLocal(provider) = self;
+        let Outcome::Done(xml) = provider.call(Op::Facts(domain)).await else {
+            return None;
+        };
+        let disks = element(&xml, "devices")?;
+        let mut bytes = None::<u64>;
+        for disk in disks.split("<disk ").skip(1) {
+            let disk = disk.split_once("</disk>")?.0;
+            let opening = disk.split_once('>')?.0;
+            if attr(opening, "device") != Some("disk") {
+                continue;
+            }
+            if attr(opening, "type") != Some("file")
+                || attr(disk.split_once("<driver ")?.1.split_once('>')?.0, "type") != Some("qcow2")
+            {
+                return None;
+            }
+            let file = attr(disk.split_once("<source ")?.1.split_once('>')?.0, "file")?;
+            let path = std::path::Path::new(file);
+            if !path.is_absolute() || file.contains('&') {
+                return None;
+            }
+            let part = timeout(Duration::from_secs(8), mapped_snapshot(path, snapshot)).await.ok()??;
+            bytes = Some(bytes.unwrap_or_default().checked_add(part)?);
+        }
+        bytes
+    }
+
+    pub(crate) async fn delete_listed(&self, domain: &Domain, snapshot: &Snapshot) -> Outcome<Result<(), String>> {
+        match self {
+            Self::LibvirtLocal(provider) => {
+                let mut detail = String::new();
+                let result = provider.call_diagnostic(Op::Delete(domain, snapshot), &mut detail).await;
+                Outcome::Done(match result {
+                    Outcome::Done(_) => Ok(()),
+                    Outcome::Refused if !detail.is_empty() => Err(detail),
+                    _ => Err("The hypervisor did not confirm the deletion.".into()),
+                })
+            }
+        }
+    }
+}
+
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let value = tag.split_once(&format!("{name}="))?.1;
+    let quote = value.chars().next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    value[1..].split_once(quote).map(|(value, _)| value)
+}
+
+async fn mapped_snapshot(file: &std::path::Path, snapshot: &Snapshot) -> Option<u64> {
+    use std::path::Path;
+    let dir = tempfile::Builder::new().prefix("sf-snapshot-").tempdir_in("/tmp").ok()?;
+    let socket = dir.path().join("disk");
+    let mut server = process::command(Path::new("/usr/bin/qemu-nbd"), Path::new("/"));
+    let mut child = server
+        .args(["--read-only", "--persistent", "--format=qcow2", "--socket"])
+        .arg(&socket)
+        .arg(format!("--load-snapshot=snapshot.name={}", snapshot.as_str()))
+        .arg("--")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    while !socket.exists() {
+        if child.try_wait().ok()?.is_some() {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let mut map = process::command(Path::new("/usr/bin/qemu-img"), Path::new("/"));
+    map.args(["map", "--output=json"]).arg(format!("nbd+unix:///?socket={}", socket.display()));
+    let (status, out, _) = process::execute(&mut map, &[], |pipe| process::capture(pipe, 2 * 1024 * 1024))
+        .await.ok()?;
+    if !status.success() || out.truncated {
+        return None;
+    }
+    let ranges: Vec<serde_json::Value> = serde_json::from_slice(&out.bytes).ok()?;
+    ranges.iter().filter(|range| range["data"] == true)
+        .try_fold(0_u64, |total, range| total.checked_add(range["length"].as_u64()?))
+}
+
+fn disk_allocation(rows: &str) -> Option<u64> {
+    let mut disks = rows.lines().filter_map(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields.as_slice() {
+            [_, capacity, allocated, _] if capacity.parse::<u64>().is_ok() => {
+                allocated.parse::<u64>().ok()
+            }
+            _ => None,
+        }
+    });
+    let first = disks.next()?;
+    disks.try_fold(first, u64::checked_add)
 }
 
 macro_rules! dispatch {
@@ -251,6 +408,7 @@ impl Hypervisor for Provider {
     async fn revert(&self, domain: &Domain, snapshot: &Snapshot) -> Outcome<()> {
         dispatch!(self, p => p.revert(domain, snapshot))
     }
+    #[cfg(test)]
     async fn delete(&self, domain: &Domain, name: &Owned) -> Outcome<()> {
         dispatch!(self, p => p.delete(domain, name))
     }
@@ -284,14 +442,17 @@ enum Op<'a> {
     Domains,
     State(&'a Domain),
     Facts(&'a Domain),
+    Disk(&'a Domain),
     Start(&'a Domain),
     Shutdown(&'a Domain),
     Destroy(&'a Domain),
     Snapshots(&'a Domain),
+    Current(&'a Domain),
     Info(&'a Domain, &'a Snapshot),
     Create(&'a Domain, &'a Owned),
     Revert(&'a Domain, &'a Snapshot),
-    Delete(&'a Domain, &'a Owned),
+    Delete(&'a Domain, &'a Snapshot),
+    Capture(&'a Domain, &'a str),
 }
 
 impl Op<'_> {
@@ -302,10 +463,13 @@ impl Op<'_> {
             Op::Domains => vec!["list", "--all", "--name"],
             Op::State(d) => vec!["domstate", "--domain", d.as_str()],
             Op::Facts(d) => vec!["dumpxml", "--domain", d.as_str()],
+            Op::Disk(d) => vec!["domblkinfo", "--domain", d.as_str(), "--all"],
+            Op::Capture(d, path) => vec!["screenshot", "--domain", d.as_str(), "--file", path],
             Op::Start(d) => vec!["start", "--domain", d.as_str()],
             Op::Shutdown(d) => vec!["shutdown", "--domain", d.as_str()],
             Op::Destroy(d) => vec!["destroy", "--domain", d.as_str()],
             Op::Snapshots(d) => vec!["snapshot-list", "--domain", d.as_str(), "--name"],
+            Op::Current(d) => vec!["snapshot-current", "--domain", d.as_str(), "--name"],
             Op::Info(d, s) => vec![
                 "snapshot-dumpxml",
                 "--domain",
@@ -342,7 +506,7 @@ impl Op<'_> {
     fn changes(&self) -> bool {
         !matches!(
             self,
-            Op::Domains | Op::State(_) | Op::Facts(_) | Op::Snapshots(_) | Op::Info(..)
+            Op::Domains | Op::State(_) | Op::Facts(_) | Op::Snapshots(_) | Op::Current(_) | Op::Info(..) | Op::Capture(..)
         )
     }
 }
@@ -389,6 +553,10 @@ impl LibvirtLocal {
     }
 
     async fn call(&self, op: Op<'_>) -> Outcome<String> {
+        self.call_diagnostic(op, &mut String::new()).await
+    }
+
+    async fn call_diagnostic(&self, op: Op<'_>, detail: &mut String) -> Outcome<String> {
         let limit = if op.changes() {
             self.limits.change
         } else {
@@ -436,8 +604,8 @@ impl LibvirtLocal {
                 Err(_) => Outcome::Refused,
             },
             Outcome::Refused => {
-                // Server log only; never shown to a browser or an agent.
-                eprintln!("virsh refused an operation: {}", first_line(&stderr));
+                *detail = crate::vault::detect::box_output(&first_line(&stderr));
+                eprintln!("virsh refused an operation: {detail}");
                 Outcome::Refused
             }
             Outcome::Unknown => Outcome::Unknown,
@@ -626,8 +794,9 @@ impl Hypervisor for LibvirtLocal {
         self.unit(Op::Revert(domain, snapshot)).await
     }
 
+    #[cfg(test)]
     async fn delete(&self, domain: &Domain, name: &Owned) -> Outcome<()> {
-        self.unit(Op::Delete(domain, name)).await
+        self.unit(Op::Delete(domain, name.snapshot())).await
     }
 }
 

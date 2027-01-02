@@ -285,6 +285,80 @@ def exercise(h, project):
     release("cx")
     print("✓ Cancelling the work stopped its running step and queued nothing more", flush=True)
 
+    # Stopped host steps keep the same work reference and candidate on retry.
+    sql("""CREATE FUNCTION example_step_failure() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'example saved evidence failed'; END $$;
+           CREATE TRIGGER example_step_failure BEFORE UPDATE ON runs FOR EACH ROW
+           WHEN (NEW.progress='Recording dev evidence') EXECUTE FUNCTION example_step_failure()""")
+    failed = wait(build("Fix the example totals"), "blocked", timeout=60)
+    cancelled = wait(build("Fix other example totals"), "blocked", timeout=60)
+    h.cli("cancel", cancelled["id"])
+    wait(cancelled, "cancelled")
+    sql("DROP TRIGGER example_step_failure ON runs; DROP FUNCTION example_step_failure()")
+    h.cli("resume", failed["id"])
+    done = wait(failed, "verified", timeout=60)
+    assert done["worktree"] == failed["worktree"] and done["id"] == failed["id"]
+    assert usage(done) == "lead,review" and "calculator.py" in done["diff"]
+
+    # One open DEV seat must not make one sprint's completion depend on
+    # another sprint releasing that seat.
+    sql(f"UPDATE project_seats SET state='closed' WHERE project_id='{pid}' AND role='DEV' AND lane=2")
+    try:
+        waiting = request(runs, {"kind": "sprint", "prompt": "Example totals HOLD:example-seat",
+                                 "planner": None, "selection": codex, "reviewer": claude})
+        started("example-seat", where=codex_holds)
+        example = request(runs, {"kind": "sprint", "prompt": "Example independent totals",
+                                 "planner": None, "selection": codex, "reviewer": claude})
+        wait(example, "verified", timeout=60)
+        assert current(waiting)["status"] == "running"
+        release("example-seat")
+        wait(waiting, "verified", timeout=60)
+    finally:
+        sql(f"UPDATE project_seats SET state='open' WHERE project_id='{pid}' AND role='DEV' AND lane=2")
+
+    # An idle model reports the wait and keeps its turn when asked.
+    patience = h.state.parent / "example-stall-wait"
+    patience.write_text("6")
+    waiting = build("Fix the example totals HOLD:example-idle")
+    started("example-idle", where=codex_holds)
+    card = until(lambda: next((row for row in request("check-in").get("standstills", [])
+                                if row["kind"] == "chat_stall"), None),
+                 "example model stall in Check in", timeout=20)
+    assert card["buttons"]["go"] == "Keep waiting"
+    request(f"standstills/{card['id']}/answer", {"choice": "go"})
+    time.sleep(7)
+    assert current(waiting)["status"] == "running" and alive("example-idle")
+    assert not any(row["kind"] == "chat_stall" for row in request("check-in").get("standstills", []))
+    sql(f"UPDATE standstills SET answered_at=now()-interval '31 minutes' WHERE id='{card['id']}'")
+    next_card = until(lambda: next((row for row in request("check-in").get("standstills", [])
+                                     if row["kind"] == "chat_stall"), None),
+                      "the quiet turn after the extra wait", timeout=20)
+    assert next_card["id"] != card["id"] and next_card["buttons"]["go"] == "Keep waiting"
+    h.stop()
+    patience.unlink()
+    h.launch()
+    started("example-idle", n=2, where=codex_holds)
+    request(f"standstills/{next_card['id']}/answer", {"choice": "stop"}, status=409)
+    release("example-idle")
+    wait(waiting, "verified", timeout=60)
+
+    patience.write_text("3")
+    quiet = sprint("Fix example totals HOLD:example-quiet-sprint", planner=None, max_units=1)
+    started("example-quiet-sprint", where=codex_holds)
+    def quiet_card(kind):
+        return next((row for row in request("check-in").get("standstills", [])
+                     if row["kind"] == kind and row["href"].endswith(quiet["id"])), None)
+    stop = until(lambda: quiet_card("chat_stall"), "the quiet sprint step", timeout=20)
+    request(f"standstills/{stop['id']}/answer", {"choice": "stop"})
+    blocked = wait(quiet, "blocked")
+    assert not blocked["cancel_requested"] and steps(quiet) == "develop:cancelled:0"
+    retry = until(lambda: quiet_card("host_failure"), "the stopped sprint step", timeout=20)
+    assert retry["buttons"]["go"] == "Try again"
+    patience.unlink()
+    release("example-quiet-sprint")
+    request(f"standstills/{retry['id']}/answer", {"choice": "go"})
+    wait(quiet, "verified", timeout=60)
+
     # 8. A record from before steps (no child runs, no work items) opens as before.
     legacy = current(work)
     sql(f"DELETE FROM runs WHERE parent_run='{work['id']}'; DELETE FROM work_items WHERE run_id='{work['id']}'")

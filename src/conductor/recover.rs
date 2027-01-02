@@ -22,14 +22,14 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     let mut tx = app.db.begin().await?;
     // Work that was running as one turn before this version has no steps to
     // resume: it ends as an interrupted turn did.
-    sqlx::query(
+    let interrupted: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE runs e SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
             interrupted=true,finished_at=now(),
             progress='The host stopped during this turn. Inspect the worktree before retrying.'
          WHERE e.conducted AND e.status='running'
-           AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id)",
+           AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id) RETURNING id",
     )
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
     // Keep only messages that never reached dispatch. IDs are local to
     // their run. A second turn can legitimately use the same retry key.
@@ -40,7 +40,8 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query(
-        "UPDATE runs SET input_open=false,progress=$1
+        "UPDATE runs SET input_open=false,commands_open=false,progress=$1,
+            box_waits='{}',machine_wait_since=NULL
          WHERE conducted AND status='running' AND NOT cancel_requested",
     )
     .bind(RESTARTED)
@@ -56,25 +57,33 @@ pub(crate) async fn recover(app: &App) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     // A step that keeps taking the server down ends the work with it.
-    sqlx::query(
+    let stopped: Vec<Uuid> = sqlx::query_scalar(
         "WITH cut AS (
             SELECT x.id,x.parent_run,a.* FROM runs x,after_restart(x.crashes,x.started_at,x.cancel_requested) a
             WHERE x.parent_run IS NOT NULL AND x.status='running' AND NOT x.cancel_requested
          ), work AS (
-            UPDATE runs SET status='blocked',finished_at=now(),interrupted=true,progress=$2
-            WHERE id IN (SELECT parent_run FROM cut WHERE verdict='stopped') AND status IN ('queued','running')
-         )
+            UPDATE runs e SET status='blocked',finished_at=now(),interrupted=true,
+               progress=CASE WHEN e.id IN (SELECT parent_run FROM cut WHERE verdict='stopped') THEN $2 ELSE $3 END
+            WHERE NOT e.cancel_requested AND e.status IN ('queued','running')
+              AND (e.id IN (SELECT parent_run FROM cut WHERE verdict='stopped')
+                OR EXISTS(SELECT FROM runs s WHERE s.parent_run=e.id AND s.status='running' AND s.cancel_requested))
+            RETURNING id
+         ), steps AS (
          UPDATE runs r SET crashes=cut.crashes,restarts=restarts+1,held=NULL,
             status=CASE cut.verdict WHEN 'stopped' THEN 'blocked' ELSE 'queued' END,
             finished_at=CASE cut.verdict WHEN 'stopped' THEN now() END,
             interrupted=cut.verdict='stopped' OR interrupted,
             progress=CASE cut.verdict WHEN 'stopped' THEN $2 ELSE $1 END
-         FROM cut WHERE cut.id=r.id",
+         FROM cut WHERE cut.id=r.id RETURNING r.id) SELECT id FROM work",
     )
     .bind(RESTARTED)
     .bind(STOPPED)
-    .execute(&mut *tx)
+    .bind(super::STEP_STOPPED)
+    .fetch_all(&mut *tx)
     .await?;
+    for run in interrupted.into_iter().chain(stopped) {
+        super::stopped_card(&mut tx, run).await?;
+    }
     // A cancel that never reached its step ends here, with its envelope.
     sqlx::query(
         "UPDATE runs SET status='cancelled',progress='Cancelled',finished_at=now(),interrupted=true

@@ -13,7 +13,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   const command = 'sprint. feature 42. go'
   const posts = []
   let muted = false
-  await page.routeWebSocket('**/api/events', socket => {
+  await page.routeWebSocket(/\/api\/events(?:\?|$)/, socket => {
     const host = socket.connectToServer()
     host.onMessage(data => { if (!muted) socket.send(data) })
   })
@@ -78,6 +78,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   for (const [text, note] of [['/sprint #4', /PLN writes them first/], ['/sprint #7', /Not shipped yet: #1 /]]) {
     await prompt.fill(text)
     await preview.getByText(note).waitFor()
+    await page.locator('#sprint-preview[aria-busy=false]').waitFor()
     assert(!await send.isDisabled())
     const name = 'sprint-go-note-' + text.at(-1)
     await fits(1366, 850)
@@ -98,7 +99,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   const fresh = (await state()).projects.find(p => p.id === other)
   await post('projects/' + other, { ...fresh, mode: 'small' })
   await page.reload()
-  await blocked('/sprint #1', /Save a verification/)
+  await blocked('/sprint #1', /Set up a saved check/)
   await page.goto(chat)
   await button('Ask another role').click()
   await page.getByLabel(/^Your question/).fill(command)
@@ -185,18 +186,29 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   await post('preferences', { ...preferences, theme: 'Light' })
   await fits(390, 844)
   await page.goto(draft)
-  await prompt.fill('/sprint #8')
-  await preview.waitFor()
-  await fits(320, 640)
-  await shot('sprint-go-small')
-  await fits(390, 844)
-  await shot('sprint-go-phone')
   await prompt.fill('/sprint #7')
   await preview.getByText(/Not shipped yet/).waitFor()
   await shot('sprint-go-note-7-phone-light')
-  await prompt.fill('/sprint #8')
-  await preview.getByText(/Feature #8/).waitFor()
-  await send.click()
+  const criteria = Promise.withResolvers()
+  await page.route(url => url.pathname === '/api/projects/' + project + '/plan' &&
+    url.searchParams.get('item') === held && url.searchParams.get('details') === 'true', async route => {
+    await criteria.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await prompt.fill('/sprint #8')
+    await preview.getByText(/Feature #8/).waitFor()
+    await fits(320, 640)
+    await shot('sprint-go-small')
+    await fits(390, 844)
+    await shot('sprint-go-phone')
+    assert.equal(await preview.getAttribute('aria-busy'), 'true')
+    assert(await send.isDisabled())
+    await prompt.press('Enter')
+    assert.equal(posts.length, 3)
+  } finally {
+    criteria.resolve()
+  }
   await button('Steer DEV').waitFor({ timeout: 15000 })
   assert.equal(posts.length, 4)
   assert.equal(posts.at(-1).feature_id, held)

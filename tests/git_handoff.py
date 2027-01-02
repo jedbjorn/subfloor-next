@@ -39,6 +39,16 @@ def snapshot(root):
     return result
 
 
+def assert_unchanged(root, before):
+    after = snapshot(root)
+    changed = {str(path): [name for name, old, new in zip(
+        ("inode", "ctime", "mode", "content"), before[path], after[path]) if old != new]
+        for path in sorted(before.keys() & after.keys()) if before[path] != after[path]}
+    added = sorted(map(str, after.keys() - before.keys()))
+    removed = sorted(map(str, before.keys() - after.keys()))
+    assert not (changed or added or removed), {"changed": changed, "added": added, "removed": removed}
+
+
 def exercise(h, project):
     request, sql = h.request, h.sql
     repo = h.repo
@@ -160,7 +170,7 @@ def exercise(h, project):
     for no in [direct, turn("REV_STALL", "blocked"), turn("REV_FAIL", "failed"),
                turn("REV_REJECT", "blocked", repairs=0)]:
         assert not no["git_handoff"]
-        assert request(url(no), status=404) == {"error": "Not found"}
+        assert request(url(no), status=404) == {"error": "This item is not available. It may have been removed, or your access changed."}
     print("✓ Only introduced objects, create-only private CLI, member isolation and no export without approval", flush=True)
 
     # Read a packed SHA-256 base from a path with spaces and a colon. An
@@ -334,7 +344,7 @@ def exercise(h, project):
                     h.launch()
                     assert request(url(reviewed), raw=True)[1] == bundle
                 else:
-                    assert pending.result() == {"error": "Not found"}
+                    assert pending.result() == {"error": "This item is not available. It may have been removed, or your access changed."}
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     assert (snapshot(repo), snapshot(work)) == before

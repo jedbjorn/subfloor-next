@@ -34,7 +34,7 @@ WITH work AS (
     JOIN dev_machines m ON m.kind<>'local' AND m.platform=r.platform
     JOIN machine_maintenance s ON s.machine_id=m.id
     LEFT JOIN totals t ON t.machine_id=m.id
-    WHERE r.status='pending' AND NOT EXISTS (SELECT FROM pooled_machines b WHERE b.id=m.id)
+    WHERE r.status='pending' AND m.forgotten_at IS NULL AND NOT EXISTS (SELECT FROM pooled_machines b WHERE b.id=m.id)
       AND NOT EXISTS (
         SELECT FROM dev_environments e WHERE e.project_id=r.project_id AND e.machine_id=m.id)
 ), matches AS (
@@ -50,7 +50,7 @@ WITH work AS (
 )
 SELECT jsonb_build_object('as_of',statement_timestamp(),
     'requests',(SELECT coalesce(requests,'[]') FROM pending),'machines',jsonb_agg(
-    to_jsonb(m) || jsonb_build_object('paused',s.paused,'pause_revision',s.pause_revision,
+    (to_jsonb(m) - 'forgotten_at') || jsonb_build_object('paused',s.paused,'pause_revision',s.pause_revision,
         'pooled',EXISTS(SELECT FROM pooled_machines WHERE id=m.id),
         'pause_note',s.pause_note,'inventory',to_jsonb(i),
         'selected',coalesce(t.selected,0),'in_flight',coalesce(t.in_flight,0),
@@ -59,3 +59,4 @@ SELECT jsonb_build_object('as_of',statement_timestamp(),
     ORDER BY m.kind<>'local',lower(m.name)))
 FROM dev_machines m JOIN machine_maintenance s ON s.machine_id=m.id
 JOIN setup_inventory i ON i.id=m.id LEFT JOIN totals t ON t.machine_id=m.id
+WHERE m.forgotten_at IS NULL

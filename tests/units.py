@@ -223,8 +223,7 @@ def exercise(h, project):
 
     # The inspection copy is disposable and read-only to the step. Should
     # anything change it, the host drops the report.
-    # A separate edit to the real checkout stops the next assignment while
-    # retaining the completed investigation against the previous snapshot.
+    # A separate edit to the checkout is included in the eventual candidate.
     scratch=h.state/"runner-scratch"
     corrupt=launch("UNITS_CHAIN UNITS_DELAY_REPORT")
     h.await_input(corrupt,lambda row:row["delivery"].get("active_unit")==2 and any(scratch.rglob("candidate/calculator.py")))
@@ -233,18 +232,19 @@ def exercise(h, project):
     corrupt=wait(corrupt,"blocked")
     assert states(corrupt)==["stopped","pending","pending"] and "Review copy changed" in corrupt["progress"],corrupt
     assert "a - b" in Path(corrupt["worktree"],"calculator.py").read_text()
-    turn=launch("UNITS_CHAIN UNITS_DELAY_REPORT")
+    turn=launch("UNITS_CHAIN UNITS_DELAY_REPORT EXAMPLE_EMPTY_REPORT")
     held=h.await_input(turn,lambda row:row["delivery"].get("active_unit")==2 and any(scratch.rglob("changes.patch")))
     assert not held["input_open"]
     request("runs/"+turn["id"]+"/steer",{**h.update("Do this instead"),"unit":2},status=409)
     private=Path(held["worktree"])
     assert private.parent==h.state/"worktrees"
     (private/"unrelated.txt").write_text("Concurrent edit")
-    changed=wait(turn,"blocked")
-    assert states(changed)==["stopped","pending","pending"] and "Candidate changed" in changed["progress"]
-    assert usage(changed)=="plan,unit2" and not count(changed,"delivery_documents")
+    changed=wait(turn,"verified")
+    assert states(changed)==["done","done","done"] and "unrelated.txt" in changed["diff"]
+    assert usage(changed)=="plan,unit2,unit3,unit1,review,conclusion"
+    assert "No report." in changed["answer"]
     assert (private/"unrelated.txt").read_text()=="Concurrent edit"
-    print("✓ Confined report rejects steering and mutation, concurrent worktree edit stops dispatch",flush=True)
+    print("✓ The report stays confined. An empty report and a checkout edit both let work continue",flush=True)
 
     for action in ("cancel","settings","restart"):
         # Stop in unit two of three, leaving the regression test report pending.

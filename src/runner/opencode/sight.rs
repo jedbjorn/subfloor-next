@@ -19,7 +19,6 @@ type Key = (u64, u64, i64, Vec<String>);
 type Cache = HashMap<(String, String), (Key, Instant, Sight)>;
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
-static SINGLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const TTL: Duration = Duration::from_secs(6 * 3600);
 /// The first answers may come before OpenCode has its list.
@@ -36,7 +35,9 @@ pub(crate) async fn sees(cfg: &Config, login: &str, model: &str) -> Option<bool>
     let ids: Vec<String> = account.model_ids().collect();
     let key = (meta.ino(), meta.len(), meta.mtime(), ids);
     let place = (login.to_owned(), account.id.clone());
-    let _single = SINGLE.lock().await;
+    let _single = crate::models::probe_slot(login, "opencode-sight")
+        .lock_owned()
+        .await;
     let cached = CACHE
         .lock()
         .expect("OpenCode sight")

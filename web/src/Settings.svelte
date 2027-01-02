@@ -35,8 +35,6 @@
   function show(next: GlobalPage) {
     ws.navigate({ global: next, preset: undefined })
   }
-  /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
-  let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === '1' ? undefined : globalSection) : ws.route.settings)
   // Members keep their own keys there once they are in a project.
   let vault = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
@@ -121,14 +119,14 @@
           <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
           {#if vault}
-            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
+            <NavItem pressed={globalSection === 'vault'} onclick={() => show('vault')}
               aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
           {/if}
           <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
             aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
           {#if manage}
             <NavItem pressed={globalSection === 'dependabot'} onclick={() => show('dependabot')}>Dependabot</NavItem>
-            <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>VM pool</NavItem>
+            <NavItem pressed={globalSection === 'machines'} onclick={() => show('machines')}>Box pool</NavItem>
           {/if}
           {#if ws.data!.is_owner}
             <NavItem pressed={globalSection === 'analytics'} onclick={() => show('analytics')}>Token analytics</NavItem>
@@ -158,7 +156,7 @@
           {#snippet children(Dependabot)}<Dependabot/>{/snippet}
         </Deferred>
       {:else}
-        <Deferred inline label="VM pool" load={() => import('./MachinePool.svelte')}>
+        <Deferred inline label="Box pool" load={() => import('./MachinePool.svelte')}>
           {#snippet children(Pool)}<Pool/>{/snippet}
         </Deferred>
       {/if}
@@ -173,9 +171,9 @@
     {:else if section === 'connections'}
       <Connections openVault={global && vault ? () => show('vault') : undefined}/>
     {:else if section === 'vault' && vault}
-      <Vault add={vaultAdd} rotate={ws.route.rotate}/>
+      <Vault add={ws.route.add} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
-      <Research addKey={vault ? kind => { vaultAdd = kind; show('vault') } : undefined}/>
+      <Research addKey={vault ? add => ws.navigate({ global: 'vault', add }) : undefined}/>
     {:else if section === 'analytics' && global && ws.data?.is_owner}
       {#await import('./TokenAnalytics.svelte')}
         <p class="dim" role="status">Opening token analytics…</p>
@@ -188,7 +186,7 @@
       <ServerUpdate/>
       <ServerTurns/>
       <ServerLimits/>
-      <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; show('vault') }}/>
+      <DecisionSettings addKey={() => ws.navigate({ global: 'vault', add: 'typesafe' })}/>
       <ExposureExceptions server/>
     {:else if section === 'releases' && ws.project}
       {#await import('./ReleaseSettings.svelte')}
@@ -210,15 +208,15 @@
           {#if manage}
             <div class="shared">
               <strong>Project administration · {managed.length} {managed.length === 1 ? 'project' : 'projects'}</strong>
-              <p>Dependabot defaults apply to projects you administer. {ws.data!.is_owner ? 'You also manage the shared VM pool as server owner.' : 'The server owner manages the shared VM pool.'}</p>
+              <p>Dependabot defaults apply to projects you administer. {ws.data!.is_owner ? 'You also manage the box pool as server owner.' : 'The server owner manages the box pool.'}</p>
             </div>
           {/if}
         </div>
       {:else if ws.project?.role === 'admin'}
         <div class="scope row wrap">
-          <p class="grow">This project keeps its own repository, dev target and verification commands.</p>
+          <p class="grow">This project keeps its own repository, dev target and saved checks.</p>
           <button class="link" onclick={() => show('dependabot')}>Dependabot defaults</button>
-          <button class="link" onclick={() => show('machines')}>VM pool</button>
+          <button class="link" onclick={() => show('machines')}>Box pool</button>
         </div>
       {/if}
       <div class={['panels page-columns', { personal: global }]}

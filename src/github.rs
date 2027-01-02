@@ -23,7 +23,7 @@ use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection, Operator},
     bad,
-    changes::What,
+    changes::{About, What},
     conflict, denied,
 };
 use axum::{
@@ -173,7 +173,8 @@ async fn seen_checks(
                  ORDER BY created_at DESC LIMIT 5)
                 UNION ALL (SELECT h.receipt->'checks' FROM github_receipts h JOIN runs r ON r.id=h.run_id
                  WHERE h.project_id=$1 ORDER BY r.created_at DESC LIMIT 5)) c,
-                jsonb_array_elements(c.checks) k WHERE k->>'state' NOT IN ('missing','unknown')) s
+                jsonb_array_elements(c.checks) k
+                WHERE k->>'state' NOT IN ('missing','unknown') AND NOT (k ? 'unselectable')) s
          GROUP BY k ORDER BY lower(k->>'name'),k LIMIT 200",
     )
     .bind(project)
@@ -237,7 +238,7 @@ async fn configure(
     watch::wake();
     // Without one, finished work that waited for its merge concludes.
     crate::conductor::parallel::wake();
-    app.changed_in(What::project(id));
+    app.changed_in(What::project(id).on(About::Github));
     Ok(Json(json!(saved)))
 }
 

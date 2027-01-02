@@ -1,6 +1,6 @@
 ---
 name: deliver-sprint
-description: Implement a scoped sprint and leave a candidate the operator can inspect.
+description: Implement a scoped sprint and leave a candidate the person can inspect.
 ---
 Split the scope into outcomes that can be tested on their own and order only real dependencies. Decide routine details, and carry on with independent work while something is blocked or waits for an answer.
 

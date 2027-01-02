@@ -45,6 +45,11 @@ assert options == ["-F", "none", "-T", "-oBatchMode=yes", "-oIdentityFile=none",
                    "-oServerAliveInterval=15", "-oServerAliveCountMax=4"], args
 assert "@" in args[1] and not command.startswith("-"), args
 user, host = args[1].split("@", 1)
+status = HERE / "status.json"
+peers = json.loads(status.read_text())["Peer"] if status.exists() else {}
+platform = next((p["OS"].lower() for p in peers.values() if p["DNSName"].rstrip(".") == host), "linux")
+if platform == "windows":
+    sys.exit("Windows does not offer Tailscale SSH")
 root = HERE / "boxes" / host
 if not root.is_dir() or (OFFLINE / host).exists():
     print("ssh: no route to " + host, file=sys.stderr)
@@ -64,6 +69,24 @@ env = {"HOME": str(home), "USER": user, "SF_BOX_ROOT": str(root), "LANG": "C.UTF
        "PATH": f"{root}/fakebin:/usr/bin:/bin"}
 if (root / "test-path").is_dir():
     env["PATH"] = f"{root}/fakebin:{root}/test-path"
+if platform in ("macos", "darwin"):
+    tools = root / "bsd-bin"
+    assert tools.is_dir(), "Mac fixture needs BSD tools on PATH"
+    env["PATH"] = f"{tools}:" + env["PATH"]
+malformed = root / ".bad-probe"
+if "sh -s -- box-probe" in command and (root / ".silent-probe").exists():
+    sys.stdin.buffer.read()
+    sys.exit(255)
+if "sh -s -- box-probe" in command and malformed.exists():
+    sys.stdin.buffer.read()
+    # Keep failing long enough to show the waiting run its real error.
+    # This resembles an old guest whose login script prints before the probe.
+    mark = command.split()[1]
+    print("example unreadable receipt from the guest")
+    print(f"{mark} start", file=sys.stderr)
+    print(malformed.read_text(), file=sys.stderr)
+    print(f"{mark} 0", file=sys.stderr)
+    sys.exit(0)
 missing = root / ".missing-sandbox"
 if missing.exists() and command.endswith(" tagged"):
     # One real status response with the capabilities the Linux runner loses
@@ -76,15 +99,48 @@ if missing.exists() and command.endswith(" tagged"):
     print(json.dumps(dict(probe, live_drive=0, setup_test=False, test_packs=[])))
     sys.exit(0)
 drop = root / (".drop-check" if "echo once" in command else ".drop")
-if "; sh -s;" in command:
-    drop = root / ".drop-inventory"
 if drop.exists():
     # The connection dies while the command runs: it ran once, the host
     # never sees it finish.
     drop.unlink()
-    proc = subprocess.run(["/bin/sh", "-c", command], cwd=home, env=env, stdin=sys.stdin,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    sys.stdout.buffer.write(proc.stdout[: len(proc.stdout) // 2])
+    broker = "exec /bin/sh -c " in command and " sf SF-" in command
+    if broker:
+        import select
+        import threading
+        mark = command.rsplit(" sf ", 1)[1].split()[0].encode()
+        proc = subprocess.Popen(["/bin/sh", "-c", command], cwd=home, env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        def feed():
+            fd = sys.stdin.fileno()
+            while proc.poll() is None:
+                ready, _, _ = select.select([fd], [], [], 0.05)
+                if not ready:
+                    continue
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                try:
+                    proc.stdin.write(chunk)
+                    proc.stdin.flush()
+                except (BrokenPipeError, OSError):
+                    break
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        thread = threading.Thread(target=feed)
+        thread.start()
+        while line := proc.stdout.readline():
+            if line.startswith(mark + b" ") and not line.startswith(mark + b" start"):
+                break
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        proc.wait()
+        thread.join(timeout=1)
+    else:
+        proc = subprocess.run(["/bin/sh", "-c", command], cwd=home, env=env, stdin=sys.stdin,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        sys.stdout.buffer.write(proc.stdout[: len(proc.stdout) // 2])
     print("Connection to " + host + " closed by remote host.", file=sys.stderr)
     sys.exit(255)
 slow = HERE / "slow-send"

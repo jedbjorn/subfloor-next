@@ -3,8 +3,11 @@
 
 export type ResearchStatus = 'queued' | 'running' | 'complete' | 'failed' | 'cancelled'
 
+export type ResearchPick = 'flash' | 'sol' | 'sonnet' | 'luna' | 'haiku' | 'opencode'
+export type ResearchChoice = { lead: ResearchPick; model?: string; effort?: string }
+
 export type ResearchLead = {
-  id: 'flash' | 'sol' | 'sonnet'
+  id: ResearchPick
   provider: string
   requested: string
   model?: string | null
@@ -49,7 +52,24 @@ export type ResearchRun = Omit<ResearchReceipt, 'searches' | 'fetches' | 'failur
   sources?: ResearchSource[]
 }
 
-export const leadNames: Record<ResearchLead['id'], string> = { flash: 'DeepSeek Flash', sol: 'Sol', sonnet: 'Sonnet' }
+export const automaticLeads = ['flash', 'sol', 'sonnet'] as const
+const leadNames: Record<ResearchPick, string> = {
+  flash: 'DeepSeek Flash', sol: 'Sol', sonnet: 'Sonnet', luna: 'Luna', haiku: 'Haiku', opencode: 'OpenCode',
+}
+
+export function researchModelName(id: string) {
+  const name = id.slice(id.indexOf('/') + 1)
+  return name.replace(/^deepseek(?=-|$)/i, 'DeepSeek')
+    .replace(/(^|-)([a-z0-9])/g, (_, separator, first) => (separator ? ' ' : '') + first.toUpperCase())
+}
+
+/** A stored Flash pin and a new OpenCode pick use the same model option. */
+export function researchModelKey(choice?: ResearchChoice | null) {
+  if (!choice) return ''
+  const id = choice.lead === 'flash' && choice.model ? 'opencode' : choice.lead
+  const alias = (id === 'sonnet' || id === 'haiku') && choice.model === id
+  return choice.model && !alias ? id + ':' + choice.model : id
+}
 
 /** The server's fixed sentence for each failure code (src/research.rs). */
 export const failures: Record<string, string> = {
@@ -88,7 +108,13 @@ export function researchTitle(run: { number: number; title: string }) {
 /** "Sol · gpt-6.2-sol · medium", or '' before a lead is chosen. */
 export function leadLabel(lead?: ResearchLead | null) {
   if (!lead) return ''
-  return [leadNames[lead.id] ?? lead.provider, lead.resolved ?? lead.model, lead.effort].filter(Boolean).join(' · ')
+  const model = lead.resolved ?? lead.model
+  const bare = model?.slice(model.indexOf('/') + 1)
+  const flash = bare && /^deepseek-(?:v[0-9]+(?:\.[0-9]+)?-)?flash(?:-[0-9]+)?(?::[a-z0-9.-]+)?$/.test(bare)
+  if (model && (lead.id === 'opencode' || lead.id === 'flash' && !flash)) {
+    return [researchModelName(model), lead.effort].filter(Boolean).join(' · ')
+  }
+  return [leadNames[lead.id] ?? lead.provider, model, lead.effort].filter(Boolean).join(' · ')
 }
 
 /** "3 searches · 1 page" */

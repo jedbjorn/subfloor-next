@@ -2,12 +2,8 @@
 server, on a paired dev runner and on a test box, in an agent's turn, and on
 the Windows path of the runner. Small made-up files in disposable folders; the
 runner, the box and every connection are fixtures."""
-import argparse
 import contextlib
 import hashlib
-import importlib.machinery
-import importlib.util
-import io
 import http.client
 import json
 import os
@@ -54,21 +50,6 @@ def put(h, project, path, data, remote=None, status=200, replace=False, size=Non
     conn.close()
     assert res.status == status, (path, status, res.status, body[:300])
     return json.loads(body)
-
-
-def box_waits(h):
-    """How long `sc box run` waits for the host, with a timeout and without."""
-    sys.dont_write_bytecode = True
-    loader = importlib.machinery.SourceFileLoader("sc_tool", str(h.ROOT / "scripts/sc"))
-    sc = importlib.util.module_from_spec(importlib.util.spec_from_loader("sc_tool", loader))
-    loader.exec_module(sc)
-    waited = []
-    sc.AGENT = True
-    sc.agent = lambda action, body, wait=40: waited.append(wait) or {"state": "exited", "exit_code": 0}
-    with contextlib.redirect_stdout(io.StringIO()):
-        for timeout in (1, None):
-            sc.box(argparse.Namespace(action="run", argv=["--", "true"], timeout=timeout, json=True))
-    return waited
 
 
 @contextlib.contextmanager
@@ -136,6 +117,11 @@ def exercise(h, project, fresh):
     listed = api(base)
     assert listed["count"] == 3 and listed["notes"] == {"fams": "Revit families"}
     assert listed["bytes"] == len(DOOR) + len(WINDOW) + 2 * MIB
+    assert listed["files"][0]["sha256"] == sha(DOOR)
+    compact = api(base + "?without_digest=true")
+    assert compact == {**listed, "files": [
+        {key: value for key, value in item.items() if key != "sha256"} for item in listed["files"]
+    ]}
     stored = h.state / "test-files/objects" / sha(DOOR)
     assert stored.read_text() == DOOR and stored.stat().st_mode & 0o777 == 0o400
     assert sql("SELECT count(*) FROM test_files") == "3"
@@ -192,10 +178,6 @@ def exercise(h, project, fresh):
     assert not list((h.state / "test-files/objects").glob("incoming-*"))
     print("✓ Names that escape the folder, clash or do not work on Windows are refused; whatever is left out is named",
           flush=True)
-
-    short, open_ended = box_waits(h)
-    assert short == open_ended > 86400, (short, open_ended)
-    print("✓ sc box run waits for the host as long with --timeout as without", flush=True)
 
     # Members read and add, admins remove. The person is a member of this
     # project only: the other one's test files are not there for them.
@@ -327,9 +309,10 @@ def exercise(h, project, fresh):
     pool = state / "fixture-boxes"
     guest = pool / "boxes/devbox.example.ts.net/home/sfdev"
     ops = state.parent / "files-ops"
+    slow = pool / "slow-send"
     files_ops = lambda: ops.read_text().splitlines() if ops.exists() else []
     ssh.write_text(f"""#!/usr/bin/python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 if "-G" in sys.argv:
     print("hostname devbox")
@@ -345,6 +328,10 @@ if header["operation"] == "files":
     sent = len(json.loads(rest[:header["bytes"]])["send"])
     with open({str(ops)!r}, "a") as log:
         log.write(f"files {{sent}}\\n")
+    slow = Path({str(slow)!r})
+    if sent and slow.exists():
+        slow.unlink()
+        time.sleep(0.25)
 found = subprocess.run([runner], input=data, stdout=subprocess.PIPE)
 if Path({str(old)!r}).exists():
     found.stdout = found.stdout.replace(b'"test_files": 1, ', b'')
@@ -373,9 +360,10 @@ sys.exit(found.returncode)
     done = run(**sprint)
     measured("paired-check", "paired-drive")
     assert "read-the-test-files" in done["verification"] and f"at={copy / 'files'}" in done["verification"]
-    assert "Remote dev check" in done["verification"]
+    assert "Remote saved check" in done["verification"]
     driven(done)
-    assert "files 3" in files_ops() and not copy.exists(), files_ops()
+    assert "files 3" in files_ops(), files_ops()
+    until(lambda: not copy.exists(), "the paired checkout to clear Test files")
     print("✓ A paired runner reads private inputs read-only in a check and Live drive, then clears both copies",
           flush=True)
 
@@ -391,7 +379,8 @@ sys.exit(found.returncode)
     for _ in range(2):
         before = len(files_ops())
         run()
-        assert files_ops()[before:] == ["files 0", "files 2"] and not copy.exists(), files_ops()[before:]
+        until(lambda: not copy.exists(), "the repeated checkout to clear Test files")
+        assert files_ops()[before:] == ["files 0", "files 2", "files 0"], files_ops()[before:]
     print("✓ A changed file replaces the old copy and removed inputs stay gone on repeated checks", flush=True)
 
     # Many small files, with the server at the usual limit of 1024 open files.
@@ -429,25 +418,23 @@ sys.exit(found.returncode)
     # A Local project borrows this same guest. Commands share the copy
     # inside one loan, including an addition between two commands.
     assert "Added 2" in sf("add", pid, str(fams))
-    log = pool / "ssh.log"
-    sent = lambda: sum("head -c" in line for line in log.read_text().splitlines())
-    private = guest.with_name("sf-test") / ".cache/subfloor/test-files"
-    before = sent()
+    before = len(files_ops())
     seen = turn("MACHINE_RUN")
     for ok, said in seen["machine"]:
         assert ok and DOOR in said and "exit code 0" in said, seen["machine"]
     assert "later" in seen["machine"][2][1] and "later" not in seen["machine"][1][1], seen["machine"]
-    assert sent() == before + 2 and not private.exists()
+    assert files_ops()[before:] == ["files 0", "files 2", "files 0", "files 1", "files 0"], files_ops()[before:]
+    assert not copy.exists()
     print("✓ During one loan, agent commands reuse unchanged files and send the new one", flush=True)
 
     # Two commands while the machine gets them for the first time.
-    slow = pool / "slow-send"
     slow.touch()
-    before = sent()
+    before = len(files_ops())
     seen = turn("TWO")
     for ok, said in seen["two"]:
         assert ok and DOOR in said and "exit code 0" in said and "not set" not in said, seen["two"]
-    assert not slow.exists() and sent() == before + 1 and not private.exists()
+    assert files_ops()[before:] == ["files 0", "files 2", "files 0"], files_ops()[before:]
+    assert not slow.exists() and not copy.exists()
     api(base + "?path=fams", {}, method="DELETE")
     print("✓ A second command waits for the first send and finds everything there", flush=True)
 

@@ -83,7 +83,7 @@ impl Session<'_> {
         let mut receipt = format!("Attached {} as an inactive environment.", choice.label());
         if choice.pooled {
             super::super::prepare_dev(&mut tx, pid, id, &self.app.cfg.state).await?;
-            receipt = format!("Prepared {} for project dev checks.", choice.label());
+            receipt = format!("Prepared {} for project saved checks.", choice.label());
         } else if let Some(q) = &self.request {
             let m = choice.registration()?;
             let action = requests::Action::Offer {
@@ -105,18 +105,18 @@ impl Session<'_> {
         Ok(())
     }
 
-    // Only the owner can register a new machine. Both identifiers come from
+    // Only the server owner can register a new machine. Both identifiers come from
     // the pinned owner configuration, never the action or a project file.
-    async fn register(&mut self, choice: &mut Choice, inspect_only: bool) -> Api<()> {
+    pub(super) async fn register(&mut self, choice: &mut Choice, inspect_only: bool) -> Api<()> {
         if self.login != LOCAL && choice.settings.is_none() {
             return Err(denied());
         }
         // A pool record can outlive its tag. Confirm the current peer
-        // before taking the guest route. Preserve explicit SSH bindings.
+        // before taking the box route. Preserve explicit SSH bindings.
         if choice.pooled && choice.trust.is_none() && choice.platform() != "windows" {
             let registered = choice.registration()?;
             if registered.paused && !inspect_only {
-                return Err(conflict("This test machine is paused for maintenance."));
+                return Err(conflict("This test box is paused for maintenance."));
             }
             if !registered
                 .machine
@@ -137,14 +137,20 @@ impl Session<'_> {
                 .is_none_or(|m| m.machine.id != HERE)
         {
             return Err(conflict(
-                "The server does not trust this machine's connection yet. DevOps proposes it with trust_device and the owner approves it with one tap.",
+                "The server does not trust this machine's connection yet. DevOps proposes it with trust_device and the server owner approves it with one tap.",
             ));
         }
         let mut tx = self.begin(Some(choice)).await?;
         let mut receipt = String::new();
         if choice.registered.is_none() {
             if inspect_only || self.login != LOCAL {
-                return Err(bad("Enroll this approved dev device first."));
+                return Err(bad(if matches!(self.who, Who::Adm { owner: true }) {
+                    "Use sc ops setup TARGET to enroll the approved device and save this project's checks."
+                } else if matches!(self.who, Who::Adm { owner: false } | Who::Project) {
+                    "Ask server DevOps to enroll the approved device, then check it here."
+                } else {
+                    "Use sc ops enroll TARGET to enroll this approved device."
+                }));
             }
             let t = choice.trust.as_ref().ok_or_else(denied)?;
             let registration = Registration {
@@ -178,13 +184,13 @@ impl Session<'_> {
                 .await?
                 .ok_or_else(|| {
                     conflict(
-                        "The guest is busy or has a dev connection. Choose its existing target.",
+                        "The box is busy or has a dev connection. Choose its existing target.",
                     )
                 })?;
                 if super::super::boxes::exclusion::checking(id)
                     || super::super::boxes::lease::busy(id)
                 {
-                    return Err(conflict("Wait for the guest to finish its current work."));
+                    return Err(conflict("Wait for the box to finish its current work."));
                 }
                 id
             } else {
@@ -193,7 +199,7 @@ impl Session<'_> {
             choice.registered=Some(sqlx::query_as::<_,Registered>(
                 "SELECT d.*,s.paused,s.pause_revision FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id WHERE d.id=$1")
                 .bind(id).fetch_one(&mut *tx).await?);
-            receipt = format!("Registered {} as a dev machine ({id}).", choice.label());
+            receipt = format!("Registered {} as a dev box ({id}).", choice.label());
         }
         let m = choice.registered.as_mut().ok_or_else(stale)?;
         if m.paused && !inspect_only {
@@ -236,37 +242,44 @@ impl Session<'_> {
     // A one-minute exclusion lease covers the bounded install. The claim
     // survives a host interruption, then expires without any forced unlock.
     async fn install(&mut self, choice: &Choice, target: &Target) -> Api<()> {
-        if self.login != LOCAL || !target.install {
+        if !target.install {
             return Err(denied());
         }
         let m = &choice.registration()?.machine;
-        let mut tx = self.begin(Some(choice)).await?;
-        if crate::acceptance::busy(&mut tx, m.id).await? {
-            return Err(conflict(
-                "Wait for current work to finish before pairing this machine.",
-            ));
-        }
+        use crate::environments::boxes::exclusion::{self, Work};
+        let work = Work::Run(self.run);
         let token = Uuid::new_v4();
-        sqlx::query(
-            "UPDATE machine_maintenance SET setup_id=$2,setup_project=$3,
-            setup_until=clock_timestamp()+interval '60 seconds' WHERE machine_id=$1 AND NOT paused
-            AND setup_until<=statement_timestamp() RETURNING machine_id",
-        )
-        .bind(m.id)
-        .bind(token)
-        .bind(self.project.as_ref().map(|p| p.id))
-        .fetch_one(&mut *tx)
-        .await?;
+        let tx = exclusion::brief(|| async {
+            let mut tx = match self.begin(Some(choice)).await {
+                Ok(tx) => tx,
+                Err(error) => return Ok(Err(error)),
+            };
+            if crate::acceptance::busy(&mut tx, m.id).await? {
+                return Err(dev::MachineBusy("A check is using this box.").into());
+            }
+            sqlx::query(
+                "UPDATE machine_maintenance SET setup_id=$2,setup_project=$3,
+                setup_until=clock_timestamp()+interval '60 seconds' WHERE machine_id=$1 AND NOT paused
+                AND setup_until<=statement_timestamp() RETURNING machine_id",
+            )
+            .bind(m.id)
+            .bind(token)
+            .bind(self.project.as_ref().map(|p| p.id))
+            .fetch_one(&mut *tx)
+            .await?;
+            Ok(Ok(tx))
+        }).await.map_err(problem)??;
         self.commit(tx, "Started the approved dev runner installation.")
             .await?;
-        let authorize = async {
+        let authorize = || async {
             let mut tx = self
                 .begin(Some(choice))
                 .await
                 .map_err(|e| anyhow::Error::msg(e.1))?;
             let lease = sqlx::query(
-                "SELECT machine_id FROM machine_maintenance WHERE machine_id=$1 AND setup_id=$2
-                AND setup_until>clock_timestamp() AND NOT paused",
+                "UPDATE machine_maintenance SET setup_until=clock_timestamp()+interval '60 seconds'
+                 WHERE machine_id=$1 AND setup_id=$2
+                   AND setup_until>clock_timestamp() AND NOT paused RETURNING machine_id",
             )
             .bind(m.id)
             .bind(token)
@@ -274,7 +287,7 @@ impl Session<'_> {
             .await;
             anyhow::ensure!(
                 matches!(lease, Ok(Some(_))),
-                "The setup reservation expired. Check the dev machine before retrying."
+                "The setup window ended. Check the dev box before retrying."
             );
             tx.commit()
                 .await
@@ -283,10 +296,14 @@ impl Session<'_> {
         };
         let result = self
             .guarded(choice, async {
-                target
-                    .install(&self.app.cfg.state, m, authorize)
-                    .await
-                    .map_err(problem)
+                let setup = Work::Setup { run: Some(self.run), token };
+                let _check = exclusion::brief(|| async {
+                    authorize().await?;
+                    Ok(setup.reserve(&self.app.db, m.id, Some(self.run)).await?)
+                }).await.map_err(problem)?;
+                exclusion::acquire(self.app, work, || async {
+                    target.install(&self.app.cfg.state, m, authorize()).await
+                }).await.map_err(problem)
             })
             .await;
         sqlx::query("UPDATE machine_maintenance SET setup_id=NULL,setup_project=NULL,setup_until='-infinity'
@@ -302,57 +319,34 @@ impl Session<'_> {
     }
 
     pub(super) async fn inspect(&mut self, choice: &mut Choice, inspect_only: bool) -> Api<Value> {
-        let _permit = PROBES
-            .try_acquire()
-            .map_err(|_| conflict("Two machine checks are running. Try again shortly."))?;
-        let _harness = self
-            .app
-            .harness
-            .try_read()
-            .map_err(|_| conflict("Wait for host maintenance to finish."))?;
         self.register(choice, inspect_only).await?;
-        let machine = &choice.registration()?.machine;
-        let _check = machine.checking(&self.app.db).await.map_err(conflict)?;
-        // A listing or read-only check never installs a runner. An explicit
-        // setup can prepare the assigned guest, then must probe the runner
-        // independently before testing add-ons or recording any success.
-        let guest = if !inspect_only && choice.pooled {
+        let machine = choice.registration()?.machine.clone();
+        let inspect = || async {
             self.guarded(choice, async {
-                machine
-                    .prepare_tagged_probe(
-                        self.app,
-                        _check.as_ref(),
-                        self.project.as_ref().map(|p| p.id),
-                    )
-                    .await
-                    .map_err(problem)
-            })
-            .await?
-        } else {
-            None
+                machine.ready(
+                    self.app, crate::environments::boxes::exclusion::Work::Request,
+                    Some(self.run), self.project.as_ref().map(|p| p.id),
+                    !inspect_only && choice.pooled, true, || async { Ok(()) },
+                ).await.map_err(problem)?.finish(self.app).await.map_err(problem)
+            }).await
         };
-        let inspect = || async { Ok(machine.inspect(&self.app.cfg.state).await) };
-        let mut probe = self.guarded(choice, inspect()).await?;
+        let mut probe = inspect().await?;
         if !inspect_only
-            && self.login == LOCAL
             && probe["available"] == true
             && probe["runner"] != true
-            && probe["busy"] != true
             && let Some(t) = choice.trust.as_ref().filter(|t| t.install)
         {
             self.install(choice, t).await?;
-            probe = self.guarded(choice, inspect()).await?;
-        }
-        super::super::boxes::lease::finish_probe(self.app, guest)
-            .await
-            .map_err(problem)?;
-        if probe["busy"] == true {
-            return Err(conflict(
-                "The dev machine is busy. Check it again after current work finishes.",
-            ));
+            probe = self.guarded(choice, async {
+                machine.ready(
+                    self.app, crate::environments::boxes::exclusion::Work::Request,
+                    Some(self.run), self.project.as_ref().map(|p| p.id),
+                    false, true, || async { Ok(()) },
+                ).await.map_err(problem)?.finish(self.app).await.map_err(problem)
+            }).await?;
         }
         let mut tx = self.begin(Some(choice)).await?;
-        let (_, refresh) = setup::save(&mut tx, machine, &probe, None).await?;
+        let (_, refresh) = setup::save(&mut tx, &machine, &probe, None).await?;
         if refresh && let Some(p) = &mut self.project {
             // The project remains locked since begin. Only this observation
             // could have invalidated the active machine's pack evidence.
@@ -385,6 +379,9 @@ impl Session<'_> {
             }
         }
         self.commit(tx, &receipt).await?;
+        if online && machine.platform == "windows" && !inspect_only {
+            crate::components::ensure(self.app, machine.clone(), &probe);
+        }
         if !online {
             if probe["available"] == true
                 && self.login == LOCAL
@@ -393,7 +390,7 @@ impl Session<'_> {
                 return Err(conflict(&t.instructions(&self.app.cfg.state, machine.id)));
             }
             return Err(conflict(
-                "Restore the dev machine and its paired runner, then retry.",
+                "Restore the dev box and its paired runner, then retry.",
             ));
         }
         if let Some(request) = &self.request {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { untrack } from 'svelte'
   import MachineFields from './MachineFields.svelte'
   import MachineWork from './MachineWork.svelte'
@@ -98,10 +99,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         const packs = new Set(target.packs)
         if (pack) {
           if (removing) packs.delete(pack.id)
-          else if (!enabled) {
-            if (pack.requires) packs.add(pack.requires)
-            packs.add(pack.id)
-          }
+          else if (!enabled) packs.add(pack.id)
         }
         const fields = ({ verify, packs, named_checks, live_drive }: Environment) => ({ verify, packs, named_checks, live_drive })
         const configured = async () => {
@@ -141,16 +139,16 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         <Field label="Machine">
           <Picker bind:value={selected}>
             {#each compatible as m}
-              <option value={m.id}>{m.name} · {m.pooled ? 'Shared test machine' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
+              <option value={m.id}>{m.name} · {m.pooled ? 'Shared test box' : kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
             {/each}
             <option value="">Register a new machine</option>
           </Picker>
         </Field>
       {/if}
       {#if shared}
-        <p class="dim small">Set up this project’s dev checks. The machine stays shared and your current dev target stays active.</p>
+        <p class="dim small">Set up this project’s saved checks. The machine stays shared and your current dev target stays active.</p>
       {:else if selected}
-        <p class="dim small">Reuse the connection with separate project checks. Active target unchanged.</p>
+        <p class="dim small">Reuse the connection with separate saved checks. Active target unchanged.</p>
       {:else}
         <MachineFields bind:machine/>
         <p class="dim small">Your active dev target stays the same.</p>
@@ -224,11 +222,10 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         {#if current.action === 'activate'}
           <p>Use this target and its checks for future builds and sprints?</p>
         {/if}
-        <Field label="Verification command">
+        <Field label="Saved check">
           <textarea data-focus class="mono" rows="4" maxlength="8192" bind:value={verify}
             placeholder={target.platform === 'windows' ? 'dotnet test' : 'npm test'}></textarea>
-          <small>{target.kind === 'local' ? 'Runs in a clean copy on the server. Let it use a free port, not a fixed one.' :
-            'Runs in a temporary checkout on the dev machine.'}</small>
+          <small>Runs in a temporary working copy. <HelpLink page="admin" section="choose-a-dev-environment" label="Where the saved check runs"/></small>
         </Field>
         {#if !verify.trim()}
           <small class="warn">{checks.length ? 'Enter a command to run additional checks.' : 'Sprints need a saved check for verification.'}</small>

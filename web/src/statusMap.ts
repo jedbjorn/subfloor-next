@@ -58,8 +58,8 @@ export const jobStates: Record<JobSummary['state'], StatusState> = {
 }
 
 /** A saved check, a named check or a component test. */
-export const checkStates: Record<'passed' | 'failed' | 'blocked' | 'pending' | 'running' | 'skipped', StatusState> = {
-  passed: 'done', failed: 'failed', blocked: 'blocked', pending: 'waiting', running: 'working', skipped: 'stopped',
+export const checkStates: Record<'passed' | 'failed' | 'blocked' | 'unavailable' | 'pending' | 'running' | 'skipped', StatusState> = {
+  unavailable: 'stopped', passed: 'done', failed: 'failed', blocked: 'blocked', pending: 'waiting', running: 'working', skipped: 'stopped',
 }
 
 /** What a verification saw of one criterion. */

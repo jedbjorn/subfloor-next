@@ -1,6 +1,6 @@
 // Run only through integration.py --components on the disposable local host.
-// The Windows add-on's desktop control line, the Server machine line, the
-// owner's Use and the Server badge, in dark, light and on a phone.
+// The pool's Windows desktop line and the Server badge in dark, light and
+// on a phone.
 import { strict as assert } from 'node:assert'
 import { launch } from './page.mjs'
 
@@ -54,20 +54,19 @@ try {
   for (const look of ['dark', 'light']) {
     if (look === 'light') await theme(page, 'Light')
     const line = desktop(card(page))
-    await line.getByText('Desktop control · dos-win-mcp 0.6.5').waitFor()
+    await line.getByText('Desktop control · dos-win-mcp 0.7.0').waitFor()
     await line.getByText('· Ready').waitFor()
-    await line.getByText('Newer: dos-win-mcp 0.7.0').waitFor()
-    await line.getByRole('button', { name: 'Use 0.7.0' }).waitFor()
+    assert.equal(await line.getByRole('button', { name: 'Use 0.7.0' }).count(), 0)
     await page.getByRole('group', { name: 'Project admin sections' })
-      .getByRole('img', { name: 'Add-on needs a look' }).waitFor()
+      .getByRole('img', { name: 'Add-on needs a look' }).waitFor({ state: 'detached' })
     await shot(card(page), 'addons-card-' + look)
     await shot(page, 'addons-' + look)
   }
-  console.log('✓ Windows add-on card: desktop control line, newer release and the Server badge, dark and light')
+  console.log('✓ Windows add-on card shows the automatically installed pool release in dark and light')
 
   const fleet = await open(server)
   const machineCard = fleet.getByRole('article', { name: 'Windows dev', exact: true })
-  await desktop(machineCard).getByText('Desktop control · dos-win-mcp 0.6.5').waitFor()
+  await desktop(machineCard).getByText('Desktop control · dos-win-mcp 0.7.0').waitFor()
   await shot(machineCard, 'server-machine-light')
   await fleet.close()
 
@@ -79,17 +78,8 @@ try {
   await phone.close()
   console.log('✓ Server machine line and the phone layout')
 
-  // The owner's Use downloads and verifies 0.7.0, then the Check installs it.
-  await desktop(card(page)).getByRole('button', { name: 'Use 0.7.0' }).click()
-  await desktop(card(page)).getByText('Desktop control · dos-win-mcp 0.7.0').waitFor({ timeout: 60_000 })
-  await desktop(card(page)).getByText('· Ready').waitFor({ timeout: 60_000 })
-  assert.equal(await desktop(card(page)).getByRole('button').count(), 0)
-  await page.getByRole('group', { name: 'Project admin sections' })
-    .getByRole('img', { name: 'Add-on needs a look' }).waitFor({ state: 'detached', timeout: 60_000 })
-  await shot(card(page), 'addons-card-used-light')
   await theme(page, 'Dark')
   assert.deepEqual(issues, [])
-  console.log('✓ Use installs 0.7.0 and the line returns to Ready')
 } finally {
   await browser.close()
 }

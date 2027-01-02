@@ -132,7 +132,9 @@ impl Sprint<'_> {
                 // It broke on what the host had to add: what it marked before
                 // is complete.
                 (Err(error), Some(said))
-                    if !*stop.borrow() && !error.is::<runner::limits::Switched>() =>
+                    if !*stop.borrow()
+                        && !error.is::<runner::limits::Switched>()
+                        && !error.is::<crate::held::Expired>() =>
                 {
                     current(self.app, self.id).await?;
                     eprintln!("A follow-up broke off, the review stands: {error:#}");

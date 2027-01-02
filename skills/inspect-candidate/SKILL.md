@@ -1,6 +1,6 @@
 ---
 name: inspect-candidate
-description: Trace a worktree change from its base to its patch and dev verification.
+description: Trace a worktree change from its base to its patch and saved check.
 ---
 Establish the repository, worktree, recorded base and HEAD first; a detached HEAD is normal in a candidate. Check staged, unstaged and untracked source, and keep build products and evidence apart from files meant for delivery. Leave the index and the user's checkout alone.
 

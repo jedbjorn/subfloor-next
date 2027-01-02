@@ -297,6 +297,21 @@ try {
   await earlier.getByText('Edited by you', { exact: true }).waitFor()
   await earlier.getByRole('button', { name: /^Decision #\d+ · / }).waitFor()
   assert.equal(await retired.getByRole('button', { name: 'Open', exact: true }).count(), 0)
+  const query = page.getByPlaceholder('Search decisions')
+  await query.fill('notify guests')
+  await page.waitForResponse(response => response.url().includes('/entries?') &&
+    new URL(response.url()).searchParams.get('query') === 'notify guests')
+  await earlier.waitFor()
+  const pendingSearch = Promise.withResolvers()
+  await page.route(url => url.pathname.endsWith('/entries') && url.searchParams.get('retired') === 'false',
+    async route => { await pendingSearch.promise; await route.continue() }, { times: 1 })
+  await page.getByLabel('Decision status').selectOption('')
+  await earlier.waitFor({ state: 'detached' })
+  assert.equal(await record(page, mine).count(), 0)
+  pendingSearch.resolve()
+  await query.fill('')
+  await page.getByLabel('Decision status').selectOption('retired')
+  await retired.waitFor()
   await shot('decision-retired')
 
   // On Decisions an entry opened from Recent changes leads to the list of what is out of force as well.
@@ -313,10 +328,10 @@ try {
   // The one limit, under Global settings, Server, Decisions.
   await page.goto(at('&global=server'))
   await page.getByRole('checkbox', { name: 'Use Jev for decisions and preferences' }).waitFor()
-  await page.getByText(/With it off, decisions and preferences are still recorded and in force\./).waitFor()
+  await page.getByRole('link', { name: 'How Jev works' }).waitFor()
   const slider = page.getByRole('slider', { name: 'Entries in each list' })
   assert.deepEqual([await slider.inputValue(), await slider.getAttribute('min'), await slider.getAttribute('max')], ['20', '5', '50'])
-  await page.getByText(/Lowering it retires nothing now\. Each list comes down the next time it is worked on\./).waitFor()
+  await page.getByRole('link', { name: 'How the entry limit works' }).waitFor()
   const before = (await decisions()).length
   await slider.fill('10')
   await page.waitForFunction(async () => (await (await fetch('/api/server/decisions')).json()).limit === 10)

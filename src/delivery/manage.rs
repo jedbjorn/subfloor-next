@@ -145,11 +145,13 @@ pub(crate) async fn set_skip(
 }
 
 /// The person's unfinished work, its row held. Blocked work goes on only at a
-/// usage limit or after its review rounds; any other has ended.
+/// usage limit or after its review rounds. A whole-work resume can also lift
+/// the pause on a verified run's open pull request.
 async fn mine(
     tx: &mut Transaction<'_, Postgres>,
     login: &str,
     id: Uuid,
+    resuming: bool,
 ) -> sqlx::Result<Option<bool>> {
     sqlx::query_scalar(
         "SELECT coalesce(r.delivery->>'parallel'='true',false) FROM runs r
@@ -157,10 +159,15 @@ async fn mine(
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          WHERE r.id=$1 AND c.owner_login=$2 AND r.conducted AND NOT r.cancel_requested
            AND (r.status IN ('queued','running') OR (r.status='blocked'
-                AND r.delivery->>'stage' IN ('limited','escalated'))) FOR UPDATE OF r FOR SHARE OF c,m",
+                AND (r.delivery->>'stage' IN ('limited','escalated') OR r.question IS NULL))
+                OR ($3 AND r.status='verified' AND r.on_hold AND (
+                    EXISTS(SELECT FROM pull_requests p WHERE p.run_id=r.id AND p.state='open')
+                    OR EXISTS(SELECT FROM draft_pulls d WHERE d.run_id=r.id AND d.note LIKE 'Draft PR waiting · %'))))
+         FOR UPDATE OF r FOR SHARE OF c,m",
     )
     .bind(id)
     .bind(login)
+    .bind(resuming)
     .fetch_optional(&mut **tx)
     .await
 }
@@ -168,9 +175,9 @@ async fn mine(
 const ENDED: &str = "This work has ended or is no longer yours.";
 const IN_TURN: &str = "Its units share one checkout and run one after another. Pause the whole sprint, or change the order.";
 
-pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on: bool) -> Api<()> {
+pub(crate) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on: bool) -> Api<()> {
     let mut tx = app.db.begin().await?;
-    let Some(side_by_side) = mine(&mut tx, login, id).await? else {
+    let Some(side_by_side) = mine(&mut tx, login, id, !on && unit.is_none()).await? else {
         return Err(conflict(ENDED));
     };
     let changed = match unit {
@@ -190,10 +197,37 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
     if changed.rows_affected() == 0 {
         return Err(conflict("That unit is done or not in this sprint."));
     }
+    if !on
+        && unit.is_none()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT status='blocked' AND question IS NULL AND resume_at IS NULL
+                AND delivery->>'stage' NOT IN ('limited','escalated') FROM runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        go_on(&mut tx, id).await?;
+        crate::standstill::close(&mut tx, id, &crate::standstill::HOST_FAILURE).await?;
+    }
+    // Pausing holds allowed merges too, without revoking them. Mark open
+    // pull requests due so a pause or resume is seen by the merge pass now.
+    sqlx::query(
+        "UPDATE pull_requests SET merge_next_at=now() WHERE state='open' AND
+            (run_id=$1 OR run_id IN (SELECT id FROM runs WHERE sprint_run=$1))",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if !on && unit.is_none() {
+        crate::github::draft::again(&mut *tx, id).await?;
+    }
     tx.commit().await?;
     app.private_changed_in(login, What::of(id));
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
+    crate::github::draft::wake();
+    crate::github::merge::wake();
     Ok(())
 }
 
@@ -201,7 +235,7 @@ pub(super) async fn hold(app: &App, login: &str, id: Uuid, unit: Option<i32>, on
 /// them, and its report says they were left out. Returns those units.
 pub(super) async fn skip(app: &App, login: &str, id: Uuid, unit: i32) -> Api<Vec<i32>> {
     let mut tx = app.db.begin().await?;
-    if mine(&mut tx, login, id).await? != Some(true) {
+    if mine(&mut tx, login, id, false).await? != Some(true) {
         return Err(conflict(
             "Only a sprint whose units run side by side can go on without one.",
         ));
@@ -268,10 +302,27 @@ pub(crate) async fn leave_out(
     Ok((out, stopping))
 }
 
+/// Older editing steps saved a partial round when a command timed out.
+pub(crate) async fn resume_command(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE runs SET delivery=jsonb_set(delivery,'{rounds}',(delivery->'rounds')-(-1))
+         WHERE id=$1 AND delivery->>'stage'='blocked'
+           AND delivery#>>'{rounds,-1,check}'='blocked'
+           AND delivery#>>'{rounds,-1,verdict}' IS NULL",
+    )
+    .bind(run)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Resume this run, not a new build in the same chat. A terminal verdict
 /// would otherwise just queue Settle again. A person's go authorizes one
 /// repair, not a change to the automatic repair setting.
-pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyhow::Result<()> {
+pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> sqlx::Result<()> {
     let sqlx::types::Json(mut plan) = sqlx::query_scalar::<_, sqlx::types::Json<Plan>>(
         "SELECT delivery FROM runs WHERE id=$1 AND status IN ('blocked','failed','cancelled')
            AND question IS NULL FOR UPDATE",
@@ -279,12 +330,41 @@ pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyh
     .bind(run)
     .fetch_one(&mut **tx)
     .await?;
+    if plan.merging() {
+        let refusal: Option<sqlx::types::Json<Vec<crate::github::boundary::Finding>>> =
+            sqlx::query_scalar("SELECT findings FROM github_refusals WHERE run_id=$1")
+                .bind(run)
+                .fetch_optional(&mut **tx)
+                .await?;
+        if let Some(sqlx::types::Json(findings)) = refusal.filter(|_| !plan.rounds.is_empty()) {
+            let round = plan.rounds.len();
+            plan.escalations.push(Escalation::gone(
+                round,
+                crate::github::boundary::note(&findings).into(),
+                false,
+            ));
+            plan.continued_after = plan.counted(round - 1);
+            plan.stage = "resuming".into();
+        } else {
+            sqlx::query(
+                "UPDATE runs SET status='running',finished_at=NULL,cancel_requested=false,
+                    on_hold=false,interrupted=false,progress='Opening the pull request' WHERE id=$1",
+            ).bind(run).execute(&mut **tx).await?;
+            crate::github::draft::again(&mut **tx, run).await?;
+            return Ok(());
+        }
+    }
     // A check the runner could not perform is not evidence for REV.
     if let Some(last) = plan.rounds.last_mut()
-        && last.check == "blocked"
-        && last.assessment.is_none()
+        && ((last.check == "blocked" && last.assessment.is_none())
+            || (last.check == "unavailable"
+                && (plan.maintenance_base.is_some()
+                    || (plan.live_drive.is_some() && last.drive.is_none()))))
     {
         last.check = "pending".into();
+        last.assessment = None;
+        plan.paused = None;
+        plan.ending = None;
     } else if plan.next() == Some(Next::Settle)
         && plan.ending.is_none()
         && let Some(last) = plan.rounds.last()
@@ -319,7 +399,7 @@ pub(crate) async fn go_on(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> anyh
     .bind(run)
     .execute(&mut **tx)
     .await?;
-    sync::requeue(tx, run, &plan, "Queued to continue the stopped unit").await?;
+    sync::requeue(tx, run, &plan, "Queued to continue").await?;
     Ok(())
 }
 
@@ -340,7 +420,7 @@ pub(crate) fn with_what_needs(units: &[(i32, &[i32])], unit: i32) -> Vec<i32> {
 /// each needs allows. Returns the order they start in now.
 pub(super) async fn order(app: &App, login: &str, id: Uuid, first: &[i32]) -> Api<Vec<i32>> {
     let mut tx = app.db.begin().await?;
-    if mine(&mut tx, login, id).await?.is_none() {
+    if mine(&mut tx, login, id, false).await?.is_none() {
         return Err(conflict(ENDED));
     }
     let rows = sqlx::query_as::<_, (i32, i32, Vec<i32>)>(
@@ -518,6 +598,11 @@ pub(super) async fn tell(
 /// keep going.
 pub(super) async fn resume(app: &App, login: &str, id: Uuid, unit: Option<i32>) -> Api<()> {
     hold(app, login, id, unit, false).await?;
+    if unit.is_none() && !sqlx::query_scalar::<_, bool>(
+        "SELECT coalesce(status='blocked' AND delivery->>'stage'='escalated',false) FROM runs WHERE id=$1",
+    ).bind(id).fetch_one(&app.db).await? {
+        return Ok(());
+    }
     let Some(to) = listener(app, login, id, unit).await? else {
         return Ok(());
     };

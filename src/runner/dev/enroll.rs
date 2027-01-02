@@ -12,31 +12,31 @@ use std::{fmt, path::Path, time::Duration};
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
-pub(super) const RUNNER: &[u8] = include_bytes!("../../../scripts/subfloor-dev-runner");
+pub(super) const RUNNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/subfloor-dev-runner"));
+const WINDOWS: &str = include_str!("enroll/windows.py");
 const LINUX: &str = include_str!("enroll/linux.py");
 const CHANGED: &str = "The trusted dev connection changed. Refresh the device selection.";
-const MISMATCH: &str = "Check that the dev machine matches its owner-approved connection.";
-/// Runners earlier servers bundled and installed, by SHA-256. A copy that
-/// still matches one is exactly what a server put there. Add the outgoing
-/// digest here whenever scripts/subfloor-dev-runner changes.
-const INSTALLED_BEFORE: [&str; 16] = [
+const MISMATCH: &str = "Check that the dev box matches its owner-approved connection.";
+/// SHA-256 digests of runners shipped in earlier releases.
+const INSTALLED_BEFORE: [&str; 9] = [
     "d5aaf8e4f8fd4bd83ce7044244045076adeb4ead6edc00d778d0faf68535ed39", // 1.0.0
-    "98f4d28570b7b73d020c12d6435f9e48cc15cb94ca28f5fd01d58082709a2d64", // 1.1.0
-    "aed5d0720cfb6392ff58892ba6accac3a09cfb9b0e3b10e94cd4027848f3e87a", // 1.2.0
     "3f95523ba88623db93d8729994d2dede0ef19424dbac0a0442d29b5b840c541d", // 1.2.0
     "aa3197dda7a1facf07f66848e3164e9dc953384073117e68c69392e1f41d9b3f", // 1.3.0
     "4a83947ffbd03927a75f8a4019981d67bb8b9b373b91cceda971cbec3687ed8e", // 1.5.0
     "78117aef3bb97251f36533be272448c390774cbb86054ed9c3fc5d1fab214039", // 1.5.1
     "b563aefd26a02d9f5d1b486232af00e90697fb76f9d3c331daac27e01d8cfe4c", // 1.6.0
     "fe040f9ec9686467a1a298d206dd7424ec2ffd03eb8fd2f13940a062aeafd895", // 1.7.0 (alpha.25 and alpha.26)
-    "be2df9779b7ffdb386b1ecb7fff83c8190b2d79a474cafed344914f8ac4cb749", // 1.7.1
-    "16ae22649dcc624694439fca19aad0bfa8348570a98605703574466303e04783", // 1.7.2
-    "8d541dd84275beabfe25886bb09cd7642c3122cdfe206d376afaed3c2a3c20ba", // 1.7.2
     "583ddcbf0e2edd83e5bd86593174cb372fbd46b9d5adb56e4881dd48078265b3", // 1.7.2
     "63ca534f3566bed295f87d85d47fb9ea55c7f1af7cf6f19918a23663d4a2d233", // 1.7.3
-    "5da2a75787ed2c02e2f3bd48408b5863864e5479cc999082462439e515a40732", // 1.7.4
-    "4d781c36ed87d9ded5e1c782d8cbdd066b2a9926fc3fdca8378013504d361648", // 1.7.5
 ];
+
+fn windows_runner_line(action: &str) -> String {
+    super::super::remote::python_line(
+        "windows",
+        &WINDOWS.replace("@RUNNER_VERSION@", bundled_version()),
+        &[action],
+    )
+}
 
 /// The bundled runner's version, as it reports itself.
 pub(crate) fn bundled_version() -> &'static str {
@@ -51,6 +51,18 @@ fn digest() -> String {
     format!("{:x}", Sha256::digest(RUNNER))
 }
 
+/// The Windows launcher reads this fixed-size pin without consuming any of
+/// the runner request that follows on the same connection.
+pub(super) fn runner_input(target: Option<&Target>, request: Vec<u8>) -> Vec<u8> {
+    if !target.is_some_and(|target| target.install && target.platform == "windows") {
+        return request;
+    }
+    let mut input = digest().into_bytes();
+    input.push(b'\n');
+    input.extend(request);
+    input
+}
+
 /// A normal call can only run the exact current bundle. Only setup under
 /// the host reservation can install or replace it, on Linux or a tagged Mac.
 pub(super) fn tagged_run() -> String {
@@ -59,7 +71,8 @@ pub(super) fn tagged_run() -> String {
 
 pub(super) fn tagged_install(state: &Path, machine: Uuid) -> String {
     format!(
-        "/usr/bin/python3 -IS -c '{LINUX}' install {} {} tagged",
+        "/usr/bin/python3 -IS -c '{}' install {} {} tagged",
+        LINUX.replace("@RUNNER_VERSION@", bundled_version()),
         digest(),
         previous_digests(state, machine)
     )
@@ -176,7 +189,7 @@ impl Target {
         Ok(())
     }
 
-    // Only the two packaged Linux actions can run here. All device-specific
+    // Only the packaged runner actions can run here. All device-specific
     // values, including the UUID, stay out of remote command text.
     pub(super) fn ssh(&self, state: &Path, machine: &Machine, install: bool) -> Result<Command> {
         self.command(
@@ -199,14 +212,24 @@ impl Target {
             MISMATCH
         );
         let mut cmd = self.connect(state, machine)?;
-        if self.install {
+        if self.install && self.platform == "windows" {
+            let remote = windows_runner_line(action);
+            ensure!(remote.len() <= 8191, "The Windows runner command exceeds the Windows command line limit.");
+            cmd.arg(remote);
+        } else if self.install {
             let digest = digest();
+            let python = if self.platform == "macos" {
+                "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH python3"
+            } else {
+                "/usr/bin/python3"
+            };
+            let script = LINUX.replace("@RUNNER_VERSION@", bundled_version());
             cmd.arg(match pins {
-                Some(pins) => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest} {pins}"),
-                None => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest}"),
+                Some(pins) => format!("{python} -IS -c '{script}' {action} {digest} {pins}"),
+                None => format!("{python} -IS -c '{script}' {action} {digest}"),
             });
         } else {
-            cmd.arg("subfloor-dev-runner");
+            cmd.arg(super::MANUAL_RUNNER);
         }
         Ok(cmd)
     }
@@ -259,33 +282,37 @@ impl Target {
             &json!({"protocol":1, "operation":"install", "machine":machine.id}),
         )?;
         data.push(b'\n');
+        if self.platform == "windows" {
+            data.extend_from_slice(previous_digests(state, machine.id).as_bytes());
+            data.push(b'\n');
+        }
         data.extend_from_slice(RUNNER);
+        let data = runner_input(Some(self), data);
         // The inventory probe can outlive a cancellation or a grant.
         authorize.await?;
         let mut cmd = self.ssh(state, machine, true)?;
         let (status, out, err) = timeout(
-            Duration::from_secs(15),
+            Duration::from_secs(45),
             process::execute(&mut cmd, &data, |p| process::capture(p, 1024)),
         )
         .await
         .context("Dev runner installation timed out. Check the SSH connection and retry.")?
-        .context("Check SSH access to the dedicated dev account and retry.")?;
+        .context("Check SSH access to the approved box account and retry.")?;
         unreached(status, &err);
         let receipt: Value = serde_json::from_slice(&out.bytes).unwrap_or_default();
         if out.truncated || !status.success() {
             bail!(match receipt["blocked"].as_str() {
-                Some("manual") =>
-                    "A runner already exists on PATH. Remove install from the dev marker and use manual pairing.",
+                Some("busy") if !out.truncated => return Err(super::MachineBusy("The paired runner is busy.").into()),
                 Some("binary") =>
-                    "A different private runner exists. Have the owner review the installed version.",
+                    "A different private runner exists. Ask the server owner to review the installed version.",
                 Some("pair") =>
-                    "This account belongs to another dev machine. Use a fresh dedicated account.",
+                    "This account belongs to another dev box. Use a fresh dedicated account.",
                 Some("tools") =>
-                    "Install Git and a POSIX shell on the Linux dev account and retry.",
+                    "Make Git and the platform shell available on the approved box account, then retry.",
                 Some("account") =>
-                    "Check that the Linux account has a nonzero UID and its runner files are private and link-free.",
+                    "Check that the box account has a nonzero UID and its runner files are private and link-free.",
                 _ =>
-                    "Check the verified SSH host key, dedicated dev account and /usr/bin/python3, then retry.",
+                    "Check the verified SSH host key, approved box account and Python, then retry.",
             });
         }
         ensure!(
@@ -298,12 +325,11 @@ impl Target {
         self.current(state)
     }
 
-    /// Replace an installed runner with the bundled one, only when the
-    /// copy on the machine is one a server installed and nobody changed.
-    /// True when it was replaced.
+    /// Install the bundled runner beside a legacy launcher or update an
+    /// existing copy whose digest or paired status identifies it.
     pub(super) async fn replace(&self, state: &Path, machine: &Machine) -> Result<bool> {
         ensure!(
-            self.install && machine.target.as_ref() == Some(self) && self.matches(machine),
+            self.install && self.matches(machine),
             MISMATCH
         );
         let pins = previous_digests(state, machine.id);
@@ -311,16 +337,24 @@ impl Target {
             &json!({"protocol":1, "operation":"upgrade", "machine":machine.id}),
         )?;
         data.push(b'\n');
+        if self.platform == "windows" {
+            data.extend_from_slice(previous_digests(state, machine.id).as_bytes());
+            data.push(b'\n');
+        }
         data.extend_from_slice(RUNNER);
+        let data = runner_input(Some(self), data);
         machine.preflight(state).await?;
         let mut cmd = self.command(state, machine, "upgrade", Some(&pins))?;
         let (status, out, _) = timeout(
-            Duration::from_secs(15),
+            Duration::from_secs(35),
             process::execute(&mut cmd, &data, |p| process::capture(p, 1024)),
         )
         .await
         .context("Replacing the dev runner timed out.")??;
         let receipt: Value = serde_json::from_slice(&out.bytes).unwrap_or_default();
+        if !out.truncated && receipt["blocked"] == "busy" {
+            return Err(super::MachineBusy("The paired runner is busy.").into());
+        }
         if out.truncated || !status.success() || receipt["machine"] != machine.id.to_string() {
             return Ok(false);
         }
@@ -343,17 +377,19 @@ impl Target {
                 )
             })
             .unwrap_or_default();
-        let step = if self.known_hosts.is_some() && self.install {
+        let step = if self.platform == "windows" && self.install {
+            "Check SSH and that Python, Git and PowerShell are on the approved account’s PATH, then retry setup."
+        } else if self.known_hosts.is_some() && self.install {
             "Check SSH, /usr/bin/python3 and Git, then retry."
         } else if self.install {
             "Check SSH, /usr/bin/python3 and Git, then retry. To use a manual runner on PATH, remove install from the dev marker."
         } else if self.platform == "windows" {
-            "Put scripts/subfloor-dev-runner and subfloor-dev-runner.cmd on the dev account’s PATH with Python, Git and PowerShell."
+            "Put scripts/subfloor-dev-runner and scripts/subfloor-dev-runner.cmd from this server’s release package on the dev account’s PATH with Python, Git and PowerShell."
         } else {
-            "Put the executable scripts/subfloor-dev-runner on the dev account’s SSH PATH with Python 3 and Git."
+            "Put the executable scripts/subfloor-dev-runner from this server’s release package on the dev account’s SSH PATH with Python 3 and Git."
         };
         format!(
-            "{key}{step} For manual pairing, run subfloor-dev-runner --pair {id} once on the isolated dev account and retry."
+            "{key}{step} For manual pairing, run subfloor-dev-runner --pair {id} once on the approved box account and retry."
         )
     }
 }
@@ -389,9 +425,59 @@ pub(super) async fn while_granted<T>(
 }
 
 impl Machine {
+    /// A host operation under the pool's claim can use the owner's SSH
+    /// grant directly after confirming the recorded peer.
+    pub(crate) async fn approved_box_client(
+        &self, app: &crate::App, guest: &super::super::boxes::Target,
+    ) -> Result<Option<Command>> {
+        let state = &app.cfg.state;
+        let Some(device) = self.pool_connection(&app.db, state).await? else { return Ok(None); };
+        let status = super::super::boxes::status().await?;
+        ensure!(super::super::boxes::authorize(&status, guest).map_err(anyhow::Error::msg)?,
+                "The box is offline.");
+        let peer = guest.peer_id.as_deref().context("The box has no verified identity.")?;
+        ensure!(device.matches_peer(state, &status, peer), "The approved connection identifies a different guest.");
+        let target = device.target(state)?;
+        let (available, why) = device.route_for(&status, target.is_some(), Some(peer));
+        ensure!(available == Some(true), why);
+        // Lease and snapshot work already hold the box's physical claim.
+        // Keep the live peer checks used by runner commands when opening its client.
+        device.connection(state, target, Some(peer)).await.map(Some)
+    }
+
     /// The owner-approved connection this machine uses now, if it has one.
     pub(crate) fn granted(&self, state: &Path) -> Option<Target> {
         self.target(state).ok().flatten()
+    }
+
+    /// Whether the owner approved a connection to this machine that is valid
+    /// now, or set one up by hand.
+    pub(crate) fn connected(&self, state: &Path) -> bool {
+        trusted_targets(state).is_ok_and(|all| {
+            all.iter().any(|t| {
+                t.platform == self.platform && t.address.eq_ignore_ascii_case(&self.address)
+            })
+        }) || !self.runner.is_empty() && self.runner != approved::alias(&self.address)
+    }
+
+    /// Reuse an approved connection on an older registration of this guest.
+    pub(crate) async fn pool_connection(
+        &self,
+        db: &sqlx::PgPool,
+        state: &Path,
+    ) -> sqlx::Result<Option<Self>> {
+        if self.connected(state) {
+            return Ok(Some(self.clone()));
+        }
+        let aliases = sqlx::query_as::<_, Self>(
+            "SELECT d.* FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
+             WHERE a.box_id=$1 AND d.id<>$1 AND d.platform=$2 ORDER BY d.id",
+        )
+        .bind(self.id)
+        .bind(&self.platform)
+        .fetch_all(db)
+        .await?;
+        Ok(aliases.into_iter().find(|alias| alias.connected(state)))
     }
 
     pub fn bound(&self) -> bool {

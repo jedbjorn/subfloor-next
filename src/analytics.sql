@@ -26,33 +26,80 @@ continuity AS (
         coalesce(json_object_agg(reason,turns) FILTER (WHERE reason<>'continued'),'{}') AS reasons
     FROM endings GROUP BY day,harness
 ),
+-- The filter menus cover all history. Keep just their keys and the timestamp
+-- needed for "More". A reviewed receipt from this window may start earlier;
+-- the step's exact time is checked in usage below.
+choice_usage AS (
+    SELECT c.project_id, c.role AS chat_role, coalesce(u.route->>'provider', r.provider) AS harness,
+        u.model, CASE WHEN r.delivery IS NULL THEN coalesce(r.started_at,u.recorded_at) ELSE u.recorded_at END AS at
+    FROM model_usage u JOIN runs r ON r.id=u.run_id JOIN conversations c ON c.id=r.conversation_id
+    UNION ALL
+    SELECT c.project_id, c.role, k.provider, coalesce(u.model,k.model), coalesce(k.started_at,k.finished_at,k.created_at)
+    FROM chat_compactions k JOIN conversations c ON c.id=k.conversation_id
+    LEFT JOIN model_usage u ON u.run_id=k.run_id AND u.step='lead'
+    WHERE num_nonnulls(k.input_tokens,k.output_tokens)>0
+    UNION ALL
+    SELECT c.project_id, c.role, r.provider, u.model, coalesce(k.started_at,k.finished_at,k.created_at)
+    FROM chat_closings k JOIN conversations c ON c.id=k.conversation_id
+    LEFT JOIN runs r ON r.id=k.run_id LEFT JOIN model_usage u ON u.run_id=r.id AND u.step='lead'
+    WHERE num_nonnulls(k.input_tokens,k.output_tokens)>0
+    UNION ALL
+    SELECT coalesce(c.project_id,x.project_id), c.role, x.lead->>'provider',
+        coalesce(x.lead->>'resolved',x.lead->>'model'), coalesce(x.started_at,x.finished_at,x.created_at)
+    FROM research_runs x LEFT JOIN conversations c ON c.id=x.conversation_id
+    WHERE num_nonnulls(x.input_tokens,x.output_tokens)>0
+    UNION ALL
+    SELECT c.project_id, c.role, call->>'provider', coalesce(call->>'resolved',call->>'model'),
+        coalesce(CASE WHEN r.delivery IS NULL THEN r.started_at END,r.finished_at,r.created_at)
+    FROM runs r JOIN conversations c ON c.id=r.conversation_id
+    CROSS JOIN LATERAL jsonb_array_elements(r.mixed_helpers->'calls') AS calls(call)
+    WHERE r.mixed_helpers IS NOT NULL AND num_nonnulls(call->>'input_tokens',call->>'output_tokens')>0
+),
+choices AS MATERIALIZED (
+    SELECT coalesce(c.project_id::text, CASE WHEN c.chat_role='OPS' THEN 'devops' ELSE 'none' END) AS project,
+        c.harness,c.model,bool_or(c.at<since.at) AS older
+    FROM choice_usage c, since GROUP BY 1,2,3
+),
+of_project AS (
+    SELECT * FROM choices WHERE $3='' OR project=$3
+),
+-- Cut lead receipts before looking up reviewed steps. A step starts no later
+-- than its receipt, so an older reviewed receipt cannot enter this window.
+receipts AS MATERIALIZED (
+    SELECT u.*, r.conversation_id, r.delivery IS NOT NULL AS conducted, r.provider,
+        r.mini_return, r.temporary_mini, r.lane, r.started_at, r.finished_at, r.session_id
+    FROM model_usage u JOIN runs r ON r.id=u.run_id CROSS JOIN since
+    WHERE CASE WHEN r.delivery IS NULL THEN coalesce(r.started_at,u.recorded_at)
+        ELSE u.recorded_at END >= since.at
+      AND ($4='' OR coalesce(u.route->>'provider',r.provider)=$4)
+      AND ($5='' OR u.model=$5)
+),
 -- Every recorded token count. A turn's work runs from `started` to `ended`:
 -- for a step of reviewed work, the step's own time, not the whole sprint's.
 counts AS (
     SELECT c.id AS chat, c.project_id, seat.role,
-        CASE WHEN r.mini_return IS NOT NULL OR (r.temporary_mini AND seat.role <> 'PLN') THEN 0
-          ELSE coalesce(s.lane, CASE WHEN r.delivery IS NULL THEN r.lane END,
+        CASE WHEN u.mini_return IS NOT NULL OR (u.temporary_mini AND seat.role <> 'PLN') THEN 0
+          ELSE coalesce(s.lane, CASE WHEN NOT u.conducted THEN u.lane END,
             CASE WHEN seat.role = c.role THEN c.lane END) END AS lane,
         c.role AS chat_role, c.title, c.owner_login,
-        coalesce(u.route->>'provider', r.provider) AS harness, u.model,
-        CASE WHEN r.delivery IS NULL THEN r.started_at ELSE s.started_at END AS started,
-        CASE WHEN r.delivery IS NULL THEN coalesce(r.finished_at, u.recorded_at)
+        coalesce(u.route->>'provider', u.provider) AS harness, u.model,
+        CASE WHEN NOT u.conducted THEN u.started_at ELSE s.started_at END AS started,
+        CASE WHEN NOT u.conducted THEN coalesce(u.finished_at, u.recorded_at)
              ELSE coalesce(s.finished_at, u.recorded_at) END AS ended,
         u.recorded_at AS recorded,
         u.input_tokens AS input, u.cached_input_tokens AS cached, u.cache_write_input_tokens AS written,
         u.output_tokens AS output, u.reasoning_output_tokens AS reasoning,
-        coalesce(s.session_id, r.session_id) AS session
-    FROM model_usage u
-    JOIN runs r ON r.id = u.run_id
-    JOIN conversations c ON c.id = r.conversation_id
+        coalesce(s.session_id, u.session_id) AS session
+    FROM receipts u
+    JOIN conversations c ON c.id = u.conversation_id
     CROSS JOIN LATERAL (SELECT CASE WHEN u.step IN ('review','recheck','recheck2','liberties') OR u.route->>'seat'='REV' THEN 'REV'
         WHEN u.step IN ('plan','conclusion') THEN 'PLN' ELSE c.role END AS role) seat
     LEFT JOIN LATERAL (
         SELECT s.started_at, s.finished_at, s.lane, s.session_id FROM runs s
-        WHERE r.delivery IS NOT NULL AND s.parent_run = r.id AND s.seat = seat.role
+        WHERE u.conducted AND s.parent_run = u.run_id AND s.seat = seat.role
           AND s.started_at <= u.recorded_at
           AND (u.step NOT LIKE 'unit%' OR s.item_id =
-              (SELECT w.id FROM work_items w WHERE w.run_id = r.id AND 'unit' || w.unit = u.step))
+              (SELECT w.id FROM work_items w WHERE w.run_id = u.run_id AND 'unit' || w.unit = u.step))
         ORDER BY s.started_at DESC LIMIT 1
     ) s ON true
   UNION ALL
@@ -65,7 +112,8 @@ counts AS (
     JOIN conversations c ON c.id = k.conversation_id
     LEFT JOIN runs r ON r.id = k.run_id
     LEFT JOIN model_usage u ON u.run_id = r.id AND u.step = 'lead'
-    WHERE num_nonnulls(k.input_tokens, k.output_tokens) > 0
+    WHERE coalesce(k.started_at,k.finished_at,k.created_at) >= (SELECT at FROM since)
+      AND num_nonnulls(k.input_tokens, k.output_tokens) > 0
   UNION ALL
     -- The note a chat writes when it closes, on its last turn's model.
     SELECT c.id, c.project_id, c.role, coalesce(r.lane, c.lane), c.role, c.title, c.owner_login,
@@ -75,7 +123,8 @@ counts AS (
     JOIN conversations c ON c.id = k.conversation_id
     LEFT JOIN runs r ON r.id = k.run_id
     LEFT JOIN model_usage u ON u.run_id = r.id AND u.step = 'lead'
-    WHERE num_nonnulls(k.input_tokens, k.output_tokens) > 0
+    WHERE coalesce(k.started_at,k.finished_at,k.created_at) >= (SELECT at FROM since)
+      AND num_nonnulls(k.input_tokens, k.output_tokens) > 0
   UNION ALL
     -- Research started without a chat belongs to no role.
     SELECT coalesce(c.id, x.id), coalesce(c.project_id, x.project_id), c.role, coalesce(r.lane, c.lane),
@@ -86,7 +135,8 @@ counts AS (
     FROM research_runs x
     LEFT JOIN conversations c ON c.id = x.conversation_id
     LEFT JOIN runs r ON r.id = x.parent_run_id
-    WHERE num_nonnulls(x.input_tokens, x.output_tokens) > 0
+    WHERE coalesce(x.started_at,x.finished_at,x.created_at) >= (SELECT at FROM since)
+      AND num_nonnulls(x.input_tokens, x.output_tokens) > 0
   UNION ALL
     -- A subagent's assignment, inside the turn that asked.
     SELECT c.id, c.project_id, c.role, coalesce(r.lane, c.lane), c.role, c.title, c.owner_login,
@@ -99,6 +149,8 @@ counts AS (
     JOIN conversations c ON c.id = r.conversation_id
     CROSS JOIN LATERAL jsonb_array_elements(r.mixed_helpers->'calls') AS calls(call)
     WHERE r.mixed_helpers IS NOT NULL
+      AND coalesce(CASE WHEN r.delivery IS NULL THEN r.started_at END,r.finished_at,r.created_at)
+          >= (SELECT at FROM since)
       AND num_nonnulls(call->>'input_tokens', call->>'output_tokens') > 0
 ),
 usage AS MATERIALIZED (
@@ -125,15 +177,11 @@ usage AS MATERIALIZED (
         num_nonnulls(u.input, u.cached, u.written, u.output) = 0 AS blank
     FROM counts u
     LEFT JOIN projects p ON p.id = u.project_id
-),
-of_project AS (
-    SELECT * FROM usage WHERE $3 = '' OR project = $3
-),
-matching AS (
-    SELECT * FROM of_project WHERE ($4 = '' OR harness = $4) AND ($5 = '' OR model = $5)
+    WHERE ($3='' OR coalesce(u.project_id::text, CASE WHEN u.chat_role='OPS' THEN 'devops' ELSE 'none' END)=$3)
+      AND ($4='' OR u.harness=$4) AND ($5='' OR u.model=$5)
 ),
 recent AS MATERIALIZED (
-    SELECT m.*, (m.at AT TIME ZONE $1)::date AS day FROM matching m, since WHERE m.at >= since.at
+    SELECT u.*, (u.at AT TIME ZONE $1)::date AS day FROM usage u, since WHERE u.at >= since.at
 ),
 -- A session: what one seat of one chat did with one harness on one day.
 cards AS (
@@ -195,12 +243,14 @@ SELECT json_build_object(
     'project_count', (SELECT count(*) FROM projects),
     'projects', (SELECT coalesce(json_agg(json_build_object('id', id, 'name', name) ORDER BY lower(name), id), '[]')
         FROM (SELECT id::text, name FROM projects
-              UNION SELECT DISTINCT project, project_name FROM usage WHERE project IN ('devops', 'none')) every),
+              UNION SELECT DISTINCT project, CASE project WHEN 'devops' THEN 'DevOps' ELSE 'No project' END
+              FROM choices WHERE project IN ('devops', 'none')) every),
     'harnesses', (SELECT coalesce(json_agg(harness ORDER BY harness), '[]')
         FROM (SELECT DISTINCT harness FROM of_project WHERE harness IS NOT NULL) h),
     'models', (SELECT coalesce(json_agg(model ORDER BY model), '[]')
         FROM (SELECT DISTINCT model FROM of_project WHERE model IS NOT NULL) m),
-    'older', (SELECT EXISTS (SELECT FROM matching, since WHERE matching.at < since.at)),
+    'older', (EXISTS (SELECT FROM of_project WHERE older AND ($4='' OR harness=$4) AND ($5='' OR model=$5))
+           OR EXISTS (SELECT FROM usage, since WHERE usage.at < since.at)),
     'sessions', (SELECT coalesce(json_agg(json_build_object(
             'chat', chat, 'project', project, 'project_name', project_name, 'shell', shell, 'harness', harness,
             'models', models, 'title', title, 'status', status, 'session', session,

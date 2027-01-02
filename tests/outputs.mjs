@@ -73,6 +73,7 @@ try {
   await download(proof.getByRole('link', {name: /Download/}), 'drive-1-receipt.png')
   await proof.getByText('drive-1-receipt.png', {exact:true}).click()
   await dialog.getByText(/Live drive/).waitFor()
+  await dialog.getByRole('toolbar', { name: 'Markup' }).waitFor()
   await button('Keep', dialog).waitFor()
   await button('Close', dialog).click()
   await button('Release', deck).click()

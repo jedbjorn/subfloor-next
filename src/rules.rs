@@ -16,7 +16,7 @@ use crate::{
     api::{access, text as bounded},
     auth::Operator,
     bad,
-    changes::What,
+    changes::{About, What},
     project_guidance, teammates,
     vault::scrub,
 };
@@ -244,7 +244,7 @@ pub(crate) async fn records(app: &App, project: Uuid) -> sqlx::Result<String> {
         return Ok("Project rules: none.".into());
     }
     let mut out =
-        String::from("Project rules. Only an admin saves, changes or removes one, on Decisions.\n");
+        String::from("Project rules. Only a project admin saves, changes or removes one, on Decisions.\n");
     for (body, proposed, by, day) in rows {
         let by = by.map_or(String::new(), |by| format!("{by} "));
         let state = if proposed {
@@ -363,7 +363,7 @@ async fn save(
         .await?
     };
     tx.commit().await?;
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(About::Settings));
     Ok(Json(json!({"ok":true,"id":id})))
 }
 
@@ -380,7 +380,7 @@ async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(About::Settings));
     Ok(Json(json!({"ok":true})))
 }
 
@@ -392,7 +392,7 @@ async fn sorted(
 ) -> Api {
     access(&app, project, &login, true).await?;
     project_guidance::sorted(&app.db, project).await?;
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(About::Settings));
     Ok(Json(json!({"ok":true})))
 }
 

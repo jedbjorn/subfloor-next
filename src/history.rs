@@ -45,7 +45,7 @@ fn projection(items: &[Exchange], budget: usize) -> (String, Value) {
     }
     let older = &items[full..];
     if !older.is_empty() {
-        out.push_str(&format!("Auto-compacted history. {} earlier exchanges are excerpted or omitted. Preserve the operator's latest direction.\n",total-full));
+        out.push_str(&format!("Auto-compacted history. {} earlier exchanges are excerpted or omitted. Preserve the person's latest direction.\n",total-full));
         let per_item =
             (budget - out.len() - recent.iter().map(String::len).sum::<usize>() - 96) / older.len();
         for entry in older.iter().rev() {
@@ -331,7 +331,7 @@ pub(crate) async fn prepare(
         .unwrap_or_default();
     let compacted = session.is_some() && previous.native_compacted == Some(true);
     if switched && let Some(provider) = previous.provider {
-        text.push_str(&format!("Model switch from {} ({}) to {} ({}). Continue the same conversation. Only operator messages and final answers carry over from the chat.\n",
+        text.push_str(&format!("Model switch from {} ({}) to {} ({}). Continue the same conversation. Only the person’s messages and final answers carry over from the chat.\n",
             provider,previous.model.as_deref().unwrap_or("default"),now.provider,now.model.unwrap_or("default")));
     }
     stats["resumed"] = json!(session.is_some());

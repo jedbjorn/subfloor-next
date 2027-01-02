@@ -97,6 +97,8 @@ pub(crate) enum Wait {
     Overlaps,
     /// The person answered one of its questions after REV approved.
     Answered,
+    /// The work, one of its units or its sprint is paused (`on_hold`).
+    Paused,
 }
 
 impl Wait {
@@ -119,13 +121,14 @@ impl Wait {
             Wait::Review => "review",
             Wait::Overlaps => "overlaps",
             Wait::Answered => "answered",
+            Wait::Paused => "paused",
         }
     }
 
     /// Waits that only GitHub's own progress ends, with no change the
     /// watcher would report: look again on a timer.
     fn retries(self) -> bool {
-        matches!(self, Wait::Github)
+        matches!(self, Wait::Github | Wait::Behind | Wait::Conflicted)
     }
 }
 
@@ -336,11 +339,11 @@ async fn give(
         .bind(request)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE pull_requests SET merge_next_at=now() WHERE id=$1")
-            .bind(target.id)
-            .execute(&mut *tx)
-            .await?;
     }
+    sqlx::query("UPDATE pull_requests SET merge_next_at=now() WHERE id=$1")
+        .bind(target.id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     WAKE.notify_one();
     changed(app, project);
@@ -708,7 +711,7 @@ pub(crate) async fn configure(
     if input.merge_deploys.is_some() {
         answered(&app, project).await;
     }
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(crate::changes::About::Github));
     settings(State(app), Extension(Operator(login)), Path(project)).await
 }
 
@@ -735,6 +738,7 @@ struct Row {
     owner: String,
     approved: bool,
     in_review: bool,
+    on_hold: bool,
     merge_state: Option<String>,
     merge_grant: Option<Uuid>,
 }
@@ -762,6 +766,7 @@ async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
                 AND EXISTS(SELECT FROM members o WHERE o.project_id=p.project_id AND o.login=c.owner_login),
                 false) AS approved,
             p.approved_tree IS NULL OR r.status IN ('queued','running') AS in_review,
+            work_on_hold(r) AS on_hold,
             m.state AS merge_state,m.grant_id AS merge_grant
          FROM pull_requests p JOIN runs r ON r.id=p.run_id
          JOIN conversations c ON c.id=r.conversation_id
@@ -815,36 +820,57 @@ async fn wait(
 ) -> sqlx::Result<()> {
     // A pass only ever brings the next one forward: a grant given while
     // this pass ran has already asked for another, and keeps it.
-    let next = wait.filter(|w| w.retries()).map(|_| watch::secs(RETRY));
-    let moved = sqlx::query(
-        "UPDATE pull_requests SET merge_wait=$2,merge_reason=$3,merge_checked_at=now(),
-            merge_next_at=CASE WHEN $4::float8 IS NULL THEN merge_next_at
-                ELSE least(merge_next_at,now()+$4*interval '1 second') END
-         WHERE id=$1 AND (merge_wait IS DISTINCT FROM $2 OR merge_reason IS DISTINCT FROM $3)",
-    )
-    .bind(row.id)
-    .bind(wait.map(Wait::code))
-    .bind(reason)
-    .bind(next)
-    .execute(&app.db)
-    .await?
-    .rows_affected()
-        > 0;
-    if !moved {
-        sqlx::query(
-            "UPDATE pull_requests SET merge_checked_at=now(),
-                merge_next_at=CASE WHEN $2::float8 IS NULL THEN merge_next_at
-                    ELSE least(merge_next_at,now()+$2*interval '1 second') END
-             WHERE id=$1",
+    let mut tx = app.db.begin().await?;
+    let (prior, prior_reason, elapsed): (Option<String>, Option<String>, Option<f64>) =
+        sqlx::query_as(
+            "SELECT merge_wait,merge_reason,extract(epoch FROM now()-merge_wait_since)::float8
+                       FROM pull_requests WHERE id=$1 FOR UPDATE",
         )
         .bind(row.id)
-        .bind(next)
-        .execute(&app.db)
+        .fetch_one(&mut *tx)
         .await?;
+    let code = wait.map(Wait::code);
+    let elapsed = if prior.as_deref() == code {
+        elapsed.unwrap_or_default()
     } else {
+        0.0
+    };
+    let next = wait.filter(|wait| wait.retries()).map(|_| {
+        let delays = crate::loops::waits(watch::secs(RETRY), watch::secs(RETRY * 4.0));
+        let mut spent = 0.0;
+        delays
+            .iter()
+            .copied()
+            .find(|delay| {
+                spent += delay;
+                elapsed < spent
+            })
+            .unwrap_or_else(|| *delays.last().unwrap())
+    });
+    sqlx::query(
+        "UPDATE pull_requests SET merge_wait=$2,merge_reason=$3,merge_checked_at=now(),
+            merge_wait_since=CASE WHEN $2 IS NULL THEN NULL
+                WHEN merge_wait IS DISTINCT FROM $2 THEN now() ELSE coalesce(merge_wait_since,now()) END,
+            merge_next_at=CASE WHEN $4::float8 IS NULL THEN merge_next_at
+                ELSE least(merge_next_at,now()+$4*interval '1 second') END WHERE id=$1",
+    )
+    .bind(row.id)
+    .bind(code)
+    .bind(&reason)
+    .bind(next)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if prior.as_deref() != code || prior_reason != reason {
         changed(app, row.project_id);
     }
     Ok(())
+}
+
+async fn wait_for_github(app: &App, row: &Row, reason: &str) -> sqlx::Result<()> {
+    let reason = line(reason, 160);
+    eprintln!("Merge: {}#{} waits: {reason}", row.repository, row.number);
+    wait(app, row, Some(Wait::Github), Some(reason)).await
 }
 
 /// What the pass keeps from a fresh read of the pull request, if it is the
@@ -1003,13 +1029,17 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     };
     // Read the pull request first: a merge already done is success, also
     // after a restart between deciding and recording.
-    let Some(pr) = repo
-        .get(Read::Pull(row.number))
-        .await
-        .ok()
-        .and_then(|v| fresh(&v, name, row.number, branch))
-    else {
-        return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+    let response = match repo.get(Read::Pull(row.number)).await {
+        Ok(response) => response,
+        Err(error) => {
+            let reason = format!("Could not read the pull request: {error:#}");
+            return Ok(wait_for_github(app, &row, &reason).await?);
+        }
+    };
+    let Some(pr) = fresh(&response, name, row.number, branch) else {
+        return Ok(
+            wait_for_github(app, &row, "GitHub returned an unexpected pull request.").await?,
+        );
     };
     if pr.state == "merged" {
         let sha = pr.merge_sha.as_deref().unwrap_or(&pr.head);
@@ -1028,6 +1058,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     if !grant.repository.eq_ignore_ascii_case(name) {
         forget(&app.db, &row).await?;
         return Ok(wait(app, &row, Some(Wait::Binding), None).await?);
+    }
+    // Paused work (or one of its units, or its sprint) holds a merge that was
+    // already allowed. The grant stays; Resume work lets it go on by itself.
+    if row.on_hold {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::Paused), None).await?);
     }
     let Some(approved) = row.approved_tree.as_deref().filter(|_| row.approved) else {
         forget(&app.db, &row).await?;
@@ -1050,7 +1086,10 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             forget(&app.db, &row).await?;
             return Ok(wait(app, &row, Some(Wait::HeadMoved), None).await?);
         }
-        Err(_) => return Ok(wait(app, &row, Some(Wait::Github), None).await?),
+        Err(error) => {
+            let reason = format!("Could not read the head commit: {error:#}");
+            return Ok(wait_for_github(app, &row, &reason).await?);
+        }
     }
     // A word given for the whole sprint does not cover what the person said
     // since: REV sees it first (`conductor::merging`).
@@ -1086,10 +1125,19 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             Ok(Stands::Stuck) if grant.standing && gate.is_ok() => {
                 return Ok(wait(app, &row, Some(Wait::Overlaps), None).await?);
             }
-            Ok(Stands::Stuck) => {}
+            Ok(Stands::Stuck) => {
+                if let Err(why) = gate {
+                    return Ok(wait(
+                        app,
+                        &row,
+                        Some(why),
+                        Some("Could not sync this checkout with the default branch.".into()),
+                    )
+                    .await?);
+                }
+            }
             Err(error) => {
-                eprintln!("Merge: {}#{} waits: {error:#}", row.repository, row.number);
-                return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+                return Ok(wait_for_github(app, &row, &format!("{error:#}")).await?);
             }
         }
     }
@@ -1126,29 +1174,20 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
             super::open::squashed(app, row.run, &checker).await?,
         ),
         Err(reason) => {
-            eprintln!("Merge: {}#{} waits: {reason}", row.repository, row.number);
-            return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+            return Ok(wait_for_github(app, &row, &reason).await?);
         }
     };
     // Decide: the grant must still count while the merge is recorded as
-    // started. A revocation, or the answer that merging deploys, either lands
-    // first or sees this row.
+    // started. A revocation, a pause or the answer that merging deploys,
+    // either lands first or sees this row (`hold` writes pull_requests too).
     let mut tx = app.db.begin().await?;
-    let still: Option<Uuid> = sqlx::query_scalar(
-        "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2 JOIN projects j ON j.id=p.project_id
-         WHERE g.id=$1 AND g.revoked_at IS NULL AND (g.pr_id=p.id
-           OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE
-               AND NOT unread_answer(p.run_id)))
-           AND EXISTS(SELECT FROM runs r WHERE r.id=p.run_id AND git_handoff(r,p.project_id,true)) FOR SHARE OF p,g,j",
-    )
-    .bind(grant.id)
-    .bind(row.id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let still = still_granted(&mut tx, grant.id, row.id).await?;
     if still.is_none() {
         tx.rollback().await?;
-        // Something changed just now: the next pass says what.
-        return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+        // Something changed just now: say pause if that is what changed.
+        let paused = load(&app.db, row.id).await?.is_some_and(|r| r.on_hold);
+        let why = if paused { Wait::Paused } else { Wait::Github };
+        return Ok(wait(app, &row, Some(why), None).await?);
     }
     sqlx::query(
         "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,state)
@@ -1199,6 +1238,28 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         Err(_) => wait(app, &row, Some(Wait::Github), None).await?,
     }
     Ok(())
+}
+
+/// Whether `grant` still lets `pr` merge and start now: live, covering this
+/// pull request, its approval standing and neither the work nor its sprint
+/// paused. Run inside the transaction that records the merge.
+async fn still_granted(
+    db: &mut sqlx::PgConnection,
+    grant: Uuid,
+    pr: Uuid,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT g.id FROM merge_grants g JOIN pull_requests p ON p.id=$2 JOIN projects j ON j.id=p.project_id
+         WHERE g.id=$1 AND g.revoked_at IS NULL AND (g.pr_id=p.id
+           OR (g.sprint_run_id=granting_sprint(p.run_id) AND j.merge_deploys IS NOT TRUE
+               AND NOT unread_answer(p.run_id)))
+           AND EXISTS(SELECT FROM runs r WHERE r.id=p.run_id AND git_handoff(r,p.project_id,true)
+                AND NOT work_on_hold(r)) FOR SHARE OF p,g,j",
+    )
+    .bind(grant)
+    .bind(pr)
+    .fetch_optional(db)
+    .await
 }
 
 async fn attempt(app: &App, id: Uuid) {
@@ -1405,7 +1466,11 @@ async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
             done(app, &f, None).await
         }
         Err(crate::acceptance::NotQueued::Busy) => {
-            later(app, &f, "Integration check waits for the dev machine").await
+            sqlx::query("UPDATE merges SET note=$2,next_follow_at=now()+$3*interval '1 second' WHERE id=$1")
+                .bind(f.id).bind("Integration check waits for earlier work")
+                .bind(watch::secs(FOLLOW_RETRY)).execute(&app.db).await?;
+            changed(app, f.project_id);
+            Ok(())
         }
         Err(crate::acceptance::NotQueued::Blocked(reason)) => {
             let note = format!("Integration check not started · {}", line(&reason, 160));
@@ -1680,5 +1745,349 @@ mod tests {
         odd["state"] = json!("open");
         odd["merged"] = json!(true);
         assert!(fresh(&odd, "example/calc", 7, "sf/b1-x").is_none());
+    }
+
+    #[test]
+    fn paused_wait_says_paused_without_retrying_on_a_timer() {
+        assert_eq!(Wait::Paused.code(), "paused");
+        assert!(!Wait::Paused.retries());
+    }
+
+    fn merge_plan() -> Value {
+        json!({
+            "stage":"merging","parallel":false,"agreed":true,
+            "planner":{"provider":"claude","model":null,"effort":null},
+            "reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","rounds":[{
+                "developer":{"provider":"codex","model":null,"effort":null},
+                "base":"b","tree":"a".repeat(40),"has_patch":true,"binary_omitted":false,
+                "check":"passed","verification":"V",
+                "verdict":"approved","evidence":"Adds both inputs.","gaps":"","findings":[],
+                "reviewer":{"provider":"codex","model":null,"effort":null}
+            }]
+        })
+    }
+
+    async fn seal(db: &sqlx::PgPool, run: Uuid) {
+        sqlx::query("UPDATE runs AS r SET review_fingerprint=reviewed_version(r) WHERE r.id=$1")
+            .bind(run)
+            .execute(db)
+            .await
+            .unwrap();
+        let handoff: bool = sqlx::query_scalar(
+            "SELECT git_handoff(r,c.project_id,true) FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
+        )
+        .bind(run)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert!(handoff, "test run {run} must have an approved handoff");
+    }
+
+    async fn seed_approved_pr(
+        db: &sqlx::PgPool,
+        kind: &str,
+        number: i32,
+        sprint_grant: bool,
+    ) -> (Uuid, Uuid, Uuid) {
+        let project: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE name='Example'")
+            .fetch_one(db)
+            .await
+            .unwrap();
+        let chat: Uuid = sqlx::query_scalar(
+            "INSERT INTO conversations(project_id,owner_login,title,role)
+             VALUES($1,'example-owner',$2,'DEV') RETURNING id",
+        )
+        .bind(project)
+        .bind(format!("Example {number}"))
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let tree = "a".repeat(40);
+        let run: Uuid = sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,machine_id,environment_revision,
+                named_checks,packs,pack_versions,revit_year,status,delivery,verification,diff)
+             SELECT $1,$3,'Example',p.dev,p.verify,p.machine_id,p.environment_revision,
+                e.named_checks,e.packs,e.pack_versions,e.revit_year,'running',$4,'V','diff'
+             FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
+             WHERE p.id=$2 RETURNING id",
+        )
+        .bind(chat)
+        .bind(project)
+        .bind(kind)
+        .bind(sqlx::types::Json(merge_plan()))
+        .fetch_one(db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO model_usage(run_id,step,route) VALUES($1,'review','{\"provider\":\"codex\"}')",
+        )
+        .bind(run)
+        .execute(db)
+        .await
+        .unwrap();
+        seal(db, run).await;
+        let pr: Uuid = sqlx::query_scalar(
+            "INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,
+                pushed_tree,approved_tree,state,draft,opened_by)
+             VALUES($1,$2,'example/repo',$3,$4,$5,$6,$7,$7,'open',false,'example-owner') RETURNING id",
+        )
+        .bind(project)
+        .bind(run)
+        .bind(number)
+        .bind(format!("sf/b{number}-pause"))
+        .bind("b".repeat(40))
+        .bind("c".repeat(40))
+        .bind(&tree)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let grant: Uuid = if sprint_grant {
+            sqlx::query_scalar(
+                "INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
+                 VALUES($1,'sprint',$2,'example/repo','example-owner','launch') RETURNING id",
+            )
+            .bind(project)
+            .bind(run)
+            .fetch_one(db)
+            .await
+            .unwrap()
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO merge_grants(project_id,kind,pr_id,repository,granted_by,via)
+                 VALUES($1,'pr',$2,'example/repo','example-owner','button') RETURNING id",
+            )
+            .bind(project)
+            .bind(pr)
+            .fetch_one(db)
+            .await
+            .unwrap()
+        };
+        (run, pr, grant)
+    }
+
+    async fn set_hold(app: &App, run: Uuid, paused: bool, unit: Option<i32>) {
+        let _ = crate::delivery::manage::set_hold(
+            State(app.clone()),
+            Extension(Operator("example-owner".to_owned())),
+            Path(run),
+            Json(serde_json::from_value(json!({"paused": paused, "unit": unit})).unwrap()),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn set_sprint_merges(app: &App, run: Uuid, allow: bool) -> Value {
+        sprint_set(
+            State(app.clone()),
+            Extension(Operator("example-owner".to_owned())),
+            Path(run),
+            Json(Allow { allow }),
+        )
+        .await
+        .unwrap()
+        .0
+    }
+
+    #[tokio::test]
+    async fn merge_pause_holds_allowed_merge_until_resume_and_pause_merges_is_separate()
+    -> anyhow::Result<()> {
+        use crate::test_db::Cluster;
+        let Some(cluster) = Cluster::start() else {
+            eprintln!("merge pause test skipped: PostgreSQL server tools are not installed");
+            return Ok(());
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::raw_sql(
+            "INSERT INTO operators(login) VALUES('example-owner');
+             INSERT INTO projects(path,name,mode,dev,verify,merge_deploys) VALUES('/home/example/p','Example','small','Local','true',false);
+             INSERT INTO project_environments(project_id,machine_id,verify) SELECT id,machine_id,verify FROM projects;
+             INSERT INTO members(project_id,login,role) SELECT id,'example-owner','admin' FROM projects;
+             INSERT INTO conversations(project_id,owner_login,title,role) SELECT id,'example-owner','Example','DEV' FROM projects;
+             INSERT INTO github_projects(project_id,revision,repository,ci,required) SELECT id,1,'example/repo','off','[]' FROM projects;",
+        )
+        .execute(&db)
+        .await?;
+        let app = crate::test_db::app(db.clone());
+        let mut conn = db.acquire().await?;
+
+        // A granted, merge-ready pull request: the final check lets it start.
+        let (run, pr, grant) = seed_approved_pr(&db, "sprint", 7, true).await;
+        assert_eq!(still_granted(&mut *conn, grant, pr).await?, Some(grant));
+        assert!(!load(&db, pr).await?.unwrap().on_hold);
+
+        // Pause work through the endpoint: the merge pass's hold condition and
+        // the final check both hold it, while the grant stays live and unsent.
+        sqlx::query("UPDATE pull_requests SET merge_next_at=NULL WHERE id=$1")
+            .bind(pr)
+            .execute(&db)
+            .await?;
+        set_hold(&app, run, true, None).await;
+        let (held, due): (bool, bool) = sqlx::query_as(
+            "SELECT r.on_hold,p.merge_next_at IS NOT NULL FROM runs r JOIN pull_requests p ON p.run_id=r.id WHERE p.id=$1",
+        )
+        .bind(pr)
+        .fetch_one(&db)
+        .await?;
+        assert!(held && due);
+        let row = load(&db, pr).await?.unwrap();
+        assert!(row.on_hold && row.approved);
+        assert_eq!(still_granted(&mut *conn, grant, pr).await?, None);
+        assert_eq!(grants(&db, &row).await?.len(), 1);
+        wait(&app, &row, Some(Wait::Paused), None).await?;
+        let paused = view(&db, pr, "example-owner").await?;
+        assert_eq!(paused["wait"], json!("paused"));
+        assert_eq!(paused["grant"]["id"], json!(grant));
+        assert_eq!(paused["merge"], Value::Null);
+
+        // Resume work through the endpoint: same grant, merge can go on itself.
+        set_hold(&app, run, false, None).await;
+        assert!(!load(&db, pr).await?.unwrap().on_hold);
+        assert_eq!(still_granted(&mut *conn, grant, pr).await?, Some(grant));
+
+        // Pause merges is separate: it revokes the grant even while not paused,
+        // and Resume work does not give it back.
+        assert_eq!(
+            set_sprint_merges(&app, run, false).await["allowed"],
+            json!(false)
+        );
+        assert_eq!(still_granted(&mut *conn, grant, pr).await?, None);
+        set_hold(&app, run, false, None).await;
+        assert_eq!(still_granted(&mut *conn, grant, pr).await?, None);
+        assert!(
+            grants(&db, &load(&db, pr).await?.unwrap())
+                .await?
+                .is_empty()
+        );
+        assert_eq!(
+            set_sprint_merges(&app, run, true).await["allowed"],
+            json!(true)
+        );
+        let restored: Uuid = sqlx::query_scalar(
+            "SELECT g.id FROM pull_requests p CROSS JOIN LATERAL merge_word(p) g WHERE p.id=$1",
+        )
+        .bind(pr)
+        .fetch_one(&db)
+        .await?;
+        assert_ne!(restored, grant);
+        assert_eq!(
+            still_granted(&mut *conn, restored, pr).await?,
+            Some(restored)
+        );
+
+        // Its sprint's pause and one unit's pause both hold a unit's merge.
+        let project: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE name='Example'")
+            .fetch_one(&db)
+            .await?;
+        let parent_chat: Uuid = sqlx::query_scalar(
+            "INSERT INTO conversations(project_id,owner_login,title,role)
+             VALUES($1,'example-owner','Example parent','DEV') RETURNING id",
+        )
+        .bind(project)
+        .fetch_one(&db)
+        .await?;
+        let parent: Uuid = sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+             SELECT $2,'sprint','Example',p.dev,p.verify,'running',$1
+             FROM projects p WHERE p.id=$3 RETURNING id",
+        )
+        .bind(sqlx::types::Json(
+            json!({"stage":"development","parallel":true}),
+        ))
+        .bind(parent_chat)
+        .bind(project)
+        .fetch_one(&db)
+        .await?;
+        let item: i64 = sqlx::query_scalar(
+            "INSERT INTO work_items(run_id,unit,position,title,task,kind,conversation_id)
+             VALUES($1,1,1,'Unit','Build','build',$2) RETURNING id",
+        )
+        .bind(parent)
+        .bind(parent_chat)
+        .fetch_one(&db)
+        .await?;
+        let (unit_run, unit_pr, unit_grant) = seed_approved_pr(&db, "build", 8, false).await;
+        sqlx::query(
+            "UPDATE runs SET sprint_run=$1,sprint_item=$2,sprint_launched=true WHERE id=$3",
+        )
+        .bind(parent)
+        .bind(item)
+        .bind(unit_run)
+        .execute(&db)
+        .await?;
+        sqlx::query("UPDATE work_items SET unit_run=$1 WHERE id=$2")
+            .bind(unit_run)
+            .bind(item)
+            .execute(&db)
+            .await?;
+        seal(&db, unit_run).await;
+        assert_eq!(
+            still_granted(&mut *conn, unit_grant, unit_pr).await?,
+            Some(unit_grant)
+        );
+
+        // The sprint envelope's own pause holds the unit's merge.
+        set_hold(&app, parent, true, None).await;
+        assert!(load(&db, unit_pr).await?.unwrap().on_hold);
+        assert_eq!(still_granted(&mut *conn, unit_grant, unit_pr).await?, None);
+        set_hold(&app, parent, false, None).await;
+        assert!(!load(&db, unit_pr).await?.unwrap().on_hold);
+        assert_eq!(
+            still_granted(&mut *conn, unit_grant, unit_pr).await?,
+            Some(unit_grant)
+        );
+
+        // One unit's pause holds its merge and wakes its pull request's pass.
+        sqlx::query("UPDATE pull_requests SET merge_next_at=NULL WHERE id=$1")
+            .bind(unit_pr)
+            .execute(&db)
+            .await?;
+        set_hold(&app, parent, true, Some(1)).await;
+        assert!(load(&db, unit_pr).await?.unwrap().on_hold);
+        assert_eq!(still_granted(&mut *conn, unit_grant, unit_pr).await?, None);
+        let next_due: bool =
+            sqlx::query_scalar("SELECT merge_next_at IS NOT NULL FROM pull_requests WHERE id=$1")
+                .bind(unit_pr)
+                .fetch_one(&db)
+                .await?;
+        assert!(next_due);
+        set_hold(&app, parent, false, Some(1)).await;
+        assert!(!load(&db, unit_pr).await?.unwrap().on_hold);
+        assert_eq!(
+            still_granted(&mut *conn, unit_grant, unit_pr).await?,
+            Some(unit_grant)
+        );
+
+        // Waiting exposes the current reason even when the wait code stays the same.
+        let (_, pr, grant) = seed_approved_pr(&db, "build", 9, false).await;
+        let row = load(&db, pr).await?.unwrap();
+        wait_for_github(&app, &row, "Could not fetch\n the default branch.").await?;
+        assert_eq!(
+            view(&db, pr, "example-owner").await?["reason"],
+            "Could not fetch the default branch."
+        );
+        wait_for_github(&app, &row, "Unlock the vault to check for secrets.").await?;
+        assert_eq!(
+            view(&db, pr, "example-owner").await?["reason"],
+            "Unlock the vault to check for secrets."
+        );
+
+        // Clicking Merge again brings the existing grant's next attempt forward.
+        sqlx::query("UPDATE pull_requests SET merge_next_at=now()+interval '1 hour' WHERE id=$1")
+            .bind(pr)
+            .execute(&db)
+            .await?;
+        let response = give(&app, "example-owner", project, 9, "button", None)
+            .await
+            .unwrap();
+        assert_eq!(response["merge"]["grant"]["id"], json!(grant));
+        let due: bool =
+            sqlx::query_scalar("SELECT merge_next_at<=now() FROM pull_requests WHERE id=$1")
+                .bind(pr)
+                .fetch_one(&db)
+                .await?;
+        assert!(due);
+        Ok(())
     }
 }

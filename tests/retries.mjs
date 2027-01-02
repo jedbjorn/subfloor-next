@@ -12,7 +12,7 @@ export async function retries(page, url, project) {
     (cid ? '&conversation=' + cid : ''))).json()
   const posts = []
   let muted = false
-  await page.routeWebSocket('**/api/events', socket => {
+  await page.routeWebSocket(/\/api\/events(?:\?|$)/, socket => {
     const host = socket.connectToServer()
     host.onMessage(data => { if (!muted) socket.send(data) })
   })

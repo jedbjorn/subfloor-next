@@ -224,7 +224,7 @@ pub async fn provider_probe(
         let key = (kind.to_owned(), profile.map(Path::to_owned));
         let before = SIGNED_IN.lock().unwrap().insert(key, found.0);
         if before.map_or(found.0 != "connected", |b| b != found.0) {
-            app.changed();
+            app.changed_in(crate::changes::What::about(crate::changes::About::Settings));
         }
     }
     found

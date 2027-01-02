@@ -18,7 +18,7 @@ mod work;
 
 use super::boxes::manage;
 use super::{
-    HERE, LOCAL, PROBES, Pause, Registration, Tx, attach, lock_admin, pause, requests,
+    HERE, LOCAL, Pause, Registration, Tx, attach, lock_admin, pause, requests,
     settings::{self, Settings},
     setup,
 };
@@ -119,7 +119,7 @@ struct Session<'a> {
     // Unlike taken (the entire turn), this covers just this operation.
     started: bool,
     retried: bool,
-    /// The owner sent this request from the server itself.
+    /// The server owner sent this request from the server itself.
     loopback: bool,
     /// Receipts from earlier steps of this request.
     earlier: String,
@@ -568,10 +568,6 @@ impl Session<'_> {
             .perform(action.clone(), &inventory, &requests, &handles)
             .await;
         let Err(refusal) = result else { return Ok(()) };
-        // A refresh may introduce findings that nobody reviewed.
-        if action.takes_box() {
-            return Err(refusal);
-        }
         let box_refusal = refusal.1 == manage::REFUSED
             || matches!(action, Action::TestBox { .. })
                 && refusal.1.starts_with("Refresh the test box.");
@@ -635,11 +631,6 @@ impl Session<'_> {
         requests: &[(String, Request)],
         handles: &Handles,
     ) -> Api<()> {
-        if matches!(self.who, Who::Adm { .. }) && action.takes_box() {
-            return Err(conflict(
-                "Only DevOps or the server owner can take a box as it is. ADM can run box_command and recheck.",
-            ));
-        }
         if matches!(self.who, Who::Adm { .. })
             && !self.asked
             && !action.repairs_box()
@@ -650,11 +641,11 @@ impl Session<'_> {
         if !action.allowed(self.who) {
             return Err(denied());
         }
-        // What can be undone needs no one's word. The rest is the owner's
+        // What can be undone needs no one's word. The rest is the server owner's
         // own request, or their answer to a question.
         if self.who == Who::Server && !self.asked && !action.undoable() {
             return self
-                .note("Not done: this cannot be undone, so it needs the owner's own word. Ask the owner, or say what you would do.")
+                .note("Not done: this cannot be undone, so it needs the server owner's own word. Ask the server owner, or say what you would do.")
                 .await;
         }
         if let Action::Message {
@@ -694,14 +685,14 @@ impl Session<'_> {
         // Visibility for repairs is not a grant to configure a dev target.
         if self.who == (Who::Adm { owner: false }) && choice.pooled && choice.settings.is_none() {
             return Err(conflict(
-                "On an unassigned test box ADM can only run box_command and recheck.",
+                "Use run_on_machine for shared box work and sc ops setup to attach it for saved checks.",
             ));
         }
         if matches!(action, Action::Wait { .. }) {
             return self.wait(&choice).await;
         }
         // Discovery may predate the first use of a separately approved SSH
-        // connection. An alias cannot turn the guest into a private offer.
+        // connection. An alias cannot turn the box into a private offer.
         if choice.registered.is_none()
             && let Some(t) = &choice.trust
         {
@@ -744,7 +735,6 @@ impl Session<'_> {
             }
             Action::Setup(p) => {
                 let project = self.project.as_ref().ok_or_else(denied)?;
-                self.check_head().await?;
                 let mut tx = self.begin(Some(&choice)).await?;
                 let active = settings::load(&mut tx, project.id, project.active)
                     .await?
@@ -754,7 +744,7 @@ impl Session<'_> {
                     p.packs.extend(q.packs.iter().cloned());
                 }
                 // Inactive legacy settings are hidden from ordinary loans.
-                // Reuse them if the owner explicitly resumes dev here.
+                // Reuse them if the server owner explicitly resumes dev here.
                 let dormant = if choice.pooled
                     && choice.settings.is_none()
                     && let Some(registered) = &choice.registered
@@ -796,16 +786,18 @@ impl Session<'_> {
         if matches!(action, Action::Resume { .. }) && choice.pooled {
             return self.maintenance(&choice, false, String::new()).await;
         }
+        if let Action::Setup(p) = action {
+            self.register(&mut choice, false).await?;
+            self.connect(&mut choice).await?;
+            return self
+                .configure(&mut choice, proposed.ok_or_else(stale)?, p)
+                .await;
+        }
         let inspect_only = matches!(action, Action::Check { .. } | Action::Resume { .. });
-        let probe = self.inspect(&mut choice, inspect_only).await?;
+        self.inspect(&mut choice, inspect_only).await?;
         match action {
             Action::Resume { .. } => self.maintenance(&choice, false, String::new()).await,
             Action::Offer { note, .. } => self.offer(&choice, &note).await,
-            Action::Setup(p) => {
-                self.connect(&mut choice).await?;
-                self.configure(&mut choice, proposed.ok_or_else(stale)?, p, probe)
-                    .await
-            }
             Action::Attach { .. } => self.connect(&mut choice).await,
             Action::Check { .. } | Action::Enroll { .. } => Ok(()),
             _ => Err(denied()),
@@ -864,6 +856,18 @@ impl Session<'_> {
     async fn merging(&mut self, deploys: bool) -> Api<()> {
         let id = self.project.as_ref().ok_or_else(denied)?.id;
         let mut tx = self.begin(None).await?;
+        if !deploys {
+            let direct: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM runs WHERE id=$1 AND role_message IS NULL
+                    AND persons_word(id))",
+            )
+            .bind(self.run)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !direct {
+                return Err(conflict("Ask the person to confirm directly that merging does not deploy."));
+            }
+        }
         crate::github::merge::save_deploys(&mut tx, id, deploys).await?;
         let receipt = if deploys {
             "Saved: merging deploys to a server here, so a finished pull request waits for your own click."
@@ -920,16 +924,49 @@ impl Session<'_> {
         choice: &mut Choice,
         mut next: Settings,
         action: Proposal,
-        probe: Value,
     ) -> Api<()> {
-        self.settings_tx(choice, &action, &mut next)
-            .await?
-            .commit()
-            .await?;
+        let mut tx = self.settings_tx(choice, &action, &mut next).await?;
         let p = self.project.as_ref().ok_or_else(denied)?;
+        let machine = choice.registration()?.machine.id;
+        let active = action.activate || p.active == machine;
+        let prior = choice.settings.as_ref().ok_or_else(stale)?;
+        prior.save(&mut tx, p.id, machine, &next, active).await?;
+        let (assignment, _) = settings::load(&mut tx, p.id, machine)
+            .await?
+            .ok_or_else(stale)?;
+        let (selection, revision): (Uuid, i64) =
+            sqlx::query_as("SELECT machine_id,environment_revision FROM projects WHERE id=$1")
+                .bind(p.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let state = if active {
+            "is active for future work"
+        } else {
+            "remains inactive"
+        };
+        self.commit(
+            tx,
+            &format!("Saved the configuration. {} {state}.", choice.label()),
+        )
+        .await?;
+        choice.settings = Some(assignment);
+        let p = self.project.as_mut().ok_or_else(stale)?;
+        p.active = selection;
+        p.environment_revision = revision;
+        let probe = match self.inspect(choice, false).await {
+            Ok(probe) => probe,
+            Err(error) if error.0.is_client_error() => {
+                let detail = crate::vault::detect::box_output(&error.1);
+                return self
+                    .save_setup_result(choice, false, &format!("Verification blocked. {detail}"))
+                    .await;
+            }
+            Err(error) => return Err(error),
+        };
+        self.check_head().await?;
+        let p = self.project.as_ref().ok_or_else(stale)?;
         let r = choice.registration()?;
         let prior = choice.settings.as_ref().ok_or_else(stale)?;
-        self.check_head().await?;
         let plan = baseline::Proposal {
             run: self.run,
             login: self.login.clone(),
@@ -957,54 +994,36 @@ impl Session<'_> {
         let proof = baseline::run(self.app, &plan, self.stop.clone())
             .await
             .map_err(problem)?;
-        if !proof.passed {
-            return Err(conflict(&format!(
-                "{}\nKept the current dev selection and saved checks.",
-                proof.summary
-            )));
-        }
         self.project
             .as_mut()
             .ok_or_else(stale)?
             .environment_revision = proof.environment_revision;
-        let mut tx = self.settings_tx(choice, &action, &mut next).await?;
-        // Never attach an old proof to checks that were not run.
-        if plan.verify != next.verify
-            || plan.named_checks != next.named_checks
-            || plan.packs != next.packs
-            || plan.pack_versions != next.pack_versions
-            || plan.revit_year != next.revit_year
-            || (plan.run_live && plan.live_drive != next.live_drive)
-        {
-            return Err(conflict(
-                "The checks changed after verification. Run setup again to test the new checks.",
-            ));
-        }
-        let prior = choice.settings.as_ref().ok_or_else(stale)?;
-        sqlx::query("SELECT d.id FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
-            WHERE d.id=$1 AND NOT s.paused AND s.setup_until<=statement_timestamp() AND d.observation=$2")
-            .bind(plan.machine).bind(&plan.probe).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
-        self.check_head().await?;
-        let active = action.activate || plan.active == plan.machine;
-        prior
-            .save(&mut tx, plan.project, plan.machine, &next, active)
-            .await?;
-        if let Some(t) = &choice.trust {
-            t.current(&self.app.cfg.state).map_err(problem)?
-        }
-        let state = if active {
-            "is active for future work"
+        let summary = if proof.passed {
+            proof.summary
         } else {
-            "remains inactive"
+            format!(
+                "{}\nThe saved configuration is available for the next check.",
+                proof.summary
+            )
         };
-        self.commit(
-            tx,
-            &format!(
-                "{}\nSaved the tested configuration. {} {state}.",
-                proof.summary,
-                choice.label()
-            ),
-        )
-        .await
+        self.save_setup_result(choice, proof.passed, &summary).await
+    }
+
+    async fn save_setup_result(&mut self, choice: &Choice, passed: bool, summary: &str) -> Api<()> {
+        let project = self.project.as_ref().ok_or_else(stale)?.id;
+        let machine = choice.registration()?.machine.id;
+        let revision = choice.settings.as_ref().ok_or_else(stale)?.revision;
+        let mut tx = self.lock(Some(choice), true).await?;
+        sqlx::query("UPDATE project_environments
+                     SET setup_result=jsonb_build_object('passed',$4::bool,'at',now(),'revision',revision)
+                     WHERE project_id=$1 AND machine_id=$2 AND revision=$3")
+            .bind(project).bind(machine).bind(revision).bind(passed)
+            .execute(&mut *tx).await?;
+        if passed {
+            self.commit(tx, summary).await
+        } else {
+            self.commit(tx, "").await?;
+            Err(conflict(summary))
+        }
     }
 }

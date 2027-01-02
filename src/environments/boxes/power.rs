@@ -3,10 +3,8 @@
 //! claim that hands it out. This covers only machines in the pool whose VM is
 //! known: no other computer, and no other VM on this server.
 use super::{
-    exclusion,
-    images::SHUTDOWN_WAIT,
-    lease, manage,
-    snapshot::{self, Stop, Vm, boot_wait},
+    exclusion, lease, manage,
+    snapshot::{self, SHUTDOWN_WAIT, Stop, Vm, boot_wait},
 };
 use crate::{
     Api, App, bad,
@@ -51,7 +49,7 @@ pub(super) fn spawn_pass(app: &App) {
         // A hypervisor that hangs holds this look, not the leases.
         let Ok(_one) = PASS.try_acquire() else { return };
         if let Err(e) = pass(&app).await {
-            eprintln!("Test machine power unavailable: {e}");
+            eprintln!("Test box power unavailable: {e}");
         }
     });
 }
@@ -80,7 +78,8 @@ async fn pass(app: &App) -> sqlx::Result<()> {
             coalesce(b.look->>'repair'='blocked',false) AS blocked,
             coalesce(NOT p.paused AND b.state='needs_look' AND b.look->>'operation'='start'
                 AND b.look->>'reason'<>'unknown'
-                AND (b.online AND b.reset='rolling' AND NOT coalesce((b.look->>'tried_online')::boolean,false)
+                AND (b.online AND b.power='running' AND b.reset='rolling'
+                    AND NOT coalesce((b.look->>'tried_online')::boolean,false)
                     OR (b.look->>'at')::bigint<=extract(epoch FROM now())-3600),false) AS retry
          FROM test_boxes b JOIN box_pool p USING(machine_id) WHERE b.live AND b.domain IS NOT NULL",
     )
@@ -127,13 +126,13 @@ async fn pass(app: &App) -> sqlx::Result<()> {
                     retry(&app, machine).await
                 };
                 if let Err(e) = tried {
-                    eprintln!("A test machine still does not start: {}", e.1);
+                    eprintln!("A test box still does not start: {}", e.1);
                 }
             });
         } else if due {
             tokio::spawn(async move {
                 if let Err(e) = stop(&app, machine).await {
-                    eprintln!("Could not shut down an idle test machine: {}", e.1);
+                    eprintln!("Could not shut down an idle test box: {}", e.1);
                 }
             });
         }
@@ -191,7 +190,7 @@ async fn retry(app: &App, machine: Uuid) -> Api<()> {
         Ok(true) => true,
         Ok(false) => vm.answers(&target, Duration::from_secs(20)).await.is_ok(),
         Err(stop) => {
-            eprintln!("A test machine still does not start: {}", stop.message());
+            eprintln!("A test box still does not start: {}", stop.message());
             false
         }
     };
@@ -209,6 +208,7 @@ async fn retry(app: &App, machine: Uuid) -> Api<()> {
     .execute(&app.db)
     .await?;
     if well {
+        lease::forgiven(&mut *app.db.acquire().await?, machine).await?;
         app.changed_in(What::about(About::Machines));
         lease::poke();
     }
@@ -266,20 +266,6 @@ pub(super) async fn restartable(app: &App, machine: Uuid) -> sqlx::Result<Option
     Ok(vm.filter(|vm| !vm.managed && !vm.paused))
 }
 
-/// Under the caller's claim. None when the guest did not go off.
-pub(super) async fn restart(
-    app: &App,
-    vm: &Vm,
-    target: &Target,
-) -> sqlx::Result<Option<Result<(), Stop>>> {
-    let asked = vm.provider.shutdown(&vm.domain, SHUTDOWN_WAIT);
-    if vm.change(app, asked).await != Outcome::Done(true) {
-        return Ok(None);
-    }
-    snapshot::power(app, vm.machine, Power::Off).await?;
-    Ok(Some(wake(app, vm.machine, target).await?.map(drop)))
-}
-
 /// For a person or an agent who asked for one look at the machine.
 pub(super) async fn up(app: &App, machine: Uuid, target: &Target) -> Api<()> {
     wake(app, machine, target)
@@ -298,7 +284,7 @@ pub(crate) async fn ready(app: &App, machine: Uuid, target: &Target) -> anyhow::
             Err(Stop::Memory) if Instant::now() < until => tokio::time::sleep(pause()).await,
             Err(stop) => {
                 failed(app, machine, &stop).await?;
-                anyhow::bail!(stop.message());
+                anyhow::bail!("{}", stop.message());
             }
         }
     }
@@ -307,6 +293,9 @@ pub(crate) async fn ready(app: &App, machine: Uuid, target: &Target) -> anyhow::
 /// The machine did not start: others are used meanwhile. Missing memory is no
 /// fault of it. Anything else withholds it until a later try works.
 pub(super) async fn failed(app: &App, machine: Uuid, stop: &Stop) -> sqlx::Result<()> {
+    if matches!(stop, Stop::Unreached(..)) {
+        return Ok(());
+    }
     if !matches!(stop, Stop::Memory) {
         return snapshot::blocked(app, machine, stop).await;
     }
@@ -404,7 +393,7 @@ async fn link(
 ) -> sqlx::Result<bool> {
     let name = vm.map(|(domain, _)| domain.as_str());
     let mut tx = app.db.begin().await?;
-    if power == Power::Running {
+    if power == Power::Running && by != "devops" {
         sqlx::query(
             "UPDATE test_boxes b SET domain=NULL,hypervisor_id=NULL,domain_uuid=NULL,power=NULL
              WHERE domain=$2 AND machine_id<>$1 AND reset='rolling' AND NOT online AND operation IS NULL
@@ -444,7 +433,7 @@ async fn link(
 }
 
 /// The owner says which VM this machine is. An empty name takes it back.
-pub(super) async fn choose(app: &App, machine: Uuid, name: &str) -> Api<()> {
+pub(crate) async fn choose(app: &App, machine: Uuid, name: &str, operated: bool) -> Api<()> {
     let _claim = manage::act(app, machine).await?;
     if name.is_empty() {
         return match link(app, machine, None, Power::Off, "owner").await? {
@@ -457,39 +446,101 @@ pub(super) async fn choose(app: &App, machine: Uuid, name: &str) -> Api<()> {
     let domain = snapshot::picked_domain(&provider, name).await?;
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM test_boxes WHERE domain=$2 AND machine_id<>$1
-            AND (reset<>'rolling' OR online))",
+            AND ($3 OR reset<>'rolling' OR online))",
     )
     .bind(machine)
     .bind(domain.as_str())
+    .bind(operated)
     .fetch_one(&app.db)
     .await?;
     if taken {
         return Err(conflict(snapshot::DOMAIN_TAKEN));
     }
     let target = manage::target(app, machine).await?;
-    let (Outcome::Done(power), Outcome::Done(facts)) =
+    let (Outcome::Done(mut power), Outcome::Done(facts)) =
         (provider.state(&domain).await, provider.facts(&domain).await)
     else {
         return Err(conflict(snapshot::NO_VMS));
     };
-    let online = online(&target).await;
-    if online != (power == Power::Running) {
-        return Err(bad(if online {
+    let reached = online(&target).await;
+    if reached != (power == Power::Running) {
+        return Err(bad(if reached {
             "This machine is online and that VM is off. Pick another VM."
         } else {
             "This machine is offline and that VM is on. Pick another VM."
         }));
     }
-    if online
+    if !operated && reached
         && manage::shared_route(app, machine).await.is_ok()
         && says(&target).await.is_some_and(|uuid| uuid != facts.uuid)
     {
         return Err(bad("This machine is not that VM. Pick another VM."));
     }
-    if !link(app, machine, Some((&domain, facts.uuid)), power, "owner").await? {
+    if operated {
+        let started = !reached && power == Power::Off;
+        if started {
+            let named = transport::status().await.ok().is_some_and(|status| {
+                transport::binding(&status, &target.address, target.peer_id.as_deref())
+                    .is_ok_and(|peer| ["HostName", "DNSName"].into_iter()
+                        .filter_map(|field| peer[field].as_str())
+                        .any(|host| host.trim_end_matches('.').split('.').next()
+                            .is_some_and(|label| label.eq_ignore_ascii_case(facts.name.as_str()))))
+            });
+            let linked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND domain_uuid=$2)"
+            ).bind(machine).bind(facts.uuid).fetch_one(&app.db).await?;
+            if !named && !linked {
+                return Err(conflict("The offline box does not match the VM name or a verified link."));
+            }
+            if provider.start(&domain).await != Outcome::Done(()) {
+                return Err(conflict("The candidate VM did not start."));
+            }
+            power = Power::Running;
+        }
+        let device = sqlx::query_as::<_, crate::runner::dev::Machine>(
+            "SELECT * FROM dev_machines WHERE id=$1",
+        ).bind(machine).fetch_one(&app.db).await?;
+        let identity = if started {
+            tokio::time::timeout(boot_wait(), async {
+                loop {
+                    if let Some(identity) = guest_uuid(app, &device, &target).await {
+                        return identity;
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }).await.ok()
+        } else {
+            guest_uuid(app, &device, &target).await
+        };
+        if started && provider.shutdown(&domain, SHUTDOWN_WAIT).await == Outcome::Done(true) {
+            power = Power::Off;
+        }
+        if identity != Some(facts.uuid) {
+            return Err(conflict("The guest did not report this VM's UUID. DevOps can link it after verifying the connection."));
+        }
+    }
+    if !link(app, machine, Some((&domain, facts.uuid)), power, if operated { "devops" } else { "owner" }).await? {
         return Err(conflict(snapshot::DOMAIN_TAKEN));
     }
     Ok(())
+}
+
+async fn guest_uuid(app: &App, device: &crate::runner::dev::Machine, target: &Target) -> Option<Uuid> {
+    use crate::runner::remote;
+    let cmd = device.approved_box_client(app, target).await.ok()?;
+    let Some(cmd) = cmd else {
+        return if device.platform == "linux" { says(target).await } else { None };
+    };
+    let script = match device.platform.as_str() {
+        "windows" => "(Get-CimInstance Win32_ComputerSystemProduct).UUID",
+        "macos" => r#"ioreg -rd1 -c IOPlatformExpertDevice | awk -F '"' '/IOPlatformUUID/ {print $4}'"#,
+        _ => "cat /sys/class/dmi/id/product_uuid",
+    };
+    let log = remote::Log::with_keys(&[]).ok()?;
+    if remote::run(cmd, &device.platform, script, &log, &[], tokio::time::sleep(Duration::from_secs(20))).await.ok()?
+        != remote::End::Exited(0)
+    { return None; }
+    log.window(None, 1024).ok()?.text.lines().find_map(|line| Uuid::parse_str(line.trim()).ok())
 }
 
 #[cfg(test)]

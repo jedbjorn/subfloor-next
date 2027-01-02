@@ -19,8 +19,9 @@
 //! and reviewed Build steps and turns a role's message woke, then
 //! maintenance and job follow-ups. Background
 //! work fills at most cap − 1 slots, so a question never waits behind a
-//! sprint. Within a level the project with the fewest running turns goes
-//! first, then the oldest run. A run takes its seat at admission and gives it
+//! sprint. Within a level, turns waiting at least three minutes go by age.
+//! Other turns favor people without a running turn, then projects with fewer
+//! running turns, then age. A run takes its seat at admission and gives it
 //! back when it ends (migration 0067); a draining seat takes nothing new.
 //!
 //! Background jobs and subagents start by the same live readings ([`room`]).
@@ -55,7 +56,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     sync::{Notify, RwLock, watch},
@@ -80,6 +81,7 @@ const JOB_RESERVE_MB: u64 = 2048;
 const SETTLING: Duration = Duration::from_secs(15);
 /// Until the next look while something waits for what no news tells of.
 pub(crate) const LOOK: Duration = Duration::from_secs(5);
+const FIRST_TURN_MS: i64 = 3 * 60 * 1000;
 
 // ---------- Settings ----------
 
@@ -285,9 +287,12 @@ impl Class {
 pub(crate) struct Queued {
     pub id: Uuid,
     pub created: i64,
+    pub queued_at: i64,
     pub project: Option<Uuid>,
+    pub sprint: Option<Uuid>,
     pub solo: bool,
     pub conversation: Uuid,
+    pub login: String,
     pub role: String,
     /// The open lanes of the role in the project; None when the role takes
     /// no seat (ADM, DevOps).
@@ -307,7 +312,9 @@ pub(crate) struct Queued {
 #[derive(Clone, Debug)]
 pub(crate) struct Running {
     pub project: Option<Uuid>,
+    pub sprint: Option<Uuid>,
     pub conversation: Uuid,
+    pub login: String,
     pub role: String,
     pub lane: Option<i32>,
     pub host: bool,
@@ -411,7 +418,13 @@ fn check(
     }
     let mut lane = None;
     if q.project.is_some() {
-        let mine = || active.iter().filter(|r| r.project == q.project);
+        let mine = || {
+            active.iter().filter(|r| {
+                r.project == q.project
+                    && (q.sprint.is_none() || r.sprint.is_none() || q.sprint == r.sprint)
+            })
+        };
+
         // Roles never wait for each other: a chat has a worktree of its own,
         // and what writes in one takes the chat's one turn (above).
         if q.solo && mine().any(|r| r.role == q.role) {
@@ -423,13 +436,21 @@ fn check(
                 .filter_map(|r| r.lane)
                 .collect();
             let free = || open.iter().copied().filter(|l| !busy.contains(l));
+            let preference = |lane: &i32| {
+                let shared = active
+                    .iter()
+                    .any(|r| r.project == q.project && r.role == q.role && r.lane == Some(*lane));
+                (shared, q.previous != Some(*lane), *lane)
+            };
             lane = Some(match q.previous {
-                Some(own) if free().any(|l| l == own) => own,
+                Some(own) if !q.step && free().any(|l| l == own) => own,
                 Some(own) if !q.step && !open.contains(&own) => {
                     return Err(Wait::Unavailable(q.role.clone(), own));
                 }
                 Some(own) if !q.step => return Err(Wait::Assigned(q.role.clone(), own)),
-                _ => free().min().ok_or_else(|| Wait::Seat(q.role.clone()))?,
+                _ => free()
+                    .min_by_key(preference)
+                    .ok_or_else(|| Wait::Seat(q.role.clone()))?,
             });
         }
     }
@@ -457,7 +478,7 @@ fn check(
 
 #[cfg(test)]
 pub(crate) fn admit(limits: &Limits, running: &[Running], queued: &[Queued]) -> Admission {
-    admit_with(limits, running, queued, |_| Ok(()))
+    admit_with(limits, running, queued, 0, |_| Ok(()))
 }
 
 /// Which queued runs start now and why the others wait. If a temporary
@@ -466,6 +487,7 @@ fn admit_with(
     limits: &Limits,
     running: &[Running],
     queued: &[Queued],
+    now: i64,
     mut reserve: impl FnMut(Uuid) -> Result<(), Wait>,
 ) -> Admission {
     let mut active = running.to_vec();
@@ -483,8 +505,12 @@ fn admit_with(
             })
             .min_by_key(|(i, _)| {
                 let q = waiting[*i];
+                if q.queued_at <= now - FIRST_TURN_MS {
+                    return (q.class, false, false, 0, q.created, q.id);
+                }
                 let load = active.iter().filter(|r| r.project == q.project).count();
-                (q.class, load, q.created, q.id)
+                let has_turn = !q.host && active.iter().any(|r| !r.host && r.login == q.login);
+                (q.class, true, has_turn, load, q.created, q.id)
             });
         let Some((i, lane)) = best else { break };
         let q = waiting.remove(i);
@@ -494,7 +520,9 @@ fn admit_with(
         }
         active.push(Running {
             project: q.project,
+            sprint: q.sprint,
             conversation: q.conversation,
+            login: q.login.clone(),
             role: q.role.clone(),
             lane,
             host: q.host,
@@ -593,14 +621,16 @@ struct Row {
     id: Uuid,
     status: String,
     created: i64,
+    queued_at: i64,
     project_id: Option<Uuid>,
+    sprint: Option<Uuid>,
     mode: String,
     conversation_id: Uuid,
     role: String,
     previous: Option<i32>,
     lane: Option<i32>,
     provider: String,
-    member: bool,
+    login: String,
     /// A live drive whose release does not go on yet.
     release_waits: bool,
     maintenance: bool,
@@ -625,11 +655,13 @@ struct Row {
 // server itself woke.
 const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_at)+i.position FROM runs s
             JOIN work_items i ON i.id=e.sprint_item WHERE s.id=e.sprint_run AND e.sprint_launched),
-            run_ms(e.created_at)) AS created,c.project_id,
+            run_ms(e.created_at)) AS created,run_ms(r.created_at) AS queued_at,c.project_id,
+        CASE WHEN r.parent_run IS NOT NULL AND (e.kind='sprint' OR e.sprint_run IS NOT NULL)
+            THEN coalesce(e.sprint_run,e.id) END AS sprint,
         coalesce(p.mode,'') AS mode,c.id AS conversation_id,
         CASE WHEN r.parent_run IS NULL THEN c.role ELSE coalesce(r.seat,'') END AS role,
         assignment_lane(r,e,c) AS previous,
-        r.lane,r.provider,c.owner_login<>'local' AS member,
+        r.lane,r.provider,c.owner_login AS login,
         EXISTS(SELECT FROM releases v WHERE v.test_batch=r.live_drive AND v.status='waiting') AS release_waits,
         m.maintenance,
         CASE WHEN e.job_parent IS NOT NULL OR e.release_news IS NOT NULL OR m.maintenance THEN 2
@@ -649,7 +681,8 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,coalesce((SELECT run_ms(s.created_a
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
     CROSS JOIN LATERAL (SELECT EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) AS maintenance) m
     LEFT JOIN projects p ON p.id=c.project_id
-    WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)) AND NOT r.conducted
+    WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested
+        AND (r.retry_at IS NULL OR r.retry_at<=now()))) AND NOT r.conducted
     ORDER BY e.created_at,e.id,r.created_at,r.id";
 
 async fn owner_turns(app: &App) -> sqlx::Result<Option<i32>> {
@@ -665,6 +698,7 @@ async fn pass(
     tasks: &mut JoinSet<()>,
     shutdown: &watch::Receiver<bool>,
 ) -> sqlx::Result<bool> {
+    crate::commands::resume_commands(app).await?;
     // Conducted work moves on first: a finished step's successor, a resumed
     // or newly launched envelope, a step the server restarted during.
     if let Err(error) = crate::conductor::advance(app).await {
@@ -720,7 +754,24 @@ async fn pass(
         .collect();
     // An update waiting for idle gets its gap between steps: no new step
     // starts until it has gone ahead (or was cancelled).
-    let server_update = crate::server_update::waiting(app);
+    let server_waiting = crate::server_update::waiting(app);
+    let mut server_update = server_waiting;
+    let mut cli_draining = !updating_requested.is_empty();
+    if server_waiting || cli_draining {
+        let (jobs_busy, other_busy) = sqlx::query_as::<_, (bool, bool)>(
+            "SELECT EXISTS(SELECT FROM background_jobs WHERE state IN ('queued','running'))
+                  OR EXISTS(SELECT FROM acceptance_checks WHERE status IN ('queued','running')),
+                EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))
+                  OR EXISTS(SELECT FROM box_leases)
+                  OR EXISTS(SELECT FROM releases WHERE status='running'
+                       AND NOT coalesce(step='test' AND detail LIKE 'Waiting for%test box%',false))",
+        )
+        .fetch_one(&app.db)
+        .await?;
+        // Drain model turns once the updater can use the gap.
+        server_update &= !jobs_busy && !other_busy;
+        cli_draining &= !jobs_busy;
+    }
     let closed = crate::vault::closed().await;
     let maintenance_waits = if closed && rows.iter().any(|r| r.maintenance && r.status == "queued")
     {
@@ -765,7 +816,11 @@ async fn pass(
                 continue;
             }
             // No model runs in a check, so it is not in the update's way.
-            if !host && !row.beside_jobs && updating_requested.contains(&row.provider) {
+            if !host
+                && updating_requested.contains(&row.provider)
+                && ((cli_draining && !row.beside_jobs)
+                    || !crate::harness_updates::ready(app, &row.provider).await)
+            {
                 paused.push((row.id, Wait::Update(row.provider.clone())));
                 continue;
             }
@@ -777,7 +832,12 @@ async fn pass(
                     .is_some_and(|id| maintenance_waits.contains(&id));
             if closed && (own_token || (!host && (row.provider == "opencode" || row.release_waits)))
             {
-                paused.push((row.id, Wait::Vault { owner: !row.member }));
+                paused.push((
+                    row.id,
+                    Wait::Vault {
+                        owner: row.login == crate::auth::LOCAL,
+                    },
+                ));
                 continue;
             }
             if !host && row.release_waits {
@@ -789,7 +849,9 @@ async fn pass(
         if row.status == "running" || winding.contains(&row.id) {
             running.push(Running {
                 project: row.project_id,
+                sprint: row.sprint,
                 conversation: row.conversation_id,
+                login: row.login,
                 role: row.role,
                 lane: row.lane,
                 host,
@@ -804,9 +866,12 @@ async fn pass(
             queued.push(Queued {
                 id: row.id,
                 created: row.created,
+                queued_at: row.queued_at,
                 project: row.project_id,
+                sprint: row.sprint,
                 solo: !row.temporary && row.mode == "solo",
                 conversation: row.conversation_id,
+                login: row.login,
                 role: row.role,
                 seats,
                 previous: row.previous,
@@ -829,7 +894,9 @@ async fn pass(
         if c.status == "running" {
             running.push(Running {
                 project: c.project_id,
+                sprint: None,
                 conversation: c.conversation_id,
+                login: c.login,
                 role: c.role,
                 lane: None,
                 host: false,
@@ -840,9 +907,12 @@ async fn pass(
             queued.push(Queued {
                 id: c.id,
                 created: c.created,
+                queued_at: c.created,
                 project: c.project_id,
+                sprint: None,
                 solo: c.mode == "solo",
                 conversation: c.conversation_id,
+                login: c.login,
                 role: c.role,
                 seats: None,
                 previous: None,
@@ -854,7 +924,11 @@ async fn pass(
         }
     }
     let mut permits = HashMap::new();
-    let mut decision = admit_with(&limits, &running, &queued, |id| {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let mut decision = admit_with(&limits, &running, &queued, now, |id| {
         if let Some(origin) = temporary.get(&id) {
             permits.insert(id, origin.claim()?);
         }
@@ -999,11 +1073,16 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
                     Err(error) => eprintln!("Could not close out chats: {error}"),
                 }
                 // Compactions the host makes on its own: the backstop and idle chats.
-                match crate::compaction::sweep(app, quiet).await {
-                    Ok(true) => app.changed(),
-                    Ok(false) => {}
-                    Err(error) => eprintln!("Could not check chats for compaction: {error}"),
+                if let Err(error) = crate::compaction::sweep(app, quiet).await {
+                    eprintln!("Could not check chats for compaction: {error}");
                 }
+                let retry = sqlx::query_scalar::<_, Option<f64>>(
+                    "SELECT extract(epoch FROM min(retry_at)-now())::float8 FROM runs
+                     WHERE status='queued' AND NOT cancel_requested AND retry_at>now()",
+                )
+                .fetch_one(&app.db)
+                .await?;
+                wait = wait.min(crate::loops::until(retry, Duration::ZERO));
                 // Memory moves on its own, so what waits is looked at again.
                 if pass(app, tasks, stop).await? {
                     wait = wait.min(LOOK);
@@ -1184,9 +1263,12 @@ mod tests {
         Queued {
             id: id(n),
             created: n as i64,
+            queued_at: n as i64,
             project: Some(id(1000 + project)),
+            sprint: None,
             solo: false,
             conversation: id(2000 + n),
+            login: "one@example.test".into(),
             role: role.into(),
             seats: (role != "ADM").then(|| vec![1, 2]),
             previous: None,
@@ -1205,12 +1287,57 @@ mod tests {
     fn running(q: &Queued, lane: Option<i32>) -> Running {
         Running {
             project: q.project,
+            sprint: q.sprint,
             conversation: q.conversation,
+            login: q.login.clone(),
             role: q.role.clone(),
             lane,
             host: q.host,
             class: q.class,
         }
+    }
+
+    #[test]
+    fn first_turn_gets_a_free_slot_in_the_same_project() {
+        let current = queued(1, 1, "ADM", Class::Interactive);
+        let waiting = queued(2, 1, "ADM", Class::Interactive);
+        let first = Queued {
+            login: "two@example.test".into(),
+            ..queued(3, 1, "ADM", Class::Interactive)
+        };
+        let background = Queued {
+            login: "three@example.test".into(),
+            ..queued(4, 1, "ADM", Class::Upkeep)
+        };
+        let result = admit(
+            &limits(3),
+            &[running(&current, None)],
+            &[waiting, first, background],
+        );
+        assert_eq!(result.admit, vec![(id(3), None), (id(2), None)]);
+    }
+
+    #[test]
+    fn a_fresh_step_of_an_old_sprint_shares_turns_until_it_ages() {
+        let current = queued(1, 1, "ADM", Class::Steps);
+        let waiting = Queued {
+            queued_at: FIRST_TURN_MS,
+            sprint: Some(id(10)),
+            step: true,
+            ..queued(2, 1, "ADM", Class::Steps)
+        };
+        let first = Queued {
+            queued_at: waiting.queued_at + 1,
+            login: "two@example.test".into(),
+            ..queued(3, 2, "ADM", Class::Steps)
+        };
+        let active = [running(&current, None)];
+        let turns = [waiting, first];
+        let now = turns[0].queued_at + FIRST_TURN_MS;
+        let before = admit_with(&limits(3), &active, &turns, now - 1, |_| Ok(()));
+        assert_eq!(before.admit, vec![(id(3), None)]);
+        let after = admit_with(&limits(3), &active, &turns, now, |_| Ok(()));
+        assert_eq!(after.admit, vec![(id(2), None)]);
     }
 
     #[test]
@@ -1353,6 +1480,36 @@ mod tests {
         repair.seats = Some(vec![1]);
         let left = admit(&limits(8), &[], std::slice::from_ref(&repair));
         assert_eq!(left.admit, vec![(repair.id, Some(1))]);
+    }
+
+    #[test]
+    fn independent_sprints_share_a_seat_only_when_necessary() {
+        let first = Queued {
+            sprint: Some(id(101)),
+            step: true,
+            ..queued(1, 1, "REV", Class::Steps)
+        };
+        let mut second = Queued {
+            sprint: Some(id(102)),
+            step: true,
+            previous: Some(1),
+            ..queued(2, 1, "REV", Class::Steps)
+        };
+        let active = [running(&first, Some(1))];
+        assert_eq!(
+            admit(&limits(4), &active, std::slice::from_ref(&second)).admit,
+            vec![(second.id, Some(2))]
+        );
+        second.seats = Some(vec![1]);
+        assert_eq!(
+            admit(&limits(4), &active, std::slice::from_ref(&second)).admit,
+            vec![(second.id, Some(1))]
+        );
+        second.sprint = first.sprint;
+        assert_eq!(
+            admit(&limits(4), &active, std::slice::from_ref(&second)).held,
+            vec![(second.id, Wait::Seat("REV".into()))]
+        );
     }
 
     #[test]

@@ -678,7 +678,7 @@ impl Report<'_> {
 <div class="line"><span class="overline">{}</span><span>{}</span></div>
 <h1>{title}</h1>{feature}
 <p class="summary">{}</p>
-<p class="byline">{}REV approved {}. Release remains with the operator.</p>
+<p class="byline">{}REV approved {}. You decide when to release.</p>
 "#,
             include_str!("report.css"),
             include_str!("../web/public/mark.svg"),
@@ -743,7 +743,7 @@ impl Report<'_> {
         for (i, round) in rounds.iter().enumerate().rev() {
             let n = i + 1;
             html += &format!(
-                r##"<h3 id="log-{n}"><a href="#round-{n}">Round {n}</a> · Dev check</h3><pre>{}</pre>"##,
+                r##"<h3 id="log-{n}"><a href="#round-{n}">Round {n}</a> · Saved check</h3><pre>{}</pre>"##,
                 escape(&round["verification"])
             );
             if !round["drive"].is_null() {
@@ -782,7 +782,7 @@ impl Report<'_> {
 <div class="checks">"#
         );
         for (name, key, passed) in [
-            ("Dev check", "log", round["check"] == "passed"),
+            ("Saved check", "log", round["check"] == "passed"),
             ("Live drive", "drive", round["drive"]["passed"] == true),
         ] {
             if key == "drive" && round["drive"].is_null() {

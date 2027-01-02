@@ -28,6 +28,11 @@ pub(crate) async fn schedule(app: &App, id: Uuid, revision: i64, task: Task) -> 
         Task::Reboot => Some("reboot"),
         Task::Cancel => None,
     };
+    if task == Task::Update && sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND reset='snapshots')",
+    ).bind(id).fetch_one(&app.db).await? {
+        return Err(conflict("Send the required update to DevOps and have it replace this VM's snapshot."));
+    }
     if name.is_some() {
         manage::shared_route(app, id).await?;
         manage::qualifies(app, id).await?;
@@ -48,7 +53,7 @@ pub(crate) async fn schedule(app: &App, id: Uuid, revision: i64, task: Task) -> 
     .await?;
     if changed.rows_affected() != 1 {
         return Err(conflict(
-            "Refresh the test box. Updates require Linux and guest reboot requires rolling Linux. A queued task can be cancelled until it starts.",
+            "Refresh the test box. Updates require Linux and box restart requires rolling Linux. A queued task can be cancelled until it starts.",
         ));
     }
     lease::event(
@@ -109,15 +114,13 @@ pub(super) async fn restarted(
             return Ok(());
         }
     }
-    Err("The guest did not return with a new boot ID. Check its power and Tailscale connection.")
+    Err("The box did not return with a new boot ID. Check its power and Tailscale connection.")
 }
 
-pub(super) fn packages(guest: &transport::Fingerprint) -> bool {
-    guest.get("pkg").is_some_and(|p| !p.is_empty())
-        && guest.get("os").is_some_and(|os| {
-            os.iter()
-                .any(|line| matches!(line.as_str(), "pm=pacman" | "pm=apt" | "pm=dnf"))
-        })
+pub(super) fn packages(guest: &transport::Facts) -> bool {
+    guest.get("os").is_some_and(|os| {
+        os.iter().any(|line| matches!(line.as_str(), "pm=pacman" | "pm=apt" | "pm=dnf"))
+    })
 }
 
 pub(super) async fn healthy(target: &transport::Target) -> bool {

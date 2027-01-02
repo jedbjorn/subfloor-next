@@ -132,7 +132,7 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
      AND u.project_id=$2 AND u.conversation_id=$1 WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'leftovers',(
  -- What was still in the worktree when its merged work was cleared away.
- SELECT jsonb_agg(jsonb_build_object('id',l.id,'saved',l.patch IS NOT NULL,'count',l.count,'size',l.size,
+ SELECT jsonb_agg(jsonb_build_object('id',l.id,'source',l.source,'saved',l.patch IS NOT NULL,'count',l.count,'size',l.size,
           'files',l.files,'at_ms',run_ms(l.saved_at)) ORDER BY l.saved_at)
  FROM worktree_leftovers l WHERE $4 IS NULL AND l.run_id=page.id
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END

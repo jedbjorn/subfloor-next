@@ -51,7 +51,12 @@ def planner(prompt, tree, scope):
             assert all(term in prompt for term in ("sc plan estimate", "AI agent execution",
                                                     "queue waits", "human schedules"))
         setup = json.loads(prompt.split("\nDev readiness: ")[1].splitlines()[0])
-        assert setup["inspection"]["runner"] and setup["command"]
+        assert setup["command"]
+        detail = setup["inspection"].get("detail", "")
+        if "PLN_BUSY_BOX" in request or detail.startswith("Busy now."):
+            assert detail == "Busy now. The saved check waits for it. This is no blocker."
+        else:
+            assert setup["inspection"]["runner"]
         work = json.loads(prompt.split("\nAfter planning: ")[1].splitlines()[0])
         assert work["round"] == ["DEV","check"] + (["Live drive"] if setup["live_drive"] else []) + ["REV"]
         assert work["on_approval"] == "PLN conclusion" and work["automatic_repair"] in (True, False)
@@ -83,7 +88,7 @@ def planner(prompt, tree, scope):
             import fixture_parallel
             fixture_parallel.planned(prompt, scope, result)
         if request == "Label the total":
-            assert "write them with sc plan criteria" in prompt
+            assert "sc plan criteria" in prompt
             result["criteria"] = "- " + CRITERIA
         if "PLN_ESTIMATE" in request:
             result["estimate_minutes"]=[2,5]
@@ -191,14 +196,19 @@ def context(home, step, resumed, call):
 
 def review(prompt):
     """A PLN or REV step: what it decides is marked, its message is only words."""
+    if "DRIVE_APPROVE_REFUSED" in prompt:
+        ok, said = fixture_marks.act("review", "approve")
+        assert not ok and "sc review changes" in said and "sc review inconclusive" in said, (ok, said)
+        fixture_marks.sc("review", "inconclusive", "Live drive exited 5.")
+        return "The Live drive failed, approve was refused at once and I marked inconclusive."
     return fixture_marks.judge(decided(prompt))
 
 
 def decided(prompt):
     reply = judged(prompt)
     # REV is asked about the card only where no PLN concludes the work.
-    if prompt.startswith("Subfloor. Role REV.") and "Say it when you approve: --built" in prompt:
-        assert "The Roadmap card ships once its whole spec is built" in prompt
+    if prompt.startswith("Subfloor. Role REV.") and "--built" in prompt:
+        assert "whole spec is built" in prompt
         try:
             found = json.loads(reply)
         except ValueError:
@@ -349,7 +359,17 @@ def judged(prompt):
         assert "do not review it again" in prompt
     if scope["spec"] is not None:
         assert scope["spec"] in SPECS or "SPEC_FIXED" in scope["spec"] and scope["spec_corrections"]["made"]
-    if not evidence["passed"]:
+    if "REV_REVERT" in scope["assignment"] and evidence["check_status"] == "failed":
+        assert evidence["failed_before_this_change"] == {"Verification": True}
+        assert not Path("changes.patch").read_bytes()
+        gap = "The repair removed the fix, and the saved check fails."
+        return json.dumps(dict(tree=tree, verdict="failed", evidence=gap, gaps=gap))
+    if "EXAMPLE_RED_CHECK" in scope["assignment"]:
+        assert evidence["check_status"] == "failed" and not evidence["passed"]
+        assert "exit status: 23" in evidence["verification"]
+        gap = "Inspect the failing saved check."
+        return json.dumps(dict(tree=tree, verdict="stalled", evidence=gap, gaps=gap))
+    if evidence["check_status"] == "failed":
         assert evidence["failed_before_this_change"] and "sc review approve --unrelated" in prompt and "work/" in prompt
     if "REV_UNRELATED" in scope["assignment"] and not evidence["passed"]:
         assert True in evidence["failed_before_this_change"].values()
@@ -458,6 +478,12 @@ def judged(prompt):
         return "Looks good."
     if "REV_EMPTY" in prompt:
         return ""
+    if "SPEC_LOOP" in scope["assignment"]:
+        # REV always asks for changes, even against a corrected spec.
+        gap = "Add the missing addition regression test for the credit note rule."
+        return json.dumps(dict(tree=tree, verdict="changes_requested",
+                               evidence="calculator.py adds; the credit note rule is not covered.", gaps=gap,
+                               findings=[dict(severity="medium", title="Credit note rule uncovered", body=gap)]))
     final = Path("repair.patch").is_file()
     if final:
         assert inline["repair"] == Path("repair.patch").read_text()

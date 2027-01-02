@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { Button, Card, Dialog, Field, Picker, Search } from './lib/ui'
@@ -31,7 +32,7 @@
   const description: Record<Mode, string> = {
     off: 'No syncing. Maintenance hides saved items.',
     track: 'Sync alerts and pull requests on demand. No model calls.',
-    prepare: 'Allow reviewed fixes when requested. A fix uses model turns and the project’s dev check.',
+    prepare: 'Allow reviewed fixes when requested. A fix uses model turns and the project’s saved check.',
     drive: 'Allow reviewed fixes with the project’s Live drive scenario. A fix uses model turns.',
   }
   $effect(() => {
@@ -99,7 +100,7 @@
       {#if !project}<h3>{p.name}</h3><p class="dim">{p.repository || 'No repository connected'}</p>{/if}
       <div class="row wrap links">
         {#if !project}<button class="link" onclick={() => go(p.id, 'github')}>GitHub settings</button>{/if}
-        <button class="link" onclick={() => go(p.id, 'checks')}>Dev checks</button>
+        <button class="link" onclick={() => go(p.id, 'checks')}>Saved checks</button>
         {#if p.repository && !project}<button class="link" onclick={() => go(p.id, 'maintenance')}>Maintenance</button>{/if}
       </div>
     </div>
@@ -108,11 +109,11 @@
         <strong>{modes[p.mode]}</strong>
         <SourceLine source={source(p, data!)}/>
       </div>
-      {#if p.managed}<p class="dim">Another admin manages this project. Review it in Maintenance to take over.</p>
+      {#if p.managed}<p class="dim">Another project admin manages this project. Review it in Maintenance to take over.</p>
       {:else if p.fresh && p.repository && data?.mode}<p class="dim">New connection. Your default has yet to be applied.</p>{/if}
       {#if p.events || p.alerts}<p>{[p.events && 'GitHub events on', p.alerts && 'ntfy alerts on'].filter(Boolean).join(' · ')}</p>{/if}
       {#if reason}<p class="warn">{reason}</p>{/if}
-      {#if p.paused && (p.mode === 'drive' || p.mode === 'prepare')}<p class="warn">{p.dev} paused. {ws.data!.is_owner ? 'Resume it in VM pool before starting a fix.' : 'The server owner can resume it in VM pool.'}</p>{/if}
+      {#if p.paused && (p.mode === 'drive' || p.mode === 'prepare')}<p class="warn">{p.dev} paused. {ws.data!.is_owner ? 'Resume it in Box pool before starting a fix.' : 'The server owner can resume it in Box pool.'}</p>{/if}
     </div>
     {#if p.repository && !p.managed}
       <div class="row wrap ways">
@@ -147,7 +148,7 @@
   {:else}
     <header>
       <h2>Dependabot</h2>
-      <p class="dim">Across the projects you administer. Each project can override your default. Connecting a repository leaves it off until you include it.</p>
+      <p class="dim">Each project can override your default. <HelpLink page="delivery" section="maintain-dependencies-across-projects" label="How Dependabot defaults work"/></p>
     </header>
     {#if !data.projects.length}
       <Card as="section" pad>
@@ -228,7 +229,7 @@
         <p class="dim small">Unchanged · {preview.data.projects.filter(p => !targets.includes(p)).map(p => p.name).join(', ')}</p>
       {/if}
       {#if missing}
-        <p>Cancel, then choose {preview.data.lead ? 'Dev checks for each affected project' : project ? 'Global settings → Set lead' : 'Set lead'}. Review the mode again after setup.</p>
+        <p>Cancel, then choose {preview.data.lead ? 'Saved checks for each affected project' : project ? 'Global settings → Set lead' : 'Set lead'}. Review the mode again after setup.</p>
       {/if}
     </div>
     {#snippet footer()}

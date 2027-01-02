@@ -13,8 +13,8 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shlex
+import re
 import shutil
 import signal
 import socket
@@ -30,12 +30,14 @@ import uuid
 PAIR = Path.home() / ".config" / "subfloor-next" / "dev-machine"
 SYSTEM = {"Linux": "linux", "Windows": "windows", "Darwin": "macos"}.get(platform.system())
 SHELL = (shutil.which("pwsh") or shutil.which("powershell")) if SYSTEM == "windows" else "/bin/sh"
-GIT = shutil.which("git")
-MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.7.6"
+RUNNER_VERSION = "1.7.13"
+# The server bundles the same launcher it sends to run_on_machine.
+WINDOWS_START = None
+WINDOWS_WRAPPER = None
+WINDOWS_HELPER = None
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1, "browser": 1},
@@ -68,6 +70,55 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 PG_TOOLS = ("initdb", "pg_ctl", "createdb", "psql")
 
 
+def executable(tool):
+    path = shutil.which(tool)
+    if not path:
+        return None
+    if SYSTEM == "windows" and tool in ("python", "python3"):
+        if "windowsapps" in path.replace("\\", "/").lower().split("/")[:-1]:
+            return None
+    if SYSTEM == "macos" and path == "/usr/bin/" + tool:
+        probe = (["/usr/libexec/java_home"] if tool == "java" else
+                 ["/usr/bin/xcode-select", "-p"] if tool in ("git", "gcc", "python3", "xcodebuild") else None)
+        if probe:
+            try:
+                if sp.run(probe, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5).returncode:
+                    return None
+            except (OSError, sp.TimeoutExpired):
+                return None
+    return path
+
+
+GIT = executable("git")
+
+
+@contextlib.contextmanager
+def stay_awake():
+    if SYSTEM == "windows":
+        from ctypes import windll
+        state = windll.kernel32.SetThreadExecutionState
+        held = state(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        try:
+            yield
+        finally:
+            if held:
+                state(0x80000000)  # ES_CONTINUOUS clears this thread's request
+    elif SYSTEM == "macos":
+        try:
+            hold = sp.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+                            stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        except OSError:
+            hold = None
+        try:
+            yield
+        finally:
+            if hold is not None:
+                hold.terminate()
+                hold.wait()
+    else:
+        yield
+
+
 def postgres_path(path, root=Path("/usr/lib/postgresql")):
     """Keep a working PATH. Debian and Ubuntu install server tools by major version."""
     if SYSTEM != "linux" or all(shutil.which(tool, path=path) for tool in PG_TOOLS):
@@ -80,20 +131,23 @@ def postgres_path(path, root=Path("/usr/lib/postgresql")):
     return path
 
 
-def capabilities():
+def capabilities(revit_needed=True):
     tools = []
     revit = {}
+    sdk = None
     if SYSTEM == "windows":
-        root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Autodesk"
-        for path in root.glob("Revit */Revit.exe"):
-            year = re.fullmatch(r"Revit (20[0-9]{2})", path.parent.name, re.I)
-            if year and path.is_file():
-                revit[year[1]] = path
+        root = Path(os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles", r"C:\Program Files")) / "Autodesk"
+        if revit_needed:
+            for path in root.glob("Revit */Revit.exe"):
+                year = re.fullmatch(r"Revit (20[0-9]{2})", path.parent.name, re.I)
+                if year and path.is_file():
+                    revit[year[1]] = path
+            sdk = dotnet_sdk()
         if SHELL:
             tools.append("windows")
-            if revit and shutil.which("dotnet"):
+            if revit and sdk:
                 tools.append("revit")
-    if SYSTEM == "macos" and shutil.which("xcodebuild"):
+    if SYSTEM == "macos" and executable("xcodebuild"):
         tools.append("macos")
     if SYSTEM == "linux" and GIT:
         tools.append("linux")
@@ -104,7 +158,86 @@ def capabilities():
             tools.append("pm2")
     if "browser" in PACK_VERSIONS.get(SYSTEM, {}) and browser_status(BROWSERS):
         tools.append("browser")
-    return tools, revit
+    return tools, revit, sdk
+
+
+def hardware():
+    graphics = []
+    memory = None
+    operating_system = SYSTEM
+    try:
+        if SYSTEM == "windows":
+            script = ("$os=Get-CimInstance Win32_OperatingSystem;"
+                      "$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object {"
+                      "[pscustomobject]@{name=$_.Name;dedicated=$null}});"
+                      "$mem=(Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum;"
+                      "@{os=$os.Caption;memory_bytes=$mem;graphics=$gpu}|ConvertTo-Json -Compress -Depth 4")
+            raw = sp.check_output([SHELL, "-NoProfile", "-NonInteractive", "-Command",
+                                   "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script],
+                                  stdin=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5)
+            data = json.loads(raw)
+            for gpu in data.get("graphics") or []:
+                name = (gpu.get("name") or "").lower()
+                if any(word in name for word in ("geforce", "quadro", "nvidia rtx", "radeon rx", "radeon pro", "firepro", "intel arc a", "intel arc b")):
+                    gpu["dedicated"] = True
+                elif any(word in name for word in ("uhd graphics", "iris", "basic display", "remote display", "microsoft basic")):
+                    gpu["dedicated"] = False
+            return data
+        if SYSTEM == "macos":
+            operating_system = "macOS " + platform.mac_ver()[0]
+            memory = int(sp.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=2))
+            raw = sp.check_output(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"],
+                                  stderr=sp.DEVNULL, timeout=3)
+            for gpu in json.loads(raw).get("SPDisplaysDataType", []):
+                name = gpu.get("sppci_model") or gpu.get("_name")
+                if name:
+                    dedicated = True if "spdisplays_vram" in gpu else (
+                        False if "spdisplays_vram_shared" in gpu or platform.machine() == "arm64" else None)
+                    graphics.append(dict(name=name, dedicated=dedicated))
+        elif SYSTEM == "linux":
+            memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+            operating_system = platform.freedesktop_os_release().get("PRETTY_NAME", operating_system)
+            if (pci := shutil.which("lspci")):
+                listing = sp.check_output([pci, "-Dmm"], text=True, timeout=5, stderr=sp.DEVNULL)
+                for line in listing.splitlines():
+                    fields = shlex.split(line)
+                    if len(fields) >= 4 and any(label in fields[1] for label in ("VGA", "3D", "Display")):
+                        graphics.append(dict(name=" ".join(fields[2:4]), dedicated=None))
+            if not graphics:
+                for card in Path("/sys/class/drm").glob("card[0-9]*"):
+                    if not card.name[4:].isdigit() or not (card / "device").is_dir():
+                        continue
+                    uevent = (card / "device" / "uevent").read_text()
+                    facts = dict(line.split("=", 1) for line in uevent.splitlines() if "=" in line)
+                    name = " ".join(filter(None, (facts.get("DRIVER"), facts.get("PCI_ID"))))
+                    if name:
+                        graphics.append(dict(name=name, dedicated=None))
+    except (OSError, ValueError, TypeError, sp.SubprocessError):
+        pass
+    return dict(os=operating_system, memory_bytes=memory, graphics=graphics)
+
+
+def dotnet_sdk():
+    profile = Path(os.environ.get("USERPROFILE") or Path.home())
+    personal = profile / ".dotnet" / "dotnet.exe"
+    for dotnet in (shutil.which("dotnet"), str(personal) if personal.is_file() else None):
+        if not dotnet:
+            continue
+        try:
+            result = sp.run([dotnet, "--list-sdks"], stdin=sp.DEVNULL, stdout=sp.PIPE,
+                            stderr=sp.DEVNULL, timeout=5)
+        except (OSError, sp.TimeoutExpired):
+            continue
+        if result.returncode == 0 and result.stdout.strip():
+            return dotnet
+    return None
+
+
+def use_sdk(env, sdk):
+    if sdk:
+        folder = str(Path(sdk).parent)
+        env["PATH"] = folder + os.pathsep + env["PATH"]
+        env["DOTNET_ROOT"] = folder
 
 
 def require(condition):
@@ -143,28 +276,57 @@ def private_directory(info):
     return info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
 
 
+def private_mkdir(path, **options):
+    if SYSTEM == "windows":
+        # Inherit the profile ACL, which also gives the user's normal token access.
+        path.mkdir(**options)
+    else:
+        path.mkdir(mode=0o700, **options)
+
+
+def remove_workspace(path):
+    if SYSTEM != "windows":
+        shutil.rmtree(path)
+        return
+    # rd removes read-only Git objects and unlinks junctions without entering them.
+    cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    env = dict(os.environ, SF_REMOVE_WORKSPACE="\\\\?\\" + str(path))
+    sp.run(f'"{cmd}" /d /v:off /s /c "rd /s /q "%SF_REMOVE_WORKSPACE%""',
+           env=env, stdin=sp.DEVNULL, check=False)
+
+
+@contextlib.contextmanager
+def candidate_workspace(scratch):
+    if SYSTEM == "windows":
+        path = Path(tempfile.mkdtemp(prefix="c-", dir=scratch))
+        try:
+            yield path
+        finally:
+            remove_workspace(path)
+    else:
+        with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch) as root:
+            yield Path(root)
+
+
 def clean_workspaces(root, prefixes):
     with os.scandir(root) as entries:
         for entry in entries:
-            # TemporaryDirectory uses eight lowercase letters, digits or '_'.
             if (re.fullmatch(prefixes + r"[a-z0-9_]{8}", entry.name)
                     and private_directory(entry.stat(follow_symlinks=False))):
                 end_leftovers(Path(entry.path))
-                shutil.rmtree(entry.path)
+                remove_workspace(entry.path)
 
 
 def recover_workspaces():
     """Only the paired caller holding the slot may recover a lost checkout."""
     old = PAIR.with_name("drive-workspaces")
     root = Path.home() / ".sf" if SYSTEM == "windows" else old
-    root.mkdir(mode=0o700, exist_ok=True)
+    private_mkdir(root, exist_ok=True)
     require(private_directory(root.lstat()))
-    if SYSTEM == "windows":
+    if root != old:
         with contextlib.suppress(FileNotFoundError):
             if private_directory(old.lstat()):
                 clean_workspaces(old, "candidate-")
-                if not any(old.iterdir()):
-                    old.rmdir()
     clean_workspaces(root, "(?:candidate-|c-)" if SYSTEM == "windows" else "candidate-")
     return root
 
@@ -481,11 +643,9 @@ def sandbox_drive(request, repo, root, tests):
 
 def check_environment(root):
     if SYSTEM in ("windows", "macos"):
-        # Keep the user's environment and put temporary files in the workspace.
-        env = dict(os.environ)
+        env = dict(os.environ, TMP=str(root), TEMP=str(root), TMPDIR=str(root), GIT_TERMINAL_PROMPT="0")
         if SYSTEM == "windows":
-            env["HOME"] = env.get("USERPROFILE", str(root))
-        env.update(TMP=str(root), TEMP=str(root), TMPDIR=str(root), GIT_TERMINAL_PROMPT="0")
+            env["GCM_INTERACTIVE"] = "never"
         return env
     home = root / "home"
     home.mkdir()
@@ -565,12 +725,15 @@ def check_manifest(root):
             and all(item.findtext(k) == v for k, v in fields.items()))
 
 
-def test_setup(pack, revit, root):
-    """Accept only a small, well-formed version line. Never relay tool logs."""
+def test_setup(pack, revit, root, sdk):
+    """Return a version on success or the end of the output on failure."""
     number = r"[0-9]+(?:\.[0-9]+)+"
     browser = browser_status(BROWSERS) if pack == "browser" else None
     if browser and SYSTEM != "linux":
-        return f"Playwright {browser['version']} / Chrome {browser['chrome_version']}" if browser_opens(browser, root) else ""
+        opened, output = browser_opens(browser, root)
+        if opened:
+            return f"Playwright {browser['version']} / Chrome {browser['chrome_version']}", ""
+        return "", output
     if SYSTEM == "linux":
         # A fresh PID namespace ensures detached daemons and descendants die
         # on every exit path, even if a cleanup command or SSH itself fails.
@@ -590,6 +753,7 @@ def test_setup(pack, revit, root):
                    DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE="1", DOTNET_NOLOGO="1",
                    DOTNET_GENERATE_ASPNET_CERTIFICATE="false", DOTNET_ADD_GLOBAL_TOOLS_TO_PATH="false")
         if pack == "revit":
+            use_sdk(env, sdk)
             check_manifest(root)
             env["REVIT_EXE"] = str(revit)
             script = """$v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:REVIT_EXE)
@@ -601,11 +765,11 @@ dotnet --version"""
             pattern = rf"({number})\r?\ngit version ({number}(?:\.windows\.[0-9]+)?)"
         command = [SHELL, "-NoProfile", "-NonInteractive", "-Command",
                    "$ErrorActionPreference = 'Stop'\n" + script + "\nif ($LASTEXITCODE) { exit 1 }"]
-    code, output = execute(command, root, env, limit=4096, timeout=16)
+    code, output = execute(command, root, env, limit=4096, timeout=16, end=True)
     version = output.strip()
     match = re.fullmatch(pattern, version, re.S)
     if code or not match or len(output) > 4096:
-        return ""
+        return "", output
     if pack == "macos":
         version = f"Xcode tools / Apple clang {match[1]}"
     if pack == "windows":
@@ -616,7 +780,7 @@ dotnet --version"""
         version = f"Revit {revit.parent.name[-4:]} ({match[1]}) / .NET SDK {match[2]}"
     if pack == "browser":
         version = f"Playwright {browser['version']} / Chrome {browser['chrome_version']}"
-    return version if len(version) <= 160 else ""
+    return (version, "") if len(version) <= 160 else ("", output)
 
 
 # Desktop control (dos-win-mcp) on a Windows dev account. The server sends a
@@ -753,7 +917,7 @@ def holds(path, sha256):
 def show_files(view, store, wanted):
     """Make view hold exactly these files, linked and read only. What is
     already right is left as it is."""
-    view.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_mkdir(view, parents=True, exist_ok=True)
     folders = {"/".join(path.split("/")[:n]) for path in wanted for n in range(1, path.count("/") + 1)}
 
     def prune(folder, prefix):
@@ -811,7 +975,7 @@ def stage_files(folder, body):
         discard(folder)
         return dict(ready=True, missing=[], path="")
     store = folder / "s"
-    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_mkdir(store, parents=True, exist_ok=True)
     for sha256 in body["send"]:
         require(sha256 in sizes)
         part = store / f"part-{uuid.uuid4().hex[:8]}"
@@ -900,11 +1064,11 @@ def browser_opens(browser, root):
     shells = [p for p in folder.glob("chromium_headless_shell-*/*/chrome-headless-shell*")
               if p.name in ("chrome-headless-shell", "chrome-headless-shell.exe")]
     if len(shells) != 1:
-        return False
+        return False, ""
     code, output = execute([str(shells[0]), "--no-first-run", "--disable-gpu", f"--user-data-dir={root / 'profile'}",
                             "--dump-dom", "data:text/html,<p>subfloor</p>"],
-                           root, check_environment(root), limit=16384, timeout=20)
-    return code == 0 and "<p>subfloor</p>" in output
+                           root, check_environment(root), limit=4096, timeout=20, end=True)
+    return code == 0 and "<p>subfloor</p>" in output, output
 
 
 def program_path(path):
@@ -1052,7 +1216,7 @@ def install_browser(request, root, dest):
         received.append((item, path))
     if sys.stdin.buffer.read(1):
         return dict(result, outcome="failed", error="unexpected input")
-    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_mkdir(dest, parents=True, exist_ok=True)
     # Short: Windows limits a whole path to 260 characters.
     stage = dest / (".partial-" + uuid.uuid4().hex[:8])
     try:
@@ -1129,44 +1293,69 @@ def component_request(request):
             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,&-]{0,99}", request["signer"]))
 
 
-def verify(request, revit, root):
+def verify(request, revit, root, sdk):
     tree = request["tree"]
     require(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", tree))
     require(str(uuid.UUID(request["run"])) == request["run"])
     require(str(uuid.UUID(request["project"])) == request["project"])
-    require(0 < request["bytes"] <= MAX_PACK and 0 < len(request["script"].encode()) <= 8192)
-    data = sys.stdin.buffer.read(request["bytes"])
-    require(len(data) == request["bytes"])
+    require(type(request["bytes"]) is int and request["bytes"] > 0 and 0 < len(request["script"].encode()) <= 8192)
     tests = check_files(request)
     repo = root / "workspace"
     repo.mkdir()
     env = check_environment(root)
-    def git(*args, payload=b""):
-        git_env = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-        return sp.run([GIT, "-c", "core.autocrlf=false", "-c", "gc.auto=0", *args], input=payload,
-                      stdout=sp.PIPE, stderr=sp.DEVNULL, cwd=repo, env=git_env, check=True, timeout=60).stdout
+    use_sdk(env, sdk)
+    # Git bookkeeping always belongs to this snapshot. Only the check
+    # inherits the account's Git settings and environment.
+    git_env = {key: value for key, value in env.items() if not key.upper().startswith("GIT_")}
+    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+    def git(*args, source=sp.DEVNULL):
+        options = ["-c", "core.autocrlf=false", "-c", "gc.auto=0"]
+        if SYSTEM == "windows":
+            options += ["-c", "core.longpaths=true"]
+        with tempfile.TemporaryFile(dir=root) as errors:
+            result = sp.run([GIT, *options, *args], stdin=source, stdout=sp.PIPE,
+                            stderr=errors, cwd=repo, env=git_env)
+            if result.returncode:
+                length = errors.tell()
+                errors.seek(max(0, length - 8192))
+                detail = errors.read().decode("utf-8", "replace").strip()
+                raise RuntimeError(f"Git {args[0]} exited {result.returncode}\n{detail}")
+        return result.stdout
     git("init", "--quiet", "--template=", "--object-format=" + ("sha256" if len(tree)==64 else "sha1"))
-    git("unpack-objects", "-q", "--strict", payload=data)
-    del data
+    with tempfile.TemporaryFile(dir=root) as pack:
+        remaining = request["bytes"]
+        while remaining:
+            chunk = sys.stdin.buffer.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise RuntimeError("The candidate pack ended before its declared length.")
+            pack.write(chunk)
+            remaining -= len(chunk)
+        pack.seek(0)
+        git("unpack-objects", "-q", "--strict", source=pack)
     git("read-tree", tree)
     require(not any(row.startswith(b"160000 ") for row in git("ls-files", "-s", "-z").split(b"\0")))
     git("checkout-index", "-a")
     require(git("write-tree").strip().decode()==tree)
 
-    def changes(code):
-        git("add", "-A", "--", ".")
-        unchanged = git("write-tree").strip().decode() == tree
-        result = dict(unchanged=unchanged)
-        if not unchanged and code == 0:
-            paths = git("diff", "--cached", "--name-only", "--no-renames", "-z", tree, "--")
-            result["changed_paths"] = [path.decode("utf-8", "replace")
-                                       for path in paths.split(b"\0", 5)[:5] if path]
+    def changes():
+        def first_paths(data):
+            return [path.decode("utf-8", "replace")[:240]
+                    for path in data.split(b"\0", 5)[:5] if path]
+
+        git("read-tree", "--reset", tree)
+        added = git("ls-files", "--others", "--exclude-standard", "-z")
+        git("add", "-u", "--", ".")
+        after = git("write-tree").strip().decode()
+        result = dict(unchanged=after == tree, untracked_paths=first_paths(added))
+        if not result["unchanged"]:
+            paths = git("diff-tree", "-r", "--no-renames", "--name-only", "-z", tree, after)
+            result["changed_paths"] = first_paths(paths)
         return result
 
     drive = request["operation"] == "drive"
     if drive and SYSTEM == "linux":
         observation = sandbox_drive(request, repo, root, tests)
-        return dict(observation=observation, **changes(observation["code"]))
+        return dict(observation=observation, **changes())
 
     with contextlib.ExitStack() as cleanup:
         # Last, once the add-ons below have stopped in their own way.
@@ -1208,7 +1397,8 @@ def verify(request, revit, root):
             command_file = root/"check.ps1"
             command_file.write_text("$ErrorActionPreference = 'Stop'\n" + request["script"] +
                                     "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n", encoding="utf-8-sig")
-            command = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(command_file)]
+            command = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                       "-File", str(command_file)]
         else:
             command = [SHELL, "-e", "-c", request["script"]]
         if drive:
@@ -1216,13 +1406,13 @@ def verify(request, revit, root):
         else:
             measured = benchmarks_folder(repo)
             code, log = check_log(command, repo, env, request)
+        changed = changes()
         if drive:
-            return dict(observation=observation, **changes(observation["code"]))
-        changed = changes(code)
+            return dict(observation=observation, **changed)
         if not changed["unchanged"]:
             log += "\nThe remote check changed the candidate. Verify a clean build."
-        return {"passed":code==0 and changed["unchanged"], "log":f"Check exit {code}\n{log}",
-                "code":code, "benchmarks":benchmarks(measured), **changed}
+        return dict(passed=code == 0 and changed["unchanged"], log=f"Check exit {code}\n{log}",
+                    code=code, benchmarks=benchmarks(measured), **changed)
 
 
 def install_local(dest):
@@ -1238,7 +1428,126 @@ def install_local(dest):
     print(json.dumps(dict(protocol=1, component=result)))
 
 
-def main():
+def open_check_input(path, create=False):
+    """Keep the request attached to the original handle, including on fallback."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    import msvcrt
+
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    open_file = kernel.CreateFileW
+    open_file.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    open_file.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    # The writer denies writes through other handles. The reader shares
+    # deletion so the file disappears when the last handle closes.
+    access = 0xc0010000 if create else 0x80000000  # DELETE and generic read/write, or read
+    share = 5 if create else 7
+    flags = 0x04000100 if create else 0x80  # DELETE_ON_CLOSE | TEMPORARY, or NORMAL
+    handle = open_file(str(path), access, share, None, 1 if create else 3, flags, None)
+    if handle == w.HANDLE(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | (os.O_RDWR if create else os.O_RDONLY))
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+    return os.fdopen(fd, "w+b" if create else "rb")
+
+
+def desktop_check(header, request):
+    """Give the limited runner the request file. The SSH side keeps its original handle."""
+    scratch = Path.home() / ".sf"
+    scratch.mkdir(exist_ok=True)
+    require(private_directory(scratch.lstat()))
+    # Older installs can have a pairing directory the limited token can only read.
+    with PAIR.with_name("runner.lock").open("a+b"):
+        pass
+    path = scratch / ("r-" + uuid.uuid4().hex[:8])
+    with open_check_input(path, create=True) as staged:
+        staged.write(header)
+        left = request["bytes"]
+        while left:
+            part = sys.stdin.buffer.read(min(left, 1024 * 1024))
+            if not part:
+                raise RuntimeError("The candidate pack ended before its declared length.")
+            staged.write(part)
+            left -= len(part)
+        staged.flush()
+        fallback = launch_desktop_check(path)
+        if fallback:
+            staged.seek(0)
+            original = sys.stdin
+            try:
+                sys.stdin = type(original)(staged, encoding="utf-8")
+                main(fallback=fallback)
+            finally:
+                sys.stdin = original
+    return True
+
+
+def launch_desktop_check(path):
+    """Run the entire verification so Git also runs under the limited token."""
+    here = Path(__file__).resolve().parent
+    start = WINDOWS_START or (here.parent / "src/runner/remote/start.ps1").read_text(encoding="utf-8")
+    wrapper = WINDOWS_WRAPPER or (here.parent / "src/runner/remote/run.ps1").read_text(encoding="utf-8")
+    helper = WINDOWS_HELPER or (here / "windows-command.ps1").read_text(encoding="utf-8")
+    mark = "SF-" + uuid.uuid4().hex
+    def literal(text):
+        return "'" + str(text).replace("'", "''") + "'"
+    script = (f"$p = New-Object Diagnostics.ProcessStartInfo\n$p.FileName = {literal(sys.executable)}\n"
+              f"$p.Arguments = {literal(sp.list2cmdline(['-IS', str(Path(__file__).resolve()), '--desktop-check', str(path)]))}\n"
+              "$p.UseShellExecute = $false\n$c = [Diagnostics.Process]::Start($p)\n"
+              "$c.WaitForExit()\nexit $c.ExitCode")
+    encoded = base64.b64encode(start.replace("MARKER", mark).encode("utf-16le")).decode("ascii")
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+
+    def lines(data):
+        # 750 input bytes produce 1000 ASCII bytes. Each line decodes independently.
+        return b"".join(base64.b64encode(data[at:at+750]) + b"\n" for at in range(0, len(data), 750))
+
+    child = sp.Popen([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                     stdin=sp.PIPE, stdout=sp.PIPE, creationflags=sp.CREATE_NO_WINDOW)
+    reported = False
+    try:
+        def expect(suffix):
+            for line in child.stdout:
+                if line.rstrip(b"\r\n") == (mark + suffix).encode():
+                    return
+            raise RuntimeError("The Windows command launcher stopped before it answered.")
+        expect(" start")
+        child.stdin.write(lines(wrapper.encode("utf-8")) + f"{mark} run end\n".encode()
+                          + lines(helper.encode("utf-8")) + f"{mark} helper end\n{mark} check\n".encode()
+                          + lines(script.encode("utf-8")) + f"{mark}\n".encode())
+        child.stdin.flush()
+        expect(" read")
+        child.stdin.write(f"{mark} go\n".encode())
+        child.stdin.flush()
+        # Keep the runner's JSON contract, and wait for the real exit status.
+        reply = bytearray()
+        for line in child.stdout:
+            if line.startswith(f"{mark} fallback ".encode()):
+                return line.decode("utf-8", "replace").rstrip("\r\n").removeprefix(f"{mark} fallback ")
+            if line.startswith(mark.encode() + b" "):
+                code = int(line.split()[-1])
+                reported = True
+                if code:
+                    raise RuntimeError(reply.decode("utf-8", "replace").strip()[-8192:])
+                sys.stdout.buffer.write(reply)
+                sys.stdout.buffer.flush()
+                return None
+            reply.extend(line)
+        why = reply.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"The Windows check ended before reporting its exit code. {why}")
+    finally:
+        child.stdin.close()
+        child.stdout.close()
+        # A reported exit leaves cleanup to the desktop worker and the SSH wrapper.
+        if not reported:
+            child.wait()
+
+
+def main(desktop=False, fallback=None):
     if sys.argv == ["-c", "--observe"]:
         sandbox_observation()
         return
@@ -1247,21 +1556,25 @@ def main():
         return
     if len(sys.argv)==3 and sys.argv[1]=="--pair":
         machine=str(uuid.UUID(sys.argv[2]))
-        PAIR.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        private_mkdir(PAIR.parent, parents=True, exist_ok=True)
         try:
             with PAIR.open("x") as pairing:
                 pairing.write(machine+"\n")
         except FileExistsError:
             if PAIR.read_text().strip()!=machine:
                 raise SystemExit("This dev account is already paired with another machine.")
-        print("Paired dev machine",machine)
+        print("Paired dev box",machine)
         return
-    require(len(sys.argv)==1 and PAIR.is_file())
+    require((len(sys.argv)==1 or desktop) and PAIR.is_file())
     header=sys.stdin.buffer.readline(65537)
     require(len(header)<=65536 and header.endswith(b"\n"))
     request=json.loads(header)
     require(request["protocol"]==1 and request["machine"]==PAIR.read_text().strip())
     require(request["operation"] in ("status", "verify", "drive", "test", "component", "files"))
+    if SYSTEM == "windows" and request["operation"] in ("verify", "drive") and not desktop and fallback is None:
+        require(type(request["bytes"]) is int and request["bytes"] > 0)
+        desktop_check(header, request)
+        return
     if request["operation"] == "files":
         # Beside a running check: it has its own folder and receives nothing
         # that check is reading.
@@ -1270,7 +1583,9 @@ def main():
         return
     if SYSTEM == "linux":
         os.environ["PATH"] = postgres_path(os.environ.get("PATH", os.defpath))
-    tools,installs=capabilities()
+    status = request["operation"] == "status"
+    revit_needed = status or request.get("pack") == "revit" or "revit" in request.get("packs", [])
+    tools, installs, sdk = capabilities(revit_needed)
     versions = PACK_VERSIONS.get(SYSTEM, {})
     # macOS verification still supports both services. Setup tests need a
     # private process and network namespace before starting either daemon.
@@ -1291,8 +1606,9 @@ def main():
         require(not sys.stdin.buffer.read(1))
     if request["operation"] == "component":
         component_request(request)
-    with runner_slot() as free:
-        scratch = recover_workspaces() if free else None
+    check = request["operation"] in ("verify", "drive", "test")
+    with (stay_awake() if check else contextlib.nullcontext()), runner_slot() as free:
+        scratch = (Path(os.environ["TEMP"]) if desktop else recover_workspaces()) if free else None
         ready=bool(free and SYSTEM and SHELL and GIT and shutil.disk_usage(scratch).free>256*1024*1024)
         live = SYSTEM != "linux" or all(os.access(path, os.X_OK) for path in ("/usr/bin/bwrap", "/usr/bin/python3"))
         result={"machine":request["machine"],"protocol":1,"platform":SYSTEM,"ready":ready,
@@ -1300,6 +1616,13 @@ def main():
                 "runner_version":RUNNER_VERSION,"pack_versions":versions,"named_checks":1,
                 "test_files":1,
                 "test_packs":tests,"setup_test":bool(tests),"revit_years":sorted(installs)}
+        if status and ready and request.get("inventory", True):
+            result["hardware"] = hardware()
+            result["executables"] = [t for t in ("git", "python", "python3", "uv", "node", "npm",
+                                                 "rustc", "cargo", "dotnet", "xcodebuild", "java", "gcc")
+                                     if executable(t) or (t == "dotnet" and sdk)]
+        if SYSTEM == "windows":
+            result["dotnet_sdk"] = bool(sdk)
         if SYSTEM == "windows" and request["operation"] == "status" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
                 entry = desktop_status(Path(tmp))
@@ -1317,10 +1640,12 @@ def main():
                     result["component"] = install_component(request, Path(tmp))
         if request["operation"] == "test" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch) as tmp:
-                observed = test_setup(request["pack"], revit, Path(tmp))
+                observed, log = test_setup(request["pack"], revit, Path(tmp), sdk)
             result.update(run=request["run"], pack=request["pack"], version=request["version"],
                           revit_year=year, passed=bool(observed), observed=observed)
-        if request["operation"] in ("verify", "drive"):
+            if not observed:
+                result["log"] = log
+        if free and request["operation"] in ("verify", "drive"):
             if "browser" in request:
                 require("browser" in versions and type(request["browser"]) is str
                         and VERSION.fullmatch(request["browser"]))
@@ -1340,19 +1665,32 @@ def main():
                     windows_drive_job()
                 else:
                     def abort(_signal, _frame):
-                        raise InterruptedError("Dev check stopped")
+                        raise InterruptedError("Saved check stopped")
                     signal.signal(signal.SIGHUP, abort)
                     signal.signal(signal.SIGTERM, abort)
-            prefix = "c-" if SYSTEM == "windows" else "candidate-"
-            with tempfile.TemporaryDirectory(prefix=prefix, dir=scratch) as tmp:
-                result.update(verify(request, revit, Path(tmp)))
+            if desktop:
+                result.update(verify(request, revit, scratch, sdk))
+            else:
+                with candidate_workspace(scratch) as tmp:
+                    result.update(verify(request, revit, tmp, sdk))
+            if fallback:
+                note = f"{fallback} Running through SSH with its account rights and mount-point guard.\n"
+                if request["operation"] == "drive":
+                    result["observation"]["log"] = note + result["observation"]["log"]
+                else:
+                    result["log"] = note + result["log"]
     print(json.dumps(result))
 
 
 if __name__=="__main__":
     try:
-        main()
+        if SYSTEM == "windows" and len(sys.argv) == 3 and sys.argv[1] == "--desktop-check":
+            with open_check_input(sys.argv[2]) as source:
+                sys.stdin = type(sys.stdin)(source, encoding="utf-8")
+                main(desktop=True)
+        else:
+            main()
     except TimeoutError as error:
         sys.exit(str(error))
-    except Exception:
-        sys.exit("Dev runner failed. Check pairing, dependencies, storage and candidate size.")
+    except Exception as error:
+        sys.exit(f"Dev runner failed: {type(error).__name__}: {error}"[-8192:])

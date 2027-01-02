@@ -333,8 +333,8 @@ Open flags (1):
     note = told("After the clean-up", has, "DEV").splitlines()
     assert note[0] == NOTE and sum("Packets rule as one" in line for line in note) == 1, note
     a, b, c = (made["number"] for made in lines)
-    assert note[1].startswith(f"- In place of Decision #{a} and Decision #{b}, Stream #{n} decision: "), note
-    assert note[2:] == [f"- No longer in force: Decision #{c} · Packets rule 2"], note
+    assert note[1] == f"- No longer in force: Decision #{c} · Packets rule 2", note
+    assert len(note) == 3 and note[2].startswith(f"- In place of Decision #{a} and Decision #{b}, Stream #{n} decision: "), note
     assert told("And no more", has, "DEV") == "" and session(has) == before
     assert told("Elsewhere", has_not, "DEV") == ""
     clean([{"change": "reword", "entries": [entry({"id": fridays})], "body": "Everything ships on Mondays"}], project=True)

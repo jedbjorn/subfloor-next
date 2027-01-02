@@ -18,7 +18,7 @@ import time
 
 import fixture_marks
 
-LABEL = "Current role message (from a role, not the operator):\n"
+LABEL = "Current role message (from a role, not the person):\n"
 
 
 def role(prompt):

@@ -243,7 +243,10 @@ async fn change(app: &App, req: Request) -> Api {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    app.private_changed(LOCAL);
+    app.private_changed_in(
+        LOCAL,
+        crate::changes::What::about(crate::changes::About::Server),
+    );
     snapshot(app).await
 }
 
@@ -481,6 +484,22 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<D
         return Ok(REST);
     }
     recheck(app).await?;
+    let expired = sqlx::query(
+        "UPDATE harness_updates SET state='failed',
+            detail='The update stopped waiting for running work.'
+         WHERE state='requested' AND NOT (automatic AND action='check')
+           AND at<=now()-$1*interval '1 second'",
+    )
+    .bind(crate::github::watch::secs(crate::standstill::UPDATE_HOLD))
+    .execute(&app.db)
+    .await?;
+    if expired.rows_affected() != 0 {
+        app.private_changed_in(
+            LOCAL,
+            crate::changes::What::about(crate::changes::About::Server),
+        );
+        crate::scheduler::wake();
+    }
     let requested: Vec<String> = sqlx::query_scalar(
         "SELECT provider FROM harness_updates WHERE state='requested' ORDER BY at,provider",
     )
@@ -506,7 +525,10 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<D
     let Some((task, _cli)) = claimed else {
         return Ok(LOOK);
     };
-    app.private_changed(LOCAL);
+    app.private_changed_in(
+        LOCAL,
+        crate::changes::What::about(crate::changes::About::Server),
+    );
     let outcome = tokio::select! {
         biased;
         _=stop.changed()=>Outcome::unknown(None),
@@ -529,6 +551,9 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<D
         .bind(&task.provider).bind(outcome.state).bind(outcome.detail).bind(outcome.before).bind(version)
         .bind(outcome.observed.as_ref().map(|cli|&cli.fingerprint)).bind(outcome.blocked).execute(&mut *tx).await?;
     tx.commit().await?;
-    app.private_changed(LOCAL);
+    app.private_changed_in(
+        LOCAL,
+        crate::changes::What::about(crate::changes::About::Server),
+    );
     Ok(AGAIN)
 }

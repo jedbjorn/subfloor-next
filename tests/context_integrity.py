@@ -223,6 +223,23 @@ def continuity(h, project):
             f"- New whole-project decision: Decision #{added['number']} · Tax shows per line for {provider}",
             f"- Changed, project preference: Keep notes short for {provider}"]), note
         assert not turn().strip()
+        # More than ten changes all arrive in one note, withdrawals first, and
+        # are counted as told once so the next message hears none again.
+        first_batch = [api(url + "/decisions", {"body": f"Batch {i} rule for {provider}"}) for i in range(14)]
+        note = turn()
+        assert note.count("- New whole-project decision: ") == 14, note
+        assert not turn().strip()
+        for d in first_batch[:3]:
+            api(f"entries/{d['id']}/retire", {"revision": api(f"entries/{d['id']}")["entry"]["revision"]})
+        for i in range(12):
+            api(url + "/decisions", {"body": f"Followup {i} rule for {provider}"})
+        head, *lines = turn().strip().splitlines()
+        assert head == "What this chat was told changed. Only these differ; the rest stand.", head
+        withdrawn = {f"- No longer in force: Decision #{first_batch[i]['number']} · Batch {i} rule for {provider}"
+                     for i in range(3)}
+        assert len(lines) == 15 and set(lines[:3]) == withdrawn, lines
+        assert all(line.startswith("- New whole-project decision: ") for line in lines[3:]), lines
+        assert not turn().strip()
         # A session from before this part existed has its lists from its
         # start: it goes on, takes the part up and is sent nothing again.
         sql(f"""UPDATE runs SET session_parts=session_parts-'entries'||'{{"preferences":"old mark"}}'

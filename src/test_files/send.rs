@@ -157,37 +157,28 @@ pub(crate) async fn to_runner(
 }
 
 /// The native runner's empty list discards the project view and every
-/// staged object under the runner slot. Preserve the active project's copy
-/// when supplied, and keep records until the runner confirms removal.
-pub(crate) async fn clear_windows(
-    app: &crate::App,
-    machine: &Machine,
-    keep: Option<Uuid>,
+/// staged object under the runner slot. Keep records until it confirms.
+pub(crate) async fn clear_native(
+    app: &crate::App, machine: &Machine, keep: Option<Uuid>, host_peer: Option<&str>,
 ) -> Result<()> {
     let _one = alone(machine.id).await;
     let copies = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "SELECT f.machine_id,f.project_id FROM test_file_copies f
-         JOIN box_aliases a ON a.machine_id=f.machine_id
-         WHERE a.box_id=(SELECT box_id FROM box_aliases WHERE machine_id=$1)
-           AND f.project_id IS DISTINCT FROM $2",
+        "SELECT machine_id,project_id FROM test_file_copies WHERE machine_id=$1
+           AND project_id IS DISTINCT FROM $2",
     )
     .bind(machine.id)
     .bind(keep)
     .fetch_all(&app.db)
     .await?;
     for (id, project) in copies {
-        ensure!(
-            id == machine.id,
-            "Another Windows runner on this guest still holds Test files."
-        );
         GIVEN.lock().unwrap().remove(&(id, project));
         let none = serde_json::to_vec(&json!({"files":[],"send":[],"checking":true}))?;
         let reply = machine
-            .sync_files(&app.cfg.state, project, none, &[])
+            .sync_files_for(&app.cfg.state, project, none, &[], host_peer)
             .await?;
         ensure!(
             reply["ready"] == true && reply["path"] == "" && reply["missing"] == json!([]),
-            "The Windows runner could not confirm removal of its Test files."
+            "The runner could not confirm removal of its Test files."
         );
         forget_copy(&Project::of(app, project), id).await?;
     }

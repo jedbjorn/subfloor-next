@@ -11,7 +11,7 @@ use crate::made_up;
 use sqlx::PgPool;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     ops::Range,
     sync::{Arc, OnceLock, RwLock},
 };
@@ -21,6 +21,9 @@ const EMAIL: &str = "email address";
 const HOME: &str = "home folder";
 const MACHINE: &str = "machine name";
 const ADDRESS: &str = "network address";
+mod values;
+pub(super) use values::concrete;
+
 pub(crate) const WORD: &str = "private word";
 
 /// What the server knows, in small letters. Never shown, logged or stored.
@@ -34,6 +37,8 @@ pub(crate) struct Known {
     /// The first part of the tailnet's domain.
     pub tailnets: Vec<String>,
     pub addresses: HashSet<IpAddr>,
+    /// Private addresses explicitly configured as this host's routers or DNS.
+    pub(super) network: HashSet<IpAddr>,
     /// The admins' words, each with its stand-in.
     pub words: Vec<(String, Option<String>)>,
     /// `owner/repo`, which is public by itself.
@@ -181,6 +186,55 @@ fn login(text: &str, at: usize) -> Option<usize> {
     Some(start)
 }
 
+/// Runs that can hold an IP or MAC address. A run without punctuation is
+/// neither, so only walk outward from punctuation.
+fn hex_runs(text: &str, hyphens: bool) -> impl Iterator<Item = &str> {
+    let bytes = text.as_bytes();
+    let third = if hyphens { b'-' } else { b':' };
+    let outside = move |&b: &u8| !b.is_ascii_hexdigit() && !matches!(b, b':' | b'.') && b != third;
+    let mut end = 0;
+    memchr::memchr3_iter(b'.', b':', third, bytes).filter_map(move |mark| {
+        if mark < end {
+            return None;
+        }
+        let start = bytes[end..mark]
+            .iter()
+            .rposition(outside)
+            .map_or(end, |i| end + i + 1);
+        end = bytes[mark + 1..]
+            .iter()
+            .position(outside)
+            .map_or(bytes.len(), |i| mark + 1 + i);
+        Some(&text[start..end])
+    })
+}
+
+/// Addresses in text, including bracketed IPv6 and IPv4 followed by a port.
+fn addresses(text: &str) -> impl Iterator<Item = (IpAddr, Range<usize>)> + '_ {
+    hex_runs(text, false).filter_map(move |run| {
+        let whole = run.trim_end_matches('.');
+        let whole = match whole.strip_prefix(':') {
+            Some(rest) if !rest.starts_with(':') => rest,
+            _ => whole,
+        };
+        if whole.len() < 7 && !whole.contains("::") {
+            return None;
+        }
+        // A colon can also be the punctuation next to an address.
+        let words = [whole, whole.trim_end_matches(':')];
+        let (word, ip) = words
+            .into_iter()
+            .chain(whole.split(':').filter(|w| w.contains('.')))
+            .find_map(|w| Some((w, w.parse::<IpAddr>().ok()?)))?;
+        let start = word.as_ptr() as usize - text.as_ptr() as usize;
+        let range = start..start + word.len();
+        let around = (before(text, start), after(text, range.end));
+        let emphasis = around == (Some('_'), Some('_'));
+        let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        (emphasis || !(part(around.0) || part(around.1))).then_some((ip, range))
+    })
+}
+
 struct Found<'a> {
     known: &'a Known,
     text: &'a str,
@@ -199,10 +253,8 @@ impl Known {
                 .value
                 .strip_prefix("home/")
                 .is_some_and(|name| self.accounts.contains(name)),
-            ADDRESS => self
-                .addresses
-                .iter()
-                .any(|ip| hit.value.ends_with(&ip.to_string())),
+            ADDRESS => addresses(&hit.value)
+                .any(|(ip, _)| self.addresses.contains(&ip) || self.network.contains(&ip)),
             _ => true,
         }
     }
@@ -220,7 +272,7 @@ impl Known {
         };
         found.emails();
         found.tailnet_names();
-        found.homes();
+        found.homes(false);
         found.addresses();
         found.hosts();
         found.words();
@@ -354,16 +406,16 @@ impl Found<'_> {
         }
     }
 
-    fn homes(&mut self) {
+    fn homes(&mut self, all: bool) {
         for root in ["/home/", "/Users/"] {
             for (at, _) in self.text.match_indices(root) {
-                self.home(at, root.len());
+                self.home(at, root.len(), all);
             }
         }
         // A backslash is often written twice.
         for root in ["\\users\\", "\\\\users\\\\"] {
             for (at, _) in self.lower.match_indices(root) {
-                self.home(at, root.len());
+                self.home(at, root.len(), all);
             }
         }
         // The same as one name, as some tools call their folders.
@@ -390,7 +442,7 @@ impl Found<'_> {
     }
 
     /// The home folder whose root is `len` bytes at `at`.
-    fn home(&mut self, at: usize, len: usize) {
+    fn home(&mut self, at: usize, len: usize, all: bool) {
         let (text, from) = (self.text, at + len);
         let head = &text[..at];
         let slash = if text[at..].starts_with('/') {
@@ -448,7 +500,7 @@ impl Found<'_> {
             let next = &next[..next.find(|c| !name_char(c)).unwrap_or(next.len())];
             let hidden = next.len() > 1 && next.starts_with('.') && !next.starts_with("..");
             let folder = hidden || INSIDE.contains(&next.to_ascii_lowercase().as_str());
-            if !windows && !(begins && folder) {
+            if !windows && !(begins && (all || folder)) {
                 return;
             }
         }
@@ -460,42 +512,11 @@ impl Found<'_> {
     }
 
     fn addresses(&mut self) {
-        let bytes = self.text.as_bytes();
-        let part = |b: u8| b.is_ascii_hexdigit() || matches!(b, b':' | b'.');
-        let mut at = 0;
-        while at < bytes.len() {
-            if !part(bytes[at]) {
-                at += 1;
-                continue;
-            }
-            let start = at;
-            while at < bytes.len() && part(bytes[at]) {
-                at += 1;
-            }
-            let whole = self.text[start..at].trim_end_matches(['.', ':']);
-            let whole = match whole.strip_prefix(':') {
-                Some(rest) if !rest.starts_with(':') => rest,
-                _ => whole,
-            };
-            if whole.len() < 7 && !whole.contains("::") {
-                continue;
-            }
-            // An IPv4 address can have a port, or a name and a colon before it.
-            let Some((word, ip)) = std::iter::once(whole)
-                .chain(whole.split(':').filter(|w| w.contains('.')))
-                .find_map(|w| Some((w, w.parse::<IpAddr>().ok()?)))
-            else {
-                continue;
-            };
-            let start = word.as_ptr() as usize - self.text.as_ptr() as usize;
-            let range = start..start + word.len();
-            let known = self.known.addresses.contains(&ip) && !made_up::address(ip);
-            let around = (before(self.text, start), after(self.text, range.end));
-            let emphasis = around == (Some('_'), Some('_'));
-            let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-            if !emphasis && (part(around.0) || part(around.1)) {
-                continue;
-            }
+        for (ip, range) in addresses(self.text) {
+            let known = self.known.network.contains(&ip)
+                || self.known.addresses.contains(&ip)
+                    && (example_subnet(ip) && !factory_router(&ip) || !made_up::address(ip));
+            let around = (before(self.text, range.start), after(self.text, range.end));
             // Numbers in a drawing's path can look like one too.
             let alone = around.0 != Some('-') && around.1 != Some('-');
             if known || (alone && tailnet(ip) && !self.network(ip, range.end)) {
@@ -606,6 +627,83 @@ fn accounts() -> HashSet<String> {
         .collect()
 }
 
+/// Default IPv4 routes in the kernel table use hexadecimal little-endian addresses.
+fn gateways_v4(text: &str) -> impl Iterator<Item = IpAddr> + '_ {
+    text.lines().filter_map(|line| {
+        let mut cols = line.split_ascii_whitespace();
+        let [_iface, destination, next, flags, _, _, _, mask] =
+            std::array::from_fn(|_| cols.next());
+        let flags = u32::from_str_radix(flags?, 16).ok()?;
+        if destination? != "00000000" || mask? != "00000000" || flags & 3 != 3 {
+            return None;
+        }
+        let bytes = u32::from_str_radix(next?, 16).ok()?.to_le_bytes();
+        Some(Ipv4Addr::from(bytes).into())
+    })
+}
+
+/// Default IPv6 routes may be source-specific. The next hop is in network order.
+fn gateways_v6(text: &str) -> impl Iterator<Item = IpAddr> + '_ {
+    text.lines().filter_map(|line| {
+        let mut cols = line.split_ascii_whitespace();
+        let [
+            destination,
+            prefix,
+            _source,
+            _source_len,
+            next,
+            _,
+            _,
+            _,
+            flags,
+        ] = std::array::from_fn(|_| cols.next());
+        let flags = u32::from_str_radix(flags?, 16).ok()?;
+        if destination? != "00000000000000000000000000000000" || prefix? != "00" || flags & 3 != 3 {
+            return None;
+        }
+        Some(Ipv6Addr::from(u128::from_str_radix(next?, 16).ok()?).into())
+    })
+}
+
+fn resolvers(text: &str) -> impl Iterator<Item = IpAddr> + '_ {
+    text.lines().filter_map(|line| {
+        let mut cols = line.split_ascii_whitespace();
+        if cols.next()? != "nameserver" {
+            return None;
+        }
+        cols.next()?.split('%').next()?.parse().ok()
+    })
+}
+
+fn local_service(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+fn example_subnet(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if ip.octets()[..3] == [10, 0, 0])
+}
+
+fn factory_router(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => matches!(
+            ip.octets(),
+            [
+                192,
+                168,
+                0 | 1 | 2 | 3 | 4 | 8 | 10 | 11 | 31 | 50 | 68 | 86 | 88 | 100 | 178,
+                1
+            ] | [192, 168, 0 | 1 | 254, 254]
+                | [10, 0, 0 | 1, 1]
+                | [10, 1, 1, 1]
+                | [172, 16, 0, 1]
+        ),
+        IpAddr::V6(ip) => *ip == Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1),
+    }
+}
+
 impl Known {
     /// A name or address of this server or one of its machines.
     fn machine(&mut self, name: &str) {
@@ -637,6 +735,15 @@ impl Known {
         }
     }
 
+    fn read_network(&mut self, ipv4: &str, ipv6: &str, dns: &str) {
+        self.network.extend(
+            gateways_v4(ipv4)
+                .chain(gateways_v6(ipv6))
+                .chain(resolvers(dns).filter(|&ip| !example_subnet(ip)))
+                .filter(|ip| local_service(ip) && !factory_router(ip)),
+        );
+    }
+
     /// What this computer says of itself.
     pub(super) fn here() -> Self {
         let mut known = Self {
@@ -644,7 +751,13 @@ impl Known {
             addresses: crate::research::net::own_addresses(),
             ..Self::default()
         };
-        known.machine(&std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default());
+        let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+        known.machine(&read("/proc/sys/kernel/hostname"));
+        known.read_network(
+            &read("/proc/net/route"),
+            &read("/proc/net/ipv6_route"),
+            &read("/etc/resolv.conf"),
+        );
         known
     }
 

@@ -7,8 +7,7 @@
   import Ellipsis from '@lucide/svelte/icons/ellipsis'
   import Unplug from '@lucide/svelte/icons/unplug'
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
-  import { active, type CheckItem } from './api'
-  import { sprintStatus } from './jobs'
+  import type { CheckItem } from './api'
   import { workspace as ws, tabs, type Tab } from './workspace.svelte'
   import { ops } from './ops.svelte'
   import { opsQuestions, projectQuestions } from './questions.svelte'
@@ -97,7 +96,7 @@
   // The drawer's dot and badges follow workspace state; the open drawer reads at once.
   // Merely crossing the rail reuses the already authorized snapshot.
   $effect(() => {
-    if (ws.anywhere() && !ws.stale) untrack(() => attention.refresh(navigation && !preview))
+    if (ws.anywhere('work', 'queue', 'github', 'settings', 'machines', 'releases', 'research', 'server', 'attention') && !ws.stale) untrack(() => attention.refresh(navigation && !preview))
   })
   $effect(() => {
     if (navigation && !preview) untrack(() => attention.refresh(true))
@@ -129,12 +128,14 @@
     chatView++
     ws.openThread(item.conversation_id, review ? item.id : undefined, item.project_id)
   }
-  let liveCount = $derived(ws.data ? [...ws.data.sprints, ...ws.data.mini_sprints]
-    .filter(s => active(sprintStatus(s))).length : 0)
+  let liveCount = $derived(ws.data?.live_board ?? 0)
   const planningTabs = ['Roadmap', 'Docs', 'Flags']
   const loadPlanning = () => import('./Planning.svelte')
   onMount(() => {
-    const stop = ws.start(() => attention.invalidate())
+    const stop = ws.start(() => {
+      attention.invalidate()
+      if (document.hidden || !ws.connected) attention.refresh(true)
+    })
     const stopAttention = attention.start()
     // On a direct link, load the selected page alongside the workspace data.
     // Deferred handles failures and retries once the workspace is ready.

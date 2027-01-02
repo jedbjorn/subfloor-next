@@ -19,6 +19,7 @@ def check(h, project, fresh):
     def browser(mode):
         subprocess.run(["node", "tests/opencode.mjs", str(h.port), json.dumps(fixture), mode], check=True)
 
+    browser("add-key")
     browser("enabled")
     assert not h.request("state?project=" + fresh["id"])["presets"]
     assert not h.request("state", remote=h.USER)["presets"]

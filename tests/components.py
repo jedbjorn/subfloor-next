@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 import threading
 
 from waiting import until
@@ -116,6 +117,8 @@ def install(h):
     h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
     script = h.state.parent / "components-ssh"
     log = h.state.parent / "runner-calls.jsonl"
+    desktop = h.state.parent / "components-desktop.py"
+    desktop.write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
     script.write_text(f"""#!/usr/bin/python3 -I
 import json, subprocess, sys
 from pathlib import Path
@@ -125,6 +128,9 @@ if sys.argv[1] == "-G":
     sys.exit(0)
 state = Path({str(h.state)!r})
 if sys.argv[-2] == "windows-fixture":
+    if sys.argv[-1] == "dos-win-mcp attach":
+        sys.exit(subprocess.run(["/usr/bin/python3", "-I", {str(desktop)!r}],
+                                cwd=state / "windows-home").returncode)
     child = ["/usr/bin/python3", "-I", {str(h.ROOT / "tests/fixture_windows_runner.py")!r},
              {str(h.ROOT / "scripts/subfloor-dev-runner")!r}, str(state / "windows-home"), {str(log)!r}]
     sys.exit(subprocess.run(child).returncode)
@@ -245,6 +251,8 @@ def exercise(h, project, fresh):
     assert observed == {"dos-win-mcp": {"version": "0.5.0", "desktop": "ready", "elevated": False},
                         "playwright-browsers": {"version": None}}
     assert machine(win)["components"][0]["installed"] == "0.5.0"
+    until(lambda: sql(f"SELECT ready FROM box_desktop_proofs WHERE machine_id='{win}'") == "t",
+          "the desktop click and picture proof")
     assert sql(f"SELECT outcome FROM component_installs WHERE machine_id='{win}'") == "installed"
     cached = h.state / "components/dos-win-mcp/0.5.0" / SETUP
     assert cached.read_bytes() == fake["data"] and cached.stat().st_mode & 0o077 == 0
@@ -269,9 +277,9 @@ def exercise(h, project, fresh):
     relist()
     check()
     current = line()
-    assert installed() == current["installed"] == current["pinned"] == "0.5.1" and current["newer"] == "0.6.0"
-    assert items() == [("server", "addon-update", "amber")], items()
-    assert len(calls(h, op="component")) == 2 and "0.6.0" not in upstream.downloads
+    assert installed() == current["installed"] == current["pinned"] == "0.6.0" and current["newer"] is None
+    assert items() == [], items()
+    assert len(calls(h, op="component")) == 3 and upstream.downloads.count("0.6.0") == 1
     call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
     member = line(remote=h.USER)
     assert "newer" not in member and "revision" not in member and "download" not in member, member
@@ -279,18 +287,17 @@ def exercise(h, project, fresh):
          remote=h.USER, status=403)
     call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.7.0"}, status=400)
     call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0;x"}, status=400)
-    print("✓ A new minor is held with one amber item; only the owner can Use it", flush=True)
+    print("✓ A pool box adopts a verified minor automatically and only the owner can change a pin", flush=True)
 
     call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0"})
     # The same choice from another window, whatever it had seen.
     call("components/dos-win-mcp/adopt", {"platform": "windows", "version": "0.6.0", "revision": 1})
-    assert pinned()["version"] == "0.6.0" and pinned()["pinned_by"] == "local"
+    assert pinned()["version"] == "0.6.0" and pinned()["pinned_by"] == "auto"
     assert "newer" in line() and line()["newer"] is None and items() == []
-    assert installed() == "0.5.1"
     check()
-    assert installed() == line()["installed"] == "0.6.0"
+    assert installed() == line()["installed"] == "0.6.0" and len(calls(h, op="component")) == 3
     assert sorted(p.name for p in (h.state / "components/dos-win-mcp").iterdir()) == ["0.5.1", "0.6.0"]
-    print("✓ After the owner's Use the next Check installs 0.6.0; older downloads are pruned", flush=True)
+    print("✓ An already adopted release is idempotent and older downloads are pruned", flush=True)
 
     fault.write_text("busy")
     upstream.publish("0.6.1")
@@ -320,6 +327,11 @@ def exercise(h, project, fresh):
     private = json.dumps([call(endpoint), call("machines"), call("attention"), call("components")])
     for text in ("private tool text", "private:", "private warning", "ERROR"):
         assert text not in private, text
+    fault.write_text("malformed")
+    check()
+    message = line()["message"]
+    assert "unreadable answer" in message and "example Windows runner returned a broken receipt" in message, message
+    assert "[redacted secret]" in message and "ghp_" not in message and installed() == "0.6.1", message
     fault.unlink()
     check()
     assert installed() == line()["installed"] == "0.6.2" and items() == []
@@ -385,6 +397,13 @@ def windows_check(h, pid, previous, win, home):
     (old / "s/part").write_bytes(b"previous project")
     h.sql(f"INSERT INTO test_file_copies(project_id,machine_id) VALUES ('{previous}','{win}')")
     test_files.put(h, pid, "private.rfa", b"private sample")
+    long = Path(*(["example-" + "x" * 60] * 5), "example.txt")
+    sample = h.repo / long
+    sample.parent.mkdir(parents=True, exist_ok=True)
+    sample.write_text("example long path\n")
+    subprocess.run(["git", "-C", str(h.repo), "add", "--", str(long)], check=True)
+    subprocess.run(["git", "-C", str(h.repo), "-c", "user.name=example", "-c", "user.email=example@example.test",
+                    "commit", "-qm", "Add example long path"], check=True)
     root = h.state / "fixture-boxes"
     hold = home / "hold-check"
     (root / "no-ssh").touch()
@@ -407,10 +426,10 @@ def windows_check(h, pid, previous, win, home):
         machine = int(h.sql(f"SELECT revision FROM dev_machines WHERE id='{win}'"))
         for path, body in (("/upkeep", {"revision": revision, "task": "prepare"}),
                            ("/upkeep", {"revision": revision, "task": "update"}),
-                           ("/recheck", {"revision": revision}), ("/accept", {"revision": revision}),
+                           ("/recheck", {"revision": revision}),
                            ("", {"revision": machine})):
             said = h.request(f"machines/{win}/test-box{path}", body, status=409)["error"]
-            assert said == "Use run_on_machine and windows_desktop directly on Windows pool machines.", (path, said)
+            assert said.startswith("Use the approved Windows connection"), (path, said)
         assert state() == before
 
     try:
@@ -423,20 +442,22 @@ def windows_check(h, pid, previous, win, home):
         mark(reason="changes", residue=["path added: /tmp/example"], credentials=[])
         asked()
         assert h.request(check, {})["observation"]["runner"] is True
-        assert state().startswith("needs_look|")
-        h.sql(f"UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1 WHERE machine_id='{win}'")
+        assert state().startswith("idle|")
         mark(reason="setup", upkeep="prepare", at=1, repair="blocked")
         hold.touch()
         job = h.request(f"projects/{pid}/runs", {"kind": "build", "prompt": "Correct the arithmetic",
                                               "selection": {"provider": "codex", "workload": "medium"}})
         until((home / "checking").exists)
         assert not old.exists()
-        assert not h.sql(f"SELECT 1 FROM box_leases WHERE machine_id='{win}'")
+        # The host keeps the reservation in memory and marks the durable
+        # lease for return before dispatch so a restart can release it.
+        assert h.sql(f"SELECT holder_kind||':'||phase FROM box_leases WHERE machine_id='{win}'") == "upkeep:releasing"
         assert h.sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{win}'") == "1"
-        h.request(f"projects/{pid}/environments/{win}/check", {}, status=409)
+        h.request(f"projects/{pid}/environments/{win}/check", {}, status=409, timeout=10)
         hold.unlink()
         done = h.wait_for(job, "verified")
         assert done["machine_id"] == win and "verified with Windows runner" in done["verification"]
+        assert not h.sql(f"SELECT 1 FROM box_leases WHERE machine_id='{win}'")
         assert not (home / ".sf-tests" / pid[:8]).exists()
         assert not h.sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{win}'")
         assert not h.sql(f"SELECT 1 FROM box_repairs WHERE machine_id='{win}'")
@@ -444,7 +465,7 @@ def windows_check(h, pid, previous, win, home):
     finally:
         hold.unlink(missing_ok=True)
         (root / "no-ssh").unlink()
-    print("✓ The paired Windows runner excludes competing checks and clears Test files without a POSIX loan",
+    print("✓ The paired Windows runner holds its checkout during the check and clears Test files on return",
           flush=True)
 
 
@@ -467,6 +488,6 @@ def screens(h, pid, win):
     check()
     upstream.publish("0.7.0")
     check()
-    assert [i["source"] for i in h.request("attention")["items"]] == ["addon-update"]
-    subprocess.run(["node", "tests/components.mjs", str(h.port), "newer", fixture], check=True, timeout=180)
-    print("✓ Add-ons line, Server machine line and the Server badge render in light, dark and phone", flush=True)
+    assert [i["source"] for i in h.request("attention")["items"]] == []
+    subprocess.run(["node", "tests/components.mjs", str(h.port), "current", fixture], check=True, timeout=180)
+    print("✓ Add-ons and Server show the current pool desktop in light, dark and phone", flush=True)

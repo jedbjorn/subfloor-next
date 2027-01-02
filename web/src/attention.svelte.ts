@@ -6,7 +6,6 @@ import { exposures } from './exposure.svelte'
 
 // Closed and hover-preview reads are throttled. Explicit opening refreshes immediately.
 const GAP = 15_000
-const SLOW = 45_000
 
 class Attention {
   badges = $state.raw<Record<string, ProjectBadge>>({})
@@ -17,6 +16,7 @@ class Attention {
   levels = $derived(rollup(this.badges, this.items))
   private last = 0
   private request?: AbortController
+  private expiry?: ReturnType<typeof setTimeout>
   private trailing?: ReturnType<typeof setTimeout>
 
   /** A finding changed status on the server: let the next workspace read refresh the counts. */
@@ -40,8 +40,7 @@ class Attention {
     this.loading = true
     void Promise.allSettled([
       api<Record<string, ProjectBadge>>('/project-badges', undefined, request.signal),
-      api<{ items: AttentionItem[]; activity: Record<string, ProjectActivity> }>('/attention', undefined, request.signal),
-      exposures.read(request.signal),
+      api<{ items: AttentionItem[]; activity: Record<string, ProjectActivity>; refresh_in?: number }>('/attention', undefined, request.signal),
     ]).then(([badges, items]) => {
       if (request.signal.aborted) return
       this.failed = badges.status === 'rejected' || items.status === 'rejected'
@@ -49,22 +48,39 @@ class Attention {
       if (items.status === 'fulfilled') {
         this.items = items.value.items
         this.activity = items.value.activity
+        clearTimeout(this.expiry)
+        if (items.value.refresh_in != null) {
+          this.expiry = setTimeout(() => {
+            this.refresh(true)
+          }, Math.min(2_147_483_647, Math.max(100, items.value.refresh_in)))
+        }
       } else this.activity = {}
       this.loading = false
     })
   }
 
-  /** A slow timer and tab-return refresh; returns the cleanup. */
   start() {
-    const tick = () => { if (!document.hidden) this.refresh(true) }
-    const timer = setInterval(tick, SLOW)
-    document.addEventListener('visibilitychange', tick)
+    const stopExposures = $effect.root(() => {
+      $effect(() => {
+        if (!ws.anywhere('attention', 'settings') || ws.stale) return
+        const controller = new AbortController()
+        let timer: ReturnType<typeof setTimeout>
+        function read() {
+          void exposures.read(controller.signal).then(delay => {
+            if (delay == null || controller.signal.aborted) return
+            timer = setTimeout(read, Math.max(100, delay))
+          }).catch(() => {})
+        }
+        read()
+        return () => { controller.abort(); clearTimeout(timer) }
+      })
+    })
     return () => {
-      clearInterval(timer)
+      clearTimeout(this.expiry)
       clearTimeout(this.trailing)
       this.trailing = undefined
       this.request?.abort()
-      document.removeEventListener('visibilitychange', tick)
+      stopExposures()
     }
   }
 }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { collaborator } from './sharing.mjs'
 import { pickModel, runsOn, pickPreset } from './model_field.mjs'
 import { launch } from './page.mjs'
+import { detailedPushes } from './pushes.mjs'
 const [port, payload, mode] = process.argv.slice(2)
 const { project, other, repo, guest } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
@@ -49,6 +50,30 @@ async function offered(names = ['Codex', 'Claude Code', 'OpenCode']) {
 async function send(text) {
   await message.fill(text)
   await message.press('Enter')
+}
+async function addKey() {
+  const details = await detailedPushes(page, change => change.about === 'settings')
+  await page.goto(url + '&draft=DEV')
+  await details()
+  await lead.click()
+  await provider.selectOption('opencode')
+  const id = 'example/example-model'
+  assert.equal(await modelId.locator('option').filter({ hasText: id }).count(), 0)
+  const response = await page.request.post(origin + '/api/vault/entries', { data: {
+    name: 'Example key', kind: 'openai-compatible', alias: 'example',
+    base_url: 'https://server.example/v1', value: 'examplepassword1', models: ['example-model'],
+  } })
+  assert(response.ok(), await response.text())
+  const added = await response.json()
+  try {
+    await modelId.selectOption(id)
+    assert.equal(await modelId.inputValue(), id)
+  } finally {
+    const deleted = await page.request.post(origin + '/api/vault/entries/' + added.id + '/delete', {
+      data: { version: added.version },
+    })
+    assert(deleted.ok(), await deleted.text())
+  }
 }
 async function removed() {
   await page.setViewportSize({ width: 320, height: 720 })
@@ -360,6 +385,7 @@ async function enabled() {
 }
 try {
   if (mode === 'enabled') await enabled()
+  else if (mode === 'add-key') await addKey()
   else if (mode === 'removed') await removed()
   else if (mode === 'import') await importLegacy()
   else await disabled()

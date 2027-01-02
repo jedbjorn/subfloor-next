@@ -64,12 +64,14 @@ use crate::vault::{
 
 #[derive(Clone)]
 pub struct Job {
+    pub(crate) step: Option<Uuid>,
     /// The hidden turn that writes where a chat stopped (`crate::position`):
     /// the chat's own session and tools, so it reads the prompt cache, but
     /// it may only run `sc position`, the host is read-only and the harness
     /// saves nothing.
     pub closing: bool,
     pub bot_pr: bool,
+    pub(crate) maintenance: bool,
     pub mixed: Option<crate::helpers::Grant>,
     pub inbox: Option<crate::steering::Inbox>,
     pub background: Option<crate::background::Agent>,
@@ -147,6 +149,7 @@ impl Job {
         prompt: String,
     ) -> Self {
         Self {
+            step: None,
             kind: kind.into(),
             prompt,
             provider: lead.provider.clone(),
@@ -156,6 +159,7 @@ impl Job {
             claude: cli.1.into(),
             closing: false,
             bot_pr: false,
+            maintenance: false,
             mixed: None,
             inbox: None,
             background: None,
@@ -278,7 +282,7 @@ impl Job {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
     pub readings_saved: bool,
     pub base: String,
@@ -299,6 +303,7 @@ pub struct Outcome {
     pub diff: String,
     /// The patch instead of `diff` when a develop step's holds a vault value:
     /// never stored, only read for where the value is.
+    #[serde(skip)]
     pub held: Option<String>,
     pub verification: String,
     pub checks: Vec<checks::Receipt>,
@@ -459,13 +464,6 @@ pub(crate) async fn origin(path: &Path) -> Option<String> {
         .ok()
 }
 
-/// Whether a worktree's files are exactly this tree right now.
-pub(crate) async fn worktree_is(path: &Path, tree: &str) -> bool {
-    timeout(Duration::from_secs(30), git::task_tree(path, true))
-        .await
-        .is_ok_and(|found| found.is_ok_and(|found| found == tree))
-}
-
 pub(crate) async fn list_worktrees(repo: &Path) -> Result<String> {
     timeout(Duration::from_secs(5), git::list_worktrees(repo))
         .await
@@ -473,7 +471,7 @@ pub(crate) async fn list_worktrees(repo: &Path) -> Result<String> {
 }
 
 pub enum Activity {
-    Check(tokio::sync::oneshot::Sender<()>),
+    Check(Option<serde_json::Value>, tokio::sync::oneshot::Sender<()>),
     Stage(String),
     Message(String),
     /// Nothing new for `SF_TIMEOUT`. `stalled`: its processes are idle too.
@@ -576,9 +574,7 @@ impl Progress {
         }
     }
 
-    /// Never resolves. A step that shows nothing for a while is not stopped,
-    /// since a long test looks the same as a hung one: the chat says how long
-    /// it has been, and the person decides.
+    /// Report a quiet turn without interrupting the model or its tools.
     async fn silence(&self, every: Duration, started: &process::Started) {
         /// The part of one processor a command that really works uses.
         const WORKS: f64 = 0.05;
@@ -744,13 +740,24 @@ pub async fn run(
         questions.map_or(Duration::ZERO, crate::held::Grant::waited)
     };
     let started = process::Started::default();
+    let stall_after = (!matches!(&phase, Phase::Check(_))).then(|| {
+        let seconds = crate::scheduler::memory::test_reading("SF_STALL_WAIT")
+            .and_then(|seconds| seconds.trim().parse().ok())
+            .unwrap_or(if matches!(&phase, Phase::Direct) {
+                crate::standstill::CHAT_STALL
+            } else {
+                crate::standstill::STEP_STALL
+            });
+        Duration::from_secs_f64(seconds)
+    });
+    let quiet_after = stall_after.map_or(quiet(), |after| quiet().min(after));
     let done: Result<Outcome> = async {
         let work = process::STARTED.scope(started.clone(), deliver(job, phase, &progress));
         Ok(tokio::select! {
             biased;
             Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
             result = work => result?,
-            _ = progress.silence(quiet(), &started) => unreachable!(),
+            _ = progress.silence(quiet_after, &started) => unreachable!(),
             _ = progress.expired(job.timeout, waited) => {
                 bail!("This turn ran past the {} limit and was stopped.", span(job.timeout.unwrap_or_default()))
             }
@@ -928,7 +935,7 @@ async fn provide(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
 }
 
 /// Opens the turn that brings an update the last answer did not see.
-const LATE: &str = "Operator update. It came while you were finishing your last answer. The person reads that answer above your next one. If you had not taken this update into account, do so now and say what changed. What you did with sc before still stands: do not do it again.\n";
+const LATE: &str = "An update from the person came while you were finishing your last answer. The person reads that answer above your next one. If you had not taken this update into account, do so now and say what changed. What you did with sc before still stands: do not do it again.\n";
 
 const UNHEARD: &str = "Your last update may not have reached the agent, so this work stops here. Should it be sent again, or does the work go on without it?";
 
@@ -1107,6 +1114,7 @@ pub(crate) async fn recapture(job: &Job, out: &mut Outcome) -> Result<()> {
     let checkout = git::Checkout::prepare(job).await?;
     let (tree, left) = checkout.capture().await?;
     out.diff = clean(checkout.patch(&tree).await?)?;
+    out.base = checkout.base;
     out.verification = captured(&out.base, &tree, &left);
     out.tree = tree;
     Ok(())
@@ -1185,14 +1193,14 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     } = phase
     {
         ensure!(
-            job.kind == "review"
-                && job.session.is_none()
-                && job.background.is_none()
-                && job.inbox.is_none(),
+            job.kind == "review" && job.session.is_none() && job.background.is_none(),
             "Invalid review permissions"
         );
-        let checkout = git::Checkout::prepare(job).await?;
-        confirm(&checkout, candidate).await?;
+        let mut checkout = git::Checkout::prepare(job).await?;
+        if job.maintenance || job.bot_pr {
+            confirm(&checkout, candidate).await?;
+        }
+        checkout.base.clone_from(&candidate.base);
         // Never open the developer's checkout, ignored files or provider
         // sessions to review. Supply complete patches alongside the candidate.
         let scratch = process::scratch()?;
@@ -1238,8 +1246,11 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
             job.worktree.try_exists()?,
             "The candidate worktree is missing"
         );
-        let checkout = git::Checkout::prepare(job).await?;
-        confirm(&checkout, &candidate).await?;
+        let mut checkout = git::Checkout::prepare(job).await?;
+        if job.maintenance || job.bot_pr {
+            confirm(&checkout, &candidate).await?;
+        }
+        checkout.base.clone_from(&candidate.base);
         return verify(job, progress, &checkout, *candidate, true).await;
     }
     let ask = job.kind == "ask";
@@ -1248,7 +1259,17 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     } else {
         "Preparing the conversation worktree from committed code"
     });
-    let checkout = git::Checkout::prepare(job).await?;
+    let mut checkout = git::Checkout::prepare(job).await?;
+    if matches!(phase, Phase::Direct)
+        && let Some(remote) = &job.remote
+        && let Some(sqlx::types::Json(candidate)) = sqlx::query_scalar::<_, sqlx::types::Json<Outcome>>(
+            "SELECT direct_candidate FROM runs WHERE id=$1 AND direct_candidate IS NOT NULL"
+        ).bind(remote.run).fetch_optional(&remote.app.db).await?
+    {
+        confirm(&checkout, &candidate).await?;
+        checkout.base.clone_from(&candidate.base);
+        return verify(job, progress, &checkout, candidate, false).await;
+    }
     let mut out = invoke(job, &checkout.path, progress).await?;
     // Reviewed work stops for a sign-in only the person can enter, when DEV
     // marks that. Everything else is a question that holds nobody.
@@ -1297,7 +1318,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     }
     if out.question.is_some() {
         out.verification
-            .push_str("Stopped before verification for an operator decision.");
+            .push_str("Stopped before the saved check for a decision from the person.");
         return Ok(out);
     }
     if matches!(phase, Phase::Develop) {
@@ -1317,26 +1338,37 @@ async fn verify(
         !job.bot_pr || (reviewed && job.remote.is_none()),
         "Dependabot verification requires an isolated local check."
     );
-    let tree = &out.tree;
+    let follow_checkout = !reviewed || job.maintenance || job.bot_pr;
     let Some(check) = job.verify.as_deref().filter(|s| !s.trim().is_empty()) else {
         if reviewed || job.remote.is_some() {
             out.blocked = true;
         }
         out.verification
-            .push_str("No dev check configured. This candidate is unverified.");
-        progress.stage("No dev check configured");
+            .push_str("No saved check configured. This candidate is unverified.");
+        progress.stage("No saved check configured");
         return Ok(out);
     };
 
     if !reviewed {
         let (ack, saved) = tokio::sync::oneshot::channel();
+        let saved_candidate = if job.remote.is_some() {
+            let clean = |text: String| scrub::scrub_owned(text.replace('\0', ""));
+            out.answer = clean(std::mem::take(&mut out.answer));
+            out.earlier = clean(std::mem::take(&mut out.earlier));
+            out.note = out.note.map(clean);
+            out.verification = clean(std::mem::take(&mut out.verification));
+            Some(serde_json::to_value(&out)?)
+        } else {
+            None
+        };
         progress
             .channel
-            .send(Activity::Check(ack))
+            .send(Activity::Check(saved_candidate, ack))
             .await
             .map_err(|_| anyhow::anyhow!("Check recorder stopped"))?;
         saved.await.context("Could not save the check milestone")?;
     }
+    let tree = &out.tree;
     if let Some(binding) = &job.named_checks {
         progress.stage("Running the configured checks in separate workspaces");
         let current = || crate::delivery::current(&binding.app, binding.run);
@@ -1352,7 +1384,9 @@ async fn verify(
                 let whole = script.clone();
                 progress.touch();
                 current().await?;
-                confirm(checkout, candidate).await?;
+                if follow_checkout {
+                    confirm(checkout, candidate).await?;
+                }
                 let result = if let Some(remote) = &job.remote {
                     remote
                         .verify(
@@ -1368,13 +1402,15 @@ async fn verify(
                     let script = local_script(&script, job.bot_pr);
                     verify_copy(checkout, tree, &script, &job.packs, keep, current).await?
                 };
-                confirm(checkout, candidate).await?;
+                if follow_checkout {
+                    confirm(checkout, candidate).await?;
+                }
                 current().await?;
                 let (passed, mut log) = result.report(job.full.as_ref(), limit).await;
                 if reviewed
                     && !passed
                     && let Some((was, note)) =
-                        before(job, checkout, candidate, &whole, n, limit / 3).await
+                        before(job, checkout, candidate, &whole, n, limit / 3).await?
                 {
                     known.lock().unwrap_or_else(|e| e.into_inner()).push(was);
                     let room = log.floor_char_boundary(limit.saturating_sub(note.len()));
@@ -1405,7 +1441,7 @@ async fn verify(
         out.blocked = evidence.blocked;
         return Ok(out);
     }
-    let (passed, log) = if let Some(remote) = &job.remote {
+    let (mut passed, log) = if let Some(remote) = &job.remote {
         progress.stage("Checking the assigned dev runner and sending the candidate");
         match remote
             .verify(
@@ -1423,6 +1459,7 @@ async fn verify(
             .await
         {
             Ok(result) => result.report(job.full.as_ref(), crate::full::WHOLE).await,
+            Err(error) if error.is::<dev::MachineBusy>() => return Err(error),
             Err(error) => {
                 out.blocked = true;
                 out.verification.push_str(&format!(
@@ -1432,11 +1469,14 @@ async fn verify(
             }
         }
     } else {
-        progress.stage("Running the saved dev check in an isolated local workspace");
+        progress.stage("Running the saved check in an isolated local workspace");
         let script = local_script(check, job.bot_pr);
         let keep = Keep::check(job, 1);
-        match verify_copy(checkout, tree, &script, &job.packs, keep, || {
-            confirm(checkout, &out)
+        match verify_copy(checkout, tree, &script, &job.packs, keep, || async {
+            if follow_checkout {
+                confirm(checkout, &out).await?;
+            }
+            Ok(())
         })
         .await
         {
@@ -1452,27 +1492,30 @@ async fn verify(
         && !passed
         && !out.blocked
         && let Some((was, note)) =
-            before(job, checkout, &out, check, 1, crate::full::WHOLE / 3).await
+            before(job, checkout, &out, check, 1, crate::full::WHOLE / 3).await?
     {
         out.verification.push_str(&note);
         out.before = vec![was];
     }
-    let after = checkout
-        .snapshot()
-        .await
-        .context("Cannot confirm the candidate after verification")?;
-    if tree != &after {
+    if follow_checkout
+        && let after = checkout
+            .snapshot()
+            .await
+            .context("Cannot confirm the candidate after verification")?
+        && tree != &after
+    {
+        passed = false;
         out.blocked = true;
         out.verification.push_str(&format!(
             "\nThe workspace changed during verification. Final tree {after} requires fresh verification."
         ));
     }
-    out.verified = passed && tree == &after;
+    out.verified = passed;
     out.success = out.verified;
     progress.stage(if out.verified {
-        "Dev check passed"
+        "Saved check passed"
     } else {
-        "Dev check did not verify this candidate"
+        "Saved check did not verify this candidate"
     });
     Ok(out)
 }
@@ -1488,9 +1531,9 @@ async fn before(
     script: &str,
     n: usize,
     limit: usize,
-) -> Option<(checks::Before, String)> {
+) -> Result<Option<(checks::Before, String)>> {
     if job.bot_pr {
-        return None;
+        return Ok(None);
     }
     let label = checks::label(job.named_checks.as_ref(), n);
     let said = |red: bool| {
@@ -1501,9 +1544,11 @@ async fn before(
         }
     };
     if let Some(known) = candidate.before.iter().find(|b| b.label == label) {
-        return Some((known.clone(), format!("\n\n{}\n", said(known.red))));
+        return Ok(Some((known.clone(), format!("\n\n{}\n", said(known.red)))));
     }
-    let tree = git::tree(checkout, &candidate.base).await.ok()?;
+    let Ok(tree) = git::tree(checkout, &candidate.base).await else {
+        return Ok(None);
+    };
     let mut keep = Keep::check(job, n);
     keep.name = keep.name.replace(".log", "-before.log");
     // What the base measures is not the newest result.
@@ -1528,8 +1573,12 @@ async fn before(
             Ok(())
         })
         .await
-    }
-    .ok()?;
+    };
+    let ran = match ran {
+        Ok(ran) => ran,
+        Err(error) if error.is::<dev::MachineBusy>() => return Err(error),
+        Err(_) => return Ok(None),
+    };
     let (passed, log) = ran.report(job.full.as_ref(), limit).await;
     let was = checks::Before {
         label,
@@ -1540,7 +1589,7 @@ async fn before(
     } else {
         format!("\n\n{}\n{log}", said(true))
     };
-    Some((was, note))
+    Ok(Some((was, note)))
 }
 
 enum Sandbox {
@@ -1800,11 +1849,15 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
         result.head += &note;
     }
-    if let Some(paths) = checkout.copy_changes(dir, tree, result.code == Some(0)).await? {
-        return Err(checks::Stop::changed(
-            "The saved check changed project files.",
-            paths.iter().map(String::as_str),
+    let (changed, untracked) = checkout.check_copy(dir, tree, true).await?;
+    if changed.as_ref().is_none_or(|paths| !paths.is_empty()) {
+        return Err(checks::Stop::ChangedFiles.with_output(
+            checks::changed_paths(changed.into_iter().flatten()),
+            &result.log.end(checks::SETUP_LOG),
         ));
+    }
+    if result.passed {
+        result.note = checks::new_paths(untracked);
     }
     Ok(result)
 }
@@ -1890,7 +1943,7 @@ async fn check_dev_mode(
         setup.push_str(&format!("printf '%s' '{marker}'\n"));
     }
     setup.push_str(script);
-    let mut log = crate::full::Log::create(keep.files, &keep.name, "local dev check")?;
+    let mut log = crate::full::Log::create(keep.files, &keep.name, "local saved check")?;
     // What comes before the marker belongs to the add-ons' preparation.
     let mut started = !isolated;
     let mut before = Vec::new();
@@ -1916,23 +1969,30 @@ async fn check_dev_mode(
     .await?;
     log.push(&before)?;
     let log = log.finish()?;
-    let head = format!("Local dev check ({status})\n");
+    let head = format!("Local saved check ({status})\n");
     if !started {
-        return Err(checks::Stop::NotStarted.error(format!(
-            "The configured check did not start. {head}{}",
-            log.end(crate::full::WHOLE)
-        )));
+        return Err(checks::Stop::NotStarted.with_output(
+            format!(
+                "The configured check did not start. {head}{}",
+                log.end(crate::full::WHOLE)
+            ),
+            &log.end(checks::SETUP_LOG),
+        ));
     }
     if isolated && let Some(code @ (126 | 127)) = status.code() {
-        return Err(checks::Stop::Unavailable(code.into()).error(format!(
-            "Missing or non-executable dev command. {head}{}",
-            log.end(crate::full::WHOLE)
-        )));
+        return Err(checks::Stop::Unavailable(code.into()).with_output(
+            format!(
+                "Missing or non-executable dev command. {head}{}",
+                log.end(crate::full::WHOLE)
+            ),
+            &log.end(checks::SETUP_LOG),
+        ));
     }
     Ok(checks::Execution {
         passed: status.success(),
         code: status.code().map(i64::from),
         head,
         log,
+        note: String::new(),
     })
 }

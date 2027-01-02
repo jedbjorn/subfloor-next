@@ -31,6 +31,7 @@ OPENCODE_UNOFFERED = "OpenCode called a Subfloor tool this chat does not offer."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
 DEEPSEEK = "sk-test-research-deepseek-4c1e9b"
+EXAMPLE_OLLAMA = "ollama-cloud/example-kimi:cloud"
 REFUSED = "That address is not on the public internet."
 PREAPPROVED = "https://www.postgresql.org/about/"
 
@@ -140,7 +141,7 @@ def exercise(h, api, home, fakes, project, fresh):
     # ---- leads ----
     leads = api("research/leads")
     by = {lead["id"]: lead for lead in leads["leads"]}
-    assert [lead["id"] for lead in leads["leads"]] == ["flash", "sol", "sonnet"]
+    assert [lead["id"] for lead in leads["leads"]] == ["flash", "sol", "sonnet", "luna", "haiku", "opencode"]
     assert leads["selected"] == "sol" and leads["automatic"] == "sol" and leads["choice"] is None
     assert not by["flash"]["available"] and by["flash"]["reason"] == OPENCODE_OFF
     assert by["sol"]["available"] and by["sol"]["model"] == "gpt-6.2-sol" and by["sol"]["effort"] == "medium"
@@ -726,8 +727,16 @@ def opencode(h, api, fakes, project):
     h.launch()
     api("vault/entries", {"name": "DeepSeek", "kind": "deepseek", "value": DEEPSEEK,
                           "models": ["deepseek-chat", "deepseek-flash"]})
+    api("vault/entries", {"name": "Example Ollama Cloud", "kind": "ollama-cloud", "value": "examplepassword1",
+                          "models": ["example-kimi:cloud", "example-8108"]})
     leads = api("research/leads")
     by = {lead["id"]: lead for lead in leads["leads"]}
+    assert by["opencode"]["models"] == [
+        {"id": "deepseek/deepseek-chat", "efforts": ["low", "medium", "high"]},
+        {"id": "deepseek/deepseek-flash", "efforts": ["low", "medium", "high"]},
+        {"id": EXAMPLE_OLLAMA, "efforts": ["low", "medium", "high"]},
+        {"id": "ollama-cloud/example-8108", "efforts": []},
+    ], by["opencode"]
     assert by["flash"]["available"] and by["flash"]["reason"] is None, by["flash"]
     assert by["flash"]["model"] == "deepseek/deepseek-flash", by["flash"]
     assert leads["automatic"] == "flash" and leads["selected"] == "flash", leads
@@ -826,6 +835,19 @@ def opencode(h, api, fakes, project):
           "route with a per-run token; tokenless and cross-kind requests refused; no fallback to native",
           flush=True)
 
+    # The explicit model and level reach the child in both web modes.
+    choice = {"lead": "opencode", "model": EXAMPLE_OLLAMA, "effort": "high"}
+    api("research/leads", {"choice": {**choice, "effort": "max"}}, method="PUT", status=400)
+    picked = api("research/leads", {"choice": choice}, method="PUT")
+    assert picked["selected"] == "opencode" and picked["automatic"] == "flash", picked
+    for backend in ("native", "brave"):
+        api("research/settings", {"backend": backend}, method="PUT")
+        done = finish(api, start(api, "Example thinking check"), "complete")
+        assert done["lead"]["model"] == EXAMPLE_OLLAMA and done["lead"]["effort"] == "high", done["lead"]
+        assert done["backend"] == backend and "Example thinking: high." in done["report"], done
+    api("research/settings", {"backend": "native"}, method="PUT")
+    print("✓ An exact Ollama Cloud research model receives the selected thinking level in both web modes", flush=True)
+
     # ---- a closed vault: what needs its key waits, the rest goes on ----
     api("research/leads", {"choice": {"lead": "flash"}}, method="PUT")
     settings = api("research/settings")
@@ -892,6 +914,9 @@ def readers(h, api, project):
     print("✓ A planner's question about the code runs on the research route, not on its own model, on every harness."
           " A cited place that does not exist is named, a long answer cut.", flush=True)
 
+    api("research/leads", {"choice": {"lead": "opencode", "model": EXAMPLE_OLLAMA, "effort": "high"}}, method="PUT")
+    calls, text = ask("plain")
+    assert calls == [("opencode", EXAMPLE_OLLAMA)] and "Example thinking: high." in text, (calls, text)
     route("sonnet")
     assert ask("plain")[0] == [sonnet]
     assert ask("named")[0] == [("codex", "gpt-6.1-sol")]
@@ -899,10 +924,11 @@ def readers(h, api, project):
     for role in ("DEV", "REV"):
         assert ask("plain", codex, role)[0] == [("codex", "gpt-6.3-astra")]
     route("flash")
-    h.sql("UPDATE vault_entries SET check_status='rejected' WHERE kind='deepseek'")
+    # Both keys are present in this fixture. Refuse both to exercise the rejected-key reason.
+    h.sql("UPDATE vault_entries SET check_status='rejected' WHERE kind IN ('deepseek','ollama-cloud')")
     calls, text = ask("plain")
     assert not calls and text.startswith('"The provider rejected the DeepSeek or Ollama Cloud key. No subagent started.'), text
-    h.sql("UPDATE vault_entries SET check_status=NULL WHERE kind='deepseek'")
+    h.sql("UPDATE vault_entries SET check_status=NULL WHERE kind IN ('deepseek','ollama-cloud')")
     print("✓ The person's own pick is used alone, a named model as named. A route that cannot run says why and starts"
           " nothing.", flush=True)
 

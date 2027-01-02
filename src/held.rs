@@ -40,6 +40,17 @@ pub(crate) fn patience(most: Duration) -> Duration {
 /// allow one, so it waits in Check in after its time runs out.
 pub const COMMAND: &str = "Command";
 
+#[derive(Debug)]
+pub(crate) struct Expired;
+
+impl std::fmt::Display for Expired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The command is waiting for you.")
+    }
+}
+
+impl std::error::Error for Expired {}
+
 #[derive(Clone)]
 pub struct Grant {
     id: Uuid,
@@ -70,8 +81,7 @@ impl Grant {
 }
 
 pub fn enabled(job: &Job) -> bool {
-    matches!(job.kind.as_str(), "ask" | "build" | "sprint")
-        && job.inbox.as_ref().is_some_and(|i| i.questions.is_some())
+    job.inbox.as_ref().is_some_and(|i| i.questions.is_some())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -337,6 +347,7 @@ pub async fn open<'a>(
     session: &str,
     request: &str,
     fields: Vec<Field>,
+    command: &str,
 ) -> Result<Option<Pending<'a>>> {
     if !enabled(job)
         || !valid(&fields)
@@ -374,16 +385,17 @@ pub async fn open<'a>(
             FROM question_turns t WHERE run_id=$1 AND invocation=$2
               AND NOT EXISTS(SELECT FROM run_questions WHERE run_id=$1
                   AND (closed_at IS NULL OR (invocation=$2 AND session_key<>$3)))
-              AND NOT EXISTS(SELECT FROM run_inputs WHERE run_id=$1 AND status IN ('pending','sending'))
+              AND ($8 OR NOT EXISTS(SELECT FROM run_inputs WHERE run_id=$1 AND status IN ('pending','sending')))
         )
         INSERT INTO run_questions(run_id,invocation,session_key,request_key,conversation_id,
-            grant_id,role,provider,stage,round,unit,fields,expires_at)
+            grant_id,role,provider,stage,round,unit,fields,expires_at,command_key)
         SELECT run_id,invocation,$3,$5,conversation_id,grant_id,role,provider,stage,round,unit,$6,
-            statement_timestamp()+allowance FROM slot WHERE allowance>=interval '250 milliseconds'
+            statement_timestamp()+allowance,$7 FROM slot WHERE allowance>=interval '250 milliseconds'
         ON CONFLICT DO NOTHING RETURNING id,run_ms(expires_at)-run_ms(clock_timestamp())")
         .bind(inbox.run).bind(invocation).bind(Sha256::digest(session).to_vec())
         .bind(ttl.as_millis() as f64)
         .bind(Sha256::digest(request).to_vec()).bind(sqlx::types::Json(fields))
+        .bind(Sha256::digest(command).to_vec()).bind(job.kind == "review")
         .fetch_optional(&mut *tx).await?;
     let Some((id, ms)) = opened else {
         return Ok(None);
@@ -397,9 +409,10 @@ pub async fn open<'a>(
     inbox
         .app
         .private_changed_in(&inbox.login, What::of(inbox.run));
+    let reviewing = job.kind == "review";
     Ok(Some(Box::pin(async move {
         let _waited = waited;
-        wait(inbox, id, deadline, events).await
+        wait(inbox, id, deadline, events, reviewing).await
     })))
 }
 
@@ -423,6 +436,7 @@ async fn wait(
     id: Uuid,
     deadline: Instant,
     mut events: tokio::sync::broadcast::Receiver<Change>,
+    reviewing: bool,
 ) -> Result<Reply> {
     loop {
         tokio::select! {
@@ -447,9 +461,10 @@ async fn wait(
         }
         if Instant::now() >= deadline {
             sqlx::query(
-                "UPDATE run_questions SET status='expired',closed_at=clock_timestamp() WHERE id=$1",
+                "UPDATE run_questions SET status=$2,closed_at=clock_timestamp() WHERE id=$1",
             )
             .bind(id)
+            .bind(if reviewing { "skipped" } else { "expired" })
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -472,7 +487,7 @@ impl Reply {
         sqlx::query("UPDATE run_questions SET sent_at=clock_timestamp(),
             closed_at=coalesce(closed_at,clock_timestamp()),status=CASE WHEN status='expired' THEN status
                 WHEN answers IS NULL THEN 'skipped' ELSE 'sent' END
-            WHERE id=$1 AND run_id=$2 AND status IN ('submitted','expired') AND sent_at IS NULL RETURNING id")
+            WHERE id=$1 AND run_id=$2 AND status IN ('submitted','expired','skipped') AND sent_at IS NULL RETURNING id")
             .bind(self.id).bind(inbox.run).fetch_one(&inbox.app.db).await?;
         inbox
             .app

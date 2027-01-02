@@ -220,7 +220,7 @@ pub(crate) async fn answer(
         planning::move_feature(&mut tx, project, feature, state).await?;
     }
     tx.commit().await?;
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(crate::changes::About::Work));
     Ok(axum::Json(json!({"ok":true})))
 }
 

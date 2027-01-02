@@ -4,7 +4,7 @@
 
 **Joining an existing server?** Open its address and accept your [project invitation](tailscale.md#invite-collaborators). Ask its owner about [your provider account](tailscale.md#connect-a-members-provider-account). You can also [switch servers](tailscale.md#switch-between-shared-servers).
 
-**Starting your own server?** Use a trusted Linux dev machine. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. Poppler (`pdftotext`) is optional: research reads PDFs with it. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. Subfloor allows one install per computer. To replace an existing one, follow the [upgrade and backup steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation) first.
+**Starting your own server?** Use a trusted Linux computer. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. Poppler (`pdftotext`) is optional: research reads PDFs with it. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. Subfloor allows one install per computer. To replace an existing one, follow the [upgrade and backup steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation) first.
 
 1. Extract the Linux package to a permanent directory and run `./scripts/subfloor setup` there. Open the address it prints, or **Subfloor Next** from your applications. Local access acts as server owner.
 2. On Welcome, **Ask DevOps** opens a chat that can walk you through setup. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Claude Code warns when its sign-in ends within seven days. Choose **Sign in** on the host to renew it. Keep passwords, tokens and login codes out of chat.
@@ -19,7 +19,7 @@ Leave the server running during unattended work. Closing the desktop window hide
 Use your install from [Run the app](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app). Start with one real change that you know how to verify. Use another project to check what the shared server should remember and what must stay separate. Your files and provider accounts are real. Use a separate clone or pause the old runtime for this project. A task can spend provider usage.
 
 1. For the first project, start on Local and ask [ADM](admin.md#give-adm-a-setup-goal) to find and prove a check on the current commit. Set [Quality](delivery.md#delivery-defaults) for quick and medium work. Ask DEV for a small fix. Check the actual result, open the proof and send a follow-up.
-2. On the other project, choose the actual dev environment. If it needs a machine, start with [DevOps](admin.md#give-devops-a-server-goal). Ask ADM to verify the target and required [add-ons](admin.md#test-a-shared-setup). Confirm a passing project check before relying on the machine.
+2. On the other project, choose the actual dev environment. If it needs a machine, start with [DevOps](admin.md#give-devops-a-server-goal). Ask ADM to verify the target and required [add-ons](admin.md#test-a-shared-setup). Confirm a passing saved check before relying on the machine.
 3. Switch projects while DEV works. Check that project decisions, target and presets stay with their project. On a server you’ve already connected to your phone, open **Check in** there. On a server reachable only on this machine, use another browser tab. Try steering a running assignment or answering a question. Your MD Converter style should follow you.
 4. For a larger test, use a Small team and [launch one ready feature from chat](delivery.md#start-a-sprint-from-chat). Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.
 
@@ -67,7 +67,7 @@ Open the **Status** gauge for the current project's repository. **Repository** o
 
 Choose **Global settings** in the drawer to change your theme, Markdown defaults, [defaults for every project](#set-defaults-for-every-project) or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
 
-**Global settings → Dependabot** lets a project admin [review and manage dependency maintenance](delivery.md#maintain-dependencies-across-projects) across projects. **Global settings → VM pool** shows [shared test boxes](admin.md#share-a-machine-across-projects) and each project's dev target. Only the server owner can change a shared machine. These changes can affect other people. Appearance and chat history are personal.
+**Global settings → Dependabot** lets a project admin [review and manage dependency maintenance](delivery.md#maintain-dependencies-across-projects) across projects. **Global settings → Box pool** shows [shared test boxes](admin.md#share-a-machine-across-projects) and each project's dev target. Only the server owner can change a shared machine. These changes can affect other people. Appearance and chat history are personal.
 
 ## Set defaults for every project
 
@@ -122,7 +122,7 @@ Use the button by the message box for a [one-off change](models.md#choose-a-lead
 
 ## Add files to a chat
 
-Drop files on the message box, choose them with the paperclip, paste a screenshot, or type a path. A path means the computer the server and its agents run on, not the one with your browser. It reaches the project and what your agents can read there, never a sign-in, a key store or the server's own data.
+Drop files on the message box, choose them with the paperclip, paste a screenshot, or type a path. Type a path on the server’s computer. Typed paths and suggestions can reach the project folders you belong to and the checkouts of your own chats in those projects. The server owner can reach every project folder and the checkouts of their own chats. Other readable host files are available too. Sign-ins, key stores and the rest of the server’s data stay hidden.
 
 - Pictures go to the model and open large in the chat. If the model cannot see, another of your connected models describes them and the chat says which.
 - Agents read text, Markdown, code, data, logs and the text of a PDF. Anything else is passed on unread and says so.
@@ -164,7 +164,7 @@ Coming from original Subfloor? See [bring a v1 project in](admin.md#bring-a-v1-p
 
 **Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the [global default](#set-defaults-for-every-project). See [command access](models.md#command-access).
 
-Choose **Local** to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
+Choose **Local** to check work on the server, or use an assigned dev box. A known saved check is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
 
 ## Share a project
 
@@ -188,7 +188,7 @@ A few things must hold every time, whatever the task: "Keep mail of tracked cont
 
 PLN, DEV and REV have the full text of all of them in every turn, in each step of a sprint too. A change reaches running chats with their next message. A rule comes before a decision, a spec and a request. When they conflict, the agent keeps to the rule and says so. Subfloor checks nothing against them by itself: PLN says in a spec how it stays true to them, DEV builds to them or stops, and REV reads the change with them in mind. You can also hold one with a test in your own CI.
 
-An agent can propose a rule. It counts once an admin saves it. A new rule says nothing about code that is already there, so after saving you can have REV check it once.
+An agent can propose a rule. It counts once a project admin saves it. A new rule says nothing about code that is already there, so after saving you can have REV check it once.
 
 ## Decisions and documents
 
@@ -267,7 +267,7 @@ Each list holds 20 entries: your decisions in one stream, the related decisions 
 
 A new entry over the limit always stays. Another one leaves: an entry with a mark first, then the one that matters least by Jev's score, the oldest on a tie. From a related list only the related mark goes, and the decision stays in force in its own stream. Each one that leaves is named on a receipt and stays readable under **Retired**. **Undo** brings it back.
 
-The limit holds without Jev. With Jev off or without a key a new entry gets no score, and where nothing has a score the oldest entry leaves.
+Lowering the limit takes effect the next time each list is processed. Raising it restores no entries. The limit holds without Jev. With Jev off or without a key a new entry gets no score, and where nothing has a score the oldest entry leaves.
 
 ### Change or retire an entry
 
@@ -305,7 +305,7 @@ With Jev off, long records simply stay in force. Switching it on starts the olde
 - **Only you** edit, retire or move your entries.
 - **Agents follow their own person's entries.** A chat, a Build, a sprint step, a review and a live check are given the entries of the person they run for, and nobody else's. An agent can look up a teammate's decision lines. They carry the owner's name and are marked as not its own person's: reference, unless the request or the spec cites them.
 
-**In a team, what must bind everyone is a [project rule](#project-rules).** A decision that every member's agents followed in an earlier release is now its owner's: the person who accepted it, else who wrote it. Teammates read it by name and their agents are no longer given it. An agent can propose a rule and an admin saves it. In a project with one person nothing changes.
+**In a team, what must bind everyone is a [project rule](#project-rules).** A decision that every member's agents followed in an earlier release is now its owner's: the person who accepted it, else who wrote it. Teammates read it by name and their agents are no longer given it. An agent can propose a rule and a project admin saves it. In a project with one person nothing changes.
 
 If you leave a project you keep your entries. They are given to nobody while you have no access.
 
@@ -313,7 +313,7 @@ If you leave a project you keep your entries. They are given to nobody while you
 
 The server owner enables **Global settings → Server → Decisions → Use Jev for decisions and preferences** and adds a global TypeSafe key in the [Vault](#token-vault). With the switch off or no key, entries are recorded and in force all the same, and the limit holds. Nothing is reworded, combined, marked, placed or distilled.
 
-For an entry TypeSafe receives its line, kind and place, the title of the feature it was made on, your own messages of that turn, up to three turns before and after it with the start or end of the agent's replies, your current entries in the same list each with your own messages behind it, and the names, purposes and card titles of the project's streams. For a long record it receives the record. Requests hold nothing of a teammate's. The host screens each one for secrets before sending. Rewording, combining and distilling run on your research model, or on Sol or Sonnet when that is DeepSeek Flash: OpenCode cannot hold a model to a fixed form. Without Codex and Claude Code the entries stay as they were filed. Model calls can incur charges.
+For an entry TypeSafe receives its line, kind and place, the title of the feature it was made on, your own messages of that turn, up to three turns before and after it with the start or end of the agent's replies, your current entries in the same list each with your own messages behind it, and the names, purposes and card titles of the project's streams. For a long record it receives the record. Requests hold nothing of a teammate's. The host screens each one for secrets before sending. Rewording, combining and distilling run on your research model, or on Sol or Sonnet when the research model uses OpenCode, which cannot hold a model to a fixed form. Without Codex and Claude Code the entries stay as they were filed. Model calls can incur charges.
 
 The same setting lets Jev question new additions from the first review. TypeSafe receives DEV’s reasons, paths and first comments from similar files, and the decisions of the person the review runs for with their available source messages. For additions Jev questions, it also receives REV’s case and replies once. REV decides. The host discards the candidate list.
 
@@ -392,7 +392,7 @@ The dot on the Subfloor logo is always there. Its colour is the most urgent thin
 
 Inside the drawer each project shows its own [activity and reminders](#switch-projects), and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections**, **Vault** or **Research**, and the row there explains what to do. Notifications cover:
 
-- **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
+- **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the server owner is signed out. Sign in again from **Connections**.
 - **Codex signed out**: amber for the server owner.
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber when your reminder to rotate has come and in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
@@ -401,7 +401,7 @@ Inside the drawer each project shows its own [activity and reminders](#switch-pr
 - **Files to be deleted**: amber three days and red one day before a feature's [evidence](delivery.md#evidence-of-a-feature) goes. It marks the project, not Global settings, and **Check in** lists it.
 - **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
 
-Members see only their own Claude Code sign-in ending and their own vault keys, never the owner's. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
+Members see only their own Claude Code sign-in ending and their own vault keys, never the server owner's. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
 
 ## Token vault
 
@@ -411,15 +411,15 @@ The server owner keeps provider keys and other secrets in one place: **Global se
 - **Rotate** is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.
 - **Get a key** opens the provider's own page for keys in a new tab, where you make, replace and delete them: [OpenAI](https://platform.openai.com/api-keys), [Anthropic](https://platform.claude.com/keys/api-keys), [DeepSeek](https://platform.deepseek.com/api_keys), [Ollama Cloud](https://ollama.com/settings/keys), [GitHub](https://github.com/settings/personal-access-tokens/new?actions=read&contents=write&pull_requests=write&statuses=read&vulnerability_alerts=read&workflows=write), [Brave Search](https://api-dashboard.search.brave.com/app/keys), [Tavily](https://app.tavily.com/home), [TypeSafe](https://console.typesafe.ai/keys) and [Cloudflare](https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens). The link is beside the value when you add or rotate a key, on an [exposure notice](#token-vault) and wherever else the app asks for one. An OpenAI-compatible endpoint has none. GitHub's fine-grained tokens [cannot read check runs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations), so with **CI** on, leave the project without a token (the server's `gh` sign-in is used) or use a classic one.
 - **Test** asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers and TypeSafe, your user for GitHub, token verification for Cloudflare, account usage for Tavily, and one single-result search for Brave (Brave counts it). The row then shows **Key works**, **Rejected by provider** or **Could not reach provider** with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. **Other** values have no test.
-- From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault test NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
-- Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
+- From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `./scripts/subfloor cli vault list`, `./scripts/subfloor cli vault rotate NAME`, `./scripts/subfloor cli vault test NAME`, `./scripts/subfloor cli vault reveal NAME` and `./scripts/subfloor cli vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
+- Over Tailscale the server owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
 
 ### How keys are handled
 
 - **Stored:** sealed in the database under a key file kept outside it, which [a password](#the-vaults-password) locks. Names, notes and the last four characters are the only readable parts.
 - **Used:** by the server only, at the moment of the request, for the runs of the person who added the key. Agents are given a throwaway token or nothing, never the key, and never enter or rotate one for you. What this cannot stop is under [Members' keys](#members-keys) and **Redaction** below.
 - **Rotated:** by you, in one place. The next request uses the new value; the old one stays hidden from agents' text for seven more days. After an [exposure notice](#token-vault), rotate first and look into it afterwards.
-- **Reminded:** **Remind me to rotate it** counts 7, 30, 90, 180 or 365 days from each rotation, then shows **Time to rotate** and an amber mark. It is off unless you choose it, and the key keeps working. `sf vault rotate NAME --remind 90` sets it too.
+- **Reminded:** **Remind me to rotate it** counts 7, 30, 90, 180 or 365 days from each rotation, then shows **Time to rotate** and an amber mark. It is off unless you choose it, and the key keeps working. `./scripts/subfloor cli vault rotate NAME --remind 90` sets it too.
 - **Retired:** delete the key at the provider first, then here. A deleted entry leaves nothing to restore.
 
 ### The vault's password
@@ -433,11 +433,11 @@ The server asks for the password once after this computer starts, not after a re
 
 - **While it is closed** nothing fails. Work with Codex and Claude Code goes on. OpenCode, research that needs a key, draft pull requests, merges, releases, and GitHub for projects with a token of their own wait, and go on by themselves after opening. Vault values are not redacted meanwhile: see **Exposure notices** below.
 - **Change password** asks for the old one and gives you a new recovery code. Forgot it? Choose **Use recovery code**. After five wrong tries, each further one costs a minute.
-- **Both lost:** nobody can open the values. **Reset vault key** on the server, or `./scripts/subfloor cli vault reset --yes` there, keeps the names and starts over with a new password. Then paste each value again.
+- **Both lost:** nobody can open the values. **Reset vault key** on the server, or `./scripts/subfloor cli vault reset --yes` there, deletes all stored values and keeps names and notes. Paste each value again with **Rotate**. A password-protected key file or one that might belong to another database stays beside the new key file.
 - **Replace to be sure** stands on every value that was stored before the first password. Subfloor deletes the readable key files it knows of, but an old backup, a snapshot or the disk itself can still hold one. Only a new key at the provider helps, so rotate those.
 - **Go without** keeps the vault as it was and ends the reminder. A server that nobody can open after a start, such as one for tests, needs this.
 
-**What the password does not protect.** While the vault is open, the key is in this computer's memory: an administrator, or a program under the same account outside an agent's sandbox, can get at it. The sign-ins of Codex, Claude Code and `gh`, the server's SSH key for dev machines, the owner token and the files for ntfy and webhooks are files of their own that have to be read without you. For these files, turn on disk encryption.
+**What the password does not protect.** While the vault is open, the key is in this computer's memory: an administrator, or a program under the same account outside an agent's sandbox, can get at it. The sign-ins of Codex, Claude Code and `gh`, the server's SSH key for dev boxes, the owner token and the files for ntfy and webhooks are files of their own that have to be read without you. For these files, turn on disk encryption.
 
 ### Members' keys
 
@@ -451,7 +451,7 @@ Every project member can keep their own AI provider keys (for [OpenCode](models.
 
 The keys rest on the server under its key file. As with everything there, whoever runs the server's account can reach them, so use a server you trust.
 
-Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database, again after each change of the password.** A database dump alone cannot open any value. A backup that holds both needs the password or the recovery code too, unless the vault has none. An older `vault.key` belongs to an older database. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
+Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database, again after each change of the password.** A database dump alone cannot open any value. A backup that holds both needs the password or the recovery code too, unless the vault has none. An older `vault.key` belongs to an older database. Each value is also bound to its owner, project, provider id and base URL, so a database edit cannot move a key to another person, project or endpoint. When the vault is locked, the Vault page and `./scripts/subfloor cli vault list` say why:
 
 - **The vault is closed:** give the [password](#the-vaults-password).
 - **vault.key is missing:** restore the file and restart, or choose **Reset vault key** and paste each value again with Rotate.
@@ -464,12 +464,12 @@ The vault protects values in database dumps and keeps them out of the API, logs 
 
 A project's **GitHub** token is used for everything the server does on GitHub for that project: pushes, pull requests and merges, [releases](delivery.md#make-a-release) with their tags, checks and Dependabot alerts. A fine-grained token needs these repository permissions, which **Get a key** fills in: **Contents**, **Pull requests** and **Workflows** to write, **Actions**, **Commit statuses** and **Dependabot alerts** to read. The server hands it to one short `gh` command or the push at a time, and never to an agent or another project. Without a GitHub token, or while the vault is locked because its key file is missing or wrong, the server owner's `gh` login is used. While it only waits for the password, the project waits too. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, each for its owner's runs only.
 
-**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `sf`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
+**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `./scripts/subfloor cli`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
 
 **Exposure notices.** When a secret reaches an agent, the app tells you so you can rotate it; you do not depend on the agent mentioning it. Nothing is stopped, paused or changed: the turn finishes exactly as it would have, and redaction removes what it always removed. Two kinds of notice appear in **Check in** under **Exposed secrets**, on the red count in the header and as a small mark on the turn where it happened:
 
 - **Key exposed to an agent. Rotate NAME.** A vault value appeared in a file an agent read, the output of a command it ran, its own words or a message you sent. **Rotate** opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with **Dismiss**. Only the entry's owner sees these, since only they can rotate it.
-- **Possible GitHub token seen in chat X (command output, …).** Text shaped like a known token (AWS, GitHub, `sk-` keys, Slack, Google, JSON web tokens, private keys, `password=` values) that is not in the vault. In files and command output only a key in its issuer's exact format counts, so example passwords in code stay quiet, and [made-up data](delivery.md#made-up-data) never counts. Information only: **Dismiss** closes it, and **Not a secret** also keeps the same pattern quiet from then on. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.
+- **Possible GitHub token seen in chat X (command output, …).** Text shaped like a known token (AWS, GitHub, `sk-` keys, Slack, Google, JSON web tokens, private keys, `password=` values) that is not in the vault. In files and command output only a key in its issuer's exact format counts, so example passwords in code stay quiet, and [made-up data](delivery.md#made-up-data) never counts. Information only: **Dismiss** closes it, and **Not a secret** also keeps the same pattern quiet from then on. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the server owner and also show in DevOps.
 
 The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after **Dismiss**, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in `exposure.salt` in the state directory, the kind or vault entry, its length, and where it appeared (a path or the first words of a command, and the line it stood in, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked **Partly unscanned**.
 
@@ -497,13 +497,13 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - **Native**, the default, lets each harness use its own web tools.
 - **Ollama**, **Brave** or **Tavily**: research uses only that client, with its key from **Global settings → Vault**. Ollama uses the same Ollama Cloud key as OpenCode. Brave Search and Tavily keys are global only. **Add key** beside a client opens the vault form for it.
 - A client can be picked once its key is stored. If the key is later deleted or rejected, the choice stays: research pauses, the section shows **Not ready** and **Research** gets an amber triangle. Add or rotate the key, or pick **Native**.
-- Only the server owner changes the setting, here or with `sf research web brave` (`sf research web` prints the current choice). Members see it read-only. A client uses the key of the person whose research it is, so a member adds their own.
+- Only the server owner changes the setting, here or with `./scripts/subfloor cli research web brave` (`./scripts/subfloor cli research web` prints the current choice). Members see it read-only. A client uses the key of the person whose research it is, so a member adds their own.
 
 ### Research runs
 
-`sf research "What changed in the latest stable Rust release?" --wait` researches a question on the web and prints the report with its sources. Add `--project ID` to file it under a project, or `--follow N` to follow up on your research number N. `sf research list`, `sf research show N --wait`, `sf research cancel N` and `sf research delete N` manage your runs; only you see them.
+`./scripts/subfloor cli research "What changed in the latest stable Rust release?" --wait` researches a question on the web and prints the report with its sources. Add `--project ID` to file it under a project, or `--follow N` to follow up on your research number N. `./scripts/subfloor cli research list`, `./scripts/subfloor cli research show N --wait`, `./scripts/subfloor cli research cancel N` and `./scripts/subfloor cli research delete N` manage your runs; only you see them.
 
-- The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. `sf research lead` shows which are available and why not; `sf research lead sol` picks yours, and `sf research lead auto` goes back to Automatic. A picked lead is never swapped for another. It also [reads code for planners](models.md#consult-other-models-during-a-build). DeepSeek Flash needs OpenCode on the server and a DeepSeek or Ollama Cloud key in the vault.
+- In Global settings → Research, Model defaults to Automatic, which tries DeepSeek Flash (OpenCode), Sol (Codex), then Sonnet (Claude Code). To use one model alone, pick Sonnet, Haiku, Sol, Luna, or any listed model from your Ollama Cloud and DeepSeek keys. The Claude Code aliases and Codex families follow their releases. You can also pin an exact listed model. Thinking offers the levels listed for the selected model. The same choice [reads code for planners](models.md#consult-other-models-during-a-build). Use `./scripts/subfloor cli research lead` to see availability, `./scripts/subfloor cli research lead luna --effort medium` to choose Luna with medium thinking when listed, or `./scripts/subfloor cli research lead auto` to restore Automatic.
 - The web comes from the [research web](#research-web) setting when the run starts. With a client, research uses only that client and stops with a fixed message if its key is not usable.
 - Each run gets 60 searches, 120 page reads and 45 minutes unless you change them in the form. Sources the harness did not actually see are marked "reported by the model". After a server restart a run starts again with the same question. At a usage limit it moves to another available lead once, or waits for the reset.
 - Page reads cover web pages, text, PDFs and images. PDFs need Poppler on the server (`poppler` on Arch, `poppler-utils` on Debian, Ubuntu and Fedora); `scripts/setup` and the agent say so when it is missing. Of a scanned PDF the first 10 pages are looked at.
@@ -512,11 +512,11 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.
 - With **Native**, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.
 - With a client, an OpenCode run has no network and gets only the server's own search and page tools for that run.
-- Members research with their own accounts: their Codex, their Claude Code, or DeepSeek Flash and a search client with their own keys.
+- Members research with their own accounts: their Codex, their Claude Code, or their own DeepSeek and Ollama Cloud models through OpenCode. A search client also uses their own key.
 
 Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
 
-Every role can research, in chats, Builds and each step of a sprint, and DevOps too: when you ask for it, or when the work truly needs current outside facts. Nobody has to approve it. The agent picks a size: **quick** for one fact or a short comparison (up to 8 searches, 15 pages and 5 minutes), **deep** for many sources (your usual size). For a simple lookup an agent uses its own web search instead. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. A long report reaches it in pages, the answer first. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
+Every role can research, in chats, Builds and each step of a sprint, and DevOps too, when you ask for it. Nobody has to approve it. The agent picks a size: **quick** for one fact or a short comparison (up to 8 searches, 15 pages and 5 minutes), **deep** for many sources (your usual size). For a simple lookup an agent uses its own web search instead. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. A long report reaches it in pages, the answer first. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
 
 ## Token analytics
 

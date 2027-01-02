@@ -440,7 +440,7 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
         .filter(|s| !s.is_empty())
         .context("Codex did not identify the active turn")?;
     if let Some(input) = &job.inbox {
-        input.open().await?;
+        input.open(job.kind == "review").await?;
     }
     progress.stage("Codex is working on your request");
     listen(server, job, cwd, progress, (session, turn), telemetry).await
@@ -774,7 +774,9 @@ async fn listen(
         }
     }
     ensure!(
-        !answer.trim().is_empty() || marks::done(job).await,
+        !answer.trim().is_empty()
+            || (job.kind == "review" && job.role() == "DEV")
+            || marks::done(job).await,
         "Codex completed without an answer"
     );
     // An update without a receipt is as unseen as one taken too late.

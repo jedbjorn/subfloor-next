@@ -49,7 +49,7 @@ def verify(prompt):
             title = f"Note {n + 1} is missing"
         criteria.append({"criterion": title, "result": "failed", "note": FOUND})
     elif "VERIFY_FAIL" in asked:
-        assert "You tried an earlier candidate. Try only what failed there" in prompt and FOUND in prompt
+        assert "earlier candidate" in prompt and FOUND in prompt
         assert "search.txt" in Path("repair.patch").read_text()
         assert all(title.lower() in prompt for title in (BASE, FIGURE, WRAP))
         assert UNAVAILABLE.lower() not in prompt

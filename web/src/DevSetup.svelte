@@ -7,7 +7,7 @@
     drive?: boolean; project?: string; pause?: () => Parameters<typeof devSetup.open>[1]
   } = $props()
   const id = $props.id()
-  let text = $derived(drive ? 'Set up dev environment for Live drive' : 'Set up a dev check for review')
+  let text = $derived(drive ? 'Set up dev environment for Live drive' : 'Set up a saved check for review')
   let admin = $derived(ws.data!.projects.find(p => p.id === project)?.role === 'admin')
   let existing = $derived(ws.project!.id === project && hasDraft('ADM') &&
     !(ws.route.tab === 'Chats' && ws.route.draft === 'ADM' && !ws.route.context))
@@ -20,7 +20,7 @@
       disabled={ws.stale} onclick={() => devSetup.open(drive, pause?.(), project)}>Open Admin</button>
     {#if existing}<span>Opens your ADM draft.</span>{/if}
   {:else}
-    Ask a project admin to {drive ? 'set up Live drive' : 'save a dev check'}.
+    Ask a project admin to {drive ? 'set up Live drive' : 'set up a saved check'}.
   {/if}
 </div>
 

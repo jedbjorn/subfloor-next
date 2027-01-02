@@ -59,7 +59,7 @@
     {#if open && report}
       {const models = $derived(auditModels(report))}
       <p class="small">{clock(report.at)}{models ? ' · ' + models : ''}</p>
-      <p class="small">Read: {auditRead(report)}</p>
+      <p class="small">{auditRead(report)}</p>
       {#each auditSkipped(report) as skipped (skipped)}
         <p class="small dim">Not read: {skipped}</p>
       {/each}

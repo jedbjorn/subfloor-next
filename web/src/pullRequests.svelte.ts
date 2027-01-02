@@ -48,6 +48,11 @@ class PullRequests {
     return run.status === 'running' && !run.cancel_requested && run.delivery?.stage === 'merging' && needsPerson(this.byRun[run.id])
   }
 
+  canResume(run: Run) {
+    return run.status === 'verified' && run.on_hold && !run.cancel_requested
+      && (this.byRun[run.id]?.state === 'open' || this.notes[run.id]?.startsWith('Draft PR waiting · '))
+  }
+
   /** Show a merge change at once, before the next read. */
   setMerge(runId: string, merge: PullWatch['merge']) {
     const watch = this.byRun[runId]

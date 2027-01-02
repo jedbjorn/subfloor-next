@@ -1,10 +1,7 @@
 //! A release may declare its guest requirements in the reviewed plan. Only
 //! executable names cross this boundary. The readiness check belongs to the host.
 use super::super::{inventory, queue::tool};
-use crate::runner::{
-    boxes::{self as transport, Outcome, Target},
-    client::Fault,
-};
+use crate::runner::boxes::{self as transport, Outcome, Target};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -30,8 +27,8 @@ pub(in crate::environments::boxes) enum Readiness {
 impl Requirements {
     /// Freeze "build" when reading the plan, before saving it for recovery.
     pub(crate) fn resolve(&mut self) -> Result<(), &'static str> {
-        if !matches!(self.platform.as_str(), "linux" | "macos" | "windows") {
-            return Err("test_box.platform must be linux, macos or windows.");
+        if !matches!(self.platform.as_str(), "linux" | "macos") {
+            return Err("Use linux or macos for test_box.platform.");
         }
         if self.user_namespaces && self.platform != "linux" {
             return Err("test_box.user_namespaces needs Linux.");
@@ -62,7 +59,7 @@ impl Requirements {
     pub(in crate::environments::boxes) async fn probe(
         &self,
         target: &Target,
-    ) -> Result<Readiness, Fault> {
+    ) -> Result<Readiness, String> {
         let mut command = format!(
             "sh -s -- {} {} {}",
             transport::quote(&self.platform),
@@ -81,9 +78,9 @@ impl Requirements {
             Duration::from_secs(30),
         )
         .await
-        .map_err(|_| Fault::NoAnswer)?;
+        .map_err(|error| format!("The server could not read release prerequisites: {error}"))?;
         if ran.outcome != Outcome::Exited(0) || ran.truncated {
-            return Err(ran.fault());
+            return Err(ran.problem(target, "release prerequisite probe"));
         }
         let line = ran.stdout.trim();
         match line.split_once('=') {
@@ -96,7 +93,7 @@ impl Requirements {
             {
                 Ok(Readiness::Missing(name.into()))
             }
-            _ => Err(Fault::NoAnswer),
+            _ => Err(ran.problem(target, "release prerequisite probe")),
         }
     }
 }

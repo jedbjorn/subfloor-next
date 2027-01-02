@@ -23,7 +23,7 @@ export type MergeView = {
 
 export type Wait = 'checks_running' | 'checks_failed' | 'approval' | 'blocked' | 'rule' | 'behind' | 'conflicted'
   | 'head_moved' | 'github' | 'closed' | 'binding' | 'authority' | 'approval_changed' | 'refused' | 'review'
-  | 'overlaps' | 'answered'
+  | 'overlaps' | 'answered' | 'paused'
 export type Checkout = 'updated' | 'current' | 'dirty' | 'other_branch' | 'diverged' | 'filters' | 'off' | 'unavailable'
 
 /** Waits that a word given for a whole sprint does not end. */
@@ -71,6 +71,7 @@ export function waitLine(view: MergeView): Line | undefined {
   const named = view.reason ? ' · ' + view.reason : ''
   switch (view.wait) {
     case null: return view.grant ? { state: 'waiting', label: 'Merge when ready' } : undefined
+    case 'paused': return { state: 'waiting', label: 'Paused · not merging' }
     case 'overlaps':
     case 'answered': {
       const why = heldMerge(view)
@@ -85,7 +86,7 @@ export function waitLine(view: MergeView): Line | undefined {
     case 'behind': return { state: 'waiting', label: 'Behind the base branch · waiting for a sync' }
     case 'conflicted': return { state: 'waiting', label: 'Conflicts with the base branch · waiting for a fix' }
     case 'head_moved': return { state: 'warning', label: 'Head changed since approval · not merging' }
-    case 'github': return { state: 'waiting', label: 'Waiting for GitHub' }
+    case 'github': return { state: 'waiting', label: 'Waiting for GitHub' + named }
     case 'closed': return { state: 'stopped', label: 'Pull request closed' }
     case 'binding': return { state: 'warning', label: 'GitHub connection changed · grant again' }
     case 'authority': return { state: 'warning', label: 'Merge approval lapsed · grant again' }
@@ -131,6 +132,7 @@ export function mergeChip(view: MergeView | null | undefined): Line | undefined 
   if (view.held) return { state: 'waiting', label: view.held }
   if (view.merge?.state === 'merging') return { state: 'working', label: 'Merging' }
   if (!view.grant) return
+  if (view.wait === 'paused') return { state: 'waiting', label: 'Paused' }
   if (view.wait === 'approval' || view.wait === 'blocked') return { state: 'you', label: 'Approve on GitHub' }
   if (heldMerge(view)) return { state: 'you', label: 'Waits for you' }
   if (view.wait === 'head_moved') return { state: 'warning', label: 'Head changed' }

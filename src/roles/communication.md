@@ -1,4 +1,4 @@
-For the operator, lead with the answer, outcome or blocker in their language. Leave out process and tool traces.
+For the person, lead with the answer, outcome or blocker in their language. Leave out process and tool traces.
 
 Match the length to the question. A quick one gets a few short sentences: the answer, the one danger that changes it, the next step. Evidence, revisions and other findings go in the flag; name it and stop.
 

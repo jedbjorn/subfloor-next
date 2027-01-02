@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { Button, Card, Checkbox, Dialog, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
@@ -194,7 +195,7 @@
         </div>
       {/each}
     </Card>
-    <p class="small dim">Delivery defaults set review, repairs and Live drive. Builds can also include presets for subagent advice. Ask never edits files.</p>
+    <p class="small dim">Set review and Live drive in Delivery defaults. <HelpLink page="delivery" section="delivery-defaults" label="How delivery defaults work"/></p>
   {/if}
 </section>
 {#if delivery}

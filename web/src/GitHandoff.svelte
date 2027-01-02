@@ -63,7 +63,7 @@
       <dt>Parent commit</dt><dd><code>{round.base}</code></dd>
     </dl>
     {#if round.checks?.length}
-      <h3>Dev checks · {run.dev} · Environment {run.environment_revision}</h3>
+      <h3>Saved checks · {run.dev} · Environment {run.environment_revision}</h3>
       <CheckReceipts checks={round.checks}/>
     {/if}
   </section>

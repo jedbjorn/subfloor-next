@@ -27,7 +27,7 @@ fn named(input: &Value) -> Option<(Direction, String)> {
 
 /// How often one turn called its tools, by what for: kept beside the tokens
 /// it used (`model_usage.calls`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Calls {
     read: i64,
     search: i64,

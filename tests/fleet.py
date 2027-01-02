@@ -34,8 +34,7 @@ def exercise(h, project, fresh):
         return next(e for e in rows["environments"] if e["id"] == machine)
 
     def use(project, machine):
-        revision = env(project, machine)["settings_revision"]
-        cli("env", "use", project, machine, "--revision", str(revision))
+        cli("env", "use", project, machine)
 
     def machine(machine_id):
         snapshot = request("machines")
@@ -237,6 +236,17 @@ def exercise(h, project, fresh):
     h.wait_for(hold, "cancelled")
     simultaneous_pause(h, url, local, machine, hold["conversation_id"])
     follow_ups(h, url, local, machine)
+    windows = cli("env", "register", pid, "--name", "Example Windows",
+                  "--address", "windows.example.ts.net", "--platform", "windows")["id"]
+    cli("env", "configure", pid, windows, "--pack", "windows")
+    assert env(pid, windows)["packs"] == ["windows"]
+    cli("env", "configure", pid, windows, "--pack", "revit")
+    assert env(pid, windows)["packs"] == ["revit", "windows"]
+    rejected("env", "configure", pid, windows, "--pack", "revit", expected="Remove revit before removing windows.")
+    inventory = cli("env", "list", pid)
+    cli("env", "request", pid, "--revision", str(inventory["request_revision"]),
+        "--kind", "vm", "--platform", "windows", "--pack", "revit")
+    assert cli("env", "list", pid)["request"]["packs"] == ["revit", "windows"]
 
 
 def simultaneous_pause(h, url, local, machine, chat):

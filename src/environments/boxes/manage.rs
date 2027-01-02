@@ -1,6 +1,6 @@
 //! Machine operations shared by the owner, DevOps and project ADM.
 //! Callers check the role. The host checks the physical guest under a claim.
-use super::{exclusion, inventory, lease, power, rules, snapshot};
+use super::{exclusion, inventory, lease, power, snapshot};
 use crate::{
     Api, App, bad,
     changes::{About, What},
@@ -20,14 +20,17 @@ pub(crate) const REFUSED: &str = "The test box revision changed before the opera
 pub(crate) const STALE: &str = "The test box changed. Refresh the server inventory.";
 pub(crate) const BUSY: &str =
     "The host is already checking this box. It will be free when that finishes.";
-/// How long a recheck or an accept waits for the host's own check. Longer work, such as a
+/// How long a recheck waits for the host's own check. Longer work, such as a
 /// package update, is answered with BUSY.
 const HOST_CHECK: Duration = Duration::from_secs(120);
 pub(crate) const ROLLING: &str =
-    "A rolling box has no VM the server runs. Check it, accept it or release it instead.";
-pub(crate) const WINDOWS_TOOLS: &str =
-    "Use run_on_machine and windows_desktop directly on Windows pool machines.";
-pub(crate) const LEASED: &str = "A run holds this box. Release it first.";
+    "A rolling box has no VM the server runs. Check or return it.";
+/// Windows runs no Tailscale SSH server: none of the shared operations work.
+pub(crate) const DEV_ONLY: &str =
+    "Use the approved Windows connection with run_on_machine or windows_desktop.";
+pub(crate) const UNCONNECTED: &str =
+    "This Windows box first needs a connection the server owner approved. DevOps proposes it.";
+pub(crate) const LEASED: &str = "A run has this box checked out. Return it first.";
 
 pub(crate) struct Registration {
     pub reset: String,
@@ -36,9 +39,9 @@ pub(crate) struct Registration {
     pub snapshot: Option<String>,
 }
 
-pub(crate) fn setup_gap(fingerprint: &transport::Fingerprint) -> Option<&'static str> {
+pub(crate) fn setup_gap(facts: &transport::Facts) -> Option<&'static str> {
     let has = |fact| {
-        fingerprint
+        facts
             .get("access")
             .is_some_and(|set| set.contains(fact))
     };
@@ -59,16 +62,18 @@ pub(crate) fn setup_gap(fingerprint: &transport::Fingerprint) -> Option<&'static
 
 /// Before anything goes over the shared Tailscale SSH route or changes.
 pub(super) async fn shared_route(app: &App, id: Uuid) -> Api<()> {
-    let windows = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND platform='windows')",
+    let windows = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT d.* FROM dev_machines d JOIN test_boxes b ON b.machine_id=$1 AND b.platform='windows'
+         WHERE d.id=$1 OR d.id IN (SELECT machine_id FROM box_aliases WHERE box_id=$1)",
     )
     .bind(id)
-    .fetch_one(&app.db)
+    .fetch_all(&app.db)
     .await?;
-    if windows {
-        return Err(conflict(WINDOWS_TOOLS));
+    if windows.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let connected = windows.iter().any(|m| m.connected(&app.cfg.state));
+    Err(conflict(if connected { DEV_ONLY } else { UNCONNECTED }))
 }
 
 /// Hold the physical guest, including its dev aliases, through the whole
@@ -91,7 +96,11 @@ pub(super) async fn reserve_repair(app: &App, id: Uuid) -> Api<lease::Claim> {
 
 // Pause closes admission, not a person's or role's repair work.
 pub(super) async fn act(app: &App, id: Uuid) -> Api<lease::Claim> {
-    reserve_guest(app, id, false, true)
+    act_for(app, id, None).await
+}
+
+pub(super) async fn act_for(app: &App, id: Uuid, run: Option<Uuid>) -> Api<lease::Claim> {
+    reserve_guest_for(app, id, false, true, run)
         .await?
         .ok_or_else(|| conflict(BUSY))
 }
@@ -103,11 +112,18 @@ async fn reserve_guest(
     repair: bool,
     manual: bool,
 ) -> Api<Option<lease::Claim>> {
+    reserve_guest_for(app, id, repair, manual, None).await
+}
+
+async fn reserve_guest_for(
+    app: &App, id: Uuid, repair: bool, manual: bool, run: Option<Uuid>,
+) -> Api<Option<lease::Claim>> {
     let _gate = exclusion::gate().await;
     if let Some(until) = sqlx::query_scalar::<_, String>(
-        "SELECT to_char(until AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id=$1"
-    ).bind(id).fetch_optional(&app.db).await? {
-        return Err(conflict(&format!("A run holds this box until {until} UTC. Wait or have the owner release it.")));
+        "SELECT to_char(taken_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM box_leases WHERE machine_id=$1
+         AND NOT coalesce(run_id=$2 AND phase='held' AND heartbeat_until>now(),false)"
+    ).bind(id).bind(run).fetch_optional(&app.db).await? {
+        return Err(conflict(&format!("A run has held this box since {until} UTC.")));
     }
     if lease::busy(id) {
         return Ok(None);
@@ -153,10 +169,10 @@ async fn reserve_guest(
     Ok(claim)
 }
 
-/// The guest to recheck or accept, and its revision. Who asks while the host checks the
+/// The guest to recheck and its revision. Who asks while the host checks the
 /// box waits for that check. None: the host has found the box in order since
 /// the asked revision, which is the answer.
-async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Claim, i64)>> {
+async fn look(app: &App, id: Uuid, mut revision: i64, run: Option<Uuid>) -> Api<Option<(lease::Claim, i64)>> {
     shared_route(app, id).await?;
     let until = tokio::time::Instant::now() + HOST_CHECK;
     let mut waited = false;
@@ -176,7 +192,7 @@ async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Clai
         if waited {
             revision = current;
         }
-        if let Some(claim) = reserve_guest(app, id, false, true).await? {
+        if let Some(claim) = reserve_guest_for(app, id, false, true, run).await? {
             return Ok(Some((claim, revision)));
         }
         waited = tokio::time::timeout_at(until, lease::freed(id))
@@ -191,14 +207,14 @@ async fn look(app: &App, id: Uuid, mut revision: i64) -> Api<Option<(lease::Clai
 pub(super) async fn free_to_register(app: &App, id: Uuid) -> Api<()> {
     let busy = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT FROM machine_work WHERE machine_id=$1)
-            OR EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND state<>'idle')",
+            OR EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND operation IS NOT NULL)",
     )
     .bind(id)
     .fetch_one(&app.db)
     .await?;
     if busy {
         return Err(conflict(
-            "Wait for active work and cleanup to finish first.",
+            "Wait for the active check, checkout or host operation to finish.",
         ));
     }
     Ok(())
@@ -206,7 +222,7 @@ pub(super) async fn free_to_register(app: &App, id: Uuid) -> Api<()> {
 
 /// Configure an automatically discovered box. Neither this route nor a
 /// successful census is needed for discovery or a first loan.
-pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registration) -> Api<()> {
+pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registration) -> Api<Vec<&'static str>> {
     let (kind, address) = sqlx::query_as::<_, (String, String)>(
         "SELECT kind,address FROM dev_machines WHERE id=$1 AND revision=$2",
     )
@@ -233,6 +249,7 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
     }
     .map_err(bad)?;
     let mut target = current?;
+    let new_account = target.account != reg.account;
     target.account.clone_from(&reg.account);
     let registered =
         sqlx::query_scalar::<_, String>("SELECT reset FROM test_boxes WHERE machine_id=$1")
@@ -273,40 +290,38 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
             .await?;
     if first.is_none() {
         free_to_register(app, id).await?;
+        if new_account && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM box_queue WHERE (machine_id=$1 OR last_machine=$1)
+             AND finished_at IS NULL)",
+        ).bind(id).fetch_one(&app.db).await? {
+            return Err(conflict("Return the box and clear its queue first."));
+        }
     }
     power::up(app, id, &target).await?;
-    let fingerprint = transport::fingerprint(&target)
-        .await
-        .map_err(|fault| bad(lease::unreached(fault, snapshot::NO_ANSWER)))?;
-    if !transport::credentials(&fingerprint).is_empty() {
-        return Err(conflict(snapshot::CREDENTIALS));
-    }
-    // A successful login can reveal another missing prerequisite. Leave
-    // that for the ordinary host repair before taking the first reference.
-    let gap = first.and_then(|_| setup_gap(&fingerprint));
+    let facts = transport::probe(&target, "basic").await.map_err(|problem| bad(&problem))?;
+    let mut tx = app.db.begin().await?;
     let saved = sqlx::query(
         "UPDATE test_boxes b SET account=$3,os=$5,checked_at=now(),revision=revision+1,
-             reference=CASE WHEN $8::text IS NULL THEN $4 END,
-             state=CASE WHEN $8::text IS NULL THEN 'idle' ELSE 'needs_look' END,
-             look=CASE WHEN $8::text IS NOT NULL THEN jsonb_build_object('reason','setup','note',$8::text) END
+             reference=$4,state='idle',look=NULL
          WHERE machine_id=$1 AND reset=$2 AND live AND peer_id=$6
-           AND (($7::bigint IS NULL AND state='idle') OR EXISTS(
+           AND (($7::bigint IS NULL AND reset='rolling') OR EXISTS(
                SELECT FROM box_first_login i WHERE i.machine_id=b.machine_id AND i.revision=$7))
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
     )
     .bind(id)
     .bind(&reg.reset)
     .bind(&reg.account)
-    .bind(json!(fingerprint))
-    .bind(json!(fingerprint.get("os")))
+    .bind(json!(facts))
+    .bind(json!(facts.get("os")))
     .bind(&target.peer_id)
     .bind(first)
-    .bind(gap)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if saved.rows_affected() == 0 {
-        return Err(conflict("Release the box and clear its queue first."));
+        return Err(conflict("Return the box and clear its queue first."));
     }
+    lease::forgiven(&mut tx, id).await?;
+    tx.commit().await?;
     lease::event(
         app,
         id,
@@ -318,15 +333,61 @@ pub(crate) async fn register(app: &App, id: Uuid, revision: i64, reg: Registrati
     .await;
     app.changed_in(What::about(About::Machines));
     lease::poke();
+    Ok(Vec::new())
+}
+
+/// Retire the pool entry after the person withdraws its tailnet tag.
+pub(crate) async fn retire(app: &App, id: Uuid, revision: i64) -> Api<()> {
+    let _gate = exclusion::gate().await;
+    let _claim = lease::Claim::take(id).ok_or_else(|| conflict(BUSY))?;
+    if exclusion::checking(id) {
+        return Err(conflict(BUSY));
+    }
+    let mut tx = app.db.begin().await?;
+    let (peer, retired) = sqlx::query_as::<_, (Option<String>, bool)>(
+        "SELECT b.peer_id,b.retired_at IS NOT NULL FROM test_boxes b
+         JOIN dev_machines m ON m.id=b.machine_id
+         WHERE b.machine_id=$1 AND m.revision=$2 AND m.forgotten_at IS NULL FOR UPDATE OF b,m",
+    )
+    .bind(id).bind(revision).fetch_optional(&mut *tx).await?
+    .ok_or_else(|| conflict(STALE))?;
+    if retired {
+        return Ok(());
+    }
+    let peer = peer.ok_or_else(|| conflict(transport::WRONG_ID))?;
+    let status = transport::status().await.map_err(|_| conflict(transport::STATUS_FAILED))?;
+    let peers = status["Peer"].as_object()
+        .filter(|_| status["BackendState"] == "Running"
+            && status["Self"]["ID"].as_str().is_some_and(|id| !id.is_empty()))
+        .ok_or_else(|| conflict(transport::STATUS_FAILED))?;
+    if peers.values().any(|device| device["ID"] == peer
+        && device["Tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == "tag:sf-test"))) {
+        return Err(conflict("Remove tag:sf-test in Tailscale before retiring this box."));
+    }
+    let retired = sqlx::query(
+        "UPDATE test_boxes b SET retired_at=now(),live=false,online=false,revision=revision+1
+         WHERE machine_id=$1 AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
+    ).bind(id).execute(&mut *tx).await?;
+    if retired.rows_affected() == 0 {
+        return Err(conflict("Wait for the current box work to finish before retiring it."));
+    }
+    tx.commit().await?;
+    lease::event(app, id, "retired", None, None, json!({})).await;
+    app.changed_in(What::about(About::Machines));
+    lease::poke();
     Ok(())
 }
 
-/// An old client must not delete a box's binding or history. Tag
-/// withdrawal takes effect on dispatch, even before the next refresh.
-pub(crate) async fn retire(_app: &App, _id: Uuid, _revision: i64) -> Api<()> {
-    Err(conflict(
-        "Remove tag:sf-test in Tailscale to stop sharing this machine.",
-    ))
+pub(crate) async fn forget_machine(tx: &mut crate::environments::Tx<'_>, id: Uuid) -> sqlx::Result<()> {
+    let forgotten = sqlx::query(
+        "UPDATE dev_machines SET forgotten_at=now(),revision=revision+1 WHERE id=$1
+         AND EXISTS(SELECT FROM test_boxes b WHERE b.retired_at IS NOT NULL
+           AND (b.machine_id=$1 OR EXISTS(SELECT FROM box_aliases a WHERE a.machine_id=$1 AND a.box_id=b.machine_id)))",
+    ).bind(id).execute(&mut **tx).await?;
+    if forgotten.rows_affected() == 0 {
+        sqlx::query("DELETE FROM dev_machines WHERE id=$1").bind(id).execute(&mut **tx).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn target(app: &App, id: Uuid) -> Api<Target> {
@@ -336,734 +397,121 @@ pub(super) async fn target(app: &App, id: Uuid) -> Api<Target> {
     ).bind(id).fetch_optional(&app.db).await?.ok_or_else(|| conflict(STALE))
 }
 
-async fn cleaned(
-    app: &App,
-    id: Uuid,
-    target: &Target,
-    keep: Option<Uuid>,
-) -> Api<transport::Fingerprint> {
-    if lease::tidy(app, id, target, None, keep).await?.is_some() {
-        return Err(conflict(
-            "The host could not remove private files from the box.",
-        ));
-    }
-    let fingerprint = transport::fingerprint(target)
-        .await
-        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
-    check_sign_in(&transport::credentials(&fingerprint))?;
-    if let Some(gap) = setup_gap(&fingerprint) {
-        return Err(conflict(gap));
-    }
-    Ok(fingerprint)
-}
-
-async fn prove_tools(target: &Target, tools: &[String]) -> Api<()> {
-    for tool in tools {
-        if !super::repair::verified(target, tool).await {
-            return Err(conflict(
-                "Recheck the failed prerequisite on this box before accepting it.",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn check_sign_in(places: &[String]) -> Api<()> {
-    places.first().map_or(Ok(()), |place| Err(sign_in(place)))
-}
-
-fn sign_in(place: &str) -> crate::ApiError {
-    let place = crate::vault::scrub::scrub(place);
-    conflict(&format!(
-        "Saved sign-in at {place}. The server owner must remove it on the machine, then recheck."
-    ))
-}
-
-fn review_lines(look: &Value) -> Vec<Value> {
-    let mut lines = look["residue"].as_array().cloned().unwrap_or_default();
-    if let Some(note) = look["note"].as_str()
-        && (look["ending"].is_null() || note == lease::UNKNOWN)
-        && !lines.iter().any(|line| line == note)
-    {
-        lines.push(json!(crate::vault::scrub::scrub(note)));
-    }
-    lines
-}
-
-async fn changed(app: &App, id: Uuid) -> Api<()> {
-    let look = sqlx::query_scalar::<_, Value>(
-        "SELECT look FROM test_boxes WHERE machine_id=$1 AND state='needs_look'",
-    )
-    .bind(id)
-    .fetch_optional(&app.db)
-    .await?;
-    let Some(look) = look else {
-        return Err(conflict(STALE));
-    };
-    if let Some(place) = look["credentials"][0].as_str() {
-        return Err(sign_in(place));
-    }
-    Err(conflict(&format!(
-        "{STALE} Review the current findings: {}",
-        json!(review_lines(&look))
-    )))
-}
-
-/// The owner route already checked the login. DevOps must supply its own
-/// reason and the record its turn saw; never replay a stale acceptance.
-pub(super) async fn accept_review(app: &App, id: Uuid, revision: i64, owner: bool) -> Api<()> {
-    if !owner {
-        return Err(crate::denied());
-    }
-    accept(app, id, revision).await
-}
-
-pub(super) async fn accept(app: &App, id: Uuid, revision: i64) -> Api<()> {
-    take(app, id, revision, None).await.map(drop)
-}
-
-pub(crate) struct DevOps<'a> {
-    pub asked: bool,
-    pub reason: &'a str,
-    pub review: Option<&'a Value>,
-}
-
-/// False: the host found the box in order by itself, so nothing was taken.
-pub(crate) async fn take(app: &App, id: Uuid, revision: i64, ops: Option<DevOps<'_>>) -> Api<bool> {
-    let reason = ops.as_ref().map(|o| o.reason);
-    if reason.is_some_and(|s| s.trim().is_empty() || s.chars().any(char::is_control)) {
-        return Err(bad("Give a one-line reason to take this machine as it is."));
-    }
-    // The revision stays the one that was reviewed: what a check found since
-    // is shown before anyone accepts it.
-    let Some((_claim, _)) = look(app, id, revision).await? else {
-        return Ok(false);
-    };
-    type Row = (
-        String,
-        Value,
-        Option<sqlx::types::Json<transport::Fingerprint>>,
-        Vec<String>,
-        Uuid,
-        bool,
-    );
-    let row = sqlx::query_as::<_, Row>(
-        "SELECT b.reset,b.look,b.reference,
-              ARRAY(SELECT jsonb_array_elements_text(b.look->'residue') WHERE b.look->>'reason'='capability'),
-              coalesce(k.lease_id,k.id),
-              coalesce(b.look->>'note'=$3 OR b.look->'residue' ? $3,false)
-              OR EXISTS(SELECT FROM machine_commands c WHERE c.machine_id=b.machine_id
-                  AND c.state IN ('running','lost','stopped') AND c.started_at>=k.opened_at)
-         FROM test_boxes b JOIN box_blocks k ON k.machine_id=b.machine_id AND k.closed_at IS NULL
-         WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look' AND b.live",
-    ).bind(id).bind(revision).bind(lease::UNKNOWN).fetch_optional(&app.db).await?;
-    let Some((reset, look, before, tools, loan, uncertain)) = row else {
-        return changed(app, id).await.map(|()| false);
-    };
-    if reset == "snapshots" {
-        return Err(conflict("Use Reset now for a snapshot box."));
-    }
-    if ops.as_ref().is_some_and(|o| o.review != Some(&look)) {
-        return changed(app, id).await.map(|()| false);
-    }
-    if let Some(place) = look["credentials"][0].as_str() {
-        return Err(sign_in(place));
-    }
-    let guest = target(app, id).await?;
-    power::up(app, id, &guest).await?;
-    // What did not report back may still write to the kept checkout.
-    let keep = lease::keeps(app, id).await?.filter(|_| !uncertain);
-    let mut after = cleaned(app, id, &guest, keep).await?;
-    prove_tools(&guest, &tools).await?;
-    let mut receipt = json!({
-        "who": if ops.is_some() {"DevOps"} else {"owner"},
-        "asked":ops.as_ref().is_none_or(|o| o.asked),
-        "reason":reason.map(crate::vault::scrub::scrub),
-        "lines":review_lines(&look),
-        "more":look["more"].as_u64().unwrap_or_default(), "reviewed_revision":revision,
-        "moved":[], "left_in_place":[]
-    });
-    if uncertain {
-        receipt["processes"] = json!(programs(&guest).await);
-    }
-    if let Some(before) = before.as_ref().filter(|_| look["reason"] == "unreachable") {
-        // An unanswered return did not inventory the workspace. Now that
-        // contact is back, show its findings before accepting any of them.
-        let lines = transport::rolling_diff(before, &after)
-            .into_iter()
-            .filter(|line| rules::clearing(line, &after) != rules::Clearing::Stay)
-            .collect::<Vec<_>>();
-        if !lines.is_empty() {
-            let findings = lease::findings("changes", &lines, &[]);
-            return Err(conflict(&format!(
-                "The workspace now answers. Recheck before taking it: {}",
-                findings["residue"]
-            )));
-        }
-    }
-    let paths = before
-        .as_ref()
-        .map(|b| movable(b, &after))
-        .unwrap_or_default();
-    if let Some(before) = before
-        && !paths.is_empty()
-    {
-        let (moved, reported) =
-            transport::move_paths(&guest, loan, &paths, rules::ROOM_AFTER_MOVE, false).await;
-        after = cleaned(app, id, &guest, keep).await?;
-        let left = movable(&before, &after);
-        receipt["moved"] = json!(
-            moved
-                .into_iter()
-                .map(crate::vault::scrub::scrub_owned)
-                .collect::<Vec<_>>()
-        );
-        receipt["left_in_place"] = json!(
-            left.into_iter()
-                .map(crate::vault::scrub::scrub_owned)
-                .collect::<Vec<_>>()
-        );
-        receipt["move_reported"] = json!(reported);
-    }
-    let saved = sqlx::query(
-        "WITH taken AS (
-            UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
-                cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)
-            WHERE machine_id=$1 AND revision=$2 AND state='needs_look' AND look=$5
-                AND live AND operation IS NULL AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)
-            RETURNING machine_id)
-         INSERT INTO box_events(machine_id,kind,detail)
-            SELECT machine_id,'accepted',$6::jsonb||jsonb_build_object('at',extract(epoch FROM now())::bigint) FROM taken",
-    ).bind(id).bind(revision).bind(json!(after)).bind(json!(after.get("os"))).bind(look)
-    .bind(receipt).execute(&app.db).await?;
-    if saved.rows_affected() != 1 {
-        return changed(app, id).await.map(|()| false);
-    }
-    app.changed_in(What::about(About::Machines));
-    lease::poke();
-    Ok(true)
-}
-
-fn movable(before: &transport::Fingerprint, after: &transport::Fingerprint) -> Vec<String> {
-    transport::rolling_diff(before, after)
-        .into_iter()
-        .filter(|line| rules::clearing(line, after) == rules::Clearing::Move)
-        .filter_map(|line| line.split_once(": ").map(|(_, path)| path.to_owned()))
-        .collect()
-}
-
-// Never ask for arguments or the environment. The simulated guest has
-// no process table of its own; do not inspect the test runner's account.
-async fn programs(guest: &Target) -> Option<Vec<String>> {
-    let ran = transport::exec(
-        guest,
-        r#"uid=$(id -u) || exit 1
-           if test -n "$SF_BOX_ROOT"; then PATH="$SF_BOX_ROOT/fakebin"; fi
-           ps -U "$uid" -o comm="#,
-        vec![],
-        16384,
-        std::time::Duration::from_secs(15),
-    )
-    .await
-    .ok()?;
-    if ran.outcome != transport::Outcome::Exited(0) {
-        return None;
-    }
-    Some(
-        ran.stdout
-            .lines()
-            .map(|name| name.trim().rsplit('/').next().unwrap_or_default())
-            .filter(|name| !name.is_empty() && *name != "ps")
-            .take(20)
-            .map(|name| crate::vault::scrub::scrub(name).into_owned())
-            .collect(),
-    )
-}
-
-/// Whether the host itself works on this machine now.
 pub(crate) fn working(id: Uuid) -> bool {
     lease::busy(id) || exclusion::checking(id)
 }
 
-/// Check both the recorded finding and the guest before dispatch. A
-/// sign-in may have appeared since the last return, even on an idle box.
-async fn command_target(
-    app: &App,
-    id: Uuid,
-    revision: i64,
-) -> Api<(Target, Option<transport::Fingerprint>)> {
-    let (reset, idle, places) = sqlx::query_as::<_, (String, bool, Vec<String>)>(
-        "SELECT reset,state='idle',ARRAY(SELECT jsonb_array_elements_text(look->'credentials'))
-         FROM test_boxes WHERE machine_id=$1 AND revision=$2 AND live",
-    )
-    .bind(id)
-    .bind(revision)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(|| conflict(REFUSED))?;
-    if reset == "snapshots" {
-        return Err(conflict("Reset a snapshot box to its Fresh image instead."));
-    }
-    check_sign_in(&places)?;
-    let guest = target(app, id).await?;
-    power::up(app, id, &guest).await?;
-    let before = transport::fingerprint(&guest)
-        .await
-        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
-    let places = transport::credentials(&before);
-    if !places.is_empty() {
-        withhold(app, id, lease::findings("credentials", &[], &places)).await?;
-        check_sign_in(&places)?;
-    }
-    Ok((guest, idle.then_some(before)))
-}
-
-// The claim dies with the server. Keep loans and checks waiting until
-// the new picture is saved, or the driver sees an interrupted command.
-async fn hold_command(
-    app: &App,
-    id: Uuid,
-    record: i64,
-    before: &transport::Fingerprint,
-) -> Api<()> {
-    let held = sqlx::query(
-        "UPDATE test_boxes SET reference=coalesce(reference,$2),
-            operation=jsonb_build_object('op','command','command_id',$3::bigint)
-         WHERE machine_id=$1 AND state='idle' AND live AND operation IS NULL",
-    )
-    .bind(id)
-    .bind(json!(before))
-    .bind(record)
-    .execute(&app.db)
-    .await?;
-    if held.rows_affected() != 1 {
-        return Err(conflict(STALE));
-    }
-    Ok(())
-}
-
-async fn withhold(app: &App, id: Uuid, finding: Value) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE test_boxes SET state='needs_look',revision=revision+1,operation=NULL,
-        look=(coalesce(look,'{}')-'retry_minutes'-'note')||coalesce(operation-'op','{}')||$2::jsonb
-            ||jsonb_build_object('at',extract(epoch FROM now())::bigint)
-        WHERE machine_id=$1 AND (operation IS NULL OR operation->>'op'='command')",
-    )
-    .bind(id)
-    .bind(finding)
-    .execute(&app.db)
-    .await?;
-    app.changed_in(What::about(About::Machines));
-    Ok(())
-}
-
 pub(super) async fn lost_command(app: &App, id: Uuid) -> sqlx::Result<()> {
-    withhold(
-        app,
-        id,
-        json!({"reason":"changes","note":lease::UNKNOWN,"command_lost":true}),
-    )
-    .await
-}
-
-async fn refresh_reference(app: &App, id: Uuid, guest: &Target, record: i64) -> Api<()> {
-    let after = match transport::fingerprint(guest).await {
-        Ok(after) => after,
-        Err(fault) => {
-            let why = lease::unreached(fault, lease::NO_ANSWER);
-            withhold(app, id, json!({"reason":"unreachable","note":why})).await?;
-            return Err(conflict(why));
-        }
-    };
-    let places = transport::credentials(&after);
-    if !places.is_empty() {
-        withhold(app, id, lease::findings("credentials", &[], &places)).await?;
-        return check_sign_in(&places);
-    }
-    if let Some(gap) = setup_gap(&after) {
-        withhold(app, id, json!({"reason":"access","note":gap})).await?;
-        return Err(conflict(gap));
-    }
-    let saved = sqlx::query(
-        "UPDATE test_boxes SET operation=NULL,reference=$2,os=$3,checked_at=now(),revision=revision+1
-        WHERE machine_id=$1 AND operation->>'command_id'=$4 AND live AND state='idle'",
+    sqlx::query(
+        "UPDATE test_boxes SET operation=NULL,revision=revision+1
+                 WHERE machine_id=$1 AND operation->>'op'='command'",
     )
     .bind(id)
-    .bind(json!(after))
-    .bind(json!(after.get("os")))
-    .bind(record.to_string())
     .execute(&app.db)
     .await?;
-    if saved.rows_affected() != 1 {
-        return Err(conflict(STALE));
-    }
     app.changed_in(What::about(About::Machines));
     Ok(())
 }
 
-pub(crate) struct Command {
-    /// How it ended, in a few words.
-    pub how: String,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-/// Run one ADM or DevOps command under the guest reservation.
-/// It is recorded like every agent's command on a machine.
-pub(crate) async fn command(
-    app: &App,
-    id: Uuid,
-    revision: i64,
-    run: Uuid,
-    name: &str,
-    command: &str,
-) -> Api<Command> {
-    use crate::environments::broker;
-    shared_route(app, id).await?;
-    // Ours before it is read: nobody accepts it or hands it out meanwhile.
-    let claim = act(app, id).await?;
-    let (target, before) = command_target(app, id, revision).await?;
-    let kept = crate::vault::scrub::scrub(command);
-    let record = broker::record(app, run, id, name, &kept).await?;
-    // Dropped with the turn: what it started ends, its effect is unknown.
-    let mut open = Open(Some((app.clone(), record, claim)));
-    if let Some(before) = &before
-        && let Err(error) = hold_command(app, id, record, before).await
-    {
-        broker::finish(app, record, "refused", None).await;
-        open.0 = None;
-        return Err(error);
-    }
-    let ran = transport::run(&target, command, 64 * 1024, COMMAND).await;
-    let (state, code, mut how) = match &ran {
-        Ok(ran) => match ran.outcome {
-            transport::Outcome::Exited(0) => ("exited", Some(0), "Done.".to_owned()),
-            transport::Outcome::Exited(code) => {
-                ("exited", Some(code), format!("Exit code {code}."))
-            }
-            transport::Outcome::NotStarted(fault) => (
-                "refused",
-                None,
-                lease::unreached(fault, lease::NO_ANSWER).to_owned(),
-            ),
-            transport::Outcome::TimedOut => (
-                "stopped",
-                None,
-                "Timed out. The outcome is unknown.".to_owned(),
-            ),
-            transport::Outcome::Uncertain => {
-                ("lost", None, "The command outcome is unknown.".to_owned())
-            }
-        },
-        Err(_) => ("lost", None, "The command outcome is unknown.".to_owned()),
+/// Refresh a rolling box under the same reservation as any other guest work.
+pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64, run: Option<Uuid>) -> Api<Vec<String>> {
+    let Some((claim, revision)) = look(app, id, revision, run).await? else {
+        return Ok(Vec::new());
     };
-    broker::finish(app, record, state, code).await;
-    if matches!(state, "lost" | "stopped") {
-        lost_command(app, id).await?;
-        how.push_str(
-            " The box is withheld. Recheck it or have DevOps or the owner take it as it is.",
-        );
-    } else if before.is_some()
-        && let Err(e) = refresh_reference(app, id, &target, record).await
-    {
-        how.push_str(&format!(" Recheck the box: {}", e.1));
-    }
-    open.0 = None;
-    let (stdout, stderr) = ran.map(|r| (r.stdout, r.stderr)).unwrap_or_default();
-    Ok(Command {
-        how,
-        stdout,
-        stderr,
-    })
-}
-
-/// The longest one clean-up command runs.
-const COMMAND: std::time::Duration = std::time::Duration::from_secs(3600);
-
-struct Open(Option<(App, i64, lease::Claim)>);
-impl Drop for Open {
-    fn drop(&mut self) {
-        if let Some((app, record, claim)) = self.0.take() {
-            tokio::spawn(async move {
-                crate::environments::broker::finish(&app, record, "lost", None).await;
-                if let Err(e) = lost_command(&app, claim.0).await {
-                    eprintln!("Could not withhold the box after an interrupted command: {e}");
-                }
-                drop(claim);
-            });
-        }
-    }
-}
-
-/// Compare a rolling box that needs a look with how it was before its last
-/// run. With nothing left it is idle again; otherwise say what is.
-pub(crate) async fn recheck(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    let Some((claim, revision)) = look(app, id, revision).await? else {
-        return Ok(vec![]);
-    };
-    check_asked(app, claim, revision, false, false, STALE).await
-}
-
-pub(crate) async fn recheck_for_admin(
-    app: &App,
-    id: Uuid,
-    revision: i64,
-    project: Uuid,
-) -> Api<Vec<String>> {
-    let Some((claim, revision)) = look(app, id, revision).await? else {
-        return Ok(vec![]);
-    };
-    // Check attribution under the same reservation as the look. An idle
-    // result closes the record; a later loan must not decide visibility.
-    let (own, loan) = sqlx::query_as::<_, (bool, bool)>(
-        "SELECT coalesce(k.project_id,c.project_id) IS NOT DISTINCT FROM $2, k.lease_id IS NOT NULL
-         FROM test_boxes b LEFT JOIN box_blocks k ON k.machine_id=b.machine_id AND k.closed_at IS NULL
-         LEFT JOIN machine_commands c ON c.machine_id=b.machine_id AND c.id=(b.look->>'command_id')::bigint
-         WHERE b.machine_id=$1",
-    ).bind(id).bind(project).fetch_one(&app.db).await?;
-    let lines = check_asked(app, claim, revision, true, true, REFUSED).await?;
-    if lines.is_empty() || own {
-        return Ok(lines);
-    }
-    let mut summary = if loan {
-        format!(
-            "Withheld for another project's loan ({} findings).",
-            lines.len()
-        )
-    } else {
-        format!("The machine is withheld ({} findings).", lines.len())
-    };
-    if let Some(unknown) = lines.iter().find(|line| line.starts_with(lease::UNKNOWN)) {
-        summary.push(' ');
-        summary.push_str(unknown);
-    }
-    Ok(vec![summary])
-}
-
-pub(crate) async fn recheck_for_ops(app: &App, id: Uuid, revision: i64) -> Api<Vec<String>> {
-    let Some((claim, revision)) = look(app, id, revision).await? else {
-        return Ok(vec![]);
-    };
-    check_asked(app, claim, revision, false, true, REFUSED).await
-}
-
-/// Someone asked. The check goes on when their page or turn ends first: the
-/// machine may be off at that moment.
-async fn check_asked(
-    app: &App,
-    claim: lease::Claim,
-    revision: i64,
-    require_reference: bool,
-    require_quiescence: bool,
-    refused: &'static str,
-) -> Api<Vec<String>> {
-    let app = app.clone();
-    tokio::spawn(async move {
-        check_guest(
-            &app,
-            &claim,
-            revision,
-            require_reference,
-            require_quiescence,
-            refused,
-        )
-        .await
-    })
-    .await
-    .map_err(|_| conflict(refused))?
-}
-
-pub(super) async fn recheck_guest(
-    app: &App,
-    claim: &lease::Claim,
-    revision: i64,
-    require_reference: bool,
-    require_quiescence: bool,
-) -> Api<Vec<String>> {
-    check_guest(
-        app,
-        claim,
-        revision,
-        require_reference,
-        require_quiescence,
-        STALE,
-    )
-    .await
+    check_guest(app, &claim, revision, REFUSED).await
 }
 
 async fn check_guest(
     app: &App,
     claim: &lease::Claim,
     revision: i64,
-    require_reference: bool,
-    require_quiescence: bool,
     refused: &str,
 ) -> Api<Vec<String>> {
     let id = claim.0;
-    let (reset, reference, look, initial, tools, uncertain, repair, loan) =
-        sqlx::query_as::<_, (String, Option<Value>, Value, bool, Vec<String>, bool, Option<Vec<String>>, Uuid)>(
-        "SELECT b.reset,b.reference,coalesce(b.look,'{}'),
-              b.reference IS NULL AND NOT EXISTS(SELECT FROM box_events WHERE machine_id=b.machine_id AND kind='taken'),
-              ARRAY(SELECT jsonb_array_elements_text(b.look->'residue') WHERE b.look->>'reason'='capability'),
-              coalesce(b.look->>'note'=$3, false) OR coalesce((
-                 SELECT kind='released' AND detail->>'result'='needs_look' AND detail->>'uncertain'='true'
-                 FROM box_events WHERE machine_id=b.machine_id
-                   AND kind IN ('released','accepted','cleaned','registered') ORDER BY id DESC LIMIT 1
-              ), false) OR EXISTS(SELECT FROM machine_commands c
-                 WHERE c.machine_id=b.machine_id AND c.state IN ('running','lost','stopped')
-                   AND (c.state='running' OR c.started_at >= coalesce(
-                       (SELECT opened_at FROM box_blocks WHERE machine_id=b.machine_id AND closed_at IS NULL),
-                       b.checked_at))),
-              (SELECT coalesce(action, ARRAY[]::text[]) FROM box_repairs r WHERE r.machine_id=b.machine_id AND r.revision=b.revision
-                   AND r.verified_at IS NULL AND r.outcome IN ('started','uncertain','timed_out')),
-              coalesce((SELECT coalesce(lease_id,id) FROM box_blocks WHERE machine_id=b.machine_id AND closed_at IS NULL),gen_random_uuid())
-             FROM test_boxes b
-             WHERE b.machine_id=$1 AND b.revision=$2 AND b.live
-               AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)",
+    let finding: Option<Value> = sqlx::query_scalar(
+        "SELECT look FROM test_boxes
+         WHERE machine_id=$1 AND revision=$2 AND live AND reset='rolling'",
     )
     .bind(id)
     .bind(revision)
-    .bind(lease::UNKNOWN)
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(|| conflict(refused))?;
-    if reset == "snapshots" {
-        return Err(conflict("Reset a snapshot box to its Fresh image instead."));
-    }
-    let before = reference.and_then(|r| serde_json::from_value(r).ok());
-    let setup = matches!(
-        look["reason"].as_str(),
-        Some("access" | "setup" | "capability")
-    );
-    if before.is_none() && require_reference {
-        return Err(conflict(
-            "The host has no earlier picture of this box to compare with. DevOps or the server owner can recheck it to take today’s picture.",
-        ));
-    };
     let guest = target(app, id).await?;
-    if require_quiescence
-        && repair
-            .as_ref()
-            .is_some_and(|actions| actions.iter().any(|a| a == "reboot"))
-    {
-        return Ok(vec![lease::UNKNOWN.to_owned()]);
-    }
     power::up(app, id, &guest).await?;
-    let uncertain = uncertain || repair.is_some();
-    let (found, log) = lease::Return {
-        machine: id,
-        loan,
-        target: &guest,
-        before: before.as_ref(),
-        uncertain: uncertain && !(initial && setup),
-        stopped: look["ending"] == "run_ended" && look["command_lost"] != true,
-        work: None,
-        keep: lease::keeps(app, id).await?,
-    }
-    .clear(app, false)
-    .await?;
-    // A failed probe is not a new return. The fixed repair still needs
-    // its original reason and, for a capability, its list of tools.
-    if setup && found.credentials.is_empty() {
-        if found.reason() == "unreachable" {
-            return Err(conflict(lease::NO_ANSWER));
+    let level = if finding.as_ref().is_some_and(|look| look["reason"] == "setup") {
+        "upkeep"
+    } else {
+        "basic"
+    };
+    let after = transport::probe(&guest, level).await.map_err(|problem| conflict(&problem))?;
+    if let Some(finding) = finding {
+        if let Some(before) = finding["before_boot"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            && !super::upkeep::boot(&guest)
+                .await
+                .is_some_and(|now| now != before)
+        {
+            return Err(conflict(
+                "No new Linux boot ID was seen. Check the guest's power and Tailscale connection.",
+            ));
         }
-        if let Some(gap) = setup_gap(&found.after) {
+        if finding["reason"] == "setup"
+            && let Some(gap) = setup_gap(&after)
+        {
             return Err(conflict(gap));
         }
-    }
-    // Before the first loan there is no inventory against which to stop
-    // work. Verify an interrupted setup by observation, as on first contact.
-    if initial && setup && uncertain && found.credentials.is_empty() && found.residue.is_empty() {
-        let supported = transport::quiescence_supported(&found.after);
-        if (supported && !transport::quiescent(&guest).await) || (!supported && require_quiescence)
-        {
-            return Ok(vec![lease::UNKNOWN.to_owned()]);
+        if finding["reason"] == "capability" {
+            for tool in finding["residue"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !super::repair::verified(&guest, tool).await {
+                    return Err(conflict(&format!(
+                        "Check the installation and PATH for {tool}."
+                    )));
+                }
+            }
         }
     }
-    if found.credentials.is_empty() && found.reason() != "unreachable" {
-        prove_tools(&guest, &tools).await?;
-    }
-    let reason = found.reason();
-    let lease::Inspection {
-        after,
-        residue,
-        credentials,
-        ..
-    } = found;
-    let clean = residue.is_empty() && credentials.is_empty();
-    let updated = if clean {
-        let saved = sqlx::query(
-            "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
-                cleanup=jsonb_build_object('result','clean','at',extract(epoch FROM now())::bigint)
-             WHERE machine_id=$1 AND revision=$2 AND live AND operation IS NULL
-               AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
-        )
-        .bind(id)
-        .bind(revision)
-        .bind(json!(after))
-        .bind(json!(after.get("os")))
-        .execute(&app.db)
-        .await?;
-        if saved.rows_affected() == 1 {
-            lease::event(app, id, "cleaned", None, None, log.detail()).await;
-        }
-        saved
-    } else {
-        // What is there now replaces what the last look found.
-        let detail = lease::findings(reason, &residue, &credentials);
-        let saved = sqlx::query(
-            "UPDATE test_boxes SET state='needs_look',
-                revision=revision+CASE WHEN (look || $3::jsonb)=look THEN 0 ELSE 1 END,
-                look=(coalesce(look,'{}')-'temporary_removals'
-                -CASE WHEN $4 THEN 'retry_minutes' ELSE '' END) || $3::jsonb
-             WHERE machine_id=$1 AND revision=$2 AND live AND operation IS NULL
-               AND NOT EXISTS(SELECT FROM box_leases WHERE machine_id=$1)",
-        )
-        .bind(id)
-        .bind(revision)
-        .bind(&detail)
-        .bind(!credentials.is_empty())
-        .execute(&app.db)
-        .await?;
-        if saved.rows_affected() == 1 {
-            let mut receipt = log.detail();
-            receipt
-                .as_object_mut()
-                .unwrap()
-                .extend(detail.as_object().unwrap().clone());
-            lease::event(app, id, "rechecked", None, None, receipt).await;
-        }
-        saved
-    };
-    if updated.rows_affected() != 1 {
+    let mut tx = app.db.begin().await?;
+    let saved = sqlx::query(
+        "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1
+         WHERE machine_id=$1 AND revision=$2 AND live AND operation IS NULL",
+    )
+    .bind(id)
+    .bind(revision)
+    .bind(json!(after))
+    .bind(json!(after.get("os")))
+    .execute(&mut *tx)
+    .await?;
+    if saved.rows_affected() != 1 {
         return Err(conflict(STALE));
     }
+    sqlx::query("UPDATE box_repairs SET verified_at=now() WHERE machine_id=$1 AND revision=$2")
+        .bind(id)
+        .bind(revision)
+        .execute(&mut *tx)
+        .await?;
+    lease::forgiven(&mut tx, id).await?;
+    tx.commit().await?;
     app.changed_in(What::about(About::Machines));
-    lease::poke();
-    Ok(credentials
-        .into_iter()
-        .map(|c| format!("Saved sign-in, for the owner to remove: {c}"))
-        .chain(residue.into_iter().map(|line| {
-            if line == lease::UNKNOWN {
-                format!("{line} DevOps or the server owner can take this box as it is.")
-            } else {
-                line
-            }
-        }))
-        .collect())
+    Ok(Vec::new())
 }
 
 /// End the current lease now, with the full cleanup check.
 pub(crate) async fn release(app: &App, id: Uuid) -> Api<()> {
     if !lease::end(app, id, super::rules::Ending::Owner).await? {
-        return Err(conflict("Nothing to release on this box right now."));
+        return Err(conflict("This box has no checkout to return."));
     }
     Ok(())
 }
 
 /// A snapshot box with no lease, in one of the given states, and its VM.
-async fn unheld(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()> {
+async fn unheld(app: &App, id: Uuid, revision: i64, states: &[&str], managed: bool) -> Api<()> {
     let row = sqlx::query_as::<_, (String, String, bool)>(
         "SELECT b.reset,b.state,
             EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
@@ -1075,7 +523,7 @@ async fn unheld(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()> 
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(|| conflict(STALE))?;
-    if row.0 != "snapshots" {
+    if managed && row.0 != "snapshots" {
         return Err(conflict(ROLLING));
     }
     if row.2 {
@@ -1112,7 +560,7 @@ pub(crate) async fn reset(
 
 async fn to_fresh(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()> {
     let _claim = reserve(app, id).await?;
-    unheld(app, id, revision, states).await?;
+    unheld(app, id, revision, states, true).await?;
     let (Some(vm), Some(image)) = (
         snapshot::Vm::load(app, id).await?,
         snapshot::image(app, id, "fresh").await?,
@@ -1149,7 +597,7 @@ async fn to_fresh(app: &App, id: Uuid, revision: i64, states: &[&str]) -> Api<()
 /// from it.
 pub(crate) async fn previous(app: &App, id: Uuid, revision: i64) -> Api<()> {
     let _claim = reserve(app, id).await?;
-    unheld(app, id, revision, &["idle"]).await?;
+    unheld(app, id, revision, &["idle"], true).await?;
     super::images::previous(app, id).await
 }
 
@@ -1169,7 +617,7 @@ pub(crate) async fn power(app: &App, id: Uuid, revision: i64, want: Power) -> Ap
 
 async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static str> {
     let _claim = reserve(app, id).await?;
-    unheld(app, id, revision, &["idle", "needs_look"])
+    unheld(app, id, revision, &["idle", "needs_look"], false)
         .await
         .map_err(|e| if e.1 == STALE { conflict(REFUSED) } else { e })?;
     let vm = snapshot::Vm::load(app, id)
@@ -1188,9 +636,17 @@ async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static
     }
     if running {
         lease::event(app, id, "owner_stop", None, None, json!({})).await;
-        if let Err(stop) = snapshot::power_off(app, &vm, None).await? {
-            snapshot::blocked(app, id, &stop).await?;
-            return Err(conflict("The VM did not confirm it stopped. Check the VM."));
+        if vm.managed {
+            if let Err(stop) = snapshot::power_off(app, &vm, None).await? {
+                snapshot::blocked(app, id, &stop).await?;
+                return Err(conflict("The VM did not confirm it stopped. Check the VM."));
+            }
+        } else {
+            let shutdown = vm.provider.shutdown(&vm.domain, snapshot::SHUTDOWN_WAIT);
+            if vm.change(app, shutdown).await != Outcome::Done(true) {
+                return Err(conflict("The rolling VM did not confirm it stopped."));
+            }
+            snapshot::power(app, id, State::Off).await?;
         }
         if want == Power::Stop {
             return Ok("stopped");
@@ -1203,11 +659,9 @@ async fn switch(app: &App, id: Uuid, revision: i64, want: Power) -> Api<&'static
         } else {
             "started and answers"
         }),
-        Err(snapshot::Stop::Unreached(fault)) => Err(conflict(lease::unreached(
-            fault,
-            "The VM started but the box did not answer in time. Check its Tailscale SSH rule.",
-        ))),
-        Err(stop @ snapshot::Stop::Memory) => Err(conflict(stop.message())),
+        Err(stop @ (snapshot::Stop::Unreached(..) | snapshot::Stop::Memory)) => {
+            Err(conflict(stop.message()))
+        }
         Err(stop) => {
             snapshot::blocked(app, id, &stop).await?;
             Err(conflict("The VM did not confirm it started. Check the VM."))
@@ -1243,25 +697,16 @@ pub(crate) async fn census(app: &App, id: Uuid) -> Api<String> {
         );
     }
     let _claim = reserve(app, id).await?;
-    let fingerprint = transport::fingerprint(&target(app, id).await?)
+    let facts = transport::probe(&target(app, id).await?, "basic")
         .await
-        .map_err(|fault| conflict(lease::unreached(fault, lease::NO_ANSWER)))?;
-    if let Some(gap) = setup_gap(&fingerprint) {
-        return Err(conflict(gap));
-    }
-    let os = fingerprint
+        .map_err(|problem| conflict(&problem))?;
+    let os = facts
         .get("os")
         .map(|s| s.iter().cloned().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "an unknown OS".into());
-    let saved = transport::credentials(&fingerprint).len();
-    let credentials = match saved {
-        0 => "no saved credentials".to_owned(),
-        1 => "1 place with saved credentials (not read)".to_owned(),
-        n => format!("{n} places with saved credentials (not read)"),
-    };
     Ok(format!(
-        "Tagged tag:sf-test, online, answers as its account. Runs {}; {credentials}.",
+        "Tagged tag:sf-test, online, answers as its account. Runs {}.",
         crate::vault::scrub::scrub_owned(os.chars().take(80).collect())
     ))
 }
@@ -1302,7 +747,7 @@ mod tests {
 
     #[test]
     fn setup_requires_positive_evidence_even_without_a_reported_limit() {
-        let mut fp = transport::Fingerprint::new();
+        let mut fp = transport::Facts::new();
         assert_eq!(setup_gap(&fp), Some(snapshot::SUDO));
         for (proof, next) in [
             ("admin", "Tailscale starts"),

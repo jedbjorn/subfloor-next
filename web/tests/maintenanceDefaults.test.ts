@@ -25,7 +25,7 @@ test('mode requirements are specific to the affected project', () => {
   const lead = { provider: 'codex' as const, model: 'test', effort: 'high' }
   assert.equal(issue(project, 'track', null), '')
   assert.match(issue(project, 'prepare', null), /maintenance lead/)
-  assert.match(issue({ ...project, checked: false }, 'prepare', lead), /dev check on Test VM/)
+  assert.match(issue({ ...project, checked: false }, 'prepare', lead), /saved check on Test VM/)
   assert.match(issue(project, 'drive', lead), /Live drive scenario on Test VM/)
   assert.equal(issue({ ...project, drive: true }, 'drive', lead), '')
 })

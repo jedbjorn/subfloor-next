@@ -21,11 +21,11 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const CHANGED: &str = "Project access, settings or dev machine changed. Refresh and retry setup.";
+const CHANGED: &str = "Project access, settings or dev box changed. Refresh and retry setup.";
 const HEAD: &str =
     "Check that the project has a local committed HEAD and that Git and Bubblewrap are available.";
 const MOVED: &str = "Committed HEAD changed. Run setup again on the current commit.";
-const BUSY: &str = "Wait for work or maintenance on this dev machine to finish.";
+const BUSY: &str = "Wait for work or maintenance on this dev box to finish.";
 const STOPPED: &str = "Setup stopped. Check the current environment before retrying.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,7 +89,7 @@ impl Proposal {
             !self.verify.trim().is_empty()
                 && self.verify.len() <= 8192
                 && !self.verify.contains('\0'),
-            "Supply the project's verification command."
+            "Supply the project's saved check."
         );
         ensure!(
             checks::normalize(&self.verify, &self.named_checks).map_err(anyhow::Error::msg)?
@@ -104,7 +104,7 @@ impl Proposal {
         );
         ensure!(
             self.probe["available"] == true && self.probe["runner"] == true,
-            "Check that the dev machine and its runner are available."
+            "Check that the dev box and its runner are available."
         );
         ensure!(
             self.machine == HERE
@@ -144,6 +144,13 @@ pub(super) struct Lease<'a> {
 }
 
 impl Lease<'_> {
+    pub(super) fn work(&self) -> crate::environments::boxes::exclusion::Work {
+        crate::environments::boxes::exclusion::Work::Setup {
+            run: Some(self.proposal.run),
+            token: self.token,
+        }
+    }
+
     // All effects use this exact grant, assignment and connection. The
     // selected machine can differ from the one under test until activation.
     async fn lock(&self, tx: &mut Transaction<'_, Postgres>, reserve: bool) -> Result<Machine> {
@@ -206,15 +213,15 @@ impl Lease<'_> {
                 .await
                 .context(BUSY)?;
         }
-        ensure!(
-            !crate::acceptance::busy(&mut tx, p.machine)
-                .await
-                .context(BUSY)?,
-            BUSY
-        );
-        sqlx::query("UPDATE machine_maintenance SET setup_until=clock_timestamp()+interval '60 seconds',
-            setup_project=$2,setup_id=$3 WHERE machine_id=$1 AND setup_until<=clock_timestamp() RETURNING machine_id")
-            .bind(p.machine).bind(p.project).bind(self.token).fetch_one(&mut *tx).await.context(BUSY)?;
+        if crate::acceptance::busy(&mut tx, p.machine).await.context(BUSY)? {
+            return Err(dev::MachineBusy(BUSY).into());
+        }
+        let held = sqlx::query("UPDATE machine_maintenance SET setup_until=clock_timestamp()+interval '60 seconds',
+            setup_project=$2,setup_id=$3 WHERE machine_id=$1 AND setup_until<=clock_timestamp()")
+            .bind(p.machine).bind(p.project).bind(self.token).execute(&mut *tx).await.context(BUSY)?;
+        if held.rows_affected() == 0 {
+            return Err(dev::MachineBusy(BUSY).into());
+        }
         tx.commit().await.context(BUSY)?;
         Ok(machine)
     }
@@ -324,14 +331,15 @@ impl Lease<'_> {
                 steps.record("tools found. No separate setup test on macOS.");
                 continue;
             }
-            let test = self
+            let (test, output) = self
                 .guarded(setup::exercise(
                     self.app,
                     machine,
                     pack,
                     year,
                     &p.probe,
-                    self.authorized(),
+                    self.work(),
+                    || self.authorized(),
                 ))
                 .await?;
             let mut tx = self.app.db.begin().await.context(CHANGED)?;
@@ -359,6 +367,7 @@ impl Lease<'_> {
                     "setup {status}. {}",
                     test["detail"].as_str().unwrap_or(pack.setup)
                 ));
+                steps.output(&output);
                 return Ok(false);
             }
             steps.record(&format!(
@@ -382,6 +391,7 @@ impl Lease<'_> {
             project: p.project,
             run: p.run,
             acceptance: false,
+            step: None,
             revit_year: p.revit_year.clone(),
         });
         steps.phase = Some("Snapshot");
@@ -400,18 +410,20 @@ impl Lease<'_> {
         };
         snapshot.tests = Some(crate::test_files::Project::of(self.app, p.project));
         steps.phase = None;
-        // Same validated, ordered plan as delivery. Stop at the first issue.
+        let mut passed_all = true;
         for check in plan {
-            let result = self.command(&snapshot, &check.script).await.map(|result| {
-                let log = if result.code.is_some_and(|code| code > 0) {
-                    result.log.end(FAILURE_BYTES)
-                } else {
-                    String::new()
-                };
-                (result.code, log)
-            });
+            let result = self.command(&snapshot, &check.script).await;
+            let output = result.as_ref().map_or_else(
+                |error| checks::Stop::output(error).to_owned(),
+                |execution| execution.log.end(checks::SETUP_LOG),
+            );
+            let note = result.as_ref().map(|execution| execution.note.clone()).unwrap_or_default();
+            let result = result.map(|execution| execution.code);
             if !steps.outcome(result) {
-                return Ok(false);
+                steps.output(&output);
+                passed_all = false;
+            } else if !note.is_empty() {
+                steps.details.push(note);
             }
         }
         if p.run_live {
@@ -428,17 +440,28 @@ impl Lease<'_> {
             )
             .await;
             self.authorized().await?;
+            let output = observed
+                .as_ref()
+                .map_or_else(checks::Stop::output, |observation| observation.log.as_str());
+            let output = checks::setup_tail(output);
+            let note = observed.as_ref().map(|observation| observation.note.clone()).unwrap_or_default();
             let result = observed.and_then(drive::baseline);
-            let silent = matches!(result, Ok((_, true, _)));
-            let passed = steps.outcome(result.map(|(code, _, log)| (Some(code.into()), log)));
+            let silent = matches!(result, Ok((_, true)));
+            let passed = steps.outcome(result.map(|(code, _)| Some(code.into())));
+            if !passed {
+                steps.output(&output);
+            }
+            if passed && !note.is_empty() {
+                steps.details.push(note);
+            }
             if silent {
                 steps
                     .details
                     .push("Live drive: no transcript or media.".into());
             }
-            return Ok(passed);
+            passed_all &= passed;
         }
-        Ok(true)
+        Ok(passed_all)
     }
 
     async fn perform(
@@ -452,17 +475,12 @@ impl Lease<'_> {
         let packs = if p.packs.is_empty() {
             true
         } else {
-            let check = self
-                .guarded(machine.wait_for_check(self.app, None, || self.authorized()))
-                .await?;
-            let guest = self
-                .guarded(machine.prepare_tagged_probe(self.app, check.as_ref(), Some(p.project)))
-                .await?;
+            let ready = self.guarded(machine.ready(
+                self.app, self.work(),
+                None, Some(p.project), true, true, || self.authorized(),
+            )).await?;
             let tested = self.packs(&machine, steps).await?;
-            self.guarded(crate::environments::boxes::lease::finish_probe(
-                self.app, guest,
-            ))
-            .await?;
+            self.guarded(ready.finish(self.app)).await?;
             tested
         };
         let passed = packs && self.guarded(self.verify(machine, plan, steps)).await?;
@@ -511,38 +529,40 @@ impl Steps {
         self.details.push(format!("{label} {result}"));
     }
 
-    fn outcome(&mut self, result: Result<(Option<i64>, String)>) -> bool {
+    fn output(&mut self, output: &str) {
+        let output = checks::setup_tail(output);
+        if !output.is_empty() {
+            self.details
+                .push(format!("End of check output (data only)\n{output}"));
+        }
+    }
+
+    fn outcome(&mut self, result: Result<Option<i64>>) -> bool {
         match result {
-            Ok((Some(0), _)) => {
+            Ok(Some(0)) => {
                 self.record("passed");
                 return true;
             }
-            Ok((Some(code), log)) if code > 0 => {
-                let mut detail = format!(
-                    "failed · exit {code}. Review the test. For a code fix, use DEV, integrate, then retry."
-                );
-                let log = log.replace('\0', "�");
-                let excerpt = failure_tail(&log);
-                if !excerpt.trim().is_empty() {
-                    detail.push_str("\nOutput:\n");
-                    detail.push_str(excerpt);
-                }
-                self.record(&detail);
-            }
-            Ok((Some(code), _)) => self.record(&format!("blocked · runner returned {code}. Check the runner.")),
-            Ok((None, _)) => self.record("blocked · no exit code. Check the runner."),
+            Ok(Some(code)) if code > 0 => self.record(&format!(
+                "failed · exit {code}. Review the test. For a code fix, use DEV, integrate, then retry."
+            )),
+            Ok(Some(code)) => self.record(&format!("blocked · runner returned {code}. Check the runner.")),
+            Ok(None) => self.record("blocked · no exit code. Check the runner."),
             Err(e) => match checks::Stop::reason(&e) {
                 Some(checks::Stop::ChangedFiles) => self.record(&format!(
-                    "blocked · project files changed. Write output to a temporary directory.{}",
-                    checks::Stop::changed_paths(&e),
+                    "blocked · {e} Write generated output to ignored paths or a temporary directory."
                 )),
                 Some(checks::Stop::Unavailable(code)) => self.record(&format!(
                     "blocked · exit {code}. Check the command name and executable tools on the target."
                 )),
-                Some(checks::Stop::NotStarted) => self.record(
-                    "blocked · check did not start. Check the sandbox and required tools."
-                ),
-                None => self.record("blocked · no valid result. Check the dev runner before retrying."),
+                reason @ (Some(checks::Stop::NotStarted) | None) => {
+                    self.record(if reason.is_some() {
+                        "blocked · check did not start."
+                    } else {
+                        "blocked · check returned no valid result."
+                    });
+                    self.output(&crate::vault::detect::box_output(&format!("{e:#}")));
+                }
             }
         }
         false
@@ -558,14 +578,6 @@ impl Steps {
     }
 }
 
-const FAILURE_BYTES: usize = 4 * 1024;
-
-// Both check logs and Live drive transcripts are scrubbed before being cut.
-fn failure_tail(log: &str) -> &str {
-    let bytes: usize = log.split_inclusive('\n').rev().take(40).map(str::len).sum();
-    &log[log.ceil_char_boundary(log.len() - bytes.min(FAILURE_BYTES))..]
-}
-
 pub(crate) async fn run(
     app: &App,
     proposal: &Proposal,
@@ -574,7 +586,6 @@ pub(crate) async fn run(
     proposal.validate()?;
     ensure!(!*shutdown.borrow(), STOPPED);
     ensure!(head(&proposal.path).await? == proposal.head, MOVED);
-    let _harness = app.harness.try_read().map_err(|_| anyhow::anyhow!(BUSY))?;
     let mut lease = Lease {
         app,
         proposal,
@@ -584,7 +595,13 @@ pub(crate) async fn run(
     };
     let plan = checks::plan(&proposal.verify, &proposal.named_checks)?;
     let mut steps = Steps::new(proposal, &plan);
-    let machine = lease.reserve().await?;
+    use crate::environments::boxes::exclusion;
+    let mut stop = lease.shutdown.clone();
+    let machine = tokio::select! {
+        biased;
+        _ = stop.changed() => bail!(STOPPED),
+        machine = exclusion::brief(|| lease.reserve()) => machine?,
+    };
     app.changed();
     // No clock: a project's checks can take hours. Cancelling the turn, a
     // change of access and the end of the server all stop it (`guarded`).
@@ -612,6 +629,21 @@ mod tests {
     use super::*;
     use crate::runner::{git, process};
     use serde_json::json;
+
+    #[test]
+    fn setup_reports_the_cause_when_the_runner_returns_no_result() {
+        let mut steps = Steps {
+            pending: ["Verification".into()].into(),
+            details: Vec::new(),
+            phase: None,
+        };
+        assert!(!steps.outcome(Err(anyhow::anyhow!(
+            "Missing example runner receipt"
+        ))));
+        let summary = steps.summary();
+        assert!(summary.contains("Verification blocked"));
+        assert!(summary.contains("Missing example runner receipt"));
+    }
 
     #[tokio::test]
     async fn moving_to_another_commit_with_the_same_tree_stales_proof() -> Result<()> {
@@ -656,31 +688,19 @@ mod tests {
         };
         assert_eq!(
             observed(0, "observed response", json!([])).unwrap(),
-            (0, false, "observed response".into())
+            (0, false)
         );
         assert_eq!(
             observed(1, "assertion failed", json!([])).unwrap(),
-            (1, false, "assertion failed".into())
+            (1, false)
         );
         assert!(observed(127, "missing tool", json!([])).is_err());
-        assert_eq!(observed(0, "", json!([])).unwrap(), (0, true, String::new()));
-        assert_eq!(observed(1, "", json!([])).unwrap(), (1, true, String::new()));
+        assert_eq!(observed(0, "", json!([])).unwrap(), (0, true));
+        assert_eq!(observed(1, "", json!([])).unwrap(), (1, true));
         assert_eq!(
             observed(0, "", json!([["unrelated.html", "YQ=="]])).unwrap(),
-            (0, true, String::new())
+            (0, true)
         );
         assert!(observed(0, &"x".repeat(100_001), json!([])).is_err());
-    }
-
-    #[test]
-    fn setup_failure_tail_caps_lines_and_bytes() {
-        let log: String = (0..45).map(|line| format!("example {line}\r\n")).collect();
-        let tail = failure_tail(&log);
-        assert_eq!(tail.lines().count(), 40);
-        assert!(tail.starts_with("example 5\r\n") && tail.ends_with("example 44\r\n"));
-        let log = format!("{}\nexample", "界".repeat(2000));
-        let tail = failure_tail(&log);
-        assert!((FAILURE_BYTES - 2..=FAILURE_BYTES).contains(&tail.len()));
-        assert!(tail.ends_with("\nexample"));
     }
 }

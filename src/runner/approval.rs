@@ -101,18 +101,25 @@ pub(super) async fn ask<'a>(
     let fields = fields(harness, what, why);
     let command = fields[0].command.clone();
     let inbox = job.inbox.as_ref();
-    if let (Some(command), Some(inbox)) = (&command, inbox)
-        && commands::always_allowed(&inbox.app.db, inbox.run, command).await?
+    let standing = match (&command, inbox) {
+        (Some(command), Some(inbox)) => {
+            commands::always_allowed(&inbox.app.db, inbox.run, command).await?
+        }
+        _ => false,
+    };
+    if let Some(allowed) = commands::allowed_later(job, what)
+        .await?
+        .or(standing.then_some(true))
     {
         let allow = held::Answer {
-            choices: vec![0],
+            choices: vec![usize::from(!allowed)],
             text: String::new(),
         };
         return Ok(Some(Box::pin(std::future::ready(Ok(
             held::Reply::standing(vec![allow]),
         )))));
     }
-    let Some(pending) = held::open(job, session, request, fields).await? else {
+    let Some(pending) = held::open(job, session, request, fields, what).await? else {
         return Ok(None);
     };
     Ok(Some(Box::pin(async move {

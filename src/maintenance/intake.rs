@@ -19,18 +19,9 @@ pub(super) async fn scan(
     expected: Option<Expected<'_>>,
 ) -> Api<Scan> {
     let _slot = READS
-        .try_acquire()
-        .map_err(|_| conflict("Two projects are syncing. Try again shortly."))?;
-    read(app, project, repository, revision, expected).await
-}
-
-async fn read(
-    app: &App,
-    project: Uuid,
-    repository: &str,
-    revision: i64,
-    expected: Option<Expected<'_>>,
-) -> Api<Scan> {
+        .acquire()
+        .await
+        .map_err(|_| conflict("Could not confirm the GitHub repository."))?;
     let repo = Repository {
         db: &app.db,
         project,
@@ -238,10 +229,7 @@ pub(crate) async fn recheck(app: &App, run: Uuid) -> Result<Option<Verified>> {
         );
         Some(verified)
     } else {
-        // Several maintenance turns can run at once. A turn waits for a read
-        // slot here instead of failing; an operator's sync still fails fast.
-        let _slot = READS.acquire().await?;
-        let scan = read(
+        let scan = scan(
             app,
             p.project_id,
             &p.repository,
@@ -275,4 +263,34 @@ pub(crate) async fn recheck(app: &App, run: Uuid) -> Result<Option<Verified>> {
         .context("This event expired or its authorization changed. Check the latest items.")?;
     }
     Ok(verified)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+    };
+
+    #[tokio::test]
+    async fn scan_waits_when_both_slots_are_busy() {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new().host("server.example"));
+        db.close().await;
+        let app = crate::test_db::app(db);
+        let first = READS.acquire().await.unwrap();
+        let second = READS.acquire().await.unwrap();
+        let mut queued = std::pin::pin!(scan(&app, Uuid::nil(), "example/repo", 1, None));
+        assert!(
+            queued
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(first);
+        let scan = queued.await.unwrap();
+        assert!(scan.alerts.is_none() && scan.pulls.is_none());
+        drop(second);
+    }
 }

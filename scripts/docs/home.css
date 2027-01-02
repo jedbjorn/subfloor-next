@@ -93,6 +93,8 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 .meta .busy, .meta.live .when { display: none }
 .meta.live .busy { display: inline-flex; color: var(--dim) }
 .meta .sf-working { width: 16px; height: 16px }
+.lookup { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; margin: 2px 2px 0; font-size: 12px; color: var(--dim) }
+.lookup .st { width: 14px; height: 14px }
 .prompt { align-self: flex-end; max-width: 92%; padding: 9px 13px; color: var(--ink); background: var(--blue-wash); border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 13px 13px 4px 13px }
 /* the reply before and after the tap share one place, so the chat keeps its height */
 .swapbox { display: grid; justify-items: start; align-items: start; width: 100% }
@@ -109,7 +111,12 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 .rec .rt { margin-top: 5px }
 .files { font-size: 12px; color: var(--dim) }
 .rec > .files { margin-top: 3px }
+.node .files { margin-top: 4px }
 .reason { color: var(--text) }
+.decision-receipt { display: grid; gap: 6px; width: 100% }
+.decision-receipt .receipt-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim) }
+.decision-receipt .receipt-head .st { width: 13px; height: 13px }
+.decision-receipt .receipt-body { font-size: 13px; color: var(--text) }
 .rec > .reason { margin-top: 6px }
 /* cited: the card the agent followed, lit the way a record opened from a link is */
 .scene[data-state="3"] .d12, .scene[data-state="4"] .d12 { border-color: var(--blue); box-shadow: var(--lit), 0 0 0 3px var(--selection) }
@@ -288,7 +295,7 @@ footer nav a:hover { color: var(--ink) }
   .sf-working .l1 { animation-delay: .4s }
   .sf-correct { animation: sf-correct .95s both; transform-origin: 50% 100% }
   /* the scene: a turn rises into place; the accepted decision lands in the project a little off and squares up */
-  .scene .meta, .scene .prompt, .scene .reply, .cap .left { transition: opacity .4s var(--ease-out), transform .4s var(--ease-out) }
+  .scene .meta, .scene .prompt, .scene .reply, .scene .lookup, .cap .left { transition: opacity .4s var(--ease-out), transform .4s var(--ease-out) }
   .scene .is-off { transform: translateY(6px); transition: none }
   .rec { transition: border-color .3s var(--ease-out), box-shadow .3s var(--ease-out), background-color .3s var(--ease-out) }
   .btn.accept { transition: transform .18s var(--ease-settle), box-shadow .18s var(--ease-out), border-color .18s var(--ease-out) }
@@ -327,7 +334,7 @@ footer nav a:hover { color: var(--ink) }
   .after { margin: 0 }
   .scene { grid-template-columns: minmax(0, 1fr); gap: 22px }
   /* stacked, the scene is read top to bottom, at rest */
-  #scene-play, #scene-ask { display: none }
+  #scene-play, #scene-said { display: none }
   .vs, .jev { grid-template-columns: minmax(0, 1fr); gap: 36px }
   .stance { grid-template-columns: 1fr 1fr; border-top: 0 }
   .stance li, .stance li + li { padding: 22px 24px 26px 0; border-left: 0; border-top: 1px solid var(--line) }

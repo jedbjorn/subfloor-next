@@ -26,7 +26,7 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 - **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. Everyone uses OpenCode with their own provider keys.
 - **A vault for keys.** API keys are sealed on the server, global or per project, with one place to rotate them. OpenCode gets a per-run stand-in token, never the key.
 - **Access through your tailnet.** No public login. Tailscale tags decide which devices are owners, servers and work machines, and every machine Subfloor links is on your tailnet.
-- **Test machines.** Dev machines and disposable test boxes, taken for a run and checked for a clean release afterwards.
+- **Test boxes.** Dev boxes and disposable test boxes, taken for a run and checked for a clean release afterwards.
 - **Your choice of client.** The tray app on Linux or [a Mac](desktop/README.md#mac), a browser or the CLI. Closing a client leaves the work running.
 
 ## Requirements

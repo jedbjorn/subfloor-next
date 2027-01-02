@@ -170,11 +170,7 @@ pub(crate) fn alias(address: &str) -> String {
 
 fn body(state: &Path, e: &Entry) -> Result<String> {
     let alias = alias(e.address);
-    let install = if e.platform == "linux" {
-        " install"
-    } else {
-        ""
-    };
+    let install = " install";
     // A display name that would not parse, or that repeats the address, is
     // left out: the machine then goes by its handle.
     let label = if config::label(e.name) && !e.name.eq_ignore_ascii_case(e.address) {

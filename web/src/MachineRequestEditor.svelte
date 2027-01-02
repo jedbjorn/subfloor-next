@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { untrack } from 'svelte'
   import MachineWork from './MachineWork.svelte'
   import MachineFit from './MachineFit.svelte'
@@ -17,7 +18,7 @@
   const revision = inventory?.request_revision ?? request!.revision
   const changing = request?.status === 'pending'
   const title = current.action === 'cancel' ? 'Cancel request' : current.action === 'offer' ? 'Offer machine'
-    : current.action === 'block' ? 'Needs setup' : changing ? 'Change request' : 'Request a dev machine'
+    : current.action === 'block' ? 'Needs setup' : changing ? 'Change request' : 'Request a dev box'
   let kind = $state<MachineRequest['kind']>(request?.kind ?? 'vm')
   let platform = $state<Registration['platform']>(request?.platform ?? 'linux')
   let selected = $state(request?.packs.slice() ?? [])
@@ -61,7 +62,7 @@
 <Dialog {title} close={() => { if (!busy) close() }}>
   <form class="fields" onsubmit={submit}>
     {#if current.action === 'request'}
-      <p class="dim small">Use Shared test boxes for tests. This request lists a separate dev target for the server owner to review. It starts no model turn.</p>
+      <p class="dim small">Ask the server owner for a separate dev target. <HelpLink page="admin" section="request-a-dev-machine" label="When to request a dev box"/></p>
       <p><strong>{ws.project!.name}</strong> · {request
         ? changing ? 'Replaces the pending request.' : 'Replaces the request and its answer.'
         : 'Your active target stays the same.'}</p>

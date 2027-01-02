@@ -70,11 +70,12 @@ pub(super) fn parse(input: &str) -> Result<(i32, Option<bool>)> {
         other => (other, None),
     };
     let selector = match words {
-        [value] if drive.is_none() => return Ok((number(&body)?, None)),
-        ["sprint" | "sprint.", "feature", value, "go"] => value.strip_suffix('.').unwrap_or(value),
+        [_] if drive.is_none() => return Ok((number(line)?, None)),
+        ["sprint" | "sprint.", "feature", value, "go"] => value,
         ["/sprint", value] | ["/sprint", value, "go"] => value,
         _ => bail!("Use a feature number or an instruction like 'sprint. feature 42. go'."),
     };
+    let selector = selector.strip_suffix('.').unwrap_or(selector);
     Ok((number(selector)?, drive))
 }
 
@@ -86,10 +87,13 @@ mod tests {
     fn only_a_number_or_complete_instruction() {
         for input in [
             "42",
+            "42.",
+            "42!",
             "#42",
             "sprint. feature 42. go",
             "Sprint feature #42 go!",
             "/sprint #42 go",
+            "/sprint 42. go",
         ] {
             assert_eq!(parse(input).unwrap(), (42, None));
         }
@@ -109,7 +113,6 @@ mod tests {
             "#01",
             "5.0",
             "9999999999999",
-            "42!",
             "sprint feature 42",
             "sprint feature #42 go?",
             "sprint feature 1. go\nthen deploy",

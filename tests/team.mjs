@@ -172,6 +172,26 @@ export async function team(page, url, { project, first, second, phase, a, b, c }
   const settings = url + '/?tab=settings&project=' + project
   const notice = 'DEV 2 finishes its work, then closes. Chats stay.'
   await page.setViewportSize({ width: 1440, height: 900 })
+  const created = await page.request.post(url + '/api/projects/' + project + '/features',
+    { data: { title: 'Example card', status: 'next' } })
+  assert(created.ok())
+  await page.goto(chat(second))
+  await page.locator('.chatbar .code').getByText('DEV 2', { exact: true }).waitFor()
+  const start = async () => {
+    await button('Roadmap').click()
+    await page.getByRole('button', { name: /^Feature #\d+ · Example card$/ }).click()
+    await button('Chat with DEV').click()
+    await page.waitForURL(u => u.searchParams.get('draft') === 'DEV' && u.searchParams.get('lane') === '2')
+  }
+  await start()
+  await button('Use this model').click()
+  await box.fill('Example draft for DEV 2')
+  assert.equal(await box.inputValue(), 'Example draft for DEV 2')
+  await page.goBack()
+  await button('Chat with DEV').waitFor()
+  await button('Chat with DEV').click()
+  await page.waitForURL(u => u.searchParams.get('draft') === 'DEV' && u.searchParams.get('lane') === '2')
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === 'Example draft for DEV 2')
   await page.goto(settings)
   await theme('Light')
 

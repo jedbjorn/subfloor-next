@@ -29,7 +29,6 @@
   /* Meta: timestamps, placeholders. 4.5:1 or better on every resting surface, --raised included. */
   --faint: #888896;
   /* Blue: the hero. Fills take --blue with --on-blue text; blue text takes --blue-text. */
-  --blue-hi: #a9cdff;
   --blue: #6ea8fe;
   --blue-lo: #3470dc;
   --on-blue: #0c1730;
@@ -37,15 +36,11 @@
   --blue-text: #8ab9ff;
   /* Sunset: the light under the floor. Live work, progress, the datum, NEXT. Never a status. */
   --sunset: #f47b37;
-  --sunset-lo: #c8541a;
-  --sunset-wash: rgba(244, 123, 55, 0.13);
-  --sunset-text: #f58a4d;
   /* Status colours are for glyphs and signs. */
   --settled: #7c7c8a;
   --purple-text: #c3a6ff;
   --indigo: #9287ff;
   --ok: #62d19b;
-  --ok-wash: rgba(98, 209, 155, 0.12);
   --amber: #f5d04e;
   --amber-fill: #f5d04e;
   --on-amber: #2b2000;
@@ -159,11 +154,9 @@ h1 { font-size: 22px; letter-spacing: -.018em; line-height: 1.2 }
 h2 { font-size: 18px; letter-spacing: -.01em; line-height: 1.3 }
 h3 { font-size: 15px; letter-spacing: -.01em; line-height: 1.35; font-weight: 600 }
 small, .small { font-size: 12px }
-.t-display { font-size: 64px; line-height: 1.02; letter-spacing: -.032em; font-weight: 640 }
 .t-h1 { font-size: 40px; line-height: 1.08; letter-spacing: -.026em; font-weight: 640 }
 .t-h2 { font-size: 26px; line-height: 1.2; letter-spacing: -.018em; font-weight: 620 }
 .t-h3 { font-size: 18px; line-height: 1.3; letter-spacing: -.01em; font-weight: 620 }
-.t-body { font-size: 15px; line-height: 1.55; font-weight: 420 }
 .t-small { font-size: 13px; line-height: 1.45; font-weight: 420 }
 /* The spaced uppercase label: nav, section headings, column heads. */
 .eyebrow {
@@ -461,21 +454,16 @@ input.control { height: var(--field-height) }
   --soft: #39445a;
   --dim: #596074;
   --faint: #62687b;
-  --blue-hi: #6ea2f6;
   --blue: #1f5fc4;
   --blue-lo: #174a9c;
   --on-blue: #ffffff;
   --blue-wash: rgba(31, 95, 196, 0.09);
   --blue-text: #1f5fc4;
   --sunset: #d9591b;
-  --sunset-lo: #b3440f;
-  --sunset-wash: rgba(217, 89, 27, 0.10);
-  --sunset-text: #b3440f;
   --settled: #7d8497;
   --purple-text: #7740aa;
   --indigo: #5140bc;
   --ok: #157347;
-  --ok-wash: rgba(21, 115, 71, 0.10);
   /* Amber as text or a line glyph has to be dark on white. The sign stays yellow and takes a rim. */
   --amber: #7a5200;
   --amber-fill: #ffcb3d;

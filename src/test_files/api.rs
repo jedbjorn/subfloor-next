@@ -38,13 +38,20 @@ struct Named {
     replace: bool,
 }
 
+#[derive(Deserialize)]
+struct Listing {
+    #[serde(default)]
+    without_digest: bool,
+}
+
 async fn list(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
+    Query(query): Query<Listing>,
 ) -> Api {
     access(&app, id, &login, false).await?;
-    Ok(Json(listing(&app, id).await?))
+    Ok(Json(listing(&app, id, !query.without_digest).await?))
 }
 
 /// The body is the file, as large as it is.

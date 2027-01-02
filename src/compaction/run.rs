@@ -31,8 +31,8 @@ const READY_WHERE: &str = "r.resumable AND c.role<>'OPS' AND r.provider IN ('cla
 /// harness compacting, and, when [`IDLE_AUTO`], the idle compaction of a
 /// large quiet chat inside its cache life, once a `minute`. Called by the
 /// scheduler loop.
-pub(crate) async fn sweep(app: &App, minute: bool) -> sqlx::Result<bool> {
-    let backstop = sqlx::query(&format!(
+pub(crate) async fn sweep(app: &App, minute: bool) -> sqlx::Result<()> {
+    let backstop = sqlx::query_scalar(&format!(
         "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before)
          SELECT c.id,'automatic',r.provider,r.model,r.id,x.context_tokens {READY} {LATEST}
          WHERE {READY_WHERE}
@@ -41,33 +41,35 @@ pub(crate) async fn sweep(app: &App, minute: bool) -> sqlx::Result<bool> {
                WHERE k.conversation_id=c.id AND k.status='done'),'-infinity')
            AND NOT EXISTS(SELECT FROM chat_compactions k WHERE k.conversation_id=c.id
                AND k.run_id=r.id AND k.cause='automatic')
-         ON CONFLICT DO NOTHING"
+         ON CONFLICT DO NOTHING RETURNING conversation_id"
     ))
     .bind(TRIGGER)
-    .execute(&app.db)
-    .await?
-    .rows_affected();
-    let idle = if IDLE_AUTO && minute {
-        sqlx::query(&format!(
+    .fetch_all(&app.db)
+    .await?;
+    for chat in backstop {
+        app.changed_in(What::of(chat).on(About::Queue));
+    }
+    if IDLE_AUTO && minute {
+        let idle = sqlx::query_scalar(&format!(
             "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before,activity_at)
              SELECT c.id,'idle',r.provider,r.model,r.id,x.context_tokens,x.model_activity_at {READY} {LATEST}
              WHERE {READY_WHERE} AND r.provider IN ('claude','codex') AND x.context_tokens >= $1
                AND x.model_activity_at <= now() - make_interval(mins => CASE r.provider WHEN 'claude' THEN $2 ELSE $3 END)
                AND x.model_activity_at > now() - make_interval(mins => CASE r.provider WHEN 'claude' THEN $4 ELSE $5 END)
-             ON CONFLICT DO NOTHING"
+             ON CONFLICT DO NOTHING RETURNING conversation_id"
         ))
         .bind(LARGE)
         .bind(idle_minutes("claude").unwrap_or_default() as i32)
         .bind(idle_minutes("codex").unwrap_or_default() as i32)
         .bind(cache_minutes("claude").unwrap_or_default() as i32)
         .bind(cache_minutes("codex").unwrap_or_default() as i32)
-        .execute(&app.db)
-        .await?
-        .rows_affected()
-    } else {
-        0
-    };
-    Ok(backstop + idle > 0)
+        .fetch_all(&app.db)
+        .await?;
+        for chat in idle {
+            app.changed_in(What::of(chat).on(About::Queue));
+        }
+    }
+    Ok(())
 }
 
 /// Why the operator's Compact was refused, in a few words.
@@ -219,9 +221,8 @@ async fn notify(app: &App, id: Uuid) {
         .bind(id)
         .fetch_optional(&app.db)
         .await;
-    match chat {
-        Ok(Some(chat)) => app.changed_in(What::of(chat).on(About::Queue)),
-        _ => app.changed(),
+    if let Ok(Some(chat)) = chat {
+        app.changed_in(What::of(chat).on(About::Queue));
     }
 }
 

@@ -13,7 +13,9 @@ use crate::{
     Api, App,
     api::{access, text},
     auth::{LOCAL, Operator},
-    bad, conflict, denied, runner,
+    bad,
+    changes::{About, What},
+    conflict, denied, runner,
 };
 use axum::{
     Json, Router,
@@ -27,7 +29,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub const HERE: Uuid = Uuid::from_u128(1);
-const SHARED_BOX: &str = "Test boxes are shared. Borrow one instead of attaching it to a project.";
+const SHARED_BOX: &str = "Test boxes are shared. Use sc ops setup TARGET to set up saved checks, or run_on_machine for a temporary checkout.";
 type Tx<'a> = Transaction<'a, Postgres>;
 type Actor = Extension<Operator>;
 
@@ -203,7 +205,7 @@ async fn prepare_dev(
     .bind(machine)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(|| conflict("Choose a current shared test machine for dev checks."))?;
+    .ok_or_else(|| conflict("Choose a current shared test box for saved checks."))?;
     if !runner::boxes::status().await.is_ok_and(|status| {
         candidate
             .dev
@@ -330,7 +332,7 @@ async fn set_pause(
     let revision = pause(&mut tx, id, &edit).await?;
     tx.commit().await?;
     if revision != edit.pause_revision {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
     }
     Ok(Json(json!({"ok":true})))
 }
@@ -403,7 +405,7 @@ async fn edit_machine(
     let mut tx = app.db.begin().await?;
     let (address, platform, pooled) = sqlx::query_as::<_, (String, String, bool)>(
         "SELECT address,platform,EXISTS(SELECT FROM pooled_machines WHERE id=$1)
-         FROM dev_machines WHERE id=$1 AND revision=$2 FOR UPDATE",
+         FROM dev_machines WHERE id=$1 AND revision=$2 AND forgotten_at IS NULL FOR UPDATE",
     )
     .bind(id)
     .bind(edit.revision)
@@ -444,10 +446,7 @@ async fn edit_machine(
                 "Wait for accepted work to finish before forgetting this machine.",
             ));
         }
-        sqlx::query("DELETE FROM dev_machines WHERE id=$1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        boxes::manage::forget_machine(&mut tx, id).await?;
     } else {
         let reg = edit
             .registration
@@ -480,7 +479,7 @@ async fn edit_machine(
         }
     }
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::about(About::Machines));
     Ok(Json(json!({"ok":true})))
 }
 
@@ -493,7 +492,9 @@ async fn list(
         "SELECT a.role='admin',(
              SELECT jsonb_agg((to_jsonb(m)-'runner')||jsonb_build_object('active',p.machine_id=m.id,
                 'has_runner',m.kind='local' OR m.runner<>'' OR coalesce(m.observation->'runner'='true'::jsonb,false), 'verify',e.verify, 'named_checks',e.named_checks, 'live_drive',e.live_drive, 'packs',e.packs,
-                'settings_revision',e.revision,'checked_at',m.checked_at,'pack_versions',e.pack_versions,
+                'settings_revision',e.revision,'setup_result',(SELECT result.setup_result FROM project_environments result
+                    WHERE result.project_id=e.project_id AND result.machine_id=e.machine_id
+                    AND result.setup_result->>'revision'=e.revision::text),'checked_at',m.checked_at,'pack_versions',e.pack_versions,
                 'revit_year',e.revit_year,'inventory',to_jsonb(i),
                 'paused',s.paused,'pause_note',s.pause_note)
                 ORDER BY p.machine_id=m.id DESC,m.kind<>'local',lower(m.name))
@@ -642,11 +643,12 @@ async fn change(
         }
     };
     tx.commit().await?;
-    app.changed();
+    app.changed_in(What::project(pid).on(About::Machines));
+    app.changed_in(What::project(pid).on(About::Settings));
     Ok(Json(json!({"id":machine})))
 }
 
-static PROBES: Semaphore = Semaphore::const_new(2);
+pub(crate) static PROBES: Semaphore = Semaphore::const_new(2);
 
 async fn check(
     State(app): State<App>,
@@ -669,9 +671,6 @@ async fn check_machine(
 }
 
 async fn probe(app: &App, id: Uuid, project: Option<(Uuid, &str)>) -> Api {
-    let _permit = PROBES
-        .try_acquire()
-        .map_err(|_| conflict("Two machine checks are running. Try again shortly."))?;
     let machine = sqlx::query_as::<_, runner::dev::Machine>(
         "SELECT m.* FROM dev_machines m WHERE m.id=$2 AND ($1::uuid IS NULL OR EXISTS(
             SELECT 1 FROM dev_environments e WHERE e.project_id=$1 AND e.machine_id=m.id))",
@@ -680,28 +679,56 @@ async fn probe(app: &App, id: Uuid, project: Option<(Uuid, &str)>) -> Api {
     .bind(id)
     .fetch_one(&app.db)
     .await?;
-    let observation = {
-        let check = machine.checking(&app.db).await.map_err(conflict)?;
-        if let Some((guest, target)) = check.as_ref().and_then(|c| c.guest()) {
-            // What did not start is what the look then finds.
-            let _ = boxes::power::wake(app, guest, &target).await?;
+    let current = || async {
+        if let Some((pid, login)) = project {
+            access(app, pid, login, true).await.map_err(|e| anyhow::Error::msg(e.1))?;
         }
-        machine.inspect(&app.cfg.state).await
+        anyhow::ensure!(sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM dev_machines WHERE id=$1 AND revision=$2
+               AND ($3::uuid IS NULL OR EXISTS(SELECT FROM dev_environments WHERE project_id=$3 AND machine_id=$1)))"
+        ).bind(id).bind(machine.revision).bind(project.map(|(pid, _)| pid)).fetch_one(&app.db).await?,
+            "The dev target changed.");
+        Ok(())
     };
+    let observation = machine.ready(app, boxes::exclusion::Work::Request, None,
+        project.map(|(pid, _)| pid), false, true, current)
+        .await.map_err(|e| conflict(&e.to_string()))?
+        .finish(app).await.map_err(|e| conflict(&e.to_string()))?;
     if let Some((pid, login)) = project {
         access(app, pid, login, true).await?;
-    }
-    // A check currently using the runner does not indicate tool drift.
-    if observation["busy"] == true {
-        return Ok(Json(json!({"checked_at":null,"observation":observation})));
     }
     let mut tx = app.db.begin().await?;
     let (result, refresh) = setup::save(&mut tx, &machine, &observation, None).await?;
     tx.commit().await?;
     if refresh {
-        app.changed();
+        app.changed_in(What::about(About::Machines));
     }
     // Add-on components follow the pin in the background after each Check.
     crate::components::ensure(app, machine, &observation);
     Ok(Json(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_third_probe_waits_for_a_slot() {
+        let Some(cluster) = crate::test_db::Cluster::start() else {
+            return;
+        };
+        let db = cluster.pool("postgres").await;
+        sqlx::migrate!().run(&db).await.unwrap();
+        let app = crate::test_db::app(db);
+        let first = PROBES.acquire().await.unwrap();
+        let _second = PROBES.acquire().await.unwrap();
+        let mut check = std::pin::pin!(probe(&app, HERE, None));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), &mut check)
+                .await
+                .is_err()
+        );
+        drop(first);
+        assert!(check.await.unwrap().0.get("observation").is_some());
+    }
 }

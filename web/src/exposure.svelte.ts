@@ -9,10 +9,11 @@ class Findings {
   runs = $derived(exposedRuns(this.items))
 
   async read(signal?: AbortSignal) {
-    const result = await api<{ findings: Exposure[]; unscanned_runs: string[] }>('/exposure', undefined, signal)
+    const result = await api<{ findings: Exposure[]; unscanned_runs: string[]; refresh_in?: number }>('/exposure?open=true', undefined, signal)
     if (signal?.aborted) return
     this.items = result.findings
     this.unscanned = new Set(result.unscanned_runs)
+    return result.refresh_in
   }
 
   /** Change a finding's status and return the server's view. */

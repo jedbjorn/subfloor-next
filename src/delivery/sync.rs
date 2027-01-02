@@ -15,6 +15,9 @@ pub(crate) struct Moved {
     /// The default branch it was merged with.
     base: String,
     tree: String,
+    /// Restore the approved tree before a GitHub repair, without a new round.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    repair: bool,
     #[serde(flatten)]
     synced: Synced,
 }
@@ -52,6 +55,7 @@ impl Moved {
         Self {
             base: base.to_owned(),
             tree,
+            repair: false,
             synced,
         }
     }
@@ -62,6 +66,15 @@ impl Moved {
 
     pub(super) fn tree(&self) -> &str {
         &self.tree
+    }
+
+    pub(super) fn before_repair(base: String, tree: String) -> Self {
+        Self {
+            base,
+            tree,
+            repair: true,
+            synced: Synced::default(),
+        }
     }
 }
 
@@ -240,8 +253,31 @@ impl Sprint<'_> {
         let moved = self.plan.sync.clone().context("Nothing to sync.")?;
         let attempt = self.plan.rounds.len();
         let last = self.plan.rounds.last().context("Nothing to sync.")?;
-        let before = (!self.restarted).then_some(last.tree.as_str());
-        let mut candidate = runner::sync(job, before, &moved.base, &moved.tree).await?;
+        let mut candidate = if moved.synced.answered {
+            runner::planned_checkout(job).await?
+        } else {
+            let before = crate::worktrees::before_sync(
+                self.app,
+                self.id,
+                job,
+                &last.tree,
+                &moved.base,
+                &moved.tree,
+                self.restarted,
+            )
+            .await?;
+            runner::sync(job, Some(&before), &moved.base, &moved.tree).await?
+        };
+        if moved.repair {
+            self.plan.sync = None;
+            return self
+                .save(
+                    "resuming",
+                    "DEV is ready to repair the GitHub checks.",
+                    None,
+                )
+                .await;
+        }
         candidate.answer = self.saved_candidate(attempt - 1).await?.answer;
         candidate.readings_saved = true;
         let conflicted = moved.synced.conflicted();
@@ -389,7 +425,7 @@ pub(crate) async fn follow(
         return Ok(Follow::Clean);
     };
     let Some(merge) = runner::merged_onto(repo, &round.base, &round.tree, base).await? else {
-        return Ok(Follow::Clean);
+        return Ok(Follow::Stuck);
     };
     let synced = Synced {
         conflicts: merge.conflicts,
@@ -406,8 +442,6 @@ pub(crate) async fn follow(
     Ok(
         if able && take_up(app, id, &round.tree, line, |plan| plan.follow_on(moved)).await? {
             Follow::Back
-        } else if apart {
-            Follow::Clean
         } else {
             Follow::Stuck
         },
@@ -429,13 +463,39 @@ pub(crate) async fn answered(app: &App, id: Uuid) -> Result<bool> {
         ..Synced::default()
     };
     let moved = Moved::new(&round.base, round.tree.clone(), synced);
-    take_up(app, id, &round.tree, ANSWERED, |plan| plan.follow_on(moved)).await
+    let mut tx = app.db.begin().await?;
+    let Some(Json(mut plan)) = sqlx::query_scalar::<_, Json<Plan>>(
+        "SELECT r.delivery FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND r.conducted AND r.status='running' AND NOT r.cancel_requested
+           AND NOT work_on_hold(r) AND r.delivery->>'stage'='merging' AND unread_answer(r.id)
+           AND NOT EXISTS(SELECT FROM pull_requests p LEFT JOIN merges x ON x.pull_request=p.id
+               WHERE p.run_id=r.id AND (p.state<>'open' OR x.id IS NOT NULL OR EXISTS(SELECT FROM merge_word(p) g WHERE g.pr_id=p.id)))
+         FOR UPDATE OF r FOR SHARE OF c,m",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .filter(|Json(plan)| {
+        plan.rounds
+            .last()
+            .is_some_and(|last| last.tree == round.tree)
+    }) else {
+        return Ok(false);
+    };
+    crate::standstill::close(&mut tx, id, &crate::standstill::MERGING).await?;
+    plan.follow_on(moved);
+    requeue(&mut tx, id, &plan, ANSWERED).await?;
+    card::take_back(&mut tx, id, &plan).await?;
+    tx.commit().await?;
+    app.changed_in(What::around(id));
+    crate::scheduler::wake();
+    Ok(true)
 }
 
 /// Queue approved work again with what `change` puts in its plan as the next
 /// step. Only where its approval of `tree` still stands, nothing is merged,
-/// the chat has not moved on, the dev settings are the ones REV approved and
-/// its worktree holds just that tree.
+/// the chat has not moved on, and the dev settings are the ones REV approved.
 pub(super) async fn take_up(
     app: &App,
     id: Uuid,
@@ -443,30 +503,28 @@ pub(super) async fn take_up(
     line: &str,
     change: impl FnOnce(&mut Plan),
 ) -> Result<bool> {
-    let open = format!("SELECT r.delivery,r.worktree {}", ci::OPEN);
-    let found = sqlx::query_as::<_, (Json<Plan>, String)>(&open)
+    let open = format!("SELECT r.delivery {}", ci::OPEN);
+    if sqlx::query_scalar::<_, Json<Plan>>(&open)
         .bind(id)
         .fetch_optional(&app.db)
-        .await?;
-    let Some((_, worktree)) = found else {
-        return Ok(false);
-    };
-    crate::worktrees::open_for(app, id).await?;
-    if !runner::worktree_is(Path::new(&worktree), tree).await {
+        .await?
+        .is_none()
+    {
         return Ok(false);
     }
+    crate::worktrees::open_for(app, id).await?;
     let mut tx = app.db.begin().await?;
-    let still = sqlx::query_as::<_, (Json<Plan>, String)>(&format!(
-        "{open} FOR UPDATE OF r,q FOR SHARE OF c,m"
-    ))
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((Json(mut plan), _)) =
-        still.filter(|(plan, ..)| plan.rounds.last().is_some_and(|r| r.tree == tree))
+    let still =
+        sqlx::query_scalar::<_, Json<Plan>>(&format!("{open} FOR UPDATE OF r,q FOR SHARE OF c,m"))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(Json(mut plan)) =
+        still.filter(|plan| plan.rounds.last().is_some_and(|r| r.tree == tree))
     else {
         return Ok(false);
     };
+    crate::standstill::close(&mut tx, id, &crate::standstill::MERGING).await?;
     change(&mut plan);
     requeue(&mut tx, id, &plan, line).await?;
     card::take_back(&mut tx, id, &plan).await?;

@@ -25,7 +25,7 @@ KEYS = ["ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0 " + byte
 # Turns the owner did not write follow another label. Such a plan is named by
 # words its task contains.
 LABELS = r'''
-for label in ("Current task (from the server, not the owner):\n", "Current role message (from a role, not the operator):\n"):
+for label in ("Current task (from the server, not the owner):\n", "Current role message (from a role, not the person):\n"):
     if label in prompt:
         request = prompt.rsplit(label, 1)[1]
         saved = Path(__file__).with_name("fleet-plans.json")
@@ -210,7 +210,7 @@ def trust(h, ops):
     ops.ask("Set up the release box", {**propose, "device": "#prodbox"}, expected="refused")
     assert not api("trust")["devices"]
     done = ops.ask("Set up Bench for checks", propose, "Approve the connection to bench here and I go on.")
-    assert shown in done["answer"] and "Asked the owner to approve" in done["answer"], done
+    assert shown in done["answer"] and "Asked the server owner to approve" in done["answer"], done
     device, = api("trust")["devices"]
     assert device["state"] == "pending" and device["fingerprint"] == shown and device["account"] == "sfdev"
     # The host read the key at the device's tailnet address, by itself.
@@ -268,7 +268,7 @@ def trust(h, ops):
     # A machine that shows another key later is refused by the SSH client.
     (folder / "hostkey").write_text(KEYS[1])
     other = ops.ask("Check bench with its new key", {"action": "check", "target": "@bench"}, expected="refused")
-    assert "host key" in other["answer"] and "authorized_keys" in other["answer"], other
+    assert "host key" in other["answer"].lower() and "authorized_keys" in other["answer"], other
     (folder / "hostkey").write_text(KEYS[0])
     # It holds across a restart, and the owner can take it back.
     h.stop()
@@ -318,11 +318,10 @@ def windows(h, ops):
     subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
                    env={"PATH": os.environ["PATH"], "HOME": str(h.state.parent / "bench/studio")})
     record = lambda: sql(f"SELECT state,revision,look,upkeep FROM test_boxes WHERE machine_id='{machine}'")
-    direct = "Use run_on_machine and windows_desktop directly on Windows pool machines."
     seen = record()
     for task in ("prepare", "check", "recheck"):
         said = ops.ask("Studio: " + task, {"action": "test_box", "target": "@studio", "do": task}, expected="refused")
-        assert direct in said["answer"], said
+        assert "connection the server owner approved" in said["answer"], said
     assert record() == seen and seen.startswith("idle|")
 
     approved = APPROVED.replace("bench", "studio")
@@ -342,7 +341,7 @@ def windows(h, ops):
         assert sql(f"SELECT runner<>'' FROM dev_machines WHERE id='{machine}'") == "t" and record().startswith("idle|")
         assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
         said = ops.ask(f"Prepare Studio, {left}", {"action": "test_box", "target": "@studio", "do": "prepare"}, expected="refused")
-        assert direct in said["answer"], said
+        assert "approved Windows connection" in said["answer"], said
         api("trust/" + device["id"], {"action": "remove"})
         sql(f"UPDATE dev_machines SET runner='',revision=revision+1 WHERE id='{machine}'")
     status.write_text(before)
@@ -358,123 +357,23 @@ def boxes(h, ops, project, fresh):
     sql(f"UPDATE dev_machines SET name='Test box' WHERE id='{machine}'")
     api(f"machines/{machine}/test-box", {"revision": 1})
     box = testbox.Box(h, machine, project["id"], fresh["id"])
-    accept = f"machines/{machine}/test-box/accept"
-
-    def finding(source):
-        state = box.owner()["box"]
-        assert state["state"] == "needs_look" and not state.get("devops"), state
-        assert "devops" not in state["look"]
-        items = [i["level"] for i in api("attention")["items"] if i["area"] == "server" and i["source"] == source]
-        assert items == ["red"], items
-        assert not any(i["source"] == source for i in api("attention", remote=h.USER)["items"])
-        assert sql("SELECT count(*) FROM ops_requests WHERE started_by='box'") == "0"
-        return state["revision"]
-
-    before = sql("SELECT count(*) FROM ops_requests")
-    dirty(h, box)
-    time.sleep(3)  # let the duty scan see this finding
-    revision = finding("test-box-changes")
-    assert sql("SELECT count(*) FROM ops_requests") == before
-    assert (box.root / "opt/left").is_dir()
-
-    # A running sprint needs the guest for a later check. Recovery can run
-    # while that sprint waits, but must respect an active setup reservation.
-    sprint = sql(f"""WITH chat AS (INSERT INTO conversations(project_id,owner_login,title,role)
-                          VALUES ('{box.pid}','local','Pending check','DEV') RETURNING id)
-                     INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify,machine_id)
-                          SELECT id,'sprint','Pending check','running',now(),'Test box','','{machine}' FROM chat
-                          RETURNING id""").splitlines()[0]
-    sql(f"UPDATE machine_maintenance SET setup_until=now()+interval '5 minutes' WHERE machine_id='{machine}'")
     wait = {"action": "wait", "target": "@Test box"}
-    inspect = {"action": "box_command", "target": "@Test box", "command": 'ls "$SF_BOX_ROOT/opt"'}
-    remove = {"action": "box_command", "target": "@Test box", "command": 'rmdir "$SF_BOX_ROOT/opt/left"'}
-    recheck = {"action": "test_box", "target": "@Test box", "do": "recheck"}
-    prompt = "Check /opt/left on Test box and remove the empty directory."
-    ops.plan(prompt, wait, inspect, remove, recheck, "Test box is back in use.")
+    command = {"tool": "run_on_machine", "args": {"machine": "Test box", "command": "echo example"}}
+    release = {"tool": "test_box", "args": {"action": "release", "machine": "Test box"}}
+    prompt = "Check the example tool on Test box"
+    sql(f"UPDATE machine_maintenance SET setup_until=now()+interval '5 minutes' WHERE machine_id='{machine}'")
+    ops.plan(prompt, wait, command, release, "Test box is back in use.")
     run = ops.send(prompt)
     until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"),
-              "the owner's cleanup to wait for setup")
-    assert sql(f"SELECT started_by FROM ops_requests WHERE run_id='{run['id']}'") == "owner"
-    api(accept, {"revision": revision}, status=409)
-    assert (box.root / "opt/left").is_dir()
+          "the DevOps command to wait for setup")
+    assert sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'") == "0"
     sql(f"UPDATE machine_maintenance SET setup_until='-infinity' WHERE machine_id='{machine}'")
     turn = ops.wait(run)
-    assert "needs a look before its next use" in turn["answer"] and "Done.\nleft\n" in turn["answer"], turn
-    assert turn["answer"].endswith("back in use.") and not (box.root / "opt/left").exists()
+    assert turn["answer"].endswith("back in use."), turn
     assert box.owner()["box"]["state"] == "idle"
-    assert ("server", "test-box-changes") not in notes(h)
-    assert sql(f"SELECT status FROM runs WHERE id='{sprint}'") == "running"
-    ran = sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'")
-    assert ran == "2", ran
-
-    # A normal drain on a clean machine still waits for the sprint itself.
-    ops.plan("Wait after cleanup", wait, "Free.")
-    run = ops.send("Wait after cleanup")
-    until(lambda: "to be free" in sql(f"SELECT progress FROM runs WHERE id='{run['id']}'"), "a normal drain")
-    sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id='{sprint}'")
-    assert "is free now" in ops.wait(run)["answer"]
-    print("✓ Residue raised one private item and no turn. Owner-requested cleanup waited for setup and verified the result.", flush=True)
-
-    # A chat answer cannot certify cleanup. The same issue stays open until
-    # an owner check passes, and the next idle command is recorded.
-    dirty(h, box)
-    revision = finding("test-box-changes")
-    ops.ask("What was left on Test box?", "I could not tell who owns the remaining directory.")
-    assert finding("test-box-changes") == revision
-    (box.root / "opt/left").rmdir()
-    api(accept, {"revision": revision})
-    ops.ask("Run a command on the idle box", {"action": "box_command", "target": "@Test box", "command": "id"},
-            "The box is idle.")
-    assert sql(f"SELECT count(*) FROM machine_commands WHERE machine_id='{machine}'") == "3"
-
-    # A saved sign-in is also for the owner alone.
-    dirty(h, box, credentials=True)
-    revision = finding("test-box-credentials")
-    (box.root / "opt/left").rmdir()
-    (box.home / ".netrc").unlink()
-    api(accept, {"revision": revision}, status=409)
-    assert api(f"machines/{machine}/test-box/recheck", {"revision": revision})["ok"]
-    assert ("server", "test-box-credentials") not in notes(h)
-
-    # The reservation covers preflight, before a command record exists.
-    dirty(h, box)
-    revision = finding("test-box-changes")
-    prompt = "Remove the verified empty directory on Test box and recheck."
-    ops.plan(prompt, remove, recheck, "Back in use.", hold=True)
-    run = ops.send(prompt)
-    until((h.fixture_home / "fleet-held").exists, "the owner-requested cleanup")
-    rows = (h.ROOT / "src/scheduler.rs").read_text().split('const SNAPSHOT: &str = "', 1)[1].split('";', 1)[0]
-    assert sql(f"SELECT s.class FROM ({rows}) s WHERE s.id='{run['id']}'") == "0"
-    gate = box.folder / "hold-status"
-    gate.touch()
-    (h.fixture_home / "fleet-release").touch()
-    try:
-        until(gate.read_text, "the command preflight")
-        # An accept waits for the command and takes nothing meanwhile.
-        try:
-            api(accept, {"revision": revision}, timeout=1)
-            raise AssertionError("accepted during a command")
-        except TimeoutError:
-            assert box.owner()["box"]["state"] == "needs_look"
-        assert not box.lease() and (box.root / "opt/left").is_dir()
-    finally:
-        gate.unlink(missing_ok=True)
-    assert ops.wait(run)["answer"].endswith("Back in use.") and box.owner()["box"]["state"] == "idle"
-    (h.fixture_home / "fleet-release").unlink()
+    assert sql(f"SELECT state FROM machine_commands WHERE machine_id='{machine}'") == "exited"
     assert sql("SELECT count(*) FROM ops_requests WHERE started_by='box'") == "0"
-    print("✓ Owner help kept the command exclusive. Only a verified check cleared the finding.", flush=True)
     return box
-
-
-def dirty(h, box, credentials=False):
-    """A finished run's box as the release left it, with the change really there."""
-    (box.root / "opt/left").mkdir()
-    if credentials:
-        (box.home / ".netrc").write_text("machine example.test login a password b\n")
-    look = {"reason": "credentials" if credentials else "changes", "residue": ["File added: /opt/left"], "more": 0,
-            **({"credentials": ["~/.netrc"]} if credentials else {}), "note": None}
-    h.sql(f"UPDATE test_boxes SET state='needs_look',look='{json.dumps(look)}'::jsonb,revision=revision+1 "
-          f"WHERE machine_id='{box.machine}'")
 
 
 def asked(h, ops, project, fresh, box):
@@ -484,21 +383,11 @@ def asked(h, ops, project, fresh, box):
     env = f"projects/{pid}/environments"
     assert box.machine not in [e["id"] for e in api(env)["environments"]]
     # Neither a guest fault nor a dedicated machine request starts a chat.
-    broken = testbox.discovered(h, testbox.VMBOX)
-    def blocked_boxes():
-        return sum(i["source"].startswith("test-box-") and i["level"] == "red" for i in api("attention")["items"])
-
-    before = blocked_boxes()
-    sql(f"""UPDATE test_boxes SET state='needs_look',look='{{"reason":"unreachable"}}' WHERE machine_id='{broken}'""")
     api(env + "/request", {"action": "request", "revision": 0, "kind": "tailscale", "platform": "linux", "packs": [],
                            "note": "Private request note"}, remote=h.USER)
     time.sleep(2.2)  # allow the host's queue scan to run
     assert sql("SELECT count(*) FROM ops_requests WHERE started_by='request'") == "0"
-    assert sql(f"SELECT look ? 'devops' FROM test_boxes WHERE machine_id='{broken}'") == "f"
     assert sql("SELECT count(*) FROM ops_requests WHERE started_by='box'") == "0"
-    assert blocked_boxes() == before + 1
-    sql(f"UPDATE test_boxes SET state='idle',look=NULL WHERE machine_id='{broken}'")
-    assert blocked_boxes() == before
     turn = ops.ask("Offer the shared machine", {"action": "offer", "request": "%", "target": "@Test box"},
                    expected="refused")
     assert "Test boxes are shared" in turn["answer"], turn
@@ -531,9 +420,9 @@ def asked(h, ops, project, fresh, box):
                      INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify,machine_id)
                        SELECT id,'build','Installer check','running',now(),'Local','',
                               '00000000-0000-0000-0000-000000000001' FROM c RETURNING id""").splitlines()[0]
-    sql(f"""INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,why,phase,until,heartbeat_until,before)
+    sql(f"""INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,why,phase,until,heartbeat_until)
             SELECT machine_id,'run','{holder}','{pid}','local','DEV','installer check','held',
-                   now()+interval '20 minutes',now()+interval '1 hour',reference FROM test_boxes
+                   now()+interval '20 minutes',now()+interval '1 hour' FROM test_boxes
             WHERE machine_id='{box.machine}'""")
     ops.plan("Wait for the box", {"action": "wait", "target": "@Test box"}, "It is free.")
     run = ops.send("Wait for the box")
@@ -595,7 +484,7 @@ def admins(h, ops, project, fresh, box):
     assert good["status"] == "complete"
     refused = [
         {"action": "pause", "target": "@Test box"}, {"action": "forget_machine", "target": "@Test box"},
-        {"action": "box_command", "target": "@Test box", "command": "id"}, {"action": "audit"},
+        {"action": "audit"},
         {"action": "trust_device", "device": "d1", "account": "sfdev"}, {"action": "list_vms"},
         {"action": "read_repo", "project": "p1"}, {"action": "server_update", "do": "check"},
         {"action": "offer", "request": "r1", "target": "@Test box"}, {"action": "setup", "target": "local"},

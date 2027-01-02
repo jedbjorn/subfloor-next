@@ -4,11 +4,16 @@ use super::{
     Actor, Api, App, Extension, Operator, Path, Postgres, State, Transaction, Uuid, conflict,
 };
 use crate::{
-    changes::About,
+    changes::{About, What},
     loops::{On, REST, run_loop},
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio::sync::watch;
+
+type Changes = BTreeMap<String, BTreeSet<Option<Uuid>>>;
 
 /// A new turn also locks the conversation. Recheck in a separate statement
 /// after taking that lock so that a turn which won the race keeps its files.
@@ -104,20 +109,17 @@ async fn manual(app: &App, login: &str, chat: Option<Uuid>, run: Option<Uuid>) -
         delete_files(&mut tx, chat).await?
     };
     tx.commit().await?;
-    app.private_changed(login);
+    app.private_changed_in(login, What::of(chat));
     purge(app, gone).await?;
     crate::api::ok()
 }
 
 /// Check all facts again under lock. A stale candidate never changes a
 /// manual close or an intervening submission.
-async fn settle(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
-    let candidates: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM conversations WHERE auto_close AND closed_at IS NULL
-           AND chat_ready_to_close(id) ORDER BY id LIMIT 32",
-    )
-    .fetch_all(&app.db)
-    .await?;
+async fn settle(app: &App, changed: &mut Changes) -> sqlx::Result<()> {
+    let candidates: Vec<Uuid> = sqlx::query_scalar("SELECT * FROM chat_close_candidates()")
+        .fetch_all(&app.db)
+        .await?;
     for chat in candidates {
         let mut tx = app.db.begin().await?;
         let owner = sqlx::query_scalar::<_, String>(
@@ -138,20 +140,20 @@ async fn settle(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
         mark_closed(&mut tx, chat, true).await?;
         let gone = delete_files(&mut tx, chat).await?;
         tx.commit().await?;
-        changed.insert(login);
+        changed.entry(login).or_default().insert(Some(chat));
         purge(app, gone).await?;
     }
     Ok(())
 }
 
-async fn purge(app: &App, ids: Vec<Uuid>) -> sqlx::Result<Vec<String>> {
+async fn purge(app: &App, ids: Vec<Uuid>) -> sqlx::Result<Vec<(String, Option<Uuid>)>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let removed = super::unlink(app, ids).await;
-    sqlx::query_scalar(
+    sqlx::query_as(
         "UPDATE chat_files SET bytes=0,purged_at=now() WHERE id=ANY($1) AND purged_at IS NULL
-         RETURNING owner_login",
+         RETURNING owner_login,conversation_id",
     )
     .bind(removed)
     .fetch_all(&app.db)
@@ -160,7 +162,7 @@ async fn purge(app: &App, ids: Vec<Uuid>) -> sqlx::Result<Vec<String>> {
 
 /// Redlines can have ended with a spec. Retry these and any unlink that
 /// was interrupted after a close, including previews and PDF text.
-async fn retry(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
+async fn retry(app: &App, changed: &mut Changes) -> sqlx::Result<()> {
     let gone = sqlx::query_scalar(
         "SELECT id FROM chat_files WHERE deleted_at IS NOT NULL AND purged_at IS NULL",
     )
@@ -168,7 +170,9 @@ async fn retry(app: &App, changed: &mut BTreeSet<String>) -> sqlx::Result<()> {
     .await?;
     // A failed unlink will be retried on the timer. Announcing it as a
     // change would wake this worker and all open workspaces again.
-    changed.extend(purge(app, gone).await?);
+    for (login, chat) in purge(app, gone).await? {
+        changed.entry(login).or_default().insert(chat);
+    }
     Ok(())
 }
 
@@ -189,13 +193,20 @@ pub(crate) async fn worker(app: App, stop: watch::Receiver<bool>) {
         |app, _, ()| {
             Box::pin(async move {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                let mut changed = BTreeSet::new();
+                let mut changed = Changes::new();
                 let retried = retry(app, &mut changed).await;
                 let settled = settle(app, &mut changed).await;
-                // One private refresh per owner for all committed changes in the
-                // batch, even when a later chat or file could not be processed.
-                for login in changed {
-                    app.private_changed(&login);
+                // One notice per owner even when a later close fails.
+                for (login, chats) in changed {
+                    let chat = if chats.len() == 1 {
+                        chats.first().copied().flatten()
+                    } else {
+                        None
+                    };
+                    app.private_changed_in(
+                        &login,
+                        chat.map_or_else(|| What::about(About::Work), What::of),
+                    );
                 }
                 retried.and(settled)?;
                 Ok(REST)

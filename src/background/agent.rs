@@ -372,13 +372,21 @@ impl Agent {
         key: Uuid,
         boxes: &mut tokio::task::JoinSet<()>,
     ) {
-        if let Ok(request) = serde_json::from_slice::<crate::environments::boxes::Request>(&raw) {
+        let asked = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
+        let mut box_request = asked.clone();
+        let name = box_request.as_object_mut().and_then(|body| {
+            matches!(body.get("action").and_then(Value::as_str),
+                Some("box_put" | "box_release"))
+                .then(|| body.remove("box")).flatten()
+        });
+        if let Ok(request) = serde_json::from_value::<crate::environments::boxes::Request>(box_request) {
             let (caller, replies) = (self.caller(), replies.clone());
-            let asked = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
             boxes.spawn(async move {
-                let reply = caller
-                    .handle(request)
-                    .await
+                let reply = if name.as_ref().is_some_and(|name| !name.is_string()) {
+                    Err(crate::bad("Supply a box name."))
+                } else {
+                    caller.handle_on(request, name.as_ref().and_then(Value::as_str)).await
+                }
                     .unwrap_or_else(|error| json!({"error":error.1}));
                 replies.answer(key, &asked, reply);
             });

@@ -306,12 +306,23 @@ def exercise(h, project, fresh):
     assert len(rounds(run)) == 1 and watch(run)["checks"]["state"] == "pending"
     assert sql(f"SELECT '{decision}'=ANY(session_decisions) FROM runs WHERE id='{run['id']}'") == "t"
     decision = request(path + "/decisions", {"body": "Show whole totals.", "supersedes": decision})["id"]
+    later = Path(run["worktree"]) / "example-ci-edit.txt"
+    later.write_text("example edit after approval\n")
+    keep = later.parent / ".subfloor-outputs" / "keep"
+    keep.parent.mkdir(exist_ok=True)
+    keep.write_text("example.md\n")
     report(head_of(pull), [job("Tests", "failure")])
     until(lambda: len(rounds(run)) == 2, "the repair round")
     run = h.wait_for(run, "verified")
     assert rounds(run)[0]["ci"] == {"failing": ["Tests"]} and "DEV repaired the checks" in run["answer"]
     assert len(commits(reviewed(run))) == 2 and len(pulls()) == 7
     assert reviewed(run)["number"] == pull["number"]
+    saved, = [left for left in run["leftovers"] if left["source"] == "sync"]
+    assert saved["saved"] and [file["path"] for file in saved["files"]] == [later.name]
+    _, patch = request(f"runs/{run['id']}/leftovers/{saved['id']}", raw=True)
+    assert b"+example edit after approval" in patch
+    assert b".subfloor-outputs" not in patch
+    assert not later.exists() and later.name not in run["diff"]
     print("✓ Approved while CI runs ends as approved. A check that goes red later reopens the same work.", flush=True)
 
     # ---- The same check-in: the person keeps the approved result
@@ -393,9 +404,15 @@ def exercise(h, project, fresh):
     run = h.wait_for(work(""), "verified")
     note = until(lambda: shown()["notes"].get(run["id"]), "the note")
     assert note == "Draft PR waiting · GitHub didn't answer" and len(pulls()) == before, note
+    sql(f"UPDATE draft_pulls SET wait_since=now()-interval '2 hours' WHERE run_id='{run['id']}'")
+    waiting = until(lambda: next((s for s in request("check-in").get("standstills", [])
+                                 if s["kind"] == "merging_wait" and s["href"].endswith(run["id"])), None),
+                    "the overdue ordinary draft")
+    assert waiting["buttons"] == {"go": "Try again", "stop": "Stop waiting"}
+    request(f"standstills/{waiting['id']}/answer", {"choice": "stop"})
+    assert until(lambda: (held := current(run))["on_hold"] and held, "the paused draft")["status"] == "verified"
     (root / "github-down").unlink()
-    # Again asks at once, as the person's own button does.
-    api("runs/" + run["id"] + "/github/open", {})
+    request("runs/" + run["id"] + "/hold", {"paused": False})
     reviewed(run)
     assert len(pulls()) == before + 1 and shown()["notes"] == {}
     print("✓ GitHub down: one line, and the Build is approved. The PR follows once it answers.", flush=True)
@@ -534,6 +551,30 @@ def exercise(h, project, fresh):
     assert git("rev-parse", merged["sha"] + "^{tree}") == rounds(run)[-1]["tree"] == git("rev-parse", "main^{tree}")
     assert sql(f"SELECT tree FROM merges m JOIN pull_requests p ON p.id=m.pull_request WHERE p.number={number}") == rounds(run)[-1]["tree"]
     print("✓ A merge granted during review happens after the approval, with the reviewed tree only.", flush=True)
+
+    # REV judges an unavailable check and publishes its saved tree. A later
+    # local file stays in the checkout and does not change the PR.
+    settings = next(p for p in request("state?project=" + project["id"])["projects"]
+                    if p["id"] == project["id"])
+    request(path, {**settings, "verify": "example-missing-verification-command"})
+    ci({"1": [job("Tests")]})
+    change = " WRITE " + json.dumps({"example_saved_tree.py": "# example\n"})
+    run = work("REV_INLINE " + hold("example-saved-tree") + change)
+    active = h.await_input(run, lambda row: row["delivery"]["stage"] == "review", timeout=60)
+    leftover = Path(active["worktree"]) / "example-leftover.txt"
+    leftover.write_text("example local edit\n")
+    release("example-saved-tree")
+    done = h.wait_for(run, "verified", timeout=60)
+    assert rounds(done)[-1]["check"] == "unavailable"
+    assert rounds(done)[-1]["verdict"] == "approved" and done["git_handoff"]
+    pull = reviewed(done)
+    assert git("rev-parse", head_of(pull) + "^{tree}") == rounds(done)[-1]["tree"]
+    assert "example-leftover.txt" not in done["diff"] and leftover.exists()
+    left = until(lambda: next((item for item in current(done).get("leftovers") or []
+                              if item["source"] == "publication"), None), "the private publication note")
+    assert [file["path"] for file in left["files"]] == ["example-leftover.txt"]
+    request(path, settings)
+    print("✓ An approved unavailable check publishes the saved tree despite a later checkout edit", flush=True)
 
     # Every gh call was on the closed list; only sf/ branches and the merge
     # moved anything; the sign-in token and the vault value surfaced nowhere.

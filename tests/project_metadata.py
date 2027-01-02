@@ -74,6 +74,19 @@ def exercise(h, project, fresh):
         config.write_bytes(saved_config)
     assert api(other_endpoint) == {"url": None}
 
+    alias = Path(project["path"]).with_name("example-linked-project")
+    alias.symlink_to(fresh["path"], target_is_directory=True)
+    subprocess.run(["git", "-C", fresh["path"], "config", "--local", "remote.origin.url",
+                    "https://gitlab.example.test/example/checkout.git"], check=True)
+    sql(f"UPDATE projects SET path='{alias}' WHERE id='{pid}'")
+    try:
+        assert api(endpoint, remote=h.USER) == {"url": None}
+        assert api(endpoint) == {"url": "https://gitlab.example.test/example/checkout"}
+    finally:
+        sql(f"UPDATE projects SET path='{project['path']}' WHERE id='{pid}'")
+        alias.unlink()
+        config.write_bytes(saved_config)
+
     binding = f"projects/{pid}/github"
     api(binding, {**api(binding), "repository": "example/calculator"})
     assert api(endpoint, remote=h.USER) == {"url": "https://github.com/example/calculator"}

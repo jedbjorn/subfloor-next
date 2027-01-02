@@ -22,7 +22,7 @@ from waiting import until
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "office-8107"
-KEY = "disposable-local-key"  # Rule::Token: 8+ printable characters
+KEY = "examplepassword-0034"  # Rule::Token: 8+ printable characters
 FIRST = "Investigate the arithmetic in order 403."
 CORRECT = "Focus on the sum for order 403."
 AGAIN = "Use integer units for order 403."
@@ -39,8 +39,8 @@ CLOSES = "The person opened a new chat, which starts"
 EFFORTS = []
 # Made-up keys. The upstream must see exactly these and never a run token.
 KEYS = {"demo": KEY}
-OPENAI_KEY, ANTHROPIC_KEY = "sk-test-native-openai-3f5a7c", "sk-test-native-anthropic-8d6b4e"
-ROTATED = "disposable-rotated-key"
+OPENAI_KEY, ANTHROPIC_KEY = "examplepassword-0035", "examplepassword-0036"
+ROTATED = "examplepassword-0037"
 STREAM = "Stream the order summary."
 FIRST_PART = "Orders are grouped"
 MODE = {"value": "ok"}
@@ -50,8 +50,8 @@ STARTED = threading.Event()
 REDIRECTED = threading.Event()
 RELEASE = threading.Event()
 # Research on the real binary: a DeepSeek-shaped upstream on the same fake.
-DEEPSEEK = "sk-test-native-deepseek-6a2c8e"
-BRAVE = "BSA-test-native-brave-1f3e5d"
+DEEPSEEK = "examplepassword-0038"
+BRAVE = "examplepassword-0039"
 REFUSED = "That address is not on the public internet."
 RESEARCH = []
 PORTS = {}

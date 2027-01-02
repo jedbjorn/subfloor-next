@@ -255,8 +255,7 @@ def check(h, project, fresh):
     assert REGROUND in resumed["answer"] and resumed["context_stats"]["resumed"]
     print("✓ A restart mid-compaction is reported and the chat continues", flush=True)
 
-    # 8. The stored history setting and the old API field are ignored.
-    s.sql("UPDATE operators SET history_kib=64")
+    # 8. The old API field is ignored.
     h.request("preferences", {"history_kib": 512})
     assert "history_kib" not in h.request("state")["preferences"]
     replay = s.ask("require fresh. repeat context", OPUS, swcid)

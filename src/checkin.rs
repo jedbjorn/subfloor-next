@@ -38,21 +38,32 @@ pub fn line(text: &str) -> Option<String> {
 
 pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
     let groups = sqlx::query_as::<_, (String, i64, Value)>(
-        "WITH items AS (
+        "WITH waits AS MATERIALIZED (
+            SELECT * FROM machine_waits WHERE login=$1 AND due<=now()
+        ), items AS (
             SELECT i.*,q.id AS live_question_id,q.question AS live_prompt,run_ms(q.expires_at) AS expires_ms,
                 coalesce((SELECT CASE w.level WHEN 'you' THEN 'questions' ELSE 'recent' END FROM waiting w
                     WHERE w.login=$1 AND w.run_id=i.id AND w.kind IN ('command','stopped','reserve','stop') LIMIT 1),
-                    CASE WHEN i.status IN ('queued','running') THEN 'active' END) AS bucket
-            FROM check_in i LEFT JOIN pending_questions q ON q.run_id=i.id WHERE i.owner_login=$1
+                    CASE WHEN w.run_id IS NOT NULL THEN 'questions'
+                         WHEN i.status IN ('queued','running') THEN 'active' END) AS bucket,
+                w.detail AS machine_wait,w.check_id
+            FROM check_in i LEFT JOIN pending_questions q ON q.run_id=i.id
+            LEFT JOIN waits w ON w.run_id=i.id AND w.check_id IS NULL WHERE i.owner_login=$1
+            UNION ALL
+            SELECT w.login,w.project_id,w.conversation_id,c.title,w.role,w.run_id,t.kind,'queued',
+                w.detail,NULL,false,w.since,false,false,t.sprint_item,t.sprint_run,
+                NULL,NULL,NULL,'questions',w.detail,w.check_id
+            FROM waits w JOIN runs t ON t.id=w.run_id JOIN conversations c ON c.id=w.conversation_id
+            WHERE w.check_id IS NOT NULL
         ), ranked AS (
-            SELECT *,row_number() OVER (PARTITION BY bucket ORDER BY live_question_id IS NOT NULL DESC,updated_at DESC,id DESC) AS position
+            SELECT *,row_number() OVER (PARTITION BY bucket ORDER BY live_question_id IS NOT NULL DESC,updated_at DESC,id DESC,check_id) AS position
             FROM items
         )
         SELECT bucket,count(*),jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
             'id',r.id,'project_id',r.project_id,'project_name',p.name,
             'conversation_id',r.conversation_id,'title',left(r.title,640),'role',coalesce(st.seat,r.role),
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
-            'kind',r.kind,'status',r.status,'progress',left(work_progress(r.kind,r.status,r.progress,r.project_id),240),
+            'kind',r.kind,'status',r.status,'progress',left(coalesce(r.machine_wait,work_progress(r.kind,r.status,r.progress,r.project_id)),240),
             'paused',CASE WHEN t.limited->>'choice'='close' THEN true END,
             -- The page words the time a pause line names.
             'resume_ms',CASE WHEN r.status='blocked' THEN run_ms(t.resume_at) END,
@@ -62,19 +73,20 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
                 WHERE t.id=r.id AND t.setup_grant IS NOT NULL
                     AND (t.setup_taken OR coalesce((t.context_stats->>'receipt')::int,0)>0)) END,
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
-            'reserve',CASE WHEN r.bucket='questions' AND r.question IS NULL AND r.live_question_id IS NULL THEN true END,
-            'question',coalesce(r.live_prompt,r.question,CASE WHEN r.bucket='questions' THEN r.progress END),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
+            'reserve',CASE WHEN r.bucket='questions' AND r.reserve AND r.question IS NULL AND r.live_question_id IS NULL THEN true END,
+            'question',coalesce(r.live_prompt,r.question,CASE WHEN r.reserve THEN r.progress END),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
+            'machine_wait',CASE WHEN r.machine_wait IS NOT NULL THEN true END,'waiting_check',r.check_id,
             'escalation',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='escalated'
                 THEN t.delivery->'escalations'->-1 END,
             'limit',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='limited'
                 THEN t.delivery->'paused' END,
             -- A command the person was away for: Allow or Deny it here.
-            'command',CASE WHEN r.question IS NOT NULL AND t.delivery IS NULL AND EXISTS(
-                SELECT FROM run_questions q WHERE q.run_id=t.id AND q.status='expired'
+            'command',CASE WHEN r.question IS NOT NULL AND EXISTS(
+                SELECT FROM run_questions q WHERE q.run_id=t.id AND q.status='expired' AND q.submitted_at IS NULL
                     AND q.fields#>>'{0,header}'='Command'
                     AND starts_with(q.fields#>>'{0,question}',rtrim(r.question,'…'))) THEN true END,
-            'command_always',CASE WHEN r.question IS NOT NULL AND t.delivery IS NULL AND EXISTS(
-                SELECT FROM run_questions q WHERE q.run_id=t.id AND q.status='expired'
+            'command_always',CASE WHEN r.question IS NOT NULL AND EXISTS(
+                SELECT FROM run_questions q WHERE q.run_id=t.id AND q.status='expired' AND q.submitted_at IS NULL
                     AND q.fields#>>'{0,command}'<>''
                     AND starts_with(q.fields#>>'{0,question}',rtrim(r.question,'…'))) THEN true END,
             -- A role's escalation that now needs this person.
@@ -100,16 +112,51 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         result["totals"][&name] = json!(count);
         result[&name] = items;
     }
-    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM waiting_you WHERE login=$1")
+    let mut waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM waiting_you WHERE login=$1")
         .bind(&login)
         .fetch_one(&app.db)
         .await?;
-    if waiting > 0 {
-        result["waiting"] = json!(waiting);
+    if let Some(at) = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT run_ms(min(at))-run_ms(now()) FROM (
+            SELECT updated_at+interval '24 hours' AS at FROM check_in
+            WHERE owner_login=$1 AND NOT reserve AND question IS NULL AND status IN ('failed','blocked')
+            UNION ALL
+            SELECT expires_at FROM pending_questions WHERE owner_login=$1
+            UNION ALL
+            SELECT due FROM machine_waits WHERE login=$1 AND due>now()
+        ) deadlines",
+    )
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?
+    {
+        result["refresh_in"] = json!(at);
     }
     let stops = crate::standstill::list(&app.db, &login).await?;
     if !stops.is_empty() {
         result["standstills"] = json!(stops);
+    }
+    let releases = crate::releases::waiting_on(&app.db, &login).await?;
+    if !releases.is_empty() {
+        waiting += releases.len() as i64;
+        result["releases"] = json!(releases);
+    }
+    if login == LOCAL {
+        let updates: Vec<Value> = sqlx::query_scalar(
+            "SELECT jsonb_build_object('provider',provider,'revision',revision) FROM harness_updates
+             WHERE state='requested' ORDER BY provider",
+        ).fetch_all(&app.db).await?;
+        if !updates.is_empty() {
+            waiting += updates.len() as i64;
+            result["cli_updates"] = json!(updates);
+        }
+        if crate::server_update::waiting_for_work(&app) {
+            waiting += 1;
+            result["server_update"] = json!(true);
+        }
+    }
+    if waiting > 0 {
+        result["waiting"] = json!(waiting);
     }
     // Pull requests whose merge waits on this person's approval on GitHub.
     // Listed only when there are some, so an empty Check in keeps its shape.
@@ -161,7 +208,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if messages.as_array().is_some_and(|m| !m.is_empty()) {
         result["messages"] = messages;
     }
-    // Secrets seen in an agent's context: open ones and the handled history.
+    // Open secrets seen in an agent's context.
     let exposures = crate::exposure::recent(&app.db, &login).await?;
     if !exposures.is_empty() {
         result["exposures"] = json!(exposures);

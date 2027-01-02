@@ -38,7 +38,7 @@ pub(super) struct Others {
     pub app: App,
     pub login: String,
     pub project: Option<Uuid>,
-    pub lead: lead::Lead,
+    pub lead: Lead,
     pub question: String,
     /// Found at the first picture. One that fails is not asked again.
     pub found: Mutex<Option<Vec<Lead>>>,
@@ -61,7 +61,7 @@ fn prompt(url: &str, question: &str, pictures: usize) -> String {
 }
 
 /// `leads` without the one that is researching, each model once.
-fn others(lead: &lead::Lead, leads: Vec<Lead>) -> Vec<Lead> {
+fn others(lead: &Lead, leads: Vec<Lead>) -> Vec<Lead> {
     let mut out: Vec<Lead> = Vec::new();
     for next in leads {
         let same = |provider: &str, model: &Option<String>| {
@@ -82,11 +82,7 @@ impl Others {
             .into_iter()
             .filter(|s| s.reason.is_none())
             .filter_map(|s| s.lead)
-            .map(|l| Lead {
-                provider: l.provider,
-                model: l.model,
-                effort: l.effort,
-            })
+            .map(|l| l.run())
             .collect();
         let mut own = Vec::new();
         if let Some(project) = self.project {
@@ -173,14 +169,7 @@ pub(crate) fn describe<'a>(
         app: app.clone(),
         login: login.into(),
         project: Some(project),
-        lead: lead::Lead {
-            id: lead::Pick::Flash,
-            provider: lead.provider.clone(),
-            requested: String::new(),
-            model: lead.model.clone(),
-            resolved: None,
-            effort: None,
-        },
+        lead: lead.clone(),
         question: String::new(),
         found: Mutex::new(None),
     };
@@ -215,18 +204,11 @@ mod tests {
             model: Some(model.into()),
             effort: None,
         };
-        let lead = lead::Lead {
-            id: lead::Pick::Flash,
-            provider: "opencode".into(),
-            requested: "x".into(),
-            model: Some("a/reader".into()),
-            resolved: None,
-            effort: None,
-        };
+        let lead = model("opencode", "ollama-cloud/example-reader");
         let mut again = model("codex", "two");
         again.effort = Some("high".into());
         let list = vec![
-            model("opencode", "a/reader"),
+            model("opencode", "ollama-cloud/example-reader"),
             model("codex", "two"),
             model("claude", "one"),
             again,

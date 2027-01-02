@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boxImages, boxState, forDev, lookWords, powerWords, type Machine, type TestBox } from '../src/environments.ts'
+import { boxImages, boxState, forDev, lookWords, powerWords, sleepNote, type Machine, type TestBox } from '../src/environments.ts'
 import { boxStatus } from '../src/statusMap.ts'
 
 const now = 1_800_000_000_000
@@ -49,6 +49,16 @@ test('only a running legacy cleanup shows active cleanup', () => {
     assert.equal(boxStatus(guest), icon)
   }
   assert.equal(boxState({ ...box, state: 'needs_look', look }), 'Needs a look')
+})
+
+test('a sleeping box shows its last seen time in the viewer local time', () => {
+  const last_seen = Math.floor(Date.now() / 1000) - 60
+  const local = new Date(last_seen * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const note = sleepNote({ ...box, sleep_note: 'Asleep or off, last seen 23:17 CET. Wake it at the machine or turn it on.', last_seen, sleep_linked: false })
+  assert.ok(note.includes(local), note)
+  assert.ok(note.includes('Wake it at the machine'), note)
+  assert.ok(sleepNote({ ...box, sleep_note: '...', last_seen, sleep_linked: true }).includes('powered-off VM'))
+  assert.equal(sleepNote({ ...box, sleep_note: 'unchanged' }), 'unchanged')
 })
 
 test('a live tag is distinct from reachability and stale box state', () => {

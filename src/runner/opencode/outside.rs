@@ -123,7 +123,7 @@ impl<'a> Folders<'a> {
     /// `busy`: another request of this turn waits for the person.
     pub(super) async fn ask(
         &mut self,
-        cli: &Interactive,
+        _cli: &Interactive,
         job: &'a Job,
         sid: &str,
         call: Call,
@@ -160,10 +160,6 @@ impl<'a> Folders<'a> {
             return Ok(());
         }
         let what = format!("write in {}", folder.display());
-        if crate::commands::allowed_later(job, &what).await? {
-            self.grant(cli, folder, Some(call));
-            return Ok(());
-        }
         let why = call.arguments["why"].as_str().map(str::to_owned);
         let key = format!("outside:{}", uuid::Uuid::new_v4());
         match approval::ask(job, sid, &key, "OpenCode", &what, why.as_deref()).await? {

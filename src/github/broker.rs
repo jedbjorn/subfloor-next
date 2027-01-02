@@ -1266,7 +1266,10 @@ fn classify(raw: &str, stderr: &str, now: i64) -> Result<Answer, Failure> {
     };
     let limited = status == 429
         || (status == 403
-            && (header("x-ratelimit-remaining") == Some("0") || header("retry-after").is_some()));
+            && (header("x-ratelimit-remaining") == Some("0")
+                || header("retry-after").is_some()
+                || body.to_ascii_lowercase().contains("rate limit")
+                || stderr.to_ascii_lowercase().contains("rate limit")));
     if limited {
         let after = header("retry-after")
             .and_then(|s| s.parse::<i64>().ok())
@@ -1334,11 +1337,6 @@ fn answered(raw: &str, stderr: &str) -> Result<Reply, Failure> {
         .trim();
     // An error page need not be JSON.
     let body = json::parse(body.as_bytes(), None).unwrap_or_default();
-    // Its limit on bursts can come without a header.
-    let said = body["message"].as_str().unwrap_or_default();
-    if status == 403 && said.contains("rate limit") {
-        return Err(Failure::RateLimited(None));
-    }
     Ok(Reply { status, body })
 }
 
@@ -1797,6 +1795,16 @@ mod tests {
         );
         assert_eq!(
             limited("HTTP/2.0 429 Too Many\r\nRetry-After: soon\r\n\r\n{}"),
+            Some(Failure::RateLimited(None))
+        );
+        let secondary = "HTTP/2.0 403 Forbidden\r\n\r\n{\"message\":\"Secondary rate limit\"}";
+        assert_eq!(limited(secondary), Some(Failure::RateLimited(None)));
+        assert_eq!(
+            answered(secondary, "").err(),
+            Some(Failure::RateLimited(None))
+        );
+        assert_eq!(
+            classify("", "gh: Rate limit exceeded (HTTP 403)", now).err(),
             Some(Failure::RateLimited(None))
         );
         // Only the three watched reads; never a listing.

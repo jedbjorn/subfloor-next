@@ -1,10 +1,10 @@
 //! The host's side of every lease: promote the queue, prepare a box for its
-//! holder, end leases whose run, heartbeat or time is gone, and release with
-//! the cleanup check. One driver per server; restart resumes host work.
+//! holder, end leases at the end of their work or on heartbeat loss, and
+//! release the machine. One driver per server resumes interrupted host work.
 use super::{
     exclusion, images, inventory, power,
     release::{Readiness, Requirements},
-    rules::{self, Ending, Phase, Settle},
+    rules::{self, Ending, Phase},
     snapshot::{self, Stop, Vm},
 };
 use crate::{
@@ -13,13 +13,13 @@ use crate::{
     conflict,
     loops::{On, REST, run_loop, waits},
     runner::{
-        boxes::{self as transport, Fingerprint, Outcome, Target},
+        boxes::{self as transport, Facts, Outcome, Target},
         client::Fault,
     },
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -42,7 +42,7 @@ pub const NO_CLIENT: &str =
     "The server could not start its connection to the test box. The server log has the reason.";
 pub const NOT_LET_IN: &str =
     "The test box refused the connection. Check its Tailscale SSH rule and account.";
-pub(crate) const NOT_LENT: &str = super::manage::WINDOWS_TOOLS;
+pub(crate) const NOT_LENT: &str = "This release needs a box with a Unix release runner.";
 
 /// What people and agents read when a box could not be used. `silent` is for
 /// a box that did not answer at all.
@@ -147,15 +147,15 @@ pub async fn driver(app: App, stop: watch::Receiver<bool>) {
             hears: &hears,
             wake: Some(&WAKE),
         },
-        Instant::now(),
-        |app, _, look| {
+        (Instant::now(), WakeRequests::default()),
+        |app, _, (look, awake)| {
             Box::pin(async move {
                 if *look <= Instant::now() {
                     *look = Instant::now() + power::every();
                     power::spawn_pass(app);
                 }
                 let next = look.saturating_duration_since(Instant::now());
-                let open = if tick(app).await? { OPEN } else { REST };
+                let open = if tick(app, awake).await? { OPEN } else { REST };
                 Ok(next.clamp(Duration::from_millis(100), open))
             })
         },
@@ -166,12 +166,39 @@ pub async fn driver(app: App, stop: watch::Receiver<bool>) {
     }
 }
 
+#[derive(Default)]
+struct WakeRequests(HashMap<Uuid, tokio::task::JoinHandle<()>>);
+
+impl Drop for WakeRequests {
+    fn drop(&mut self) {
+        for task in self.0.values() {
+            task.abort();
+        }
+    }
+}
+
+/// One SSH connection keeps a checkout awake between commands. Its input
+/// closes when the lease or the server ends, including a server crash.
+async fn hold_awake(app: App, machine: Uuid, id: Uuid) -> anyhow::Result<()> {
+    use std::process::Stdio;
+    let Some(w) = work(&app, machine, "held").await?.filter(|w| w.lease == id && w.run_alive) else {
+        return Ok(());
+    };
+    let mut client = checkout_client(&app, machine, &w).await?;
+    let mut guest = client.arg(crate::runner::remote::keep_awake(&w.platform))
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let _input = guest.stdin.take();
+    guest.wait().await?;
+    Ok(())
+}
+
 /// Whether a loan, or a request for one, is open.
-async fn tick(app: &App) -> sqlx::Result<bool> {
+async fn tick(app: &App, awake: &mut WakeRequests) -> sqlx::Result<bool> {
     // A guest operation this process did not see finish: after a restart
     // its outcome is unknown. Report it once and never retry it.
     let interrupted = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT machine_id,coalesce(operation->>'op','') FROM test_boxes WHERE operation IS NOT NULL",
+        "SELECT machine_id,coalesce(operation->>'op','') FROM test_boxes
+         WHERE retired_at IS NULL AND operation IS NOT NULL",
     )
     .fetch_all(&app.db)
     .await?;
@@ -181,26 +208,41 @@ async fn tick(app: &App) -> sqlx::Result<bool> {
         };
         // A live worker could have finished between the scan and our claim.
         let pending: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND operation IS NOT NULL)",
+            "SELECT EXISTS(SELECT FROM test_boxes WHERE machine_id=$1 AND retired_at IS NULL AND operation IS NOT NULL)",
         )
         .bind(machine)
         .fetch_one(&app.db)
         .await?;
         if pending {
-            interrupt(app, &claim, &op).await?;
+            if op == "snapshot-maintenance" {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = super::vm_snapshots::resume(&app, machine).await {
+                        eprintln!("Pool snapshot recovery ended: {}", crate::vault::detect::box_output(&error.1));
+                        // Keep the claim during a database outage before the next driver pass.
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                    drop(claim);
+                });
+            } else {
+                interrupt(app, &claim, &op).await?;
+            }
         }
     }
     let now: f64 = sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8")
         .fetch_one(&app.db)
         .await?;
-    let leases = sqlx::query_as::<_, (Uuid, Uuid, String, bool, f64, f64)>(&format!(
+    let leases = sqlx::query_as::<_, (Uuid, Uuid, String, bool, f64, f64, bool, bool)>(&format!(
         "SELECT x.machine_id,x.id,x.phase,{LIVE} AND p.live,
-            extract(epoch FROM x.heartbeat_until)::float8,extract(epoch FROM x.until)::float8
+            extract(epoch FROM x.heartbeat_until)::float8,
+            extract(epoch FROM x.until)::float8,x.run_id IS NOT NULL,
+            p.online AND p.platform IN ('windows','macos')
          FROM box_leases x JOIN box_pool p USING(machine_id)",
     ))
     .fetch_all(&app.db)
     .await?;
-    for (machine, id, phase, run_alive, heartbeat_until, until) in leases {
+    let mut held = HashMap::new();
+    for (machine, id, phase, run_alive, heartbeat_until, until, for_run, wakes) in leases {
         let Some(phase) = Phase::parse(&phase) else {
             continue;
         };
@@ -212,16 +254,29 @@ async fn tick(app: &App) -> sqlx::Result<bool> {
                     phase,
                     run_alive,
                     heartbeat_until,
-                    until,
+                    until: if for_run { f64::INFINITY } else { until },
                 };
-                if let Some(ending) = rules::verdict(&facts, now)
-                    && !busy(machine)
-                {
-                    let seen = (id, heartbeat_until, until);
-                    end_if(app, machine, ending, None, Some(seen)).await?;
+                match rules::verdict(&facts, now) {
+                    Some(ending) if !busy(machine) => {
+                        let seen = (id, heartbeat_until, until);
+                        end_if(app, machine, ending, None, Some(seen)).await?;
+                    }
+                    None if phase == Phase::Held && wakes => { held.insert(id, machine); }
+                    _ => {}
                 }
             }
         }
+    }
+    awake.0.retain(|id, task| {
+        let keep = held.contains_key(id) && !task.is_finished();
+        if !keep { task.abort(); }
+        keep
+    });
+    for (id, machine) in held {
+        awake.0.entry(id).or_insert_with(|| {
+            let app = app.clone();
+            tokio::spawn(async move { let _ = hold_awake(app, machine, id).await; })
+        });
     }
     // The scheduler puts interrupted work back in queued/waiting. Only
     // running work receives a grant; waiting itself needs no heartbeat.
@@ -236,16 +291,17 @@ async fn tick(app: &App) -> sqlx::Result<bool> {
     if invalid.rows_affected() > 0 {
         app.changed_in(What::about(About::Machines));
     }
-    // Only a Windows machine could meet these, and none is ever lent.
-    let unmet = sqlx::query(
-        "UPDATE box_queue q SET status='cancelled',finished_at=now(),problem=$1,end_reason=$1
-         WHERE status IN ('waiting','blocked') AND (platform='windows'
-            OR EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=q.machine_id AND b.platform='windows'))",
+    let expired = sqlx::query(
+        "UPDATE box_queue q SET status='finished',finished_at=now(),
+            problem=concat_ws(' ', 'No test box became available in time.',q.problem)
+         FROM runs r WHERE q.run_id=r.id AND r.live_drive IS NOT NULL
+           AND q.status IN ('waiting','blocked')
+           AND least(q.seen_until,q.created_at)<=now()-$1*interval '1 second'",
     )
-    .bind(NOT_LENT)
+    .bind(crate::github::watch::secs(crate::standstill::RELEASE_BOX))
     .execute(&app.db)
     .await?;
-    if unmet.rows_affected() > 0 {
+    if expired.rows_affected() > 0 {
         app.changed_in(What::about(About::Machines));
     }
     // Collect idle upkeep under the same reservation before a new borrower.
@@ -266,14 +322,28 @@ async fn tick(app: &App) -> sqlx::Result<bool> {
     .await
 }
 
+async fn withdraw_satisfied(
+    db: impl sqlx::PgExecutor<'_>, run: Uuid, machine: Uuid, image: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE box_queue q SET status='cancelled',finished_at=now(),
+                end_reason='The checkout satisfies this request'
+         WHERE q.run_id=$1 AND q.finished_at IS NULL AND q.status IN ('waiting','blocked')
+           AND (q.image IS NULL OR q.image=$3)
+           AND EXISTS(SELECT FROM box_matches m WHERE m.queue_id=q.id AND m.machine_id=$2 AND m.equipped)",
+    ).bind(run).bind(machine).bind(image).execute(db).await?;
+    Ok(())
+}
+
 pub(super) async fn candidates(db: &sqlx::PgPool) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
     sqlx::query_as(&format!(
         "SELECT t.queue_id,t.machine_id FROM box_turns t JOIN box_queue x ON x.id=t.queue_id
          JOIN test_boxes b ON b.machine_id=t.machine_id JOIN dev_machines d ON d.id=t.machine_id
-         WHERE t.position=1 AND b.state='idle' AND b.operation IS NULL AND b.start_after<=now() AND {LIVE}
-           AND b.platform<>'windows'
+         WHERE t.position=1 AND (b.state='idle' OR b.reset='rolling') AND b.operation IS NULL AND b.start_after<=now() AND {LIVE}
+           AND (x.release_id IS NULL OR b.platform<>'windows')
            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=t.machine_id)
          ORDER BY x.lane,x.created_at,x.id,(t.reachable OR b.domain IS NOT NULL) DESC,t.equipped DESC,
+            (b.state='idle') DESC,
             coalesce(b.reset='rolling' AND b.power='off',false),lower(d.name)"
     ))
     .fetch_all(db)
@@ -291,7 +361,8 @@ pub(super) async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> s
     // checks, which hold the same row while they decide.
     let conflicts = sqlx::query_as::<_, (bool, bool)>(
         "SELECT setup_until>clock_timestamp() OR paused,
-            EXISTS(SELECT FROM acceptance_checks a WHERE a.machine_id=m.machine_id AND a.status IN ('queued','running'))
+            EXISTS(SELECT FROM acceptance_checks a WHERE a.machine_id=m.machine_id
+                AND (a.status='running' OR a.status='queued' AND (a.retry_at IS NULL OR a.retry_at<=now())))
          FROM machine_maintenance m WHERE machine_id=$1 OR machine_id IN (
              SELECT machine_id FROM box_aliases WHERE box_id=$1) ORDER BY machine_id FOR UPDATE",
     )
@@ -309,12 +380,12 @@ pub(super) async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> s
         "INSERT INTO box_leases(machine_id,holder_kind,run_id,release_id,project_id,login,role,image,why,phase,
             until,heartbeat_until,request_key,request_id,grant_id,environment_revision)
          SELECT m.machine_id,x.holder_kind,x.run_id,x.release_id,x.project_id,x.login,x.role,m.image,x.why,
-            'preparing',now()+make_interval(mins=>x.minutes),now()+make_interval(secs=>$2),x.request_key,x.id,
+            'preparing',CASE WHEN x.run_id IS NULL THEN now()+make_interval(mins=>x.minutes) ELSE 'infinity' END,now()+make_interval(secs=>$2),x.request_key,x.id,
             x.grant_id,x.environment_revision
          FROM box_queue x JOIN box_turns m ON m.queue_id=x.id
          JOIN test_boxes b ON b.machine_id=m.machine_id
-         WHERE x.id=$1 AND m.machine_id=$3 AND m.position=1 AND b.state='idle' AND b.operation IS NULL
-           AND b.start_after<=now() AND b.platform<>'windows' AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
+         WHERE x.id=$1 AND m.machine_id=$3 AND m.position=1 AND (b.state='idle' OR b.reset='rolling') AND b.operation IS NULL
+           AND b.start_after<=now() AND (x.release_id IS NULL OR b.platform<>'windows') AND x.status IN ('waiting','blocked') AND {LIVE} FOR UPDATE OF x,b ON CONFLICT DO NOTHING RETURNING machine_id",
     ))
     .bind(queued)
     .bind(rules::HEARTBEAT_SECONDS as f64)
@@ -323,7 +394,7 @@ pub(super) async fn promote(db: &sqlx::PgPool, queued: Uuid, machine: Uuid) -> s
     .await?;
     if machine.is_some() {
         sqlx::query(
-            "UPDATE box_queue SET status='preparing',last_machine=$2,problem=NULL WHERE id=$1",
+            "UPDATE box_queue SET status='preparing',last_machine=$2 WHERE id=$1",
         )
         .bind(queued)
         .bind(machine)
@@ -355,8 +426,8 @@ pub(super) async fn end_if(
         app.changed_in(What::about(About::Machines));
         let app = app.clone();
         tokio::spawn(async move {
-            if let Err(e) = release(&app, &claim, false).await {
-                eprintln!("Test box release failed: {e}");
+            if let Err(e) = release(&app, &claim).await {
+                eprintln!("Could not return the test box: {e}");
             }
         });
     }
@@ -370,11 +441,11 @@ async fn mark_end(
     release_id: Option<Uuid>,
     seen: Option<(Uuid, f64, f64)>,
 ) -> sqlx::Result<bool> {
-    // A replacement loan, heartbeat or extension after the scan wins.
+    // A replacement loan, heartbeat after the scan wins.
     Ok(sqlx::query(
         "UPDATE box_leases SET phase='releasing',ending=$2,
             end_reason=box_end_reason(project_id,login,grant_id,run_id,release_id,request_id,machine_id,$2)
-         WHERE machine_id=$1 AND phase IN ('held','cleanup') AND ($3::uuid IS NULL OR release_id=$3)
+         WHERE machine_id=$1 AND phase='held' AND ($3::uuid IS NULL OR release_id=$3)
             AND ($4::uuid IS NULL OR (id=$4 AND extract(epoch FROM heartbeat_until)::float8=$5
                 AND extract(epoch FROM until)::float8=$6))",
     )
@@ -408,8 +479,8 @@ fn spawn_release(app: &App, machine: Uuid) {
     };
     let app = app.clone();
     tokio::spawn(async move {
-        if let Err(e) = release(&app, &claim, false).await {
-            eprintln!("Test box release failed: {e}");
+        if let Err(e) = release(&app, &claim).await {
+            eprintln!("Could not return the test box: {e}");
         }
     });
 }
@@ -418,19 +489,15 @@ fn spawn_release(app: &App, machine: Uuid) {
 #[derive(sqlx::FromRow)]
 pub(super) struct Work {
     pub lease: Uuid,
+    queued: bool,
     platform: String,
     snapshots: bool,
     pub run: Option<Uuid>,
     pub project: Option<Uuid>,
+    checkout_commit: Option<String>,
     run_alive: bool,
     #[sqlx(flatten)]
     pub target: Target,
-    before: Option<Value>,
-    round_done: bool,
-    #[sqlx(json)]
-    return_log: ReturnLog,
-    note: Option<String>,
-    ending: Option<String>,
     uncertain: bool,
     /// A Ready image was asked for.
     ready: bool,
@@ -449,8 +516,8 @@ pub(super) const UNCERTAIN: &str = "(x.uncertain OR EXISTS(SELECT FROM machine_c
 
 pub(super) async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work>> {
     sqlx::query_as(&format!(
-        "SELECT x.id AS lease,x.run_id AS run,x.project_id AS project,{LIVE} AS run_alive,
-            b.platform,b.account,m.address,b.peer_id,x.before,x.return_log,x.residue IS NOT NULL AS round_done,x.note,x.ending,
+        "SELECT x.id AS lease,x.run_id AS run,x.project_id AS project,x.checkout_commit,x.request_id IS NOT NULL AS queued,{LIVE} AS run_alive,
+            b.platform,b.account,m.address,b.peer_id,
             {UNCERTAIN} AS uncertain,b.reset='snapshots' AS snapshots,
             coalesce(x.image='ready',false) AS ready,x.saving IS NOT NULL AS saving,b.state='needs_look' AS blocked,
             CASE WHEN q.release_id IS NULL THEN coalesce(q.capabilities,ARRAY[]::text[])
@@ -483,18 +550,23 @@ pub async fn using(machine: Uuid) -> tokio::sync::OwnedRwLockReadGuard<()> {
     activity(machine).read_owned().await
 }
 
-const STAGING: &str = "Check ~/work, ~/.cache/subfloor/test-files, ~/.cache/subfloor/scratch and any former runner's .sf-tests and drive-workspaces. The host could not verify removal of private guest copies.";
-pub(super) const UNKNOWN: &str = "A command on this box did not report back. Verify it and its children are no longer running, and check its changes.";
+/// Only sends share the write side of the guest's Git checkout.
+pub(super) async fn sending(machine: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+    use std::sync::Arc;
+    static TRANSFERS: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    let one = TRANSFERS.lock().unwrap().entry(machine).or_default().clone();
+    one.lock_owned().await
+}
 
-/// This includes guest copies made before the shared pool existed. A
-/// fingerprint alone cannot prove that the private copies are gone.
+/// This includes guest copies made before the shared pool existed.
 pub(super) async fn tidy(
     app: &App,
     machine: Uuid,
     target: &Target,
     project: Option<Uuid>,
     keep: Option<Uuid>,
-) -> sqlx::Result<Option<&'static str>> {
+) -> sqlx::Result<Option<String>> {
     let aliases = sqlx::query_scalar::<_, Uuid>(
         "SELECT machine_id FROM box_aliases WHERE box_id=$1 UNION SELECT $1",
     )
@@ -502,9 +574,9 @@ pub(super) async fn tidy(
     .fetch_all(&app.db)
     .await?;
     match transport::tidy(target, &aliases, project, keep, rules::ROOM_AFTER_MOVE).await {
-        Ok(Outcome::Exited(0)) => {}
-        Ok(Outcome::NotStarted(fault)) => return Ok(Some(unreached(fault, NO_ANSWER))),
-        _ => return Ok(Some(NEEDS_LOOK)),
+        Ok(ran) if ran.clean() => {}
+        Ok(ran) => return Ok(Some(ran.problem(target, "cleanup"))),
+        Err(error) => return Ok(Some(format!("The server could not read the box cleanup result: {error}"))),
     }
     sqlx::query(
         "WITH cleared AS (DELETE FROM test_file_copies WHERE machine_id=ANY($2)
@@ -516,18 +588,6 @@ pub(super) async fn tidy(
     .execute(&app.db)
     .await?;
     Ok(None)
-}
-
-/// Whose compiled code can be on a rolling box: the last holder's.
-pub(super) async fn keeps(app: &App, machine: Uuid) -> sqlx::Result<Option<Uuid>> {
-    let last = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT project_id FROM box_events WHERE machine_id=$1 AND kind='taken'
-         ORDER BY id DESC LIMIT 1",
-    )
-    .bind(machine)
-    .fetch_optional(&app.db)
-    .await?;
-    Ok(last.flatten())
 }
 
 /// After a release of `project`: take its compiled code off the idle rolling
@@ -577,8 +637,7 @@ pub(crate) async fn clear(app: &App, project: Uuid) -> sqlx::Result<(u64, Vec<St
     Ok((freed, silent))
 }
 
-/// Check the device and fingerprint the box before handing it over. Every
-/// refusal is one fixed sentence the waiting agent reads on its next poll.
+/// Check the connection and tools before handing over the box.
 pub(super) async fn prepare(
     app: &App,
     claim: &Claim,
@@ -588,8 +647,13 @@ pub(super) async fn prepare(
     let Some(w) = work(app, machine, "preparing").await? else {
         return Ok(());
     };
-    if w.blocked {
-        return Ok(refuse(app, machine, &w, NEEDS_LOOK).await?);
+    let deny = async |message: &str| -> anyhow::Result<()> {
+        refuse(app, machine, &w, message).await?;
+        anyhow::ensure!(w.queued, "{message}");
+        Ok(())
+    };
+    if w.snapshots && w.blocked {
+        return deny(NEEDS_LOOK).await;
     }
     // A save with no worker is not known to have completed.
     if w.saving {
@@ -602,7 +666,7 @@ pub(super) async fn prepare(
                 .bind(w.lease)
                 .execute(&app.db)
                 .await?;
-            release(app, claim, false).await?;
+            release(app, claim).await?;
             return Ok(());
         }
         finish(app, machine, &w, "dropped").await?;
@@ -627,15 +691,22 @@ pub(super) async fn prepare(
         Err(_) => Err(transport::STATUS_FAILED),
     };
     if let Err(message) = checked {
-        return Ok(refuse(app, machine, &w, message).await?);
+        return deny(message).await;
     }
+    let device = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT * FROM dev_machines WHERE id=$1",
+    ).bind(machine).fetch_one(&app.db).await?;
+    let approved = device.pool_connection(&app.db, &app.cfg.state).await?.is_some();
     match power::wake(app, machine, &w.target).await? {
         Ok(started) if online || started => {}
-        Ok(_) => return Ok(refuse(app, machine, &w, transport::OFFLINE).await?),
-        // It runs and does not let the server in: a repair, not a start.
-        Err(Stop::Unreached(fault)) if fault != Fault::NoAnswer => {
-            return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?);
+        Ok(_) if matches!(w.platform.as_str(), "windows" | "macos") => {
+            let note: String = sqlx::query_scalar(
+                "SELECT box_sleep_note(last_seen, domain IS NOT NULL) FROM test_boxes WHERE machine_id=$1",
+            ).bind(machine).fetch_one(&app.db).await?;
+            return deny(&note).await;
         }
+        Ok(_) => return deny(transport::OFFLINE).await,
+        Err(Stop::Unreached(_, problem)) => return deny(&problem).await,
         Err(stop) => return Ok(postpone(app, machine, &w, &stop).await?),
     }
     let (image, generation) = if w.snapshots {
@@ -646,26 +717,18 @@ pub(super) async fn prepare(
     } else {
         (None, None)
     };
-    if let Some(message) = tidy(app, machine, &w.target, None, w.project).await? {
-        if message == NEEDS_LOOK || w.snapshots {
-            let gap = transport::fingerprint(&w.target)
-                .await
-                .ok()
-                .as_ref()
-                .and_then(super::manage::setup_gap);
-            look(
-                app,
-                machine,
-                if gap.is_some() { "setup" } else { "changes" },
-                &[],
-                &[],
-                Some(gap.unwrap_or(STAGING)),
-                None,
-            )
-            .await?;
+    let deny_probe = async |message: &str| {
+        if w.snapshots && !reset_after_use(app, machine, &w).await? {
+            return Ok(());
         }
-        return Ok(refuse(app, machine, &w, message).await?);
+        deny(message).await
+    };
+    if w.platform != "windows" && !approved {
+        let _ = tokio::time::timeout(Duration::from_secs(10), tidy(app, machine, &w.target, None, w.project)).await;
+    } else {
+        clear_native(app, machine, w.project, w.target.peer_id.as_deref()).await;
     }
+    clean_checkouts(app, machine, &w, false, None).await;
     // Unknown architecture may reserve a turn to check, never to send
     // files. A healthy mismatch stays available to other projects.
     let mut missing = None;
@@ -687,59 +750,41 @@ pub(super) async fn prepare(
             }
             Ok(Readiness::Missing(tool)) => missing = Some(tool),
             Ok(Readiness::Platform) => {
-                return Ok(refuse(
-                    app,
-                    machine,
-                    &w,
-                    "The guest OS differs from the Tailscale inventory.",
-                )
-                .await?);
+                return deny_probe("The box’s OS differs from the Tailscale inventory.").await;
             }
-            Err(fault) => return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?),
+            Err(problem) => return deny_probe(&problem).await,
         }
     }
-    // The pack layer goes on before the reference is taken; what it puts
-    // under /opt/subfloor is the host's, never the holder's leftover.
-    if missing.is_none() {
-        pack_layer(app, &w).await?;
-    }
-    let fingerprint = match transport::fingerprint(&w.target).await {
-        Ok(fingerprint) => fingerprint,
-        Err(fault) => {
-            if w.snapshots {
-                snapshot::blocked(app, machine, &Stop::Unreached(fault)).await?;
-            }
-            return Ok(refuse(app, machine, &w, unreached(fault, NO_ANSWER)).await?);
+    let facts = if w.platform == "windows" || approved && w.release_requirements.is_none() {
+        // The broker or paired runner checks its approved connection directly.
+        None
+    } else {
+        if missing.is_none() {
+            pack_layer(app, &w).await?;
+        }
+        match transport::probe(&w.target, "basic").await {
+            Ok(facts) => Some(facts),
+            Err(problem) => return deny_probe(&problem).await,
         }
     };
-    let credentials = transport::credentials(&fingerprint);
-    if !credentials.is_empty() {
-        look(app, machine, "credentials", &[], &credentials, None, None).await?;
-        return Ok(refuse(app, machine, &w, NEEDS_LOOK).await?);
-    }
-    if let Some(gap) = super::manage::setup_gap(&fingerprint) {
-        look(app, machine, "setup", &[], &[], Some(gap), None).await?;
-        return Ok(refuse(app, machine, &w, NEEDS_LOOK).await?);
-    }
-    if missing.is_none() {
-        missing = match missing_capability(&w.target, &w.capabilities, &fingerprint).await {
+    if missing.is_none() && w.platform != "windows" && w.release_requirements.is_some() {
+        let empty = Facts::new();
+        missing = match missing_capability(
+            &w.target,
+            &w.capabilities,
+            facts.as_ref().unwrap_or(&empty),
+        )
+        .await
+        {
             Ok(tool) => tool.map(str::to_owned),
-            Err(message) => return Ok(refuse(app, machine, &w, message).await?),
+            Err(message) => return deny_probe(&message).await,
         };
     }
     if let Some(tool) = missing {
-        // A confirmed absence on a clean, reachable machine is a fit
-        // problem only when the host has no supported setup operation.
-        // All uncertain results and machine faults still go to repair.
-        if !w.uncertain && !super::repair::installable(&w.platform, &tool) {
-            if w.snapshots && !reset_after_use(app, machine, &w).await? {
-                return Ok(());
-            }
-            return Ok(mismatch(app, machine, &w, &tool).await?);
+        if w.snapshots && !reset_after_use(app, machine, &w).await? {
+            return Ok(());
         }
-        let note = format!("Check the required executable: {tool}.");
-        look(app, machine, "capability", &[tool], &[], Some(&note), None).await?;
-        return Ok(refuse(app, machine, &w, NEEDS_LOOK).await?);
+        return Ok(mismatch(app, machine, &w, &tool).await?);
     }
     let mut tx = app.db.begin().await?;
     // Order final admission with a timeout that raced preparation. If the
@@ -749,14 +794,13 @@ pub(super) async fn prepare(
         .execute(&mut *tx)
         .await?;
     let granted = sqlx::query(&format!(
-        "UPDATE box_leases x SET phase='held',before=$2,until=now()+(until-taken_at),taken_at=now(),
-            heartbeat_until=now()+make_interval(secs=>$3),image=$4,base_gen=$5
-         WHERE id=$1 AND phase='preparing' AND ({LIVE} OR ($6 AND x.holder_kind='upkeep'))
+        "UPDATE box_leases x SET phase='held',until=now()+(until-taken_at),taken_at=now(),
+            heartbeat_until=now()+make_interval(secs=>$2),image=$3,base_gen=$4
+         WHERE id=$1 AND phase='preparing' AND ({LIVE} OR ($5 AND x.holder_kind='upkeep'))
             AND EXISTS (SELECT FROM box_admission b WHERE b.machine_id=x.machine_id AND b.live
-                   AND (NOT b.paused OR $7) AND b.state='idle')",
+                   AND (NOT b.paused OR $6) AND (b.state='idle' OR b.reset='rolling'))",
     ))
     .bind(w.lease)
-    .bind(json!(fingerprint))
     .bind(rules::HEARTBEAT_SECONDS as f64)
     .bind(image)
     .bind(generation)
@@ -766,26 +810,30 @@ pub(super) async fn prepare(
     .await?;
     if granted.rows_affected() == 0 {
         sqlx::query(
-            "UPDATE box_leases SET phase='releasing',before=$2,ending='run_ended'
+            "UPDATE box_leases SET phase='releasing',ending='run_ended'
                      WHERE id=$1 AND phase='preparing'",
         )
         .bind(w.lease)
-        .bind(json!(fingerprint))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        release(app, claim, false).await?;
+        release(app, claim).await?;
         return Ok(());
     }
-    sqlx::query("UPDATE box_queue SET status='held' WHERE id=(SELECT request_id FROM box_leases WHERE id=$1) AND finished_at IS NULL")
+    sqlx::query("UPDATE box_queue SET status='held',problem=NULL WHERE id=(SELECT request_id FROM box_leases WHERE id=$1) AND finished_at IS NULL")
         .bind(w.lease).execute(&mut *tx).await?;
+    if let Some(run) = w.run {
+        withdraw_satisfied(&mut *tx, run, machine, image).await?;
+    }
     if image != Some("ready") {
         sqlx::query(
-            "UPDATE test_boxes SET os=$2,checked_at=now(),reference=$3 WHERE machine_id=$1",
+            "UPDATE test_boxes SET os=CASE WHEN $3='null'::jsonb THEN os ELSE $2 END,checked_at=now(),reference=coalesce(nullif($3,'null'::jsonb),reference),
+                state=CASE WHEN reset='rolling' THEN 'idle' ELSE state END,
+                look=CASE WHEN reset='rolling' THEN NULL ELSE look END WHERE machine_id=$1",
         )
         .bind(machine)
-        .bind(json!(fingerprint.get("os")))
-        .bind(json!(fingerprint))
+        .bind(json!(facts.as_ref().and_then(|fp| fp.get("os"))))
+        .bind(json!(facts))
         .execute(&mut *tx)
         .await?;
         // Whoever waited for a tool that is there now need not wait longer.
@@ -817,10 +865,10 @@ pub(super) async fn prepare(
 pub(super) async fn missing_capability<'a>(
     target: &Target,
     tools: &'a [String],
-    fingerprint: &Fingerprint,
-) -> Result<Option<&'a str>, &'static str> {
+    facts: &Facts,
+) -> Result<Option<&'a str>, String> {
     for tool in tools {
-        if fingerprint
+        if facts
             .get("os")
             .is_some_and(|os| os.contains(&format!("tool={tool}")))
         {
@@ -856,10 +904,16 @@ async fn prepare_snapshot(
         Ok(()) => snapshot::boot(app, &vm, &w.target, lease).await?.err(),
     };
     if let Some(stop) = stop {
-        if matches!(
-            stop,
-            Stop::Memory | Stop::Refused("start") | Stop::Unreached(Fault::NoAnswer)
-        ) {
+        if let Stop::Unreached(_, problem) = stop {
+            // The rebooted copy never reached the holder. Return it before
+            // retrying the same request or offering the VM to another.
+            if reset_after_use(app, machine, w).await? {
+                refuse(app, machine, w, &problem).await?;
+                anyhow::ensure!(w.queued, "{problem}");
+            }
+            return Ok(None);
+        }
+        if matches!(stop, Stop::Memory | Stop::Refused("start")) {
             postpone(app, machine, w, &stop).await?;
             return Ok(None);
         }
@@ -1109,6 +1163,18 @@ async fn postpone(app: &App, machine: Uuid, w: &Work, stop: &Stop) -> sqlx::Resu
         .await?
         .flatten();
     power::failed(app, machine, stop).await?;
+    if !matches!(stop, Stop::Memory) {
+        sqlx::query(
+            "INSERT INTO box_capability_gaps(queue_id,machine_id,revision,image_id,tool,cause,recheck_at)
+             SELECT l.request_id,l.machine_id,-1,f.id,'start',$2,now()+interval '1 hour'
+             FROM box_leases l LEFT JOIN box_images f ON f.machine_id=l.machine_id
+                AND f.kind=l.image AND f.state='current'
+                AND (l.image='fresh' OR f.project_id=l.project_id)
+             WHERE l.id=$1 AND l.request_id IS NOT NULL
+             ON CONFLICT(queue_id,machine_id) DO UPDATE SET revision=-1,image_id=excluded.image_id,
+                tool=excluded.tool,cause=excluded.cause,recheck_at=excluded.recheck_at",
+        ).bind(w.lease).bind(stop.message()).execute(&app.db).await?;
+    }
     finish(app, machine, w, "not_started").await?;
     sqlx::query("UPDATE box_queue SET problem=$2 WHERE id=$1 AND finished_at IS NULL")
         .bind(request)
@@ -1119,14 +1185,10 @@ async fn postpone(app: &App, machine: Uuid, w: &Work, stop: &Stop) -> sqlx::Resu
     Ok(())
 }
 
-async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sqlx::Result<()> {
-    // Never lose a failed first contact. One machine finding is enough
-    // for duty; each requester retains its own original place and fit.
+async fn refuse(app: &App, machine: Uuid, w: &Work, message: &str) -> sqlx::Result<()> {
+    // Keep the request and its diagnostic. A transient access failure does
+    // not put the machine on hold for an operator.
     let mut tx = app.db.begin().await?;
-    sqlx::query("UPDATE test_boxes SET state='needs_look',revision=revision+1,
-            look=jsonb_build_object('reason','access','note',$2::text,'at',extract(epoch FROM now())::bigint)
-        WHERE machine_id=$1 AND state='idle' AND platform<>'windows'")
-        .bind(machine).bind(message).execute(&mut *tx).await?;
     sqlx::query("WITH receipt AS (
             INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login,detail)
             SELECT machine_id,'refused',id,run_id,request_key,project_id,login,jsonb_build_object('message',$2::text)
@@ -1134,12 +1196,11 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
         UPDATE box_blocks SET event_id=receipt.id,ending='refused' FROM receipt
         WHERE machine_id=$3 AND lease_id=$1 AND closed_at IS NULL")
         .bind(w.lease).bind(message).bind(machine).execute(&mut *tx).await?;
-    // A request comes back once the machine is repaired. When that did not
-    // change what it was refused for, it waits longer each time.
+    // Retry automatically, with backoff for repeated failures.
     sqlx::query(
         "INSERT INTO box_capability_gaps AS g(queue_id,machine_id,revision,image_id,tool,cause,recheck_at)
          SELECT q.id,b.machine_id,-1,i.id,'',
-            concat_ws(' ',$2::text,b.look->>'reason',b.look->>'note',b.look->>'residue'),now()
+            $2::text,now()+($3::float8[])[1]*interval '1 second'
          FROM box_leases l JOIN box_queue q ON q.id=l.request_id AND q.status='preparing'
          JOIN test_boxes b ON b.machine_id=l.machine_id
          LEFT JOIN box_images i ON i.machine_id=l.machine_id AND i.kind=l.image AND i.state='current'
@@ -1149,11 +1210,11 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
             image_id=excluded.image_id,tool=excluded.tool,cause=excluded.cause,
             tries=CASE WHEN g.cause=excluded.cause THEN g.tries+1 ELSE 1 END,
             recheck_at=CASE WHEN g.cause=excluded.cause THEN now()
-                +($3::float8[])[least(g.tries,cardinality($3))]*interval '1 second' ELSE now() END",
+                +($3::float8[])[least(g.tries+1,cardinality($3))]*interval '1 second' ELSE excluded.recheck_at END",
     )
     .bind(w.lease)
     .bind(message)
-    .bind(waits(AGAIN.0, AGAIN.1))
+    .bind(waits(2.0, 30.0))
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -1172,55 +1233,12 @@ async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sq
     Ok(())
 }
 
-pub(super) fn findings(reason: &str, residue: &[String], credentials: &[String]) -> Value {
-    let shown: Vec<_> = residue.iter().take(100).map(|line| display(line)).collect();
-    json!({"reason":reason,"residue":shown,
-        "more":residue.len().saturating_sub(100),
-        "credentials":credentials.iter().take(20).collect::<Vec<_>>()})
-}
-
-/// Withhold the box for host repair or owner review. Preserve any active
-/// legacy cleanup turn. Residue lines are bounded and omit values. On
-/// Windows nothing was seen, only the shared route failed: no mark.
-async fn look(
-    app: &App,
-    machine: Uuid,
-    reason: &str,
-    residue: &[String],
-    credentials: &[String],
-    note: Option<&str>,
-    ending: Option<&str>,
-) -> sqlx::Result<()> {
-    let mut look = findings(reason, residue, credentials);
-    look["note"] = json!(note);
-    look["ending"] = json!(ending);
-    if ending.is_some() && credentials.is_empty() {
-        look["retry_minutes"] = json!(1);
-    }
-    let result = if reason == "changes" { "left" } else { reason };
-    sqlx::query(
-        "UPDATE test_boxes SET state='needs_look',look=$2||jsonb_build_object('at',extract(epoch FROM now())::bigint)
-                ||CASE WHEN state='needs_look' AND look ? 'devops' THEN jsonb_build_object('devops',look->'devops') ELSE '{}' END,
-            cleanup=jsonb_build_object('result',$3::text,'at',extract(epoch FROM now())::bigint),revision=revision+1
-         WHERE machine_id=$1 AND platform<>'windows'",
-    )
-    .bind(machine)
-    .bind(look)
-    .bind(result)
-    .execute(&app.db)
-    .await?;
-    Ok(())
-}
-
 pub enum Released {
     Clean,
     /// Snapshot mode: the VM is back on its image and off.
     Reset,
     /// Snapshot mode: the reset stopped; withhold for diagnosis.
     Blocked,
-    /// The changes the holding agent gets back, once.
-    Returned(Vec<String>),
-    NeedsLook,
 }
 
 /// A managed probe boots a temporary copy. Complete the return before
@@ -1229,618 +1247,261 @@ pub enum Released {
 pub(crate) async fn finish_probe(app: &App, guest: Option<Claim>) -> anyhow::Result<()> {
     if let Some(claim) = guest {
         anyhow::ensure!(
-            matches!(release(app, &claim, false).await?, Released::Reset),
+            matches!(
+                release(app, &claim).await?,
+                Released::Reset | Released::Clean
+            ),
             "The managed dev target could not reset after the runner check."
         );
     }
     Ok(())
 }
 
-#[derive(Default)]
-pub(super) struct Inspection {
-    pub after: Fingerprint,
-    pub residue: Vec<String>,
-    pub credentials: Vec<String>,
-    moves: Vec<String>,
-    ends: Vec<String>,
-}
-
-impl Inspection {
-    pub fn reason(&self) -> &'static str {
-        if !self.credentials.is_empty() {
-            "credentials"
-        } else if self.residue.iter().any(|line| line == NO_ANSWER) {
-            "unreachable"
-        } else {
-            "changes"
-        }
-    }
-
-    // A failed private cleanup is not a request to move those copies.
-    // The host has already tried twice; leave it for a later recheck.
-    fn can_clear(&self) -> bool {
-        self.credentials.is_empty()
-            && !self
-                .residue
-                .iter()
-                .any(|line| matches!(line.as_str(), STAGING | NO_ANSWER))
-    }
-
-    fn only_tmp(&self) -> bool {
-        !self.moves.is_empty()
-            && self.moves.len() == self.residue.len()
-            && self.moves.iter().all(|path| path.starts_with("/tmp/"))
-    }
-
-    /// What only a boot starts has ended a minute later.
-    fn booted(&self) -> bool {
-        let uptime = self.after.get("uptime").and_then(|s| s.first());
-        uptime.is_some_and(|s| s.parse().is_ok_and(|seconds: u64| seconds < 180))
-    }
-
-    fn headless(after: &Fingerprint) -> bool {
-        after.get("access").is_some_and(|access| {
-            access.contains("admin") && access.contains("headless") && !access.contains("desktop")
-        })
+async fn device_has_native_connection(app: &App, machine: Uuid) -> bool {
+    let device = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT * FROM dev_machines WHERE id=$1",
+    ).bind(machine).fetch_optional(&app.db).await.ok().flatten();
+    match device {
+        Some(device) => device.pool_connection(&app.db, &app.cfg.state).await.ok().flatten().is_some(),
+        None => false,
     }
 }
 
-// One journal per return, including the first pass when a live holder gets
-// a cleanup round. Only scrubbed display lines are durable.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub(super) struct ReturnLog {
-    stay: BTreeSet<String>,
-    moved: BTreeSet<String>,
-    ended: BTreeSet<String>,
-    leftovers: BTreeSet<String>,
-    failures: BTreeSet<String>,
-    tried: Vec<Value>,
-    /// So many of `tried` are in the machine's open record already.
-    #[serde(skip)]
-    saved: usize,
+async fn clear_native(app: &App, machine: Uuid, keep: Option<Uuid>, peer: Option<&str>) {
+    let aliases = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT d.* FROM dev_machines d WHERE (d.id=$1 OR d.id IN (SELECT machine_id FROM box_aliases WHERE box_id=$1))
+         AND EXISTS(SELECT FROM test_file_copies f WHERE f.machine_id=d.id)",
+    )
+    .bind(machine)
+    .fetch_all(&app.db)
+    .await
+    .unwrap_or_default();
+    let _ = tokio::time::timeout(Duration::from_secs(10), async {
+        for alias in aliases {
+            let _ = crate::test_files::clear_native(app, &alias, keep, peer).await;
+        }
+    })
+    .await;
 }
 
-// Cron and Serve contain settings. Keep user and group names, not account details.
-fn display(line: &str) -> String {
-    let name = match line.split_once(": ") {
-        Some((kind, _)) if kind.starts_with("cron ") || kind.starts_with("tailscale serve ") => {
-            kind
-        }
-        Some((kind, value)) if kind.starts_with("user ") || kind.starts_with("group ") => {
-            &line[..kind.len() + 2 + value.find([' ', ':']).unwrap_or(value.len())]
-        }
-        _ => line,
-    };
-    crate::vault::scrub::scrub(name).into_owned()
-}
-
-impl ReturnLog {
-    fn tried(&mut self, line: String) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        self.tried.push(json!({"who":"engine","at":at,"line":line}));
-    }
-
-    pub fn detail(&self) -> Value {
-        let mut detail = json!({"tried":self.tried,"failures":self.failures});
-        for (name, lines) in [
-            ("may_stay", &self.stay),
-            ("moved", &self.moved),
-            ("ended", &self.ended),
-        ] {
-            detail[name] = json!(lines.iter().take(100).collect::<Vec<_>>());
-            detail[format!("{name}_more")] = json!(lines.len().saturating_sub(100));
-        }
-        detail
-    }
-
-    fn sort(&mut self, after: Fingerprint, lines: Vec<String>) -> Inspection {
-        use rules::Clearing::*;
-        let mut found = Inspection {
-            after,
-            ..Default::default()
-        };
-        for raw in lines {
-            let rule = rules::clearing(&raw, &found.after);
-            let line = display(&raw);
-            if rule == Stay {
-                self.stay.insert(line);
-                continue;
-            }
-            self.leftovers.insert(line.clone());
-            match rule {
-                Move => found.moves.push(raw.split_once(": ").unwrap().1.to_owned()),
-                End => found.ends.push(line.clone()),
-                Person if raw.starts_with("saved credential: ") => {
-                    found
-                        .credentials
-                        .push(display(&raw["saved credential: ".len()..]));
-                    continue;
-                }
-                _ => {}
-            }
-            found.residue.push(line);
-        }
-        self.tried(format!(
-            "Look: {} findings, {} sign-in places",
-            found.residue.len(),
-            found.credentials.len()
-        ));
-        found
-    }
-
-    // One writer holds the physical claim. Count each drift line once per
-    // return, not once per settling look. Keep the 500 most recent lines.
-    async fn save(
-        &self,
-        app: &App,
-        machine: Uuid,
-        loan: Uuid,
-        recheck: bool,
-        found: &Inspection,
-    ) -> sqlx::Result<()> {
-        let mut tx = app.db.begin().await?;
-        if recheck {
-            sqlx::query(
-                "UPDATE box_blocks SET tried=tried||$2 WHERE machine_id=$1 AND closed_at IS NULL",
-            )
-            .bind(machine)
-            .bind(json!(self.tried[self.saved..]))
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
-                .bind(loan)
-                .bind(json!(self))
-                .execute(&mut *tx)
-                .await?;
-        }
-        sqlx::query(
-            "INSERT INTO box_drift(machine_id,line)
-            SELECT $1,unnest($2::text[]) ON CONFLICT(machine_id,line)
-            DO UPDATE SET last_seen=now(),sightings=box_drift.sightings+1",
-        )
-        .bind(machine)
-        .bind(self.stay.iter().collect::<Vec<_>>())
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("DELETE FROM box_drift WHERE machine_id=$1 AND line IN
-            (SELECT line FROM box_drift WHERE machine_id=$1 ORDER BY last_seen DESC,line OFFSET 500)")
-            .bind(machine).execute(&mut *tx).await?;
-        // An item may also end during the quiet period or the borrower's
-        // cleanup. Do not claim the engine stopped it in the event.
-        let remaining: BTreeSet<_> = found
-            .residue
-            .iter()
-            .cloned()
-            .chain(
-                found
-                    .credentials
-                    .iter()
-                    .map(|path| format!("saved credential: {path}")),
-            )
-            .collect();
-        let unreachable = found.reason() == "unreachable";
-        let outcomes: Vec<_> = self
-            .leftovers
-            .iter()
-            .map(|line| {
-                if remaining.contains(line) {
-                    "still there"
-                } else if line
-                    .split_once(": ")
-                    .is_some_and(|(_, path)| self.moved.contains(path))
-                {
-                    "moved"
-                } else if unreachable {
-                    "still there"
-                } else {
-                    "ended"
-                }
-            })
-            .collect();
-        sqlx::query("INSERT INTO box_leftovers(machine_id,project_id,lease_id,line,outcome)
-            SELECT $1,p.project_id,$2,l.line,l.outcome FROM
-                (SELECT project_id FROM box_leases WHERE id=$2 UNION
-                 SELECT project_id FROM box_blocks WHERE machine_id=$1 AND lease_id=$2 AND closed_at IS NULL) p,
-                unnest($3::text[],$4::text[]) l(line,outcome) WHERE p.project_id IS NOT NULL
-            ON CONFLICT(lease_id,line) DO UPDATE SET outcome=excluded.outcome,at=now()")
-            .bind(machine).bind(loan).bind(self.leftovers.iter().collect::<Vec<_>>())
-            .bind(outcomes).execute(&mut *tx).await?;
-        tx.commit().await
-    }
-}
-
-pub(super) struct Return<'a> {
-    pub machine: Uuid,
-    pub loan: Uuid,
-    pub target: &'a Target,
-    pub before: Option<&'a Fingerprint>,
-    pub uncertain: bool,
-    pub stopped: bool,
-    pub work: Option<&'a Work>,
-    /// Whose compiled code waits here for its next loan. It is no leftover.
-    pub keep: Option<Uuid>,
-}
-
-impl Return<'_> {
-    async fn inspect(&self, app: &App, log: &mut ReturnLog) -> sqlx::Result<Inspection> {
-        let project = self.work.and_then(|w| w.project);
-        // What did not report back may still write there.
-        let keep = self.keep.filter(|_| !self.uncertain);
-        let mut lines = Vec::new();
-        if tidy(app, self.machine, self.target, project, keep)
-            .await?
-            .is_some()
-            && tidy(app, self.machine, self.target, project, keep)
-                .await?
-                .is_some()
-        {
-            lines.push(STAGING.to_owned());
-        }
-        let after = match transport::fingerprint(self.target).await {
-            Ok(fp) => fp,
-            Err(_) => match transport::fingerprint(self.target).await {
-                Ok(fp) => fp,
-                Err(_) => {
-                    lines.push(NO_ANSWER.to_owned());
-                    return Ok(log.sort(Fingerprint::new(), lines));
-                }
-            },
-        };
-        lines.extend(
-            transport::credentials(&after)
-                .into_iter()
-                .map(|c| format!("saved credential: {c}")),
-        );
-        if let Some(gap) = super::manage::setup_gap(&after) {
-            lines.push(gap.to_owned());
-        }
-        // A stopped run alone is not residue. Where we cannot stop
-        // processes, compare the full inventory instead, also on recheck.
-        let strict = self.uncertain && self.stopped && !Inspection::headless(&after);
-        match self.before {
-            Some(b) if strict => lines.extend(transport::diff(b, &after)),
-            Some(b) => lines.extend(transport::rolling_diff(b, &after)),
-            None if self.work.is_some() => {
-                lines.push("The pre-run inventory is missing.".to_owned())
-            }
-            None => (),
-        }
-        if self.uncertain && !strict {
-            lines.push(UNKNOWN.to_owned());
-        }
-        Ok(log.sort(after, lines))
-    }
-
-    async fn wait(
-        &self,
-        app: &App,
-        log: &ReturnLog,
-        found: &Inspection,
-        seconds: u64,
-    ) -> sqlx::Result<()> {
-        if let Some(w) = self.work {
-            sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
-                .bind(w.lease)
-                .bind(json!(log))
-                .execute(&app.db)
-                .await?;
-            let mut detail = findings(found.reason(), &found.residue, &found.credentials);
-            detail["seconds"] = json!(seconds);
-            event(
-                app,
-                self.machine,
-                "settling_session",
-                Some(w.lease),
-                w.run,
-                detail,
-            )
-            .await;
-        }
-        tokio::time::sleep(Duration::from_secs(seconds)).await;
-        Ok(())
-    }
-
-    /// Keep the claim throughout. Moving opens one connection *before* the
-    /// quiet interval. Rechecks use the same clearing steps, and wait only
-    /// for a machine that has just started.
-    pub async fn clear(
-        mut self,
-        app: &App,
-        holder_round: bool,
-    ) -> sqlx::Result<(Inspection, ReturnLog)> {
-        let mut log = self.work.map(|w| w.return_log.clone()).unwrap_or_default();
-        let mut found = self.inspect(app, &mut log).await?;
-        let mut waits = self.work.is_some() || found.booted();
-        let settle = waits && found.can_clear() && !found.residue.is_empty();
-        let can_move = found.can_clear() && !found.moves.is_empty();
-        if can_move {
-            self.put_aside(&mut log, &found, !holder_round).await;
-        }
-        if settle {
-            self.wait(app, &log, &found, 15).await?;
-        }
-        if settle || can_move {
-            found = self.inspect(app, &mut log).await?;
-        }
-        let offer = holder_round && found.can_clear() && !found.residue.is_empty();
-        if !offer
-            && found.can_clear()
-            && Inspection::headless(&found.after)
-            && !found.ends.is_empty()
-            && let Some(before) = self.before
-        {
-            found = self.stop(app, &mut log, found, before).await?;
-        }
-        let mut restarted = false;
-        while !offer && found.can_clear() && !found.residue.is_empty() {
-            if waits {
-                self.wait(app, &log, &found, 45).await?;
-            }
-            if !found.moves.is_empty() {
-                self.put_aside(&mut log, &found, true).await;
-            }
-            if waits || !found.moves.is_empty() {
-                found = self.inspect(app, &mut log).await?;
-            }
-            // Only a boot clears the rest: a mount, or a program that writes on.
-            if restarted || !found.only_tmp() || !self.restart(app, &mut log, &found).await? {
-                break;
-            }
-            (restarted, waits) = (true, true);
-            found = self.inspect(app, &mut log).await?;
-        }
-        if !offer {
-            log.save(app, self.machine, self.loan, self.work.is_none(), &found)
-                .await?;
-        }
-        Ok((found, log))
-    }
-
-    async fn put_aside(&self, log: &mut ReturnLog, found: &Inspection, last: bool) {
-        // What did not report back may still use its files.
-        let discard = last && !self.uncertain;
-        let room = rules::ROOM_AFTER_MOVE;
-        let (moved, reported) =
-            transport::move_paths(self.target, self.loan, &found.moves, room, discard).await;
-        log.tried(format!(
-            "Moved {} of {} paths",
-            moved.len(),
-            found.moves.len()
-        ));
-        if !reported || moved.len() != found.moves.len() {
-            log.failures
-                .insert("Move failed or did not report back".into());
-        }
-        log.moved.extend(moved.iter().map(|path| display(path)));
-    }
-
-    /// Once for each time the machine is withheld. That, and when to look
-    /// again, is saved first: whatever stops this half way or keeps the machine
-    /// from starting, an open return or the next of the usual retries goes on.
-    async fn restart(
-        &mut self,
-        app: &App,
-        log: &mut ReturnLog,
-        found: &Inspection,
-    ) -> sqlx::Result<bool> {
-        const LINE: &str = "Restarting the machine to clear /tmp";
-        let before: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM box_blocks WHERE machine_id=$1 AND closed_at IS NULL
-                AND tried @> jsonb_build_array(jsonb_build_object('line',$2::text)))",
-        )
-        .bind(self.machine)
-        .bind(LINE)
-        .fetch_one(&app.db)
-        .await?;
-        if before || log.tried.iter().any(|entry| entry["line"] == LINE) {
-            return Ok(false);
-        }
-        let Some(vm) = power::restartable(app, self.machine).await? else {
-            return Ok(false);
-        };
-        log.tried(LINE.into());
-        if let Some(w) = self.work {
-            sqlx::query("UPDATE box_leases SET return_log=$2 WHERE id=$1")
-                .bind(w.lease)
-                .bind(json!(log))
-                .execute(&app.db)
-                .await?;
-        } else {
-            let mut look = findings("changes", &found.residue, &[]);
-            look["retry_minutes"] = json!(1);
-            let mut tx = app.db.begin().await?;
-            sqlx::query(
-                "UPDATE test_boxes SET state='needs_look',look=coalesce(look,'{}')||$2
-                    ||jsonb_build_object('at',extract(epoch FROM now())::bigint) WHERE machine_id=$1",
-            )
-            .bind(self.machine)
-            .bind(look)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "UPDATE box_blocks SET tried=tried||$2 WHERE machine_id=$1 AND closed_at IS NULL",
-            )
-            .bind(self.machine)
-            .bind(json!(log.tried))
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            log.saved = log.tried.len();
-        }
-        match power::restart(app, &vm, self.target).await? {
-            None => return Ok(false),
-            Some(Err(stop)) => log.tried(stop.message().into()),
-            Some(Ok(())) => {}
-        }
-        // No command survives it.
-        self.uncertain = false;
-        Ok(true)
-    }
-
-    async fn stop(
-        &mut self,
-        app: &App,
-        log: &mut ReturnLog,
-        found: Inspection,
-        before: &Fingerprint,
-    ) -> sqlx::Result<Inspection> {
-        let reported =
-            transport::stop_work(self.target, before, &found.after, rules::STOP_GRACE).await;
-        if !reported {
-            log.failures
-                .insert("Stop failed or did not report back".into());
-            log.tried("Stop failed or did not report back".into());
-        }
-        if reported && self.uncertain {
-            self.uncertain = transport::quiescence_supported(&found.after)
-                && !transport::quiescent(self.target).await;
-        }
-        if reported {
-            log.tried(format!(
-                "Stopped account work; checking {} findings",
-                found.ends.len()
-            ));
-        }
-        let next = self.inspect(app, log).await?;
-        if next.reason() != "unreachable" && reported {
-            let ended: Vec<_> = found
-                .ends
-                .into_iter()
-                .filter(|line| !next.ends.contains(line))
-                .collect();
-            log.ended.extend(ended);
-        }
-        Ok(next)
-    }
-}
+const OPEN_WORK: &str = "NOT r.cancel_requested
+    AND (r.live_drive IS NULL OR EXISTS(SELECT FROM releases v WHERE v.test_batch=r.live_drive
+          AND v.status IN ('waiting','running','held') AND NOT v.cancel_requested))
+    AND (r.status IN ('queued','running') OR r.status='blocked'
+         AND ((NOT r.question_set_aside AND (r.question IS NOT NULL OR r.reserve_held))
+              OR r.resume_at IS NOT NULL OR r.delivery->>'stage'='escalated'))";
 
 /// Release a lease already marked `releasing` under the physical guest claim.
-pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Result<Released> {
+pub async fn release(app: &App, claim: &Claim) -> anyhow::Result<Released> {
+    Ok(release_report(app, claim).await?.0)
+}
+
+pub(super) async fn release_report(app: &App, claim: &Claim) -> anyhow::Result<(Released, Option<String>)> {
     let machine = claim.0;
     let _exclusive = activity(machine).write_owned().await;
-    let Some(mut w) = work(app, machine, "releasing").await? else {
-        return Ok(Released::Clean);
+    let Some(w) = work(app, machine, "releasing").await? else {
+        return Ok((Released::Clean, None));
     };
-    // A crash after blocking but before finishing the lease does not
-    // authorize a second reset (or another attempt at rolling cleanup).
-    if w.blocked {
-        finish(app, machine, &w, "needs_look").await?;
-        return Ok(Released::NeedsLook);
-    }
+    let (incomplete, report) = if w.checkout_commit.is_some() && w.run.is_some() {
+        let saved = match preserve_results(app, machine, &w).await {
+            Ok(saved) => Ok(saved),
+            Err(_) => preserve_results(app, machine, &w).await,
+        };
+        let (incomplete, report) = match saved {
+            Ok(saved) => saved,
+            Err(error) => {
+                let detail = crate::vault::detect::box_output(&error.to_string());
+                (true, Some(format!("Could not copy the working copy results after two attempts. {detail}")))
+            }
+        };
+        if let Some(message) = &report {
+            let kind = if incomplete { "result_copy_failed" } else { "result_copied" };
+            event(app, machine, kind, Some(w.lease), w.run, json!({"message":message})).await;
+            if incomplete && let Some(run) = w.run {
+                let scratch = app.cfg.state.join("runner-scratch");
+                let name = format!("box-results-{}.md", w.lease.simple());
+                if let Err(error) = crate::outputs::save_box_note(app, run, &name, &scratch, message).await {
+                    eprintln!("Could not attach the box results notice: {error}");
+                }
+            }
+        }
+        if !incomplete {
+            sqlx::query("UPDATE box_leases SET checkout_commit=NULL WHERE id=$1")
+                .bind(w.lease).execute(&app.db).await?;
+        }
+        (incomplete, report)
+    } else {
+        (false, None)
+    };
     if w.snapshots {
-        return release_snapshot(app, machine, &w).await;
-    }
-    // Someone may have shut it down during the loan. The look at what is left
-    // needs it up, and says so itself when it does not come.
-    let _ = power::wake(app, machine, &w.target).await?;
-    let ending = w.ending.as_deref();
-    let before = w
-        .before
-        .clone()
-        .and_then(|b| serde_json::from_value(b).ok());
-    let (found, log) = Return {
-        machine,
-        loan: w.lease,
-        target: &w.target,
-        before: before.as_ref(),
-        uncertain: w.uncertain,
-        stopped: ending == Some(Ending::RunEnded.as_str()),
-        work: Some(&w),
-        keep: w.project,
-    }
-    .clear(app, voluntary && !w.round_done)
-    .await?;
-    w.return_log = log;
-    let reason = found.reason();
-    let can_clear = found.can_clear();
-    let Inspection {
-        after,
-        residue,
-        credentials,
-        ..
-    } = found;
-    match rules::settle(
-        !residue.is_empty(),
-        !credentials.is_empty(),
-        voluntary && can_clear,
-        w.round_done,
-    ) {
-        Settle::Clean => {
-            sqlx::query(
-                "UPDATE test_boxes SET reference=$2,os=$3,checked_at=now(),
-                    cleanup=jsonb_build_object('result','clean','at',extract(epoch FROM now())::bigint)
-                 WHERE machine_id=$1",
-            )
-            .bind(machine)
-            .bind(json!(after))
-            .bind(json!(after.get("os")))
-            .execute(&app.db)
-            .await?;
-            finish(app, machine, &w, "clean").await?;
-            Ok(Released::Clean)
-        }
-        Settle::ReturnToAgent => {
-            let mut detail = findings(reason, &residue, &credentials);
-            let mut lines = residue;
-            lines.truncate(100);
-            detail["items"] = json!(lines.len());
-            sqlx::query(
-                "UPDATE box_leases SET phase='cleanup',residue=$2,ending=NULL,return_log=$4,
-                    until=greatest(until,now()+make_interval(mins=>$3)) WHERE id=$1",
-            )
-            .bind(w.lease)
-            .bind(json!(lines))
-            .bind(rules::CLEANUP_MINUTES as i32)
-            .bind(json!(w.return_log))
-            .execute(&app.db)
-            .await?;
-            event(app, machine, "returned", Some(w.lease), w.run, detail).await;
-            app.changed_in(What::about(About::Machines));
-            Ok(Released::Returned(lines))
-        }
-        Settle::NeedsLook => {
-            look(
-                app,
-                machine,
-                reason,
-                &residue,
-                &credentials,
-                if residue.iter().any(|line| line == UNKNOWN) {
-                    Some(UNKNOWN)
-                } else {
-                    w.note.as_deref()
-                },
-                ending,
-            )
-            .await?;
+        if w.blocked {
             finish(app, machine, &w, "needs_look").await?;
-            Ok(Released::NeedsLook)
+            return Ok((Released::Blocked, report));
+        }
+        return Ok((release_snapshot(app, machine, &w).await?, report));
+    }
+    // A rolling guest goes back into service even if it is offline or
+    // we cannot remove the project's workspace and staged files.
+    let active = sqlx::query_scalar::<_, bool>(&format!(
+        "SELECT EXISTS(SELECT FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE c.project_id=$1 AND {OPEN_WORK})",
+    )).bind(w.project).fetch_one(&app.db).await?;
+    let keep = w.project.filter(|_| !w.uncertain);
+    let remove_work = w.project.filter(|_| !active && !incomplete);
+    let native = device_has_native_connection(app, machine).await;
+    if native {
+        clear_native(app, machine, None, w.target.peer_id.as_deref()).await;
+    } else if w.platform != "windows" {
+        if let Ok(Ok(Some(note))) = tokio::time::timeout(Duration::from_secs(10),
+            tidy(app, machine, &w.target, remove_work, keep)).await {
+            eprintln!("Box staging cleanup for {machine} could not finish. {note}");
         }
     }
+    clean_checkouts(app, machine, &w, true, remove_work.filter(|_| !native)).await;
+    sqlx::query(
+        "UPDATE test_boxes SET state='idle',look=NULL,
+            cleanup=jsonb_build_object('result','clean','at',extract(epoch FROM now())::bigint)
+         WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .execute(&app.db)
+    .await?;
+    finish(app, machine, &w, "clean").await?;
+    Ok((Released::Clean, report))
+}
+
+async fn checkout_client(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<tokio::process::Command> {
+    let device = sqlx::query_as::<_, crate::runner::dev::Machine>(
+        "SELECT * FROM dev_machines WHERE id=$1",
+    ).bind(machine).fetch_one(&app.db).await?;
+    let client = match device.approved_box_client(app, &w.target).await? {
+        Some(client) => client,
+        None if w.platform != "windows" => transport::connect(&w.target).await
+            .map_err(|fault| anyhow::anyhow!(unreached(fault, NO_ANSWER)))?,
+        None => anyhow::bail!("No approved SSH connection for the Windows checkout."),
+    };
+    Ok(client)
+}
+
+async fn clean_checkouts(
+    app: &App, machine: Uuid, w: &Work, returned: bool, remove_work: Option<Uuid>,
+) {
+    let cleanup = tokio::time::timeout(Duration::from_secs(8), async {
+        let closed = if returned {
+            remove_work.into_iter().collect()
+        } else {
+            closed_checkouts(&app.db, machine, w.project).await?
+        };
+        let client = checkout_client(app, machine, w).await?;
+        transport::clean_over(client, &w.platform, w.lease, returned, &closed).await
+    }).await;
+    if let Ok(Err(error)) = cleanup {
+        let detail = transport::output_tail(&error.to_string(), &[&w.target.address]);
+        eprintln!("Box checkout cleanup for {machine} could not finish.{detail}");
+    }
+}
+
+async fn closed_checkouts(
+    db: &sqlx::PgPool, machine: Uuid, current: Option<Uuid>,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(&format!(
+        "WITH returns AS (
+            SELECT DISTINCT ON (project_id) project_id,lease_id
+            FROM box_events WHERE machine_id=$2 AND kind='released'
+            ORDER BY project_id,id DESC)
+         SELECT p.id FROM projects p WHERE p.id IS DISTINCT FROM $1 AND NOT EXISTS(
+            SELECT FROM runs r JOIN conversations c ON c.id=r.conversation_id
+            WHERE c.project_id=p.id AND {OPEN_WORK})
+          AND NOT EXISTS(SELECT FROM returns ended JOIN box_events failed USING(lease_id)
+            WHERE ended.project_id=p.id AND failed.machine_id=$2 AND failed.kind='result_copy_failed')"
+    )).bind(current).bind(machine).fetch_all(db).await
+}
+
+async fn preserve_results(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<(bool, Option<String>)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::{io::Write, path::{Component, Path}};
+    let (Some(run), Some(project), Some(commit)) = (w.run, w.project, w.checkout_commit.as_deref()) else {
+        return Ok((false, None));
+    };
+    let client = checkout_client(app, machine, w).await?;
+    let limit = crate::scheduler::memory::room().min(64 * 1024 * 1024) as usize;
+    let result = transport::recover_over(client, &w.platform, project, commit, limit).await?;
+    let patch = result["patch"].as_str().unwrap_or_default();
+    let files = result["files"].as_object();
+    let mut skipped: Vec<String> = result["skipped"].as_array().into_iter().flatten()
+        .filter_map(Value::as_str).take(33).map(|note| crate::vault::detect::box_output(note)).collect();
+    let scratch = app.cfg.state.join("runner-scratch");
+    let staging = tempfile::tempdir_in(&scratch)?;
+    let root = staging.path();
+    let mut left = limit;
+    let mut stage = |path: &Path, encoded: &str| -> anyhow::Result<()> {
+        let bytes = STANDARD.decode(encoded)?;
+        left = left.checked_sub(bytes.len()).ok_or_else(|| anyhow::anyhow!("exceeds the output budget"))?;
+        let bytes = if path == Path::new("changes.patch") {
+            crate::vault::detect::box_patch(&bytes)
+        } else {
+            crate::vault::detect::box_bytes(&bytes)
+        };
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("recovery path in staging"))?;
+        std::fs::File::options().write(true).create_new(true).open(path)?.write_all(&bytes)?;
+        Ok(())
+    };
+    let mut saved = 0;
+    if !patch.is_empty() {
+        match stage(Path::new("changes.patch"), patch) {
+            Ok(()) => saved += 1,
+            Err(error) => skipped.push(format!("Tracked changes could not be saved: {error}.")),
+        }
+    }
+    for (name, data) in files.into_iter().flatten() {
+        let path = Path::new(name);
+        if name.is_empty() || name.contains(['\\', ':']) || name.chars().any(char::is_control)
+            || !path.components().all(|part| matches!(part, Component::Normal(_))) {
+            skipped.push("Skipped an invalid result path.".to_owned());
+            continue;
+        }
+        match data.as_str().ok_or_else(|| anyhow::anyhow!("invalid file data"))
+            .and_then(|encoded| stage(&Path::new("files").join(path), encoded)) {
+            Ok(()) => saved += 1,
+            Err(error) => {
+                let name = crate::vault::detect::box_output(name);
+                skipped.push(format!("Could not save {name}: {error}."));
+            }
+        }
+    }
+    let incomplete = !skipped.is_empty();
+    if saved == 0 {
+        return Ok((incomplete, incomplete.then(|| format!("No working copy results were copied. {}", skipped.join(" ")))));
+    }
+    if incomplete {
+        std::fs::write(root.join("skipped.txt"), skipped.join("\n"))?;
+    }
+    let archive = tempfile::NamedTempFile::new_in(&scratch)?;
+    let mut tar = crate::runner::process::command(Path::new("/usr/bin/tar"), root);
+    tar.args(["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner", "-czf"])
+        .arg(archive.path()).arg(".");
+    crate::runner::process::output(&mut tar, 4096).await?;
+    let name = format!("box-results-{}.tar.gz", w.lease.simple());
+    crate::outputs::save_box_archive(app, run, &name, archive.reopen()?).await?;
+    let report = if incomplete {
+        format!("Saved available working copy results in {name}. See skipped.txt in the archive. {}", skipped.join(" "))
+    } else {
+        format!("Saved working copy results in {name}.")
+    };
+    Ok((incomplete, Some(report)))
 }
 
 pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> sqlx::Result<()> {
-    let extra = if !w.snapshots && matches!(result, "clean" | "needs_look") {
-        w.return_log.detail()
-    } else {
-        json!({})
-    };
     sqlx::query(
         "WITH ended AS (DELETE FROM box_leases WHERE id=$1 AND machine_id=$5
-            RETURNING id,request_id,machine_id,retry_tool,run_id,request_key,project_id,login,ending,
+            RETURNING id,request_id,machine_id,run_id,request_key,project_id,login,ending,
                 coalesce(end_reason,box_end_reason(project_id,login,grant_id,run_id,release_id,
-                    request_id,machine_id,coalesce(ending,$3))) AS reason,
-                retry_tool IS NOT NULL AND $2 AND $3 IN ('clean','reset') AS resume
+                    request_id,machine_id,coalesce(ending,$3))) AS reason
         ), recorded AS (
             INSERT INTO box_events(machine_id,kind,lease_id,run_id,request_key,project_id,login,detail)
             SELECT e.machine_id,'released',e.id,e.run_id,e.request_key,e.project_id,e.login,
                 jsonb_build_object('result',$3::text,'ending',e.ending,'uncertain',$4::boolean,'end_reason',e.reason)
-                || $6::jsonb
                 || CASE WHEN $3='needs_look' THEN coalesce(b.look - 'note' - 'retry_minutes','{}')
                         ELSE '{}' END
             FROM ended e JOIN test_boxes b USING(machine_id) RETURNING id,lease_id
@@ -1848,14 +1509,9 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
             UPDATE box_blocks SET event_id=r.id FROM recorded r
             WHERE box_blocks.lease_id=r.lease_id AND closed_at IS NULL)
         UPDATE box_queue q SET
-          status=CASE WHEN status='preparing' THEN 'waiting' WHEN e.resume THEN 'blocked'
-                      WHEN $2 THEN 'finished' ELSE 'cancelled' END,
-          machine_id=CASE WHEN e.resume THEN e.machine_id ELSE q.machine_id END,
-          image=CASE WHEN e.resume AND $3='reset' THEN 'fresh' ELSE q.image END,
-          capabilities=CASE WHEN e.resume THEN array_append(q.capabilities,e.retry_tool) ELSE q.capabilities END,
-          created_at=CASE WHEN e.resume THEN clock_timestamp() ELSE q.created_at END,
-          end_reason=CASE WHEN status<>'preparing' AND NOT e.resume THEN e.reason END,
-          finished_at=CASE WHEN status<>'preparing' AND NOT e.resume THEN clock_timestamp() END,problem=$3
+          status=CASE WHEN status='preparing' THEN 'waiting' WHEN $2 THEN 'finished' ELSE 'cancelled' END,
+          end_reason=CASE WHEN status<>'preparing' THEN e.reason END,
+          finished_at=CASE WHEN status<>'preparing' THEN clock_timestamp() END,problem=$3
         FROM ended e WHERE q.id=e.request_id AND finished_at IS NULL",
     )
     .bind(w.lease)
@@ -1863,7 +1519,6 @@ pub(super) async fn finish(app: &App, machine: Uuid, w: &Work, result: &str) -> 
     .bind(result)
     .bind(w.uncertain)
     .bind(machine)
-    .bind(extra)
     .execute(&app.db)
     .await?;
     app.changed_in(What::about(About::Machines));
@@ -1875,14 +1530,14 @@ pub async fn heartbeat(app: &App, run: Uuid) {
     let seconds = rules::HEARTBEAT_SECONDS as f64;
     let result = sqlx::query(
         "UPDATE box_leases SET heartbeat_until=now()+make_interval(secs=>$2)
-            WHERE run_id=$1 AND heartbeat_until>now() AND phase IN ('preparing','held','cleanup')",
+            WHERE run_id=$1 AND heartbeat_until>now() AND phase IN ('preparing','held')",
     )
     .bind(run)
     .bind(seconds)
     .execute(&app.db)
     .await;
     if let Err(e) = result {
-        eprintln!("Could not renew a test box lease: {e}");
+        eprintln!("Could not renew a test box checkout: {e}");
     }
 }
 

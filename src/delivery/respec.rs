@@ -1,8 +1,9 @@
 //! YOLO work that keeps failing review or verification. From `escalation::SPEC_ROUNDS` on
 //! the spec is the likely problem: PLN corrects it, and the work goes on by
-//! itself. Every `AGAIN_AFTER` rounds after that PLN looks again. The person
-//! is asked only when PLN says no spec can help. Without YOLO nothing here
-//! runs: the work stops and asks.
+//! itself. Every `AGAIN_AFTER` rounds after that PLN looks again, up to `LIMIT`
+//! corrections in the same work. The person is asked when PLN says no spec can
+//! help, or when the next check-in comes after `LIMIT` corrections and REV still
+//! objects. Without YOLO nothing here runs: the work stops and asks.
 use super::*;
 use crate::marks::{Args, Mark};
 
@@ -59,6 +60,10 @@ Marking again replaces what you marked before."#;
 
 /// The stage of work whose next step is PLN's correction.
 pub(super) const STAGE: &str = "correcting";
+/// Usable spec corrections one work gets before its next check-in stops for the
+/// person. Counted in `Plan::respecs`, saved in the run's delivery record, so a
+/// restart keeps it.
+pub(super) const LIMIT: usize = 3;
 
 impl Sprint<'_> {
     /// PLN's model: its seat on this work, or the project's own where the
@@ -96,6 +101,9 @@ impl Sprint<'_> {
         attempt: usize,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<()> {
+        if !self.plan.may_respec(attempt) {
+            return self.ask_person(attempt, None).await;
+        }
         let candidate = self.saved_candidate(attempt).await?;
         let seen = self.plan.counted(attempt);
         let Ok((primary, policy)) = self.corrector().await else {
@@ -109,7 +117,6 @@ impl Sprint<'_> {
             None,
         )
         .await?;
-        runner::confirm_delivery(job, &candidate).await?;
         let round = &self.plan.rounds[attempt];
         let history: Vec<_> = self
             .plan
@@ -126,7 +133,7 @@ The work is still being sent back after {seen} rounds. {returned} That many roun
 {unit}Agreed requirements: {scope}
 Review history: {history}
 Host dev evidence: {evidence}
-Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file is the whole corrected spec in Markdown. Both are shared with the project: only behavior, requirements and test guidance, no private requests, secrets, operator paths, chat or logs. Only when no spec can help, because a person has to decide or supply something, mark sc spec ask "WHAT IS NEEDED" instead."#,
+Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file is the whole corrected spec in Markdown. Both are shared with the project: only behavior, requirements and test guidance, no private requests, secrets, paths to the person’s files, chat or logs. Only when no spec can help, because a person has to decide or supply something, mark sc spec ask "WHAT IS NEEDED" instead."#,
             guidance = crate::roles::planner(),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
@@ -158,7 +165,6 @@ Mark it with sc spec correct "WHAT CHANGED AND WHY" --file PATH, where the file 
             beside: Default::default(),
         };
         let done = self.marked(job, &turn, Correction::Open, stop).await?;
-        runner::confirm_delivery(job, &candidate).await?;
         let (spec, changes) = match done.map(|(_, mark, _)| mark) {
             Some(Correction::Made { spec, changes }) => (spec, changes),
             Some(Correction::Asked(need)) => return self.ask_person(attempt, Some(need)).await,
@@ -219,6 +225,16 @@ pub(super) async fn sibling_changes(
 }
 
 impl Plan {
+    /// Whether PLN may correct the spec under YOLO for round `attempt`: YOLO
+    /// work whose checks are not red only on GitHub, with fewer than `LIMIT`
+    /// usable corrections made so far. Work without YOLO already asks.
+    pub(super) fn may_respec(&self, attempt: usize) -> bool {
+        self.yolo
+            && self.maintenance_base.is_none()
+            && !self.red(attempt)
+            && self.respecs.len() < LIMIT
+    }
+
     fn correct(&mut self, round: usize, spec: String, changes: String) {
         if let Some(plan) = &mut self.plan {
             plan.replace_spec(spec.clone());
@@ -244,5 +260,75 @@ impl Plan {
             "{}\n\n## Corrected while it was built\n\nWhere the text above says otherwise, this counts.\n\n{lines}",
             plan.spec().trim_end()
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round(verdict: &str) -> Value {
+        json!({
+            "developer":{"provider":"codex","model":null,"effort":null},
+            "base":"b","tree":"t","has_patch":true,"binary_omitted":false,
+            "check":"passed","verification":"ok",
+            "verdict":verdict,"evidence":"e","gaps":"Still open.",
+            "findings":[{"severity":"medium","title":"Open point","body":"Still open."}]
+        })
+    }
+
+    fn plan(extra: Value) -> Plan {
+        let mut base = json!({
+            "stage":"review","reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","rounds":(0..17).map(|_| round("changes_requested")).collect::<Vec<_>>(),
+            "legacy":false,"repairs":1
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn corrections(n: usize) -> Vec<Value> {
+        (0..n)
+            .map(|i| json!({"round":8 + 3 * i,"spec":format!("# Spec {i}"),"changes":"c"}))
+            .collect()
+    }
+
+    #[test]
+    fn respec_limit_allows_three_corrections_and_counts_saved_ones_after_restart() {
+        for made in 0..LIMIT {
+            let p = plan(json!({"yolo":true,"respecs":corrections(made),"continued_after":14}));
+            assert!(p.may_respec(16), "{made} corrections made still allows one");
+        }
+        let three = plan(json!({"yolo":true,"respecs":corrections(LIMIT),"continued_after":14}));
+        assert_eq!(three.respecs.len(), 3);
+        assert!(!three.may_respec(16));
+        // Reloaded from its saved delivery record, as after a server restart.
+        let saved = serde_json::to_value(&three).unwrap();
+        let reloaded: Plan = serde_json::from_value(saved).unwrap();
+        assert_eq!(reloaded.respecs.len(), 3);
+        assert!(!reloaded.may_respec(16));
+        // Earlier rounds of the same work are past correcting too.
+        assert!(!reloaded.may_respec(14));
+    }
+
+    #[test]
+    fn respec_never_for_non_yolo_maintenance_or_github_only_red() {
+        for yolo in [false, true] {
+            for made in [0, LIMIT] {
+                let p = plan(json!({"yolo":yolo,"respecs":corrections(made)}));
+                assert_eq!(p.may_respec(16), yolo && made < LIMIT);
+            }
+        }
+        let maintenance = plan(json!({
+            "yolo":true,"maintenance_base":"b0","respecs":corrections(0)
+        }));
+        assert!(!maintenance.may_respec(16));
+        // REV approved and only GitHub checks fail: asked, not corrected.
+        let mut red_round = round("approved");
+        red_round["ci"] = json!({"failing":["Tests"]});
+        let red = plan(json!({"yolo":true,"rounds":[red_round]}));
+        assert!(red.red(0) && !red.may_respec(0));
     }
 }

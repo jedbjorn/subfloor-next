@@ -116,17 +116,16 @@
     return { show: jump, start: start, stop: stop, states: o.last + 1 }
   }
 
-  /* The memory: a decision is settled in one chat, lands in the project, and is followed and then
-   * explained in a teammate's chat. Each part names the states it shows in (data-at); a part that
-   * swaps with another leaves the page (data-swap).
-   * The rest only go out of sight, so nothing around them moves. */
+  /* The memory: a decision is said and recorded in one person's chat, lands in the project's list
+   * with its owner's name, and is looked up and explained in a teammate's chat months later. Each
+   * part names the states it shows in (data-at); a part that swaps with another leaves the page
+   * (data-swap). The rest only go out of sight, so nothing around them moves. */
   var scene = id('scene')
   var sceneParts = list(scene.querySelectorAll('[data-at]'))
   var sceneLive = list(scene.querySelectorAll('[data-live]'))
   var memory = piece({
     root: id('memory'), button: id('scene-play'), cue: id('scene-cue'), last: 5,
     paint: function (i) {
-      scene.classList.remove('is-tap')
       scene.setAttribute('data-state', i)
       sceneParts.forEach(function (part) {
         var off = (' ' + part.getAttribute('data-at') + ' ').indexOf(' ' + i + ' ') < 0
@@ -134,11 +133,8 @@
       })
       sceneLive.forEach(function (line) { line.classList.toggle('live', +line.getAttribute('data-live') === i) })
     },
-    // asked, kept, a teammate asks, the agent follows the decision, "why?", the reason
-    hold: function (i) { return [2700, 2500, 1500, 3600, 1400][i] },
-    // The tap that approves the decision.
-    before: function (i) { if (i !== 1) return 0; scene.classList.add('is-tap'); return 420 },
-    settle: function () { scene.classList.remove('is-tap') },
+    // said, recorded, Mira asks, looked up, answered with Tomas's reason, Mira says yes
+    hold: function (i) { return [2700, 2500, 1600, 2000, 3800][i] },
     // Stacked on a small screen its three parts are never on screen together: there it stays at rest.
     auto: function () { return !matchMedia('(max-width: 1040px)').matches },
   })

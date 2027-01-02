@@ -35,7 +35,9 @@ pub(super) fn reply_limit(proof: usize) -> usize {
 #[derive(Deserialize)]
 pub(super) struct Observation {
     code: i32,
-    log: String,
+    #[serde(skip)]
+    pub(super) note: String,
+    pub(super) log: String,
     tcp: Option<u64>,
     files: Vec<(String, String)>,
     omitted: bool,
@@ -125,8 +127,11 @@ pub(crate) async fn run(
         job.worktree.try_exists()?,
         "The candidate worktree is missing"
     );
-    let checkout = git::Checkout::prepare(job).await?;
-    confirm(&checkout, candidate).await?;
+    let mut checkout = git::Checkout::prepare(job).await?;
+    if job.maintenance || job.bot_pr {
+        confirm(&checkout, candidate).await?;
+    }
+    checkout.base.clone_from(&candidate.base);
     crate::delivery::current(app, run_id).await?;
     let tree = &candidate.tree;
     ensure!(
@@ -146,7 +151,9 @@ pub(crate) async fn run(
         job.test_files.as_ref().map(|t| &t.project),
     )
     .await?;
-    confirm(&checkout, candidate).await?;
+    if job.maintenance || job.bot_pr {
+        confirm(&checkout, candidate).await?;
+    }
     crate::delivery::current(app, run_id).await?;
     record(app, run_id, tree, observed, round, None).await
 }
@@ -230,15 +237,17 @@ pub(super) async fn observe(
             "Live drive could not run in the local sandbox. {}",
             err.display()
         );
-        let observed = serde_json::from_slice::<Observation>(&out.bytes);
-        let passed = observed.as_ref().is_ok_and(|result| result.code == 0);
-        if let Some(paths) = checkout.copy_changes(&dir, tree, passed).await? {
-            return Err(Stop::changed(
-                "Live drive changed project files. Use a clean build or write to /tmp.",
-                paths.iter().map(String::as_str),
+        let mut observation: Observation =
+            serde_json::from_slice(&out.bytes).context("Missing Live drive observation")?;
+        let (changed, untracked) = checkout.check_copy(&dir, tree, true).await?;
+        if changed.as_ref().is_none_or(|paths| !paths.is_empty()) {
+            return Err(Stop::ChangedFiles.with_output(
+                super::checks::changed_paths(changed.into_iter().flatten()),
+                &crate::vault::scrub::scrub(&observation.log),
             ));
         }
-        observed.context("Missing Live drive observation")?
+        observation.note_new_paths(untracked);
+        observation
     };
     // Proof files are media and are not scanned. The transcript is text.
     let mut observed = observed;
@@ -246,11 +255,21 @@ pub(super) async fn observe(
         crate::vault::detect::At::new("live drive", crate::vault::detect::Direction::Command),
         &observed.log,
     );
-    observed.log = crate::vault::scrub::scrub_owned(observed.log);
+    observed.log = if remote.is_some() {
+        crate::vault::detect::box_output(&observed.log)
+    } else {
+        crate::vault::scrub::scrub_owned(observed.log)
+    };
     Ok(observed)
 }
 
 impl Observation {
+    pub(super) fn note_new_paths(&mut self, paths: impl IntoIterator<Item = String>) {
+        if self.code == 0 {
+            self.note = super::checks::new_paths(paths);
+        }
+    }
+
     fn exit(&self) -> Result<i32> {
         if matches!(self.code, 126 | 127) {
             return Err(
@@ -265,8 +284,8 @@ impl Observation {
     }
 }
 
-// Setup uses the exit and silence status, with a log excerpt on failure.
-pub(super) fn baseline(observed: Observation) -> Result<(i32, bool, String)> {
+// Setup keeps only the outcome, not the transcript or files.
+pub(super) fn baseline(observed: Observation) -> Result<(i32, bool)> {
     let code = observed.exit()?;
     let silent = observed.log.trim().is_empty()
         && !observed.files.iter().any(|(name, data)| {
@@ -274,7 +293,7 @@ pub(super) fn baseline(observed: Observation) -> Result<(i32, bool, String)> {
                 .decode(data)
                 .is_ok_and(|bytes| outputs::proof_format(name, &bytes).is_some())
         });
-    Ok((code, silent, observed.log))
+    Ok((code, silent))
 }
 
 impl Receipt {
@@ -338,6 +357,10 @@ pub(super) async fn record(
             log.push_str(&transcript);
         } else if proofs.is_empty() {
             log.push_str("\nLive drive: no transcript or media.");
+        }
+        if !observed.note.is_empty() {
+            log.push('\n');
+            log.push_str(&observed.note);
         }
         Receipt {
             passed: code == 0,

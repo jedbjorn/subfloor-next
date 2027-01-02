@@ -314,7 +314,7 @@ async fn line(app: &App, run: Uuid) -> anyhow::Result<(String, Vec<String>)> {
         line += " Merges wait for the person here.";
     }
     if !facts.check {
-        line += " No dev check is saved, so review cannot run yet.";
+        line += " There is no saved check, so review cannot run yet.";
     }
     if allowed.contains(&Kind::Sprint)
         && let Some(units) = facts.policy["max_units"].as_i64()
@@ -633,7 +633,11 @@ async fn start(
     if facts.stopped {
         return Err(crate::conflict("You cancelled this turn."));
     }
-    models::defaults::warm(app, &facts.login).await;
+    for role in Kind::Mini.seats(&facts.role) {
+        let selection = seats.get(*role).and_then(|seat| seat.as_ref().ok());
+        models::prepare_default(app, facts.project, &facts.login, None, Some(role), selection)
+            .await?;
+    }
     let on = |key: &str, usual: bool| proposal["options"][key].as_bool().unwrap_or(usual);
     let granted = |key: &str| proposal["grants"][key] == true;
     let mut tx = app.db.begin().await?;

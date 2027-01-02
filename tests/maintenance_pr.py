@@ -371,12 +371,18 @@ def drift(h, p):
     path = f"commits/{p.head}/check-runs?filter=latest&per_page=100"
     check, = p.routes[path]["check_runs"]
     check["conclusion"] = "failure"
+    original = check["name"]
+    check["name"] = "Example\u200b check\n"
     p.save()
     run = p.verify()
     p.notice(run, "integration")
     assert p.item()["state"] == "integration"
     receipt = p.item()["bot_pr"]["receipt"]
-    assert receipt["ready"] and receipt["checks"][0]["state"] == "failure"
+    observed, = (row for row in receipt["checks"] if row["source"] == "check")
+    assert receipt["ready"] and observed["state"] == "failure" and observed["name"] == "Example check"
+    choices = h.request(f"projects/{p.pid}/github/checks")["checks"]
+    assert "Example check" not in [key["name"] for key in choices]
+    check["name"] = original
     check["conclusion"] = "success"
     p.save()
     p.ci("required")

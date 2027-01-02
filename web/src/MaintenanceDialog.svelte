@@ -154,7 +154,7 @@
       <div class="facts">
         <p>DEV · {describeLead(lead)}{lead.fallback ? ' · Then ' + behind(lead.fallback).join(' → ') : ' · Stops at the usage reserve'}</p>
         <p>REV · Your Medium feature preset · Up to one repair</p>
-        <p>Dev check · {project.dev} · <code>{project.verify}</code></p>
+        <p>Saved check · {project.dev} · <code>{project.verify}</code></p>
         <CheckSequence labels={project.check_labels}/>
         {#if mode === 'drive'}<p>Live drive · {project.live_drive}</p>{/if}
       </div>

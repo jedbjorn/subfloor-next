@@ -21,12 +21,8 @@ use tokio::{
 };
 
 pub mod hypervisor;
-mod ubuntu;
-mod update;
-pub use ubuntu::{quiescence_supported, quiescent, rolling_diff};
-pub use update::Update;
 
-const SCRIPT: &str = include_str!("boxes/fingerprint.sh");
+const PROBE: &str = include_str!("boxes/probe.sh");
 pub const STAGING: &str = include_str!("boxes/staging.sh");
 const TIDY: &str = concat!(
     include_str!("boxes/staging.sh"),
@@ -204,6 +200,7 @@ pub fn quote(arg: &str) -> String {
 
 /// The exact command the agent asked for, one quoted word per argument, in
 /// a subshell so `exit` or `exec` cannot hide the host's completion marker.
+#[cfg(test)]
 pub fn agent_command(argv: &[String]) -> String {
     let words: Vec<_> = argv.iter().map(|a| quote(a)).collect();
     format!("( {} )", words.join(" "))
@@ -239,7 +236,31 @@ impl Ran {
         }
     }
 
-    /// Why this is no answer from the box.
+    pub fn problem(&self, target: &Target, action: &str) -> String {
+        let reason = match self.outcome {
+            Outcome::Exited(0) if self.truncated => format!("The box's {action} answer exceeded the output limit."),
+            Outcome::Exited(0) if self.stdout.trim().is_empty() && self.stderr.trim().is_empty() => {
+                format!("The test box did not answer the {action}.")
+            }
+            Outcome::Exited(0) => format!("The box returned an unreadable {action} answer."),
+            Outcome::Exited(code) => format!("The box's {action} exited with status {code}."),
+            Outcome::NotStarted(Fault::Client) => "The server could not start its connection to the test box.".to_owned(),
+            Outcome::NotStarted(Fault::Refused) => "The test box refused the connection. Check its Tailscale SSH rule and account.".to_owned(),
+            Outcome::NotStarted(Fault::NoAnswer) => "The test box did not answer.".to_owned(),
+            Outcome::Uncertain if self.stdout.trim().is_empty() && self.stderr.trim().is_empty() => {
+                format!("The test box did not answer the {action}.")
+            }
+            Outcome::Uncertain => format!("The connection ended before the box completed the {action}."),
+            Outcome::TimedOut => format!("The box's {action} timed out."),
+        };
+        let account = format!("\"{}\"", target.account);
+        let tail = |text: &str| {
+            output_tail(&text.replace(&account, "\"the box account\""), &[&target.address])
+        };
+        format!("{reason}{}{}", tail(&self.stdout), tail(&self.stderr))
+    }
+
+    /// The connection classification used by boot polling.
     pub fn fault(&self) -> Fault {
         match self.outcome {
             Outcome::NotStarted(fault) => fault,
@@ -248,32 +269,56 @@ impl Ran {
     }
 }
 
+/// Keep the last few lines after scrubbing the full diagnostic.
+pub(crate) fn output_tail(output: &str, private: &[&str]) -> String {
+    let output = output.trim();
+    if output.is_empty() {
+        return String::new();
+    }
+    let mut safe = crate::vault::detect::box_output(output);
+    for value in private.iter().filter(|value| !value.is_empty()) {
+        safe = safe.replace(value, "[connection detail]");
+    }
+    let mut last: Vec<_> = safe.lines().rev().take(6).collect();
+    last.reverse();
+    let last = last.join("\n");
+    let at = last.char_indices().rev().nth(1200).map_or(0, |(at, c)| at + c.len_utf8());
+    format!("\n{}", &last[at..])
+}
+
+#[derive(Default)]
 struct Captured {
     head: Vec<u8>,
     tail: Vec<u8>,
     truncated: bool,
 }
 
-// Keep the first `limit` bytes and the last 512, draining everything so a
+impl Captured {
+    fn text(&self) -> String {
+        let mut text = String::from_utf8_lossy(&self.head).into_owned();
+        if self.truncated {
+            text.push_str("\n[output truncated]\n");
+            text.push_str(&String::from_utf8_lossy(&self.tail));
+        }
+        text
+    }
+}
+
+// Keep the first `limit` bytes and the last 2 KiB, draining everything so a
 // full pipe never stalls the box command. The marker is always at the end.
-async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> std::io::Result<Captured> {
-    let mut out = Captured {
-        head: Vec::new(),
-        tail: Vec::new(),
-        truncated: false,
-    };
+async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize, out: &mut Captured) -> std::io::Result<()> {
     let mut buf = vec![0; 8192];
     loop {
         let n = reader.read(&mut buf).await?;
         if n == 0 {
-            return Ok(out);
+            return Ok(());
         }
         let keep = n.min(limit - out.head.len());
         out.head.extend_from_slice(&buf[..keep]);
         out.truncated |= keep < n;
         out.tail.extend_from_slice(&buf[..n]);
-        if out.tail.len() > 512 {
-            out.tail.drain(..out.tail.len() - 512);
+        if out.tail.len() > 2048 {
+            out.tail.drain(..out.tail.len() - 2048);
         }
     }
 }
@@ -296,7 +341,7 @@ fn finish(stderr: Captured, mark: &str) -> Finished {
         line.strip_prefix(mark)
             .and_then(|rest| rest.trim().parse::<i32>().ok())
     });
-    let mut text = String::from_utf8_lossy(&stderr.head).into_owned();
+    let mut text = stderr.text();
     // Whatever a login script prints first is not the command's.
     let start = format!("{mark} start\n");
     let begun = text.find(&start);
@@ -324,12 +369,18 @@ pub async fn exec(
     limit: usize,
     wait: Duration,
 ) -> Result<Ran> {
-    run_on(target, remote, Input::Bytes(input), limit, wait).await
+    run_on(target, remote, Input::Bytes(input), limit, Some(wait)).await
 }
 
 /// Run an agent's command. What it started ends with it, also when the wait
 /// runs out or the connection drops.
 pub async fn run(target: &Target, command: &str, limit: usize, wait: Duration) -> Result<Ran> {
+    run_with_timeout(target, command, limit, Some(wait)).await
+}
+
+pub(crate) async fn run_with_timeout(
+    target: &Target, command: &str, limit: usize, wait: Option<Duration>,
+) -> Result<Ran> {
     run_on(
         target,
         &super::remote::tied(command),
@@ -348,7 +399,7 @@ pub async fn exec_files(
     limit: usize,
     wait: Duration,
 ) -> Result<Ran> {
-    run_on(target, remote, Input::Files(files.to_vec()), limit, wait).await
+    run_on(target, remote, Input::Files(files.to_vec()), limit, Some(wait)).await
 }
 
 /// The same as `exec`, with a file from the server's cache streamed on its input.
@@ -365,7 +416,7 @@ pub async fn exec_file(
         source.metadata().await?.len() == size,
         "the file changed size"
     );
-    run_on(target, remote, Input::File(source, size), limit, wait).await
+    run_on(target, remote, Input::File(source, size), limit, Some(wait)).await
 }
 
 enum Input {
@@ -405,12 +456,13 @@ async fn run_on(
     remote: &str,
     input: Input,
     limit: usize,
-    wait: Duration,
+    wait: Option<Duration>,
 ) -> Result<Ran> {
     let mark = marker();
     // Debian packages keep the server tools in a versioned directory.
     // Check and run with the same PATH without changing the guest profile.
-    const POSTGRES: &str = r#"if ! command -v initdb >/dev/null 2>&1; then
+    // zsh ends the whole command when a pattern matches nothing.
+    const POSTGRES: &str = r#"if [ -d /usr/lib/postgresql ] && ! command -v initdb >/dev/null 2>&1; then
         for sf_pg in /usr/lib/postgresql/*/bin; do
             if [ -x "$sf_pg/initdb" ]; then PATH="$sf_pg:$PATH"; fi
         done
@@ -468,34 +520,35 @@ async fn run_on(
         drop(stdin);
         Ok::<_, std::io::Error>(None)
     };
+    let (mut out, mut err) = (Captured::default(), Captured::default());
     let work = async {
-        let (_, out, err, status) = tokio::try_join!(
-            send,
-            capture(stdout, limit),
-            capture(stderr, limit),
-            child.wait()
+        let (_, (), (), status) = tokio::try_join!(
+            send, capture(stdout, limit, &mut out), capture(stderr, limit, &mut err), child.wait()
         )?;
-        Ok::<_, std::io::Error>((out, err, status))
+        Ok::<_, std::io::Error>(status)
     };
-    let Ok(result) = timeout(wait, work).await else {
-        return Ok(Ran {
-            outcome: Outcome::TimedOut,
-            stdout: String::new(),
-            stderr: String::new(),
-            truncated: false,
-        });
+    let result = match wait {
+        Some(wait) => timeout(wait, work).await,
+        None => Ok(work.await),
     };
-    let (out, err, status) = result?;
     let truncated = out.truncated || err.truncated;
     let ended = finish(err, &mark);
-    let mut stderr = ended.text;
+    let stderr = ended.text;
+    let Ok(result) = result else {
+        return Ok(Ran {
+            outcome: Outcome::TimedOut,
+            stdout: out.text(),
+            stderr,
+            truncated,
+        });
+    };
+    let status = result?;
     let outcome = match ended.code {
         Some(code) => Outcome::Exited(code),
         None if ended.started => Outcome::Uncertain,
         None => {
             let fault = Fault::read(status, out.head.is_empty(), &stderr);
             fault.log(&stderr);
-            stderr.clear();
             match fault {
                 // A line that went dead can have lost the box's first word.
                 Fault::NoAnswer => Outcome::Uncertain,
@@ -505,7 +558,7 @@ async fn run_on(
     };
     Ok(Ran {
         outcome,
-        stdout: String::from_utf8_lossy(&out.head).into_owned(),
+        stdout: out.text(),
         stderr,
         truncated,
     })
@@ -520,7 +573,7 @@ pub fn valid_account(account: &str) -> bool {
 }
 
 /// A project's name on a box: from its ID, never from user text.
-fn short(project: uuid::Uuid) -> String {
+pub(crate) fn short(project: uuid::Uuid) -> String {
     project.simple().to_string()[..12].to_owned()
 }
 
@@ -600,10 +653,14 @@ pub async fn pack(repo: &Path, commit: &str, scratch: &Path) -> Result<Bundle> {
     packed(repo, commit.to_owned(), file).await
 }
 
+fn put_reference(id: uuid::Uuid) -> String {
+    format!("refs/subfloor/box-put/{}", id.simple())
+}
+
 async fn packed(worktree: &Path, commit: String, file: tempfile::NamedTempFile) -> Result<Bundle> {
     // A bundle carries refs, so name the commit under a private ref just
     // long enough to pack it. The ref is removed whatever happens.
-    let reference = format!("refs/subfloor/box-put/{}", uuid::Uuid::new_v4().simple());
+    let reference = put_reference(uuid::Uuid::new_v4());
     let mut create = super::git::git(worktree);
     create.args(["update-ref", &reference, &commit]);
     process::output(&mut create, 16 * 1024).await?;
@@ -628,6 +685,7 @@ async fn packed(worktree: &Path, commit: String, file: tempfile::NamedTempFile) 
 /// What a `put` left on the box.
 pub struct Put {
     pub outcome: Outcome,
+    pub problem: Option<String>,
     pub commit: String,
     pub uncommitted: bool,
 }
@@ -640,17 +698,6 @@ fn unpack(dir: &str, kept: &str, reference: &str) -> String {
         "( set -e; {SCRATCH}dir={dir} kept={kept} reference='{reference}' most={MOST}\n{})",
         include_str!("boxes/unpack.sh")
     )
-}
-
-/// Ship the run's checkout as a git bundle into the work dir. The box gets
-/// real history and the exact commit under test, and never a credential.
-pub async fn put(
-    target: &Target,
-    worktree: &Path,
-    scratch: &Path,
-    project: uuid::Uuid,
-) -> Result<Put> {
-    send(target, &bundle(worktree, scratch).await?, project).await
 }
 
 /// Unpack a bundle in the project's work dir on the box.
@@ -669,17 +716,44 @@ pub async fn send(target: &Target, bundle: &Bundle, project: uuid::Uuid) -> Resu
         Duration::from_secs(600 + (size >> 20)),
     )
     .await?;
-    let outcome = match ran.outcome {
-        Outcome::Exited(0) if ran.stdout.trim() != bundle.commit => Outcome::Exited(1),
-        other => other,
-    };
+    let mismatch = ran.outcome == Outcome::Exited(0) && ran.stdout.trim() != bundle.commit;
+    let problem = (mismatch || ran.outcome != Outcome::Exited(0))
+        .then(|| ran.problem(target, "checkout unpack"));
     Ok(Put {
-        outcome,
+        outcome: if mismatch { Outcome::Exited(1) } else { ran.outcome },
+        problem,
         commit: bundle.commit.clone(),
         uncommitted: bundle.uncommitted,
     })
 }
 
+const UNPACK_OVER: &str = include_str!("boxes/unpack.py");
+const RECOVER_OVER: &str = include_str!("boxes/recover.py");
+const CLEAN_OVER: &str = include_str!("boxes/cleanup.py");
+
+pub async fn send_over(
+    mut client: tokio::process::Command, platform: &str, bundle: &Bundle, project: uuid::Uuid, assets: &[std::path::PathBuf],
+) -> Result<Put> {
+    client.arg(super::remote::python_line(platform, UNPACK_OVER, &[&short(project), &bundle.reference]));
+    let size = std::fs::metadata(bundle.file.path())?.len();
+    let mut files = vec![(bundle.file.path().to_owned(), size)];
+    let mut listed = Vec::new();
+    for file in assets {
+        let bytes = tokio::fs::metadata(file).await?.len();
+        let name = file.file_name().and_then(|name| name.to_str()).context("Invalid release file name")?;
+        listed.push((name, bytes));
+        files.push((file.clone(), bytes));
+    }
+    let mut header = serde_json::to_vec(&(size, listed))?;
+    header.push(b'\n');
+    let total: u64 = files.iter().map(|(_, size)| size).sum();
+    let (status, out, error, sent) = timeout(Duration::from_secs(600 + (total >> 20)),
+        process::stream_with_errors(&mut client, header, &files, 4096),
+    ).await??;
+    ensure!(status.success() && sent && !out.truncated && out.display().trim() == bundle.commit,
+        "The box could not unpack the working copy: {}", crate::vault::detect::box_output(&error.display()));
+    Ok(Put { outcome: Outcome::Exited(0), problem: None, commit: bundle.commit.clone(), uncommitted: bundle.uncommitted })
+}
 /// Before grant, after use and before any capture. No project needed to
 /// clear private guest inputs; never depend on a list of known copies.
 /// `project`: whose checkout to take away. `keep`: whose compiled code may
@@ -691,7 +765,7 @@ pub async fn tidy(
     project: Option<uuid::Uuid>,
     keep: Option<uuid::Uuid>,
     room: u64,
-) -> Result<Outcome> {
+) -> Result<Ran> {
     let machine = aliases
         .iter()
         .map(ToString::to_string)
@@ -705,6 +779,29 @@ pub async fn tidy(
         room / 1024
     );
     staging(target, &command).await
+}
+
+pub(crate) async fn recover_over(
+    mut client: tokio::process::Command, platform: &str, project: uuid::Uuid, commit: &str, limit: usize,
+) -> Result<serde_json::Value> {
+    ensure!(object_id(commit), "Invalid checkout commit.");
+    client.arg(super::remote::python_line(platform, RECOVER_OVER, &[&short(project), commit, &limit.to_string()]));
+    let (status, out, error) = timeout(Duration::from_secs(60), process::execute(&mut client, &[], |pipe| process::capture(pipe, (limit * 2).max(64 * 1024)))).await??;
+    ensure!(status.success() && !out.truncated, "Could not read the box results: {}", crate::vault::detect::box_output(&error.display()));
+    Ok(serde_json::from_slice(&out.bytes)?)
+}
+
+pub(crate) async fn clean_over(
+    mut client: tokio::process::Command, platform: &str, lease: uuid::Uuid,
+    returned: bool, projects: &[uuid::Uuid],
+) -> Result<()> {
+    client.arg(super::remote::python_line(platform, CLEAN_OVER, &[]));
+    let names = projects.iter().copied().map(short).collect::<Vec<_>>();
+    let mut input = serde_json::to_vec(&(if returned { "return" } else { "take" }, lease, names))?;
+    input.push(b'\n');
+    let (status, _, errors) = process::execute(&mut client, &input, |pipe| process::capture(pipe, 1024)).await?;
+    ensure!(status.success(), "The box did not finish checkout cleanup.{}", output_tail(&errors.diagnostic(), &[]));
+    Ok(())
 }
 
 /// After a release: remove the project's compiled code and what a loan left
@@ -721,419 +818,82 @@ pub async fn clear(target: &Target, project: uuid::Uuid) -> Result<u64> {
     );
     let wait = Duration::from_secs(300);
     let ran = exec(target, &command, Vec::new(), 4096, wait).await?;
-    ensure!(
-        ran.outcome == Outcome::Exited(0),
-        "the box did not confirm it"
-    );
-    Ok(ran.stdout.trim().parse::<u64>()? * 1024)
+    ensure!(ran.outcome == Outcome::Exited(0), "{}", ran.problem(target, "cleanup"));
+    let kib = ran.stdout.trim().parse::<u64>()
+        .map_err(|_| anyhow::anyhow!(ran.problem(target, "cleanup")))?;
+    Ok(kib * 1024)
 }
 
 /// Check the image as it booted, without cleaning away evidence.
-pub async fn no_staging(target: &Target) -> Result<Outcome> {
+pub async fn no_staging(target: &Target) -> Result<Ran> {
     staging(target, "sh -s -- inspect").await
 }
 
-async fn staging(target: &Target, command: &str) -> Result<Outcome> {
-    let ran = exec(
-        target,
-        command,
-        TIDY.as_bytes().to_vec(),
-        4096,
-        Duration::from_secs(120),
-    )
-    .await?;
-    Ok(match ran.outcome {
-        Outcome::Exited(0) if ran.truncated || ran.stdout.lines().last() != Some("clean") => {
-            Outcome::Uncertain
-        }
-        other => other,
-    })
+async fn staging(target: &Target, command: &str) -> Result<Ran> {
+    exec(target, command, TIDY.as_bytes().to_vec(), 4096, Duration::from_secs(120)).await
+}
+
+impl Ran {
+    pub fn clean(&self) -> bool {
+        self.outcome == Outcome::Exited(0) && !self.truncated && self.stdout.lines().last() == Some("clean")
+    }
 }
 
 /// What the host can see of a box: category → observations.
-pub type Fingerprint = BTreeMap<String, BTreeSet<String>>;
+pub type Facts = BTreeMap<String, BTreeSet<String>>;
 
-pub fn parse(text: &str) -> Option<Fingerprint> {
-    let mut fingerprint = Fingerprint::new();
+fn parse_probe(text: &str) -> Option<Facts> {
+    let mut facts = Facts::new();
     let mut done = false;
     for line in text.lines() {
         let Some((category, item)) = line.split_once('\t') else {
             continue;
         };
-        if category == "done" {
+        if category == "done" && item == "ok" {
             done = true;
             continue;
         }
-        if category.len() > 16 || item.len() > 2048 {
-            if matches!(category, "path" | "cred" | "ubuntu-proof") {
-                return None;
-            }
+        if !matches!(category, "access" | "hardware" | "os" | "unit" | "cred") {
             continue;
         }
-        fingerprint
+        if item.len() > 2048 {
+            return None;
+        }
+        facts
             .entry(category.to_owned())
             .or_default()
             .insert(item.to_owned());
     }
-    done.then_some(fingerprint)
+    done.then_some(facts)
 }
 
-/// Fingerprint the box. Bounded in size and time; a missing end line means
-/// the outcome is unknown and the caller must not treat the box as clean.
-pub async fn fingerprint(target: &Target) -> Result<Fingerprint, Fault> {
+/// Check the box as its own account. Only snapshot adoption looks for
+/// credential locations in the image it will share with future projects.
+pub async fn probe(target: &Target, level: &'static str) -> Result<Facts, String> {
     let ran = exec(
         target,
-        "sh -s",
-        SCRIPT.as_bytes().to_vec(),
-        8 * 1024 * 1024,
-        Duration::from_secs(180),
+        &format!("sh -s -- box-probe {level}"),
+        PROBE.as_bytes().to_vec(),
+        16 * 1024,
+        Duration::from_secs(30),
     )
     .await
-    .map_err(|_| Fault::NoAnswer)?;
-    if ran.outcome != Outcome::Exited(0) || ran.truncated {
-        return Err(ran.fault());
+    .map_err(|error| format!("The server could not read the box probe: {error}"))?;
+    if ran.outcome == Outcome::Exited(0) && !ran.truncated
+        && let Some(facts) = parse_probe(&ran.stdout)
+        && facts.get("access").is_some_and(|access| access.iter().any(|item| item.starts_with("account=")))
+    {
+        return Ok(facts);
     }
-    parse(&ran.stdout).ok_or(Fault::NoAnswer)
-}
-
-/// Outside every watched root (including /var/lib and /var/local).
-pub const RETURN_FOLDER: &str = "subfloor-returns";
-
-/// Only indices into the original request are accepted as move receipts. With
-/// `discard`, what does not fit aside from /tmp is deleted, and not in them.
-pub async fn move_paths(
-    target: &Target,
-    loan: uuid::Uuid,
-    paths: &[String],
-    room: u64,
-    discard: bool,
-) -> (Vec<String>, bool) {
-    let script = quote(include_str!("boxes/move.py"));
-    let cmd = format!(
-        r#"sudo -n /usr/bin/python3 -IS -c {script} "$SF_BOX_ROOT" {RETURN_FOLDER} {loan} {room} {discard}"#
-    );
-    let input = serde_json::to_vec(paths).unwrap();
-    let Ok(ran) = exec(target, &cmd, input, 1024 * 1024, Duration::from_secs(180)).await else {
-        return (vec![], false);
-    };
-    let moved = ran
-        .stdout
-        .lines()
-        .filter_map(|line| paths.get(line.parse::<usize>().ok()?).cloned())
-        .collect();
-    let done = ran.outcome == Outcome::Exited(0)
-        && !ran.truncated
-        && ran.stdout.lines().last() == Some("done");
-    (moved, done)
-}
-
-/// Only remove newly observed immutable IDs, on the engine that owns them.
-/// Older pictures have no IDs: never remove a container by name alone.
-pub async fn stop_work(
-    target: &Target,
-    before: &Fingerprint,
-    after: &Fingerprint,
-    grace: u64,
-) -> bool {
-    let mut command = format!(
-        r#"(set -e
-if [ -n "$SF_BOX_ROOT" ]; then
-    "$SF_BOX_ROOT/fakebin/stop-work"
-else
-    sudo -n /usr/bin/python3 -IS - "$(/usr/bin/id -u)" {grace}
-fi
-"#
-    );
-    for row in after.get("container-id").into_iter().flatten() {
-        let mut fields = row.splitn(3, ' ');
-        let (Some(kind), Some(id), Some(item)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        if id.len() != 64
-            || !id.bytes().all(|b| b.is_ascii_hexdigit())
-            || before
-                .get("container")
-                .is_some_and(|old| old.contains(item))
-            || before
-                .get("container-id")
-                .is_some_and(|old| old.iter().any(|r| r.split_whitespace().nth(1) == Some(id)))
-        {
-            continue;
-        }
-        let engine = match kind {
-            "docker" => "sudo -n docker",
-            "podman" => "sudo -n podman",
-            "user-podman" => "podman",
-            _ => continue,
-        };
-        command.push_str(&format!("{engine} rm -f {id} >/dev/null || failed=1\n"));
-    }
-    command.push_str("test -z \"$failed\" )");
-    exec(
-        target,
-        &command,
-        include_bytes!("boxes/stop.py").to_vec(),
-        4096,
-        Duration::from_secs(grace + 90),
-    )
-    .await
-    .is_ok_and(|ran| {
-        ran.outcome == Outcome::Exited(0) && !ran.truncated && ran.stdout.trim() == "stopped"
-    })
+    Err(ran.problem(target, "probe"))
 }
 
 /// Credential locations found on the box. Paths only, never contents.
-pub fn credentials(fingerprint: &Fingerprint) -> Vec<String> {
-    fingerprint
+pub fn credentials(facts: &Facts) -> Vec<String> {
+    facts
         .get("cred")
         .map(|c| c.iter().cloned().collect())
         .unwrap_or_default()
-}
-
-fn label(category: &str) -> Option<&'static str> {
-    Some(match category {
-        "pkg" => "package",
-        "unit" => "unit",
-        "user" => "user",
-        "group" => "group",
-        "port" => "listening port",
-        "serve" => "tailscale serve",
-        "cron" => "cron",
-        "container" => "container",
-        "image" => "container image",
-        "volume" => "container volume",
-        "path" => "path",
-        // os, limit and cred are facts, not cleanup items.
-        _ => return None,
-    })
-}
-
-// The key an observation is compared by. A same-key pair is a change.
-fn key<'a>(category: &str, item: &'a str) -> &'a str {
-    match category {
-        "path" => item.rsplitn(4, ' ').last().unwrap_or(item),
-        "pkg" | "user" => item.split(' ').next().unwrap_or(item),
-        "group" => item.split(':').next().unwrap_or(item),
-        _ => item,
-    }
-}
-
-/// OS churn, excluded mechanically. These change on their own on a healthy
-/// box; they are not a judgment about what an agent left behind.
-const CHURN: &[&str] = &[
-    "/etc/ld.so.cache",
-    "/etc/adjtime",
-    "/etc/resolv.conf",
-    "/etc/mtab",
-    "/etc/.pwd.lock",
-    "/etc/.updated",
-];
-const HOME_CHURN: &[&str] = &[
-    ".bash_history",
-    ".zsh_history",
-    ".python_history",
-    ".node_repl_history",
-    ".lesshst",
-    ".viminfo",
-    ".wget-hsts",
-    ".sudo_as_admin_successful",
-    // Each graphical login writes these.
-    ".Xauthority",
-    ".ICEauthority",
-    ".xsession-errors",
-    ".xsession-errors.old",
-];
-
-fn churn(category: &str, key: &str, home: Option<&str>) -> bool {
-    category == "path"
-        && (CHURN.contains(&key)
-            || home.is_some_and(|home| {
-                key.strip_prefix(home)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .is_some_and(|name| HOME_CHURN.contains(&name))
-            }))
-}
-
-pub fn home(fingerprint: &Fingerprint) -> Option<&str> {
-    fingerprint
-        .get("os")?
-        .iter()
-        .find_map(|item| item.strip_prefix("home="))
-}
-
-/// Only the owner can accept system drift. Homes, temporary files and
-/// project data outside the system roots still need cleanup.
-pub fn workspace_unchanged(before: &Fingerprint, after: &Fingerprint, owner: bool) -> bool {
-    let (Some(old), Some(new), Some(account)) =
-        (before.get("path"), after.get("path"), home(before))
-    else {
-        return false;
-    };
-    let workspace = Path::new(account);
-    if !workspace.is_absolute() || home(after) != Some(account) {
-        return false;
-    }
-    let system = [
-        "/etc",
-        "/opt",
-        "/usr/local",
-        "/var/cache",
-        "/var/lib",
-        "/var/local",
-    ];
-    old.symmetric_difference(new).all(|item| {
-        let name = key("path", item);
-        let path = Path::new(name);
-        churn("path", name, Some(account))
-            || (owner
-                && !path.starts_with(workspace)
-                && !workspace.starts_with(path)
-                && system.iter().any(|root| path.starts_with(root)))
-    })
-}
-
-/// A short, complete list of vanished temporary roots. Compare raw records
-/// as well as display lines: a changed or recreated directory is not gone.
-/// Legacy records contain counts, sizes and times, but no ownership or
-/// purpose. Only the server owner can confirm these were disposable.
-pub fn temporary_removals(before: &Fingerprint, after: &Fingerprint, seen: &[String]) -> bool {
-    let (Some(old), Some(new), Some(account)) =
-        (before.get("path"), after.get("path"), home(before))
-    else {
-        return false;
-    };
-    if !(1..=100).contains(&seen.len())
-        || !credentials(after).is_empty()
-        || !credentials(before).is_empty()
-        || Some(account) != home(after)
-        || !new.is_subset(old)
-        || old.len() - new.len() != seen.len()
-        || diff(before, after) != seen
-    {
-        return false;
-    }
-    old.difference(new).zip(seen).all(|(item, line)| {
-        let path = key("path", item);
-        let Some(name) = path
-            .strip_prefix("/tmp/tmp")
-            .or_else(|| path.strip_prefix("/var/tmp/tmp"))
-        else {
-            return false;
-        };
-        // Conventional mkdtemp and mktemp -d names, never a parent,
-        // nested path, checkout, or the guest's own home.
-        let generated = if let Some(suffix) = name.strip_prefix('.') {
-            suffix.len() == 10 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
-        } else {
-            name.len() == 8
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        };
-        // The root plus at least one child distinguishes a vanished
-        // directory tree from an individual file or a link.
-        let mut fields = item[path.len()..].split_whitespace();
-        generated
-            && line == &format!("path removed: {path}")
-            && !Path::new(account).starts_with(path)
-            && fields
-                .next()
-                .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| n > 1)
-            && fields.next().is_some_and(|n| n.parse::<u64>().is_ok())
-            && fields
-                .next()
-                .is_some_and(|n| n.parse::<f64>().is_ok_and(f64::is_finite))
-            && fields.next().is_none()
-    })
-}
-
-/// What appeared, disappeared or changed between two fingerprints, as short
-/// lines for the agent that holds the box. Excludes facts and OS churn.
-pub fn diff(before: &Fingerprint, after: &Fingerprint) -> Vec<String> {
-    comparison(before, after, |_, _| false)
-}
-
-/// A service the system starts on demand, all of it from packages that were
-/// there before.
-fn on_demand(item: &str, before: &Fingerprint, after: &Fingerprint) -> bool {
-    let known = |package| {
-        let packages = before.get("pkg");
-        packages.is_some_and(|all| all.iter().any(|p| key("pkg", p) == package))
-    };
-    after.get("demand").into_iter().flatten().any(|row| {
-        row.split_once(' ').is_some_and(|(unit, packages)| {
-            item.strip_suffix(" running") == Some(unit) && packages.split(' ').all(known)
-        })
-    })
-}
-
-/// The program and address of a listener on a port the system chose. After a
-/// boot it is another one.
-fn chosen(item: &str) -> Option<(&str, &str)> {
-    let (socket, program) = item.rsplit_once(' ')?;
-    let (address, port) = socket.rsplit_once(':')?;
-    (port.parse::<u16>().ok()? >= 32768).then_some((address, program))
-}
-
-fn comparison(
-    before: &Fingerprint,
-    after: &Fingerprint,
-    ignore: impl Fn(&str, &str) -> bool,
-) -> Vec<String> {
-    let home = home(after).or_else(|| home(before));
-    let empty = BTreeSet::new();
-    let categories: BTreeSet<_> = before.keys().chain(after.keys()).collect();
-    let mut lines = Vec::new();
-    for category in categories {
-        let Some(name) = label(category) else {
-            continue;
-        };
-        let index = |set: &BTreeSet<String>| -> BTreeMap<String, String> {
-            set.iter()
-                .filter(|item| {
-                    let k = key(category, item);
-                    !churn(category, k, home) && !ignore(category, k)
-                })
-                .map(|item| (key(category, item).to_owned(), item.clone()))
-                .collect()
-        };
-        let old = index(before.get(category).unwrap_or(&empty));
-        let new = index(after.get(category).unwrap_or(&empty));
-        // Each port that is gone accounts for one new one.
-        let mut gone: Vec<_> = old.keys().filter(|k| !new.contains_key(*k)).collect();
-        let mut replaces = |item: &str| {
-            let same = |old: &&String| chosen(item).is_some() && chosen(old) == chosen(item);
-            let found = gone.iter().position(same);
-            found.map(|i| gone.swap_remove(i)).is_some()
-        };
-        for (k, item) in &new {
-            match old.get(k) {
-                None if category == "unit" && on_demand(item, before, after) => {}
-                None if category == "port" && replaces(item) => {}
-                None => lines.push(format!("{name} added: {}", shown(category, k, item))),
-                Some(previous) if previous != item => {
-                    lines.push(match category.as_str() {
-                        "pkg" => format!("{name} changed: {previous} → {item}"),
-                        _ => format!("{name} changed: {}", shown(category, k, item)),
-                    });
-                }
-                Some(_) => {}
-            }
-        }
-        for (k, item) in &old {
-            if !new.contains_key(k) {
-                lines.push(format!("{name} removed: {}", shown(category, k, item)));
-            }
-        }
-    }
-    lines
-}
-
-// Path digests are counts and times; show the path only.
-fn shown<'a>(category: &str, key: &'a str, item: &'a str) -> &'a str {
-    if category == "path" { key } else { item }
 }
 
 #[cfg(test)]
@@ -1141,138 +901,33 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn print(lines: &[&str]) -> Fingerprint {
-        parse(&(lines.join("\n") + "\ndone\tok\n")).unwrap()
+    fn print(lines: &[&str]) -> Facts {
+        parse_probe(&(lines.join("\n") + "\ndone\tok\n")).unwrap()
+    }
+
+    #[test]
+    fn windows_checkout_lines_fit_cmd() {
+        use super::super::remote::{assert_windows_ssh_line, python_line};
+        let id = uuid::Uuid::nil();
+        let short = short(id);
+        let reference = put_reference(id);
+        let commit = "0".repeat(64);
+        assert!(object_id(&commit));
+        let limit = usize::MAX.to_string();
+        for (name, script, args) in [
+            ("checkout unpack", UNPACK_OVER, &[short.as_str(), &reference][..]),
+            ("checkout recover", RECOVER_OVER, &[short.as_str(), &commit, &limit]),
+            ("checkout cleanup", CLEAN_OVER, &[]),
+        ] {
+            assert_windows_ssh_line(name, &python_line("windows", script, args));
+        }
     }
 
     #[test]
     fn parse_requires_the_end_line() {
-        assert!(parse("pkg\tbash 5.2\n").is_none());
-        let fp = print(&["pkg\tbash 5.2", "garbage", "os\thome=/home/sf-test"]);
-        assert_eq!(fp["pkg"].len(), 1);
-        assert_eq!(home(&fp), Some("/home/sf-test"));
-    }
-
-    #[test]
-    fn only_the_owner_can_accept_system_paths_outside_the_workspace() {
-        let before = print(&["os\thome=/var/lib/test/user", "path\t/etc/hosts 1 4 5.0"]);
-        let mut after = before.clone();
-        after
-            .get_mut("path")
-            .unwrap()
-            .insert("/var/lib/systemd 2 0 1.0".into());
-        assert!(workspace_unchanged(&before, &after, true));
-        assert!(!workspace_unchanged(&before, &after, false));
-        for path in [
-            "/var/lib/test/user/work",
-            "/var/lib/test",
-            "/root/.cache",
-            "/var/tmp/work",
-            "/opt-other",
-        ] {
-            let mut dirty = after.clone();
-            dirty
-                .get_mut("path")
-                .unwrap()
-                .insert(format!("{path} 2 1 1.0"));
-            assert!(!workspace_unchanged(&before, &dirty, true), "{path}");
-        }
-        after.remove("os");
-        assert!(!workspace_unchanged(&before, &after, true));
-    }
-
-    #[test]
-    fn what_the_system_starts_by_itself_is_no_change() {
-        let before = print(&[
-            "os\thome=/home/example",
-            "pkg\tsystemd 255",
-            "unit\tsshd.service running",
-            "port\ttcp 127.0.0.1:41235 containerd",
-            "port\ttcp 127.0.0.1:8080 example",
-        ]);
-        let boot = [
-            "os\thome=/home/example",
-            "uptime\t12",
-            "pkg\tsystemd 255",
-            "unit\tsshd.service running",
-            "unit\tsystemd-hostnamed.service running",
-            "demand\tsystemd-hostnamed.service systemd systemd",
-            "port\ttcp 127.0.0.1:38001 containerd",
-            "port\ttcp 127.0.0.1:8080 example",
-            "path\t/home/example/.Xauthority 1 50 5.0",
-        ];
-        assert_eq!(
-            diff(&before, &print(&boot)),
-            ["listening port removed: tcp 127.0.0.1:41235 containerd"]
-        );
-        // What a job installed or left running, and a second listener.
-        let mut job = boot.to_vec();
-        job.extend([
-            "pkg\texample-job 1",
-            "unit\texample-job.service running",
-            "demand\texample-job.service example-job",
-            "unit\texample-left.service running",
-            "unit\texample-drop.service running",
-            "demand\texample-drop.service systemd example-job",
-            "port\ttcp 127.0.0.1:38002 containerd",
-            "port\ttcp 127.0.0.1:8081 example",
-        ]);
-        assert_eq!(
-            diff(&before, &print(&job)),
-            [
-                "package added: example-job 1",
-                "listening port added: tcp 127.0.0.1:38002 containerd",
-                "listening port added: tcp 127.0.0.1:8081 example",
-                "listening port removed: tcp 127.0.0.1:41235 containerd",
-                "unit added: example-drop.service running",
-                "unit added: example-job.service running",
-                "unit added: example-left.service running",
-            ]
-        );
-    }
-
-    #[test]
-    fn owner_review_requires_complete_disappeared_temporary_roots() {
-        let after = print(&["os\thome=/home/test", "path\t/etc/os-release 1 4 5.0"]);
-        let removed = |name: &str, size: &str| {
-            let mut before = after.clone();
-            before
-                .get_mut("path")
-                .unwrap()
-                .insert(format!("{name} {size}"));
-            before
-        };
-        let old = removed("/tmp/tmpabc0_123", "2 30 55.0");
-        let seen = diff(&old, &after);
-        assert!(temporary_removals(&old, &after, &seen));
-        assert!(!workspace_unchanged(&old, &after, true));
-        assert!(!temporary_removals(&old, &after, &[]));
-        for path in [
-            "/tmp/worktree",
-            "/home/test/work/tmpabc0_123",
-            "/tmp/tmpabc0_123/.git",
-            "/srv/tmpabc0_123",
-        ] {
-            let before = removed(path, "2 30 55.0");
-            assert!(!temporary_removals(&before, &after, &diff(&before, &after)));
-        }
-        for item in ["1 30 55.0", "2 30 bad"] {
-            assert!(!temporary_removals(
-                &removed("/tmp/tmpabc0_123", item),
-                &after,
-                &seen
-            ));
-        }
-        let mut many = old.clone();
-        for n in 0..100 {
-            many.get_mut("path")
-                .unwrap()
-                .insert(format!("/tmp/tmp{n:08} 2 4 1.0"));
-        }
-        let all = diff(&many, &after);
-        assert!(!temporary_removals(&many, &after, &all));
-        assert!(!temporary_removals(&many, &after, &all[..100]));
-        assert!(parse(&format!("path\t{}\ndone\tok\n", "x".repeat(2050))).is_none());
+        assert!(parse_probe("os\ttool=git\ndone\terror\n").is_none());
+        let facts = print(&["access\taccount=example", "garbage", "os\ttool=git"]);
+        assert_eq!(facts["os"].len(), 1);
     }
 
     #[test]
@@ -1434,91 +1089,6 @@ mod tests {
             .status()
             .unwrap();
         assert!(result.success());
-    }
-
-    #[test]
-    fn cache_drift_and_paths_with_spaces_are_not_hidden() {
-        let before = print(&[
-            "os\thome=/home/sf-test",
-            "path\t/home/sf-test/.cache 1 11 22",
-            "path\t/home/sf-test/App A 1 11 22",
-            "path\t/home/sf-test/App B 1 11 22",
-        ]);
-        let after = print(&[
-            "os\thome=/home/sf-test",
-            "path\t/home/sf-test/.cache 2 11 22",
-            "path\t/home/sf-test/App B 1 11 22",
-        ]);
-        assert_eq!(
-            diff(&before, &after),
-            [
-                "path changed: /home/sf-test/.cache",
-                "path removed: /home/sf-test/App A",
-            ]
-        );
-    }
-
-    #[test]
-    fn diff_reports_added_removed_and_changed() {
-        let before = print(&[
-            "os\thome=/home/sf-test",
-            "pkg\tbash 5.2",
-            "pkg\tcurl 8.0",
-            "path\t/etc/nginx 3 10 30",
-            "port\ttcp 0.0.0.0:22 sshd",
-            "group\twheel:sf-test",
-        ]);
-        let after = print(&[
-            "os\thome=/home/sf-test",
-            "pkg\tbash 5.3",
-            "pkg\tnginx 1.24",
-            "path\t/etc/nginx 4 12 40",
-            "path\t/opt/app 1 1 1",
-            "port\ttcp 0.0.0.0:22 sshd",
-            "port\ttcp 0.0.0.0:8080 python3",
-            "group\twheel:sf-test,other",
-            "cred\t/home/sf-test/.env",
-            "limit\tsudo",
-        ]);
-        let lines = diff(&before, &after);
-        assert_eq!(
-            lines,
-            vec![
-                "group changed: wheel:sf-test,other",
-                "path changed: /etc/nginx",
-                "path added: /opt/app",
-                "package changed: bash 5.2 → bash 5.3",
-                "package added: nginx 1.24",
-                "package removed: curl 8.0",
-                "listening port added: tcp 0.0.0.0:8080 python3",
-            ]
-        );
-        assert!(diff(&after, &after).is_empty());
-        assert_eq!(credentials(&after), vec!["/home/sf-test/.env"]);
-    }
-
-    #[test]
-    fn churn_is_excluded_mechanically() {
-        let before = print(&[
-            "os\thome=/home/sf-test",
-            "path\t/etc/ld.so.cache 1 1 1",
-            "path\t/home/sf-test/.bash_history 1 1 1",
-        ]);
-        let after = print(&[
-            "os\thome=/home/sf-test",
-            "path\t/etc/ld.so.cache 1 9 9",
-            "path\t/home/sf-test/.bash_history 1 9 9",
-            "path\t/home/sf-test/.lesshst 1 9 9",
-            "path\t/home/sf-test/project 1 9 9",
-            "path\t/opt/subfloor 812 401000000 9",
-        ]);
-        assert_eq!(
-            diff(&before, &after),
-            vec![
-                "path added: /home/sf-test/project",
-                "path added: /opt/subfloor"
-            ]
-        );
     }
 
     #[test]

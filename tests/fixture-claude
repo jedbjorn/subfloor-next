@@ -390,7 +390,10 @@ assert all(name in args for name in (
 assert not set(args).intersection({"--dangerously-skip-permissions", "--continue", "--allowedTools", "--allowed-tools"})
 interactive = "--permission-prompt-tool" in args
 if interactive:
-    assert not (snapshot or reviewing)
+    assert not snapshot
+    if reviewing:
+        assert set(option("--tools").split(",")).isdisjoint({"Edit", "Write"})
+        assert not os.access("candidate", os.W_OK) and os.access("work", os.W_OK)
     assert option("--permission-prompts") == "host" and option("--permission-prompt-tool") == "stdio"
 else:
     assert option("--permission-prompts") == "none"
@@ -729,7 +732,9 @@ daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 if daemon_tools[-1:] == ["delegate_subagent"]:
     daemon_tools = daemon_tools[:-1]
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == offered_here or not judging or "sc check help says how" in prompt
+assert (daemon_tools == offered_here or not judging
+        or prompt.startswith(("Subfloor. Role REV.", "Subfloor. Role PLN.", "Subfloor. Role DEV. Read-only report."))
+        or "sc check help says how" in prompt)
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.
@@ -806,7 +811,7 @@ import fixture_compaction
 fixture_compaction.launched(args, prompt)
 if request.startswith("DEV_CONTEXT"):
     assert prompt.count("You are a builder.") == int(not resumed)
-    assert "Host verification command: " in prompt and "PLN spec: " in prompt
+    assert "Saved check: " in prompt and "PLN spec: " in prompt
     assert "\nAfter planning: " not in prompt
 if "require resume" in request:
     assert resumed
@@ -962,6 +967,36 @@ if "PERM_HELD" in request:
     else:
         assert decision["behavior"] == "deny", decision
         perm_note += " Edit refused."
+if "PERM_TWO" in request:
+    # A second command asked while the first still waits in Check in is refused
+    # at once with the reason; the first then gets the person's answer.
+    assert mode == "auto" and interactive
+    first_tool = dict(type="tool_use", id="toolu_two_first", name="Edit",
+                      input={"file_path": str(Path.cwd() / "held.txt"), "old_string": "", "new_string": "held\n"})
+    second_tool = dict(type="tool_use", id="toolu_two_second", name="Bash",
+                       input={"command": "touch second-perm-two.txt"})
+    emit("assistant", message={"role": "assistant", "content": [first_tool]}, user_message_uuid=key,
+         user_message_uuids=[key], parent_tool_use_id=None)
+    first_id, second_id = str(uuid.uuid4()), str(uuid.uuid4())
+    print(json.dumps(dict(type="control_request", request_id=first_id, request=dict(
+        subtype="can_use_tool", tool_name="Edit", display_name="Edit", input=first_tool["input"],
+        tool_use_id=first_tool["id"]))), flush=True)
+    emit("assistant", message={"role": "assistant", "content": [second_tool]}, user_message_uuid=key,
+         user_message_uuids=[key], parent_tool_use_id=None)
+    print(json.dumps(dict(type="control_request", request_id=second_id, request=dict(
+        subtype="can_use_tool", tool_name="Bash", display_name="Bash", input=second_tool["input"],
+        tool_use_id=second_tool["id"]))), flush=True)
+    busy = json.loads(sys.stdin.readline())
+    assert busy["type"] == "control_response" and busy["response"]["request_id"] == second_id, busy
+    busy_decision = busy["response"]["response"]
+    assert busy_decision["behavior"] == "deny", busy
+    Path("second-answered.txt").write_text(busy_decision["message"])
+    event = json.loads(sys.stdin.readline())
+    assert event["type"] == "control_response" and event["response"]["request_id"] == first_id, event
+    decision = event["response"]["response"]
+    assert decision["behavior"] == "allow", decision
+    Path("held.txt").write_text("held\n")
+    perm_note += " First edit ran after second was refused."
 if "PERM_MASK" in request:
     sys.dont_write_bytecode = True
     import fixture_permissions

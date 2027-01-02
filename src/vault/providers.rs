@@ -3,7 +3,6 @@
 //! OpenCode 2.6.3: OpenCode appends the request path to the configured
 //! baseURL `http://<proxy>/<id>`, one POST path per kind.
 // Package and consumer fields are read by the OpenCode cutover slice.
-#![allow(dead_code)]
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -116,8 +115,6 @@ impl Provider {
 /// A research search client. Values are opened only by the daemon's own
 /// search adapter and the Test probe; no child process ever receives one.
 pub(crate) struct Search {
-    /// Upstream API base, rebased by the loopback test hook like `probe`.
-    pub upstream: &'static str,
     /// Header carrying the key towards the provider.
     pub auth: Auth,
     /// Statuses besides 401 and 403 that mean the key itself was refused
@@ -216,7 +213,6 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         probe: Some("/models"),
         // The same key serves OpenCode and, when chosen, research search.
         search: Some(Search {
-            upstream: "https://ollama.com/api",
             auth: Auth::Bearer,
             rejects: &[],
         }),
@@ -268,7 +264,6 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         // (counts as one search against the plan).
         probe: Some("https://api.search.brave.com/res/v1/web/search?q=subfloor&count=1"),
         search: Some(Search {
-            upstream: "https://api.search.brave.com/res/v1",
             auth: Auth::Header("x-subscription-token"),
             rejects: &[422],
         }),
@@ -285,7 +280,6 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         // Account usage: authenticated and free of credits.
         probe: Some("https://api.tavily.com/usage"),
         search: Some(Search {
-            upstream: "https://api.tavily.com",
             auth: Auth::Bearer,
             rejects: &[],
         }),

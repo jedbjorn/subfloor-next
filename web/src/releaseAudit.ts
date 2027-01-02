@@ -39,7 +39,10 @@ export type Leak = {
   at: number
 }
 export type AuditReport = Audit & {
-  read: { commits?: number; texts?: number; files?: number; images?: number }
+  read: {
+    commits?: number; texts?: number; files?: number; images?: number
+    full_parts?: number; images_read?: number; value_parts?: number; values_read?: number
+  }
   skipped: Record<string, { count: number; names: string[] }>
   models: { name: string; from: number; to: number }[]
   findings: Leak[]
@@ -66,8 +69,15 @@ export function auditLine(audit: Audit, clock: (ms: number) => string) {
 }
 
 export function auditRead({ read }: Pick<AuditReport, 'read'>) {
-  return [plural(read.commits ?? 0, 'commit'), plural(read.texts ?? 0, 'text'), plural(read.files ?? 0, 'file'),
-    plural(read.images ?? 0, 'image')].join(', ')
+  const checked = [plural(read.commits ?? 0, 'commit'), plural(read.texts ?? 0, 'text'),
+    plural(read.files ?? 0, 'file')].join(', ')
+  if (read.full_parts === undefined) return 'Material collected: ' + checked + ', ' + plural(read.images ?? 0, 'image')
+  const full = 'Read in full: ' + plural(read.full_parts, 'part') + '.'
+  const images = read.images_read ? ' Looked at ' + plural(read.images_read, 'image') + '.' : ''
+  const values = read.value_parts
+    ? ' Value list (addresses, hosts, accounts and keys): ' + (read.values_read ?? 0) + ' of ' + plural(read.value_parts, 'part') + ' read.'
+    : ''
+  return full + ' Fixed checks covered ' + checked + '.' + values + images
 }
 
 /** "Claude Code sonnet" for one model, with its portions when there were more. */
@@ -78,13 +88,18 @@ export function auditModels({ models }: Pick<AuditReport, 'models'>) {
 
 const reasons: Record<string, string> = {
   'over 1 MB': 'Over 1 MB', 'lock file': 'Lock files', minified: 'Minified', binary: 'Binary',
-  'large picture': 'Large images', 'unseen pictures': 'Images no model here can open',
+  'full reading limit': 'Text blocks beyond the full-reading limit', 'picture limit': 'Images beyond the 40-image limit',
+  'large picture': 'Large images', 'unseen pictures': 'Images left unopened',
 }
 /** What the model did not get, a line for each reason. */
 export function auditSkipped({ skipped }: Pick<AuditReport, 'skipped'>) {
-  return Object.entries(skipped).map(([why, { count, names }]) =>
-    [reasons[why] ?? why, count, names.length && names.join(', ') + (count > names.length ? ' and ' + (count - names.length) + ' more' : '')]
-      .filter(Boolean).join(' · '))
+  return Object.entries(skipped).map(([why, { count, names }]) => {
+    if (why === 'older release files') return 'Older release files left unopened · ' + names.join(', ')
+    if (why === 'unjudged hosts') return count + ' more ' + (count === 1 ? 'host was' : 'hosts were') + ' not judged'
+    if (why === 'unjudged values') return count + ' more ' + (count === 1 ? 'value was' : 'values were') + ' not judged'
+    return [reasons[why] ?? why, count, names.length && names.join(', ') + (count > names.length ? ' and ' + (count - names.length) + ' more' : '')]
+      .filter(Boolean).join(' · ')
+  })
 }
 
 export function leakTitle(leak: Pick<Leak, 'kind' | 'vault' | 'entry'>) {

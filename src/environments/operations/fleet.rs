@@ -43,17 +43,17 @@ impl Session<'_> {
                 Ok(c) => self.register_box(c, Some((&vm, &snapshot))).await,
                 Err(e) => Err(e),
             },
-            Action::ListVms => self.list_vms().await,
-            Action::TestBox {
-                target,
-                verb,
-                reason,
-            } => match pick(&target) {
-                Ok(c) => self.test_box(c, verb, reason.as_deref(), handles).await,
+            Action::LinkVm { target, vm } => match pick(&target) {
+                Ok(c) => self.link_vm(c, &vm).await,
                 Err(e) => Err(e),
             },
-            Action::BoxCommand { target, command } => match pick(&target) {
-                Ok(c) => self.box_command(c, &command, handles).await,
+            Action::Snapshot { target, verb, name } => match pick(&target) {
+                Ok(c) => self.vm_snapshot(c, verb, name).await,
+                Err(e) => Err(e),
+            },
+            Action::ListVms => self.list_vms().await,
+            Action::TestBox { target, verb } => match pick(&target) {
+                Ok(c) => self.test_box(c, verb, handles).await,
                 Err(e) => Err(e),
             },
             Action::TrustDevice { device, account } => {
@@ -177,10 +177,7 @@ impl Session<'_> {
                 "Wait for accepted work to finish before forgetting this machine.",
             ));
         }
-        sqlx::query("DELETE FROM dev_machines WHERE id=$1")
-            .bind(m.machine.id)
-            .execute(&mut *tx)
-            .await?;
+        manage::forget_machine(&mut tx, m.machine.id).await?;
         self.commit(
             tx,
             &format!(
@@ -213,12 +210,15 @@ impl Session<'_> {
         };
         drop(self.begin(Some(choice)).await?);
         self.progress(&format!("Checking {}", json!(m.name))).await;
+        if let Some(vm) = &vm {
+            crate::environments::boxes::power::choose(self.app, m.machine.id, vm, true).await?;
+        }
         let account = sqlx::query_scalar("SELECT account FROM test_boxes WHERE machine_id=$1")
             .bind(m.machine.id)
             .fetch_optional(&self.app.db)
             .await?
             .unwrap_or_else(|| "sf-test".into());
-        manage::register(
+        let notes = manage::register(
             self.app,
             m.machine.id,
             m.machine.revision,
@@ -230,17 +230,47 @@ impl Session<'_> {
             },
         )
         .await?;
-        let receipt = match (vm, snapshot) {
+        let mut receipt = match (vm, snapshot) {
             (Some(vm), Some(snapshot)) => format!(
-                "{} is now a snapshot test box on VM {vm}. It booted from {}, answered as its account with no saved credentials and room to work, and the server saved its own Fresh image. The VM is off and the box is idle.",
+                "{} is now a snapshot test box on VM {vm}. It booted from {}, answered as its account and returned to that snapshot. The VM is off and the box is idle.",
                 json!(m.name),
                 json!(snapshot)
             ),
             _ => format!(
-                "{} is now a rolling test box. It answered as its account with no saved credentials.",
+                "{} is now a rolling dev box. It answered as its account.",
                 json!(m.name)
             ),
         };
+        for note in notes {
+            receipt.push_str(&format!("\n- {note}"));
+        }
+        self.note(&receipt).await
+    }
+
+    async fn link_vm(&mut self, choice: &Choice, vm: &str) -> Api<()> {
+        let registration = self.tailnet(choice)?;
+        drop(self.begin(Some(choice)).await?);
+        crate::environments::boxes::power::choose(self.app, registration.machine.id, vm, true).await?;
+        self.note(&format!("Linked {} to its VM.", json!(registration.name)))
+            .await
+    }
+
+    async fn vm_snapshot(
+        &mut self,
+        choice: &Choice,
+        verb: crate::environments::boxes::vm_snapshots::Verb,
+        name: Option<String>,
+    ) -> Api<()> {
+        let registration = self.tailnet(choice)?;
+        drop(self.begin(Some(choice)).await?);
+        let receipt = crate::environments::boxes::vm_snapshots::run_for(
+            self.app,
+            registration.machine.id,
+            verb,
+            name,
+            Some(self.run),
+        )
+        .await?;
         self.note(&receipt).await
     }
 
@@ -296,14 +326,11 @@ impl Session<'_> {
         &mut self,
         choice: &Choice,
         verb: BoxVerb,
-        reason: Option<&str>,
         handles: &Handles,
     ) -> Api<()> {
         let (id, revision) = self.test_box_of(choice, handles)?;
         let m = choice.registration()?;
         drop(self.begin(Some(choice)).await?);
-        // Old clients cannot retire a tagged guest. The check operation
-        // handles its own live tag and reachability report.
         if verb != BoxVerb::Retire && verb != BoxVerb::Check {
             manage::qualifies(self.app, id).await?;
         }
@@ -349,8 +376,7 @@ impl Session<'_> {
                 format!("Reset {name} to its Fresh image. The VM is off and the box is idle.")
             }
             BoxVerb::Recheck if matches!(self.who, Who::Adm { .. }) => {
-                let project = self.project.as_ref().ok_or_else(denied)?.id;
-                let left = manage::recheck_for_admin(self.app, id, revision, project).await?;
+                let left = manage::recheck(self.app, id, revision, Some(self.run)).await?;
                 if left.is_empty() {
                     format!("The host rechecked {name} and returned it to the pool.")
                 } else {
@@ -360,30 +386,16 @@ impl Session<'_> {
                     )
                 }
             }
-            BoxVerb::Recheck => match manage::recheck_for_ops(self.app, id, revision).await? {
+            BoxVerb::Recheck => match manage::recheck(self.app, id, revision, Some(self.run)).await? {
                 left if left.is_empty() => {
                     format!("Nothing is left on {name}. It is idle again.")
                 }
                 left => format!("Still on {name}:\n- {}", left.join("\n- ")),
             },
-            BoxVerb::Accept => {
-                let ops = manage::DevOps {
-                    asked: self.asked,
-                    reason: reason.unwrap_or_default(),
-                    review: choice.review.as_ref(),
-                };
-                if manage::take(self.app, id, revision, Some(ops)).await? {
-                    format!(
-                        "Accepted {name} as it is now. It answered with no saved credentials and is idle."
-                    )
-                } else {
-                    format!("Nothing is left on {name}. It is idle again.")
-                }
-            }
             BoxVerb::Release => {
                 manage::release(self.app, id).await?;
                 format!(
-                    "Ended the lease on {name}. The host runs its cleanup check before the next take."
+                    "Ended the checkout on {name}. The host resets snapshot boxes before the next checkout."
                 )
             }
             BoxVerb::Retire => {

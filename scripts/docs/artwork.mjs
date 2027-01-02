@@ -58,7 +58,7 @@ const pieces = [
       .cmd span { color: var(--sunset-text); margin-right: 12px }`, `
       <img class="lock" src="${lockup}" alt="">
       <h1>Your team has<br>perfect memory now.</h1>
-      <p class="sub">Your agents follow current project and feature decisions. Personal preferences stay private.</p>
+      <p class="sub">Your decisions steer your agents. Teammates can read them. Project rules bind everyone.</p>
       <p class="what">Self-hosted and open source. Claude Code, Codex and OpenCode.</p>
       <div class="cmd"><span>$</span>./scripts/subfloor setup</div>`),
   },

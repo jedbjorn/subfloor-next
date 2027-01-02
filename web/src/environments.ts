@@ -1,3 +1,5 @@
+import { timestamp } from './api.ts'
+
 export const kinds = { local: 'Local', tailscale: 'Tailscale' }
 /** What a machine request asks for. Either way the machine joins the tailnet. */
 export const requestKinds = { vm: 'VM', tailscale: 'Machine' }
@@ -38,22 +40,28 @@ export type Machine = Snapshot & {
   id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number
   paused: boolean; pause_note: string; box?: TestBox; components?: ComponentLine[]
 }
-export const guestTasks = { prepare: 'Guest setup', update: 'Package update', reboot: 'Guest restart' } as const
+export const guestTasks = { prepare: 'Box setup', update: 'Package update', reboot: 'Box restart' } as const
 type GuestTask = keyof typeof guestTasks
 /** A machine agents install onto and test on. Holder detail follows the privacy rule. */
 export type TestBox = {
   mode: 'rolling' | 'snapshots'
   state: 'idle' | 'in_use' | 'needs_look' | 'paused' | 'offline'
   live?: boolean; capabilities?: string[]; platform?: string; upkeep?: GuestTask
+  disk_allocated?: number | null
+  desktop_ready?: boolean | null
+  sleep_note?: string
+  last_seen?: number | null
+  sleep_linked?: boolean
+  hardware?: { os: string | null; memory_bytes: number | null; graphics: { name: string; dedicated: boolean | null }[] } | null
   /** Owner only. Waiting requests with no other compatible guest. */
   missing?: string[]
-  holder: null | { other: true; minutes_left: number } |
-    { other?: undefined; role: string; title: string; why: string; minutes_left: number; project?: string; login?: string }
+  holder: null | { other: true; since: number } |
+    { other?: undefined; role: string; title: string; why: string; since: number; project?: string; login?: string }
   waiting: number
   cleanup: { result: keyof typeof cleanupWords; at: number; upkeep?: GuestTask
-    reviewed_revision?: number; temporary_removals?: string[] } | null
+    reviewed_revision?: number } | null
   look: null | { reason: keyof typeof lookWords; residue?: string[]; more?: number
-    credentials?: string[]; note?: string | null; operation?: string; at?: number; temporary_removals?: boolean
+    credentials?: string[]; note?: string | null; operation?: string; at?: number
     repair?: 'working' | 'blocked'; upkeep?: GuestTask }
   revision: number
   /** A host repair or an unfinished cleanup from a previous version owns the finding. */
@@ -86,8 +94,9 @@ export function boxState(box: TestBox) {
   const h = box.holder
   if (box.state === 'in_use' && box.power === 'starting') return ['Starting', !h?.other && h?.role, !h?.other && h?.title].filter(Boolean).join(' · ')
   if (box.state === 'in_use' && h) {
-    return h.other ? 'Another project · ' + h.minutes_left + ' min left'
-      : ['In use', h.role, h.title, h.minutes_left + ' min left'].filter(Boolean).join(' · ')
+    const duration = 'for ' + ago(h.since, Date.now())
+    return h.other ? 'Another project · ' + duration
+      : ['In use', h.role, h.title, duration].filter(Boolean).join(' · ')
   }
   if (box.state === 'needs_look' && box.devops && box.cleanup_status) {
     return { queued: 'Cleanup queued', blocked: 'Cleanup waiting to retry', running: 'Cleanup running' }[box.cleanup_status]
@@ -104,7 +113,7 @@ const cleanupWords = { clean: 'Last cleanup passed', left: 'Last run left change
   unknown: 'Reset outcome unknown', reset_failed: 'Reset refused', no_answer: 'No answer after a reset',
   no_client: 'Could not connect after a reset', not_let_in: 'Connection refused after a reset' } as const
 export const lookWords = { access: 'Check the test box connection.', capability: 'A required capability is missing.',
-  setup: 'Guest setup needs attention.',
+  setup: 'Box setup needs attention.',
   changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
   unreachable: 'The host could not check the box after a run.', unknown: 'The host could not confirm the last reset.',
   reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.',
@@ -125,6 +134,16 @@ export function boxCleanup(box: TestBox, now: number) {
   if (!box.cleanup) return ''
   const action = box.cleanup.upkeep
   return (action ? guestTasks[action] + ' verified' : cleanupWords[box.cleanup.result]) + ' · ' + ago(box.cleanup.at, now) + ' ago'
+}
+
+/** A sleeping box's last seen time in the viewer's local time, like the other times on the page. */
+export function sleepNote(box: TestBox) {
+  if (!box.sleep_note) return ''
+  if (box.last_seen == null) return box.sleep_note
+  const time = timestamp(new Date(box.last_seen * 1000).toISOString())
+  return 'Asleep or off, last seen ' + time + '. ' + (box.sleep_linked
+    ? 'The server can start a powered-off VM. Wake a sleeping VM at its console.'
+    : 'Wake it at the machine or turn it on.')
 }
 
 /** The images line of a snapshot box, e.g. "Fresh 3 h · Ready 2 d". The owner sees whose Ready it is. */
@@ -175,6 +194,7 @@ type PackSettings = {
 }
 export type NamedCheck = { label: string; script: string }
 export type Environment = Machine & PackSettings & {
+  setup_result?: { passed: boolean; at: string; revision: number } | null
   active: boolean; has_runner: boolean; verify: string; live_drive: string; settings_revision: number
   named_checks?: NamedCheck[]
 }
@@ -261,7 +281,7 @@ export function ready(target: Environment, packs: Pack[], now: number) {
     : !snapshot.runner ? snapshot.detail
     : unsupported ? 'Update the paired runner for additional checks, then check this machine again.'
     : attention ? (packs.find(p => p.id === attention)?.name ?? attention) + ' · ' + packStatus(target, target, attention, now).detail
-    : !target.verify ? 'Save a verification command.'
+    : !target.verify ? 'Set up a saved check.'
     : snapshot.detail
   const available = stale ? null : snapshot?.available
   const verifiedSetup = available && snapshot?.runner && !unsupported && !attention && !!target.verify

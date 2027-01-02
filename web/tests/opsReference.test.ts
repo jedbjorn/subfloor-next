@@ -131,7 +131,7 @@ test('what waits on the owner, and what waits on DevOps', () => {
 
 test('examples follow what the panel shows', () => {
   const plain = examples([local], machineRows([local], [], now, time))
-  assert.deepEqual(plain.map(e => e.label), ['Check the machines', 'Add a dev machine', 'Make a test box',
+  assert.deepEqual(plain.map(e => e.label), ['Check the machines', 'Add a dev box', 'Make a test box',
     'What is waiting on me?', 'Audit the server', 'Update the server'])
   assert(plain.every(e => e.text.length <= 70 && /[.?]$/.test(e.text)))
   const bench = machine({ name: 'A machine with a very long name', observation: seen(false), checked_at: '2026-01-05T11:59:00Z' })
@@ -141,8 +141,8 @@ test('examples follow what the panel shows', () => {
   assert.deepEqual(examples([local, bench, box], rows).slice(0, 4).map(e => [e.label, e.text]), [
     ['Why is A machine with a … offline?', 'A machine with a very long name is offline. Check it and tell me what to do.'],
     ['Clean up Box One', 'Test box Box One could not be reset. Help me check its VM.'],
-    ['Check the machines', 'Which dev machines are available and what do I need to do next?'],
-    ['Add spare', 'Add spare as a dev machine and check it.'],
+    ['Check the machines', 'Which dev boxes are available and what do I need to do next?'],
+    ['Add spare', 'Add spare as a dev box and check it.'],
   ])
   for (const reason of ['setup', 'access', 'capability', 'credentials'] as const) {
     const pending = { ...box, box: { ...box.box!, look: { reason } } }

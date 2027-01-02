@@ -13,7 +13,7 @@
   let request = $derived(inventory.request!)
   let pending = $derived(request.status === 'pending')
   let offered = $derived(inventory.environments.find(e => e.id === request.machine_id))
-  let status = $derived(pending ? 'Waiting for owner' : request.status === 'blocked' ? 'Needs setup'
+  let status = $derived(pending ? 'Waiting for server owner' : request.status === 'blocked' ? 'Needs setup'
     : offered ? 'Offered · ' + offered.name : 'Past offer · detached')
   let summary = $derived(requirements(request, inventory.packs))
   let date = $derived(request.answered_at ?? request.requested_at)
@@ -27,9 +27,9 @@
   }
 </script>
 
-<Card as="section" pad class="machine-request" aria-label="Dev machine request">
+<Card as="section" pad class="machine-request" aria-label="Dev box request">
   <div class="row wrap">
-    <h3 class="grow">Dev machine request</h3>
+    <h3 class="grow">Dev box request</h3>
     <div class="row when">
       <time class="dim small" datetime={date} title={timestamp(date, true)}>{timestamp(date)}</time>
       <button class="icon" aria-label="Refresh request" title="Refresh request" disabled={busy} onclick={reload}>

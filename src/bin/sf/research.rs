@@ -48,12 +48,13 @@ enum Action {
     Cancel { run: String },
     /// Delete one of your research runs
     Delete { run: String },
-    /// Show the research leads, or pick yours: flash, sol, sonnet or auto
+    /// Show or pick a research lead (auto, flash, sol, luna, sonnet, haiku, opencode)
     Lead {
         choice: Option<String>,
-        /// An exact listed model instead of following the latest
+        /// An exact listed model, required for opencode
         #[arg(long)]
         model: Option<String>,
+        /// A thinking level listed for the model
         #[arg(long)]
         effort: Option<String>,
     },

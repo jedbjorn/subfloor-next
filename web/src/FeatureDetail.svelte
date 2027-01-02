@@ -10,7 +10,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { destinations, featureFor, openDoc, openFeature, scopeIds, stages, statuses } from './planView'
   import { activeDocument, awaits, inRelease, type Feature, type FeatureStatus } from './planning'
-  import { message, timestamp, type Decision } from './api'
+  import { api, message, timestamp, type DecisionSummary } from './api'
   import CardWaitLink from './CardWaitLink.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
   import Markdown from './Markdown.svelte'
@@ -22,11 +22,23 @@
   import { decisionLabel, markNames, streamLists } from './entries'
   import { merged } from './lastSave'
 
-  let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
+  let { feature: card, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))
   let addingDoc = $state(false)
   let busy = $state(false)
   let error = $state('')
+  let detail = $state.raw<Feature & { criteria: string }>()
+  let feature = $derived(card && { ...card, criteria: detail?.revision === card.revision ? detail.criteria : undefined })
+  $effect(() => {
+    if (!card) return
+    const { id, revision } = card
+    const controller = new AbortController()
+    if (untrack(() => detail?.revision) !== revision) {
+      ws.getFeature(id, controller.signal).then(result => detail = result)
+        .catch(e => { if (!controller.signal.aborted) error = message(e) })
+    }
+    return () => controller.abort()
+  })
   let title = $state('')
   let summary = $state('')
   let criteria = $state('')
@@ -43,16 +55,29 @@
   let flags = $derived(ws.plan.flags.filter(f => f.feature_id === feature?.id && !f.resolved))
   // What holds for work on this card: the decisions of its stream and those of other streams
   // related to it, the reader's own and by the read rule their teammates'.
-  let lists = $derived(feature?.stream_id ? streamLists(ws.data!.decisions, ws.plan.streams, feature.stream_id) : undefined)
+  let heldEntries = $state.raw<{ stream: string; decisions: DecisionSummary[] }>()
+  let lists = $derived(heldEntries && heldEntries.stream === feature?.stream_id
+    ? streamLists(heldEntries.decisions, ws.plan.streams, heldEntries.stream) : undefined)
+  $effect(() => {
+    const stream = card?.stream_id
+    if (!stream) return
+    ws.here('decisions')
+    const controller = new AbortController()
+    api<{ decisions: DecisionSummary[] }>('/projects/' + ws.project!.id + '/entries?stream=' + stream,
+      undefined, controller.signal)
+      .then(({ decisions }) => { if (!controller.signal.aborted) heldEntries = { stream, decisions } })
+      .catch(e => { if (!controller.signal.aborted) error = message(e) })
+    return () => controller.abort()
+  })
   let linked = $state('')
   let selected = $derived(unlinked.find(d => d.id === linked))
 
   const fields = ({ title, summary, criteria, status, stream_id, blockers, decisions }: Feature) =>
-    ({ title, summary, criteria, status, stream_id, blockers, decisions })
+    ({ title, summary, criteria: criteria ?? '', status, stream_id, blockers, decisions })
   let opened = $state.raw<ReturnType<typeof fields>>()
 
   function edit() {
-    if (!feature) return
+    if (!feature || feature.criteria === undefined) return
     opened = fields(feature)
     ;({ title, summary, criteria, status } = opened)
     stream = opened.stream_id ?? ''
@@ -81,7 +106,7 @@
     busy = true
     error = ''
     try {
-      await ws.editPlan('features', feature.id, live => ({ ...fields(live), status: 'shipped' }))
+      await ws.moveCard(feature.id, 'shipped')
     } catch (e) { error = message(e) }
     finally { busy = false }
   }
@@ -102,7 +127,7 @@
   }
 </script>
 
-{#snippet held(name: string, list: Decision[], related: boolean)}
+{#snippet held(name: string, list: DecisionSummary[], related: boolean)}
   <section aria-label={name}>
     <h3>{name} · {list.length}</h3>
     {#each list as decision (decision.id)}
@@ -119,7 +144,7 @@
 <Dialog wide title={editing ? feature ? 'Edit feature' : 'Add feature' : 'Feature'} {close}>
   {#snippet actions()}
     {#if !editing && feature}
-      <Button onclick={edit}><Pencil size={14}/> Edit feature</Button>
+      <Button onclick={edit} disabled={feature.criteria === undefined}><Pencil size={14}/> Edit feature</Button>
     {/if}
   {/snippet}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}

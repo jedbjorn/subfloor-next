@@ -216,18 +216,47 @@ pub async fn worker(app: App, stop: watch::Receiver<bool>) {
             hears: &hears,
             wake: Some(&WAKE),
         },
-        JoinSet::new(),
-        |app, stop, jobs| {
+        (JoinSet::new(), Vec::new()),
+        |app, stop, (jobs, failures)| {
             Box::pin(async move {
-                while jobs.try_join_next().is_some() {}
-                match next(app, jobs.len()).await? {
+                while let Some(done) = jobs.try_join_next() {
+                    if let Ok(Some(id)) = done {
+                        failures.push(id);
+                    }
+                }
+                // A failed receipt is retried by this worker's usual backoff.
+                // Keeping the ID across a database outage allows Stop to clean
+                // up what the task left when the connection comes back.
+                while let Some(id) = failures.last() {
+                    sqlx::query(
+                        "UPDATE releases SET status='failed',finished_at=now(),
+                            problem='Could not save release progress.',detail=NULL
+                         WHERE id=$1 AND status='running'",
+                    )
+                    .bind(id)
+                    .execute(&app.db)
+                    .await?;
+                    failures.pop();
+                    app.changed_in(What::about(About::Releases));
+                }
+                match next(app).await? {
                     Ok(id) => {
                         let (app, stop) = (app.clone(), stop.clone());
                         jobs.spawn(async move {
-                            if let Err(e) = drive(&app, id, stop).await {
-                                eprintln!("Could not record a release: {e}");
-                            }
+                            use futures_util::FutureExt;
+                            let result = std::panic::AssertUnwindSafe(drive(&app, id, stop))
+                                .catch_unwind()
+                                .await;
+                            let failed = match result {
+                                Ok(Ok(())) => None,
+                                Ok(Err(error)) => {
+                                    eprintln!("Could not record a release: {error}");
+                                    Some(id)
+                                }
+                                Err(_) => Some(id),
+                            };
                             poke();
+                            failed
                         });
                         Ok(AGAIN)
                     }
@@ -236,13 +265,14 @@ pub async fn worker(app: App, stop: watch::Receiver<bool>) {
             })
         },
     )
-    .await;
+    .await
+    .0;
     while jobs.join_next().await.is_some() {}
 }
 
 /// Clean up what was stopped, then claim one that can go on.
 /// The release that goes on now, or how long until the next look.
-async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>> {
+async fn next(app: &App) -> sqlx::Result<Result<Uuid, Duration>> {
     let waiting = credential::waiting(&app.db).await?;
     let stopped = sqlx::query_scalar::<_, Uuid>(
         "SELECT v.id FROM releases v WHERE status IN ('waiting','held','failed') AND (cancel_requested
@@ -267,11 +297,19 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>>
     .execute(&app.db)
     .await?;
     if said.rows_affected() > 0 {
-        app.changed();
+        app.changed_in(What::about(crate::changes::About::Releases));
     }
     if closed {
         return Ok(Err(REST));
     }
+    // REV's drive has its own scheduler. Waiting for its turn or box leaves
+    // room in this worker for other releases to run their tests.
+    let running: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM releases WHERE status='running' AND step<>'drive'
+           AND NOT coalesce(step='test' AND detail LIKE 'Waiting for%test box%',false)",
+    )
+    .fetch_one(&app.db)
+    .await?;
     let waiting = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>(
         "SELECT id,step,after_sprint FROM releases WHERE status='waiting' AND NOT cancel_requested
             AND (retry_at IS NULL OR retry_at<=now())
@@ -289,7 +327,7 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>>
             continue;
         }
         let heavy = matches!(step.as_str(), "check" | "build" | "files" | "test");
-        if heavy && !crate::scheduler::job_room(running) {
+        if heavy && !crate::scheduler::job_room(running as usize) {
             continue;
         }
         let claimed = sqlx::query(
@@ -304,7 +342,7 @@ async fn next(app: &App, running: usize) -> sqlx::Result<Result<Uuid, Duration>>
             if heavy {
                 crate::scheduler::job_starting();
             }
-            app.changed();
+            app.changed_in(What::about(crate::changes::About::Releases));
             return Ok(Ok(id));
         }
     }
@@ -335,6 +373,18 @@ async fn merged(app: &App, id: Uuid, sprint: Uuid) -> sqlx::Result<bool> {
     .fetch_one(&app.db)
     .await?;
     if works || open {
+        let ended = sqlx::query(
+            "UPDATE releases SET status='failed',finished_at=now(),
+                problem='The work did not merge in time. Continue after it merges.'
+             WHERE id=$1 AND status='waiting' AND coalesce(started_at,created_at)<=now()-$2*interval '1 second'",
+        )
+        .bind(id)
+        .bind(crate::github::watch::secs(crate::standstill::RELEASE_SPRINT))
+        .execute(&app.db)
+        .await?;
+        if ended.rows_affected() != 0 {
+            app.changed_in(What::about(About::Releases));
+        }
         return Ok(false);
     }
     if merged {
@@ -353,7 +403,7 @@ async fn merged(app: &App, id: Uuid, sprint: Uuid) -> sqlx::Result<bool> {
     .bind(id)
     .execute(&app.db)
     .await?;
-    app.changed();
+    app.changed_in(What::about(crate::changes::About::Releases));
     Ok(false)
 }
 
@@ -535,7 +585,8 @@ impl Work {
         if matches!(status, "published" | "cancelled") {
             let _ = fs::remove_dir_all(self.files());
         }
-        self.app.changed_in(What::project(self.row.project_id));
+        self.app
+            .changed_in(What::project(self.row.project_id).on(crate::changes::About::Releases));
         poke();
         Ok(())
     }
@@ -562,7 +613,8 @@ impl Work {
             .await?;
         }
         tx.commit().await?;
-        self.app.changed_in(What::project(self.row.project_id));
+        self.app
+            .changed_in(What::project(self.row.project_id).on(crate::changes::About::Releases));
         Ok(left)
     }
 
@@ -969,16 +1021,39 @@ impl Work {
             .chars()
             .take(80)
             .collect();
-        let held = boxes::take(
-            &self.app,
-            self.row.project_id,
-            &self.row.login,
-            self.row.id,
-            &why,
-            needs,
+        let waiting = timeout(
+            Duration::from_secs_f64(
+                crate::scheduler::memory::test_reading("SF_RELEASE_BOX_WAIT")
+                    .and_then(|seconds| seconds.trim().parse().ok())
+                    .unwrap_or(crate::standstill::RELEASE_BOX),
+            ),
+            boxes::take(
+                &self.app,
+                self.row.project_id,
+                &self.row.login,
+                self.row.id,
+                &why,
+                needs,
+            ),
         )
-        .await?
-        .map_err(stop)?;
+        .await;
+        let held = match waiting {
+            Ok(result) => result?.map_err(stop)?,
+            Err(_) => {
+                let reason = sqlx::query_scalar::<_, String>(
+                    "SELECT problem FROM box_queue WHERE release_id=$1 AND problem IS NOT NULL
+                     ORDER BY created_at DESC LIMIT 1",
+                )
+                .bind(self.row.id)
+                .fetch_optional(&self.app.db)
+                .await?;
+                let reason = reason.map_or_else(
+                    || "No compatible test box was available.".into(),
+                    |reason| format!("The test box did not become available. {reason}"),
+                );
+                return Err(stop(reason));
+            }
+        };
         self.log(&format!("\n== On {}\n", held.name));
         let result = self.use_box(&held, steps).await;
         held.release().await;

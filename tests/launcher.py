@@ -121,9 +121,9 @@ def owner(state):
     return {"Authorization": "Bearer " + token.read_text().strip()} if token.exists() else {}
 
 
-def reap():
+def reap(timeout=5):
     # Only the test's own descendants, including detached hosts and PostgreSQL.
-    until = time.monotonic() + 5
+    until = time.monotonic() + timeout
     while time.monotonic() < until:
         try:
             if not os.waitpid(-1, os.WNOHANG)[0]:

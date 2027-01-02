@@ -27,8 +27,6 @@ use uuid::Uuid;
 
 /// Seconds before a failed push or call is tried again, doubling to an hour.
 const RETRY: (f64, f64) = (60.0, 3600.0);
-/// Tries for one round before the note stays until something changes.
-const TRIES: i32 = 7;
 /// The longest the loop sleeps without looking at the table.
 const TICK: f64 = 30.0;
 /// The end of the failing checks' output one prompt gets, all together.
@@ -142,6 +140,19 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
         return Ok(ended(app, run, turn, None, Some(1.0)).await?);
     };
     let work = open::load(app, run).await?;
+    let paused: bool = sqlx::query_scalar("SELECT work_on_hold(r) FROM runs r WHERE id=$1")
+        .bind(run)
+        .fetch_optional(&app.db)
+        .await?
+        .unwrap_or_default();
+    if paused {
+        sqlx::query("UPDATE draft_pulls SET next_at=NULL WHERE run_id=$1 AND turn=$2")
+            .bind(run)
+            .bind(turn)
+            .execute(&app.db)
+            .await?;
+        return Ok(());
+    }
     let published = match &work {
         Some(work) if wanted(app, work).await? => open::publish(app, work).await,
         _ => Ok(()),
@@ -157,18 +168,25 @@ async fn process(app: &App, run: Uuid, turn: i64) -> anyhow::Result<()> {
             let note = super::boundary::note(&findings);
             open::refuse(app, &work, findings).await?;
             ended(app, run, turn, Some(note), None).await?;
+            sqlx::query(
+                "UPDATE runs SET status='blocked',finished_at=now(),progress=$2
+                 WHERE id=$1 AND status='running' AND delivery->>'stage'='merging' AND NOT cancel_requested",
+            )
+            .bind(run)
+            .bind(note)
+            .execute(&app.db)
+            .await?;
+            app.changed_in(What::of(run).on(About::Github));
         }
         (Err(Stop::Failed { note, .. }), _) => {
-            let (failures, merging): (i32, bool) = sqlx::query_as(
+            let failures: i32 = sqlx::query_scalar(
                 "UPDATE draft_pulls d SET failures=d.failures+1 FROM runs r WHERE d.run_id=$1 AND r.id=d.run_id
-                 RETURNING d.failures,coalesce(r.delivery->>'stage'='merging',false)",
+                 RETURNING d.failures",
             )
             .bind(run)
             .fetch_one(&app.db)
             .await?;
-            // Finished work waits for this pull request: it never gives up.
-            let tries = (!merging).then_some(TRIES);
-            let next = backoff(failures, RETRY.0, RETRY.1, tries).map(watch::secs);
+            let next = backoff(failures, RETRY.0, RETRY.1, None).map(watch::secs);
             let note = format!("Draft PR waiting · {note}");
             ended(app, run, turn, Some(&note), next).await?;
         }
@@ -207,6 +225,7 @@ async fn ended(
 ) -> sqlx::Result<()> {
     let owner: Option<String> = sqlx::query_scalar(
         "UPDATE draft_pulls d SET note=$3,
+            wait_since=CASE WHEN $3::text IS NULL THEN NULL ELSE coalesce(d.wait_since,now()) END,
             next_at=CASE WHEN d.turn<>$2 THEN d.next_at
                 WHEN $4::float8 IS NOT NULL THEN now()+$4*interval '1 second' END,
             failures=CASE WHEN $3::text IS NULL THEN 0 ELSE d.failures END

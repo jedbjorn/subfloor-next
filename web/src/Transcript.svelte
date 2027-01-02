@@ -16,12 +16,14 @@
   import { featureLabel, reference, specLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import Cancel from './Cancel.svelte'
+  import Hold from './Hold.svelte'
   import Markdown from './Markdown.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
   import AgentAssignments from './AgentAssignments.svelte'
+  import Leftovers from './Leftovers.svelte'
   import ExposureMark from './ExposureMark.svelte'
   import { Button, QuickIcon, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
@@ -313,6 +315,7 @@
         {/if}
         <article class={['reply', { pending, waiting: batch?.run_id === run.id, linked: run.id === turn }]}>
           {#if run.assignments?.length}<AgentAssignments steps={run.assignments}/>{/if}
+          {#if run.leftovers}<Leftovers run={run.id} leftovers={run.leftovers.filter(left => left.source !== 'cleanup')}/>{/if}
           {#if resumeLine(run)}<p class="small dim">{resumeLine(run)}</p>{/if}
           {#if !unit && run.route_reason && run.route_reason !== run.progress}
             <p class="small dim">{run.route_reason}</p>
@@ -340,7 +343,7 @@
             <div class="row wrap current">
               <RunStatus {run} {...status} prominent/>
               {#if run.on_hold && !run.cancel_requested}
-                <small class="dim">Work pauses after this step. Allowed merges can still go through.</small>
+                <small class="dim">Work pauses after this step. Merges you allowed wait until you resume.</small>
               {/if}
               <Cancel {run}/>
             </div>
@@ -354,6 +357,9 @@
           {:else if !run.answer}
             <span class="dim">No response recorded.</span>
           {/if}
+  {#if run.delivery && run.status === 'blocked' && !run.cancel_requested && !run.question && !run.resume_ms}
+    <div class="row"><Hold {run} stopped/><Cancel {run}/></div>
+  {/if}
           {#if run.outputs.length}<Outputs items={run.outputs}/>{/if}
           {#if run.jobs.length}
             <div class="jobs">

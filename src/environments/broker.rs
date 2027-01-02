@@ -5,27 +5,21 @@
 //! takes and gives back a test box.
 //! `windows_desktop` sees and drives a Windows machine's desktop (`desktop`).
 //!
-//! Who: every project role in its chats, an Ask too, and DEV in a sprint,
-//! also in its verification. A planning, review or conclusion step gets none.
-//! Where: the shared pool and machines attached to the run's own project.
-//! A Windows pool machine uses its dev connection during each call.
-//! Other test boxes need this run's lease. Of the attached machines, a
-//! member's work reaches the project's current one, as its checks do, and
-//! an admin's every attached one. This server and production are never
-//! reached (`dev::Machine::connect`). The rule is read again on every call
-//! and while a command runs.
+//! Project roles and DevOps reach the shared pool. The first call checks out
+//! a box on every platform for the turn. Private dev targets follow project
+//! access and the approved connection. This server and production are refused.
 //!
 //! A command belongs to its turn and ends with it. Each one is recorded in
 //! `machine_commands`, without its output.
-use super::boxes::{self, Caller, Request, exclusion, manage::WINDOWS_TOOLS, rules};
+use super::boxes::{self, Caller, Request, rules};
 use crate::{
     App,
     research::tool::{Pending, Reply},
     runner::{
         Job,
         client::Fault,
-        dev::{Machine, withdrawn},
-        remote::{self, End, Log},
+        dev::{Machine, TAILNET_OFFLINE, withdrawn},
+        remote::{self, End, Log, WindowsCommand},
     },
     vault::{detect, scrub},
 };
@@ -34,16 +28,17 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 mod desktop;
-pub(crate) use desktop::DESKTOP;
+mod files;
+pub(crate) use desktop::{DESKTOP, prove_pool_desktop};
 
 pub(crate) const RUN: &str = "run_on_machine";
 pub(crate) const OUTPUT: &str = "machine_output";
@@ -55,14 +50,14 @@ const FIRST_WAIT: u64 = 120;
 const DEFAULT_WAIT: u64 = 60;
 /// The most output one answer carries.
 const PAGE: u64 = 16 * 1024;
-/// The longest command, as for `sc box run`.
+/// The longest command.
 const MAX_COMMAND: usize = 32 * 1024;
 /// How often a running command's right to the machine is read again.
 const WATCH: Duration = Duration::from_secs(2);
 /// How often a held test box hears from its turn (`rules::HEARTBEAT_SECONDS`).
 const BEAT: Duration = Duration::from_secs(15);
 
-const RUN_FIELDS: &str = "Send machine and command, and optionally wait_seconds up to 240.";
+const RUN_FIELDS: &str = "Send machine and command. You can also send keys by vault name, wait_seconds up to 240, or admin on Windows.";
 const OUTPUT_FIELDS: &str = "Send id, and optionally from, wait_seconds up to 240 or stop.";
 const BOX_FIELDS: &str = "Supply a test box action and the fields for that action.";
 const LONG: &str = "Send a command of at most 32 KiB.";
@@ -70,10 +65,23 @@ const ENDED: &str = "This turn has ended, or access to the project was removed."
 const UNKNOWN: &str = "No command of this turn has that id.";
 const DUPLICATE: &str = "Duplicate machine request refused.";
 const UNAVAILABLE: &str = "Machines are unavailable now. Continue without them.";
-const WINDOWS_WAIT: Duration = Duration::from_secs(30);
-const WINDOWS_CLEANUP: Duration = Duration::from_secs(60);
-/// What a releasing agent reads when the host finds changes on a box.
-const CLEANUP: &str = "These changes appeared on the box during your run. Undo the ones you made, then release it again. For any that were there before you or come from the system, say why in note. The host checks again and flags unresolved changes for the owner.";
+
+/// OPS keeps its grant in the run and its scope in the conversation.
+/// Ordinary runs use the same membership and liveness as box loans.
+const AUTHORITY: &str = "WITH authority AS (
+    SELECT c.project_id,c.role,r.id,p.machine_id,m.role='admin' AS admin
+    FROM runs r JOIN conversations c ON c.id=r.conversation_id
+    LEFT JOIN projects p ON p.id=c.project_id
+    LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+    WHERE r.id=$1 AND c.id=$2 AND c.project_id IS NOT DISTINCT FROM $3
+      AND c.owner_login=$4 AND c.role=$5 AND r.status='running' AND NOT r.cancel_requested
+      AND CASE WHEN c.role='OPS' THEN
+          r.kind='ask' AND EXISTS(SELECT FROM ops_requests q WHERE q.run_id=r.id)
+          AND ((c.project_id IS NULL AND c.owner_login=$6 AND r.setup_grant IS NULL)
+              OR (m.role='admin' AND m.grant_id=r.setup_grant))
+      ELSE box_authorized(c.project_id,c.owner_login,c.role,r.id,NULL,NULL,NULL,false)
+      END
+)";
 
 /// Whose machines a turn may use. Set where a project assignment's job is
 /// built; `offered` decides per turn.
@@ -81,7 +89,7 @@ const CLEANUP: &str = "These changes appeared on the box during your run. Undo t
 pub(crate) struct Grant {
     app: App,
     login: String,
-    project: Uuid,
+    project: Option<Uuid>,
     conversation: Uuid,
     run: Uuid,
     role: String,
@@ -100,24 +108,12 @@ struct Usable {
     lease: Option<Uuid>,
     paused: bool,
     setup: bool,
+    hardware: Option<Value>,
+    tools: Vec<String>,
+    holder: Option<String>,
+    sleep_note: Option<String>,
     #[sqlx(flatten)]
     machine: Machine,
-}
-
-impl Usable {
-    fn pool_windows(&self) -> bool {
-        self.test_box && self.machine.platform == "windows"
-    }
-
-    fn approved_windows(&self, state: &std::path::Path) -> Option<Machine> {
-        let mut machine = self.machine.clone();
-        machine.granted(state)?.bind(&mut machine).ok()?;
-        Some(machine)
-    }
-
-    fn uses_loan(&self) -> bool {
-        self.test_box && self.machine.platform != "windows"
-    }
 }
 
 impl Grant {
@@ -125,7 +121,7 @@ impl Grant {
     pub(crate) async fn new(
         app: &App,
         login: &str,
-        project: Uuid,
+        project: impl Into<Option<Uuid>>,
         conversation: Uuid,
         run: Uuid,
         role: &str,
@@ -137,7 +133,7 @@ impl Grant {
         let mut grant = Self {
             app: app.clone(),
             login: login.to_owned(),
-            project,
+            project: project.into(),
             conversation,
             run,
             role: role.to_owned(),
@@ -148,24 +144,37 @@ impl Grant {
         if machines.is_empty() && !grant.active().await? {
             return Ok(None);
         }
-        grant.windows = machines.iter().any(|m| m.machine.platform == "windows");
+        grant.windows = matches!(role, "ADM" | "OPS")
+            || machines.iter().any(|m| m.machine.platform == "windows");
         grant.names = machines.into_iter().map(|m| m.name).collect();
         Ok(Some(grant))
     }
 
     /// An empty inventory does not tell us whether the caller lost access.
     async fn active(&self) -> sqlx::Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT FROM runs r WHERE r.id=$4 AND r.conversation_id=$5
-                AND box_authorized($1,$2,$3,r.id,NULL,NULL,NULL,false))",
-        )
-        .bind(self.project)
-        .bind(&self.login)
-        .bind(&self.role)
-        .bind(self.run)
-        .bind(self.conversation)
-        .fetch_one(&self.app.db)
-        .await
+        let query = format!("{AUTHORITY} SELECT EXISTS(SELECT FROM authority)");
+        let (active,): (bool,) = self.query(&query).fetch_one(&self.app.db).await?;
+        Ok(active)
+    }
+
+    fn ops(&self) -> bool {
+        self.role == "OPS"
+    }
+
+    fn query<'q, O>(
+        &'q self,
+        sql: &'q str,
+    ) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>
+    where
+        O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+    {
+        sqlx::query_as(sql)
+            .bind(self.run)
+            .bind(self.conversation)
+            .bind(self.project)
+            .bind(&self.login)
+            .bind(&self.role)
+            .bind(crate::auth::LOCAL)
     }
 
     /// For the session fingerprint: a native session keeps the tools it
@@ -180,7 +189,7 @@ impl Grant {
 
     fn scope(&self) -> detect::Scope {
         detect::Scope {
-            project: Some(self.project),
+            project: self.project,
             chat: Some(self.conversation),
             run: Some(self.run),
         }
@@ -191,7 +200,7 @@ impl Grant {
             app: self.app.clone(),
             run: self.run,
             conversation: self.conversation,
-            project: self.project,
+            project: self.project.unwrap_or_default(),
             login: self.login.clone(),
         }
     }
@@ -199,7 +208,10 @@ impl Grant {
     /// The paired machine gets the project's test files before the command
     /// and reads them through `SF_TEST_FILES`. When it cannot, the command's
     /// output says so first.
-    async fn test_files(&self, target: &Usable, machine: &Machine) -> String {
+    async fn test_files(&self, target: &Usable, device: &Machine) -> String {
+        let Some(project) = self.project.filter(|_| !self.ops()) else {
+            return String::new();
+        };
         let windows = target.machine.platform == "windows";
         let given = async {
             let repo: String = sqlx::query_scalar(
@@ -212,9 +224,9 @@ impl Grant {
             .await?;
             crate::test_files::to_runner(
                 &self.app.cfg.state,
-                machine,
+                device,
                 &target.name,
-                &crate::test_files::Project::of(&self.app, self.project),
+                &crate::test_files::Project::of(&self.app, project),
                 std::path::Path::new(&repo),
                 "HEAD",
                 true,
@@ -243,53 +255,120 @@ impl Grant {
     /// Every machine this run may use now. Empty once the run ended or the
     /// person lost the project.
     async fn machines(&self) -> sqlx::Result<Vec<Usable>> {
-        sqlx::query_as(
-            "SELECT m.id,m.name,m.kind,m.revision,m.runner,m.address,
-                coalesce(b.platform,m.platform) platform,b.machine_id IS NOT NULL test_box,
-                coalesce(b.paused,s.paused) paused,
-                s.setup_until>statement_timestamp() setup,l.id AS lease
-             FROM runs r JOIN conversations c ON c.id=r.conversation_id
-             JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
-             JOIN projects p ON p.id=c.project_id
-             JOIN dev_machines m ON m.kind<>'local'
+        self.visible_machines(true).await
+    }
+
+    async fn visible_machines(&self, inventory: bool) -> sqlx::Result<Vec<Usable>> {
+        let (facts, join, sleep) = if inventory {
+            ("coalesce(facts.hardware,m.observation->'hardware') hardware,
+              coalesce(facts.features,ARRAY(SELECT jsonb_array_elements_text(
+                  coalesce(nullif(m.observation->'tools','null'),'[]')))) tools",
+             "LEFT JOIN box_features facts ON facts.machine_id=b.machine_id
+              LEFT JOIN test_boxes observed ON observed.machine_id=b.machine_id",
+             "CASE WHEN b.live AND NOT b.online AND device.platform IN ('windows','macos')
+                   THEN box_sleep_note(observed.last_seen,observed.domain IS NOT NULL) END")
+        } else {
+            ("NULL::jsonb hardware, ARRAY[]::text[] tools", "", "NULL::text")
+        };
+        let query = format!(
+            "{AUTHORITY}
+             SELECT m.id,m.name,m.kind,m.revision,m.runner,m.address,
+                device.platform,device.test_box,
+                CASE WHEN device.test_box THEN b.paused ELSE s.paused END paused,
+                s.setup_until>statement_timestamp() setup,l.id AS lease,
+                {facts}, {sleep} AS sleep_note,
+                CASE WHEN h.id IS NOT NULL THEN format('%s since %s UTC',
+                    CASE WHEN h.run_id=a.id THEN 'This turn'
+                         WHEN h.role IN ('PLN','DEV','REV','ADM','OPS') THEN h.role ELSE 'Host work' END,
+                    to_char(h.taken_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')) END holder
+             FROM authority a
+             JOIN dev_machines m ON m.kind<>'local' AND m.forgotten_at IS NULL
              JOIN machine_maintenance s ON s.machine_id=m.id
-             LEFT JOIN box_pool b ON b.machine_id=m.id
-             LEFT JOIN box_leases l ON l.machine_id=b.machine_id AND l.run_id=r.id
-                 AND l.phase IN ('held','cleanup') AND l.until>statement_timestamp()
+             LEFT JOIN box_pool b ON b.machine_id=m.id AND EXISTS(SELECT FROM pooled_machines x WHERE x.id=m.id)
+             {join}
+             LEFT JOIN box_leases h ON h.machine_id=b.machine_id
+             LEFT JOIN box_leases l ON l.machine_id=b.machine_id AND l.run_id=a.id
+                 AND l.phase = 'held'
                  AND l.heartbeat_until>statement_timestamp()
-             LEFT JOIN dev_environments e ON e.project_id=p.id AND e.machine_id=m.id
-             WHERE r.id=$1 AND c.id=$2 AND p.id=$3 AND c.owner_login=$4 AND c.role=$5
-                AND r.status='running' AND NOT r.cancel_requested
-                AND (b.live OR (b.machine_id IS NULL AND e.machine_id IS NOT NULL
-                    AND NOT EXISTS(SELECT FROM box_aliases x WHERE x.machine_id=m.id)
-                    AND (p.machine_id=m.id OR a.role='admin')))
-             ORDER BY lower(m.name)",
-        )
-        .bind(self.run)
-        .bind(self.conversation)
-        .bind(self.project)
-        .bind(&self.login)
-        .bind(&self.role)
-        .fetch_all(&self.app.db)
-        .await
+             CROSS JOIN LATERAL (
+                 SELECT coalesce(b.platform,m.platform) AS platform,
+                    b.machine_id IS NOT NULL AS test_box
+             ) device
+             LEFT JOIN dev_environments e ON e.project_id=a.project_id AND e.machine_id=m.id
+             WHERE CASE WHEN b.machine_id IS NOT NULL THEN b.live
+                  WHEN a.role='OPS' THEN m.address<>''
+                      AND NOT EXISTS(SELECT FROM pooled_machines x WHERE x.id=m.id)
+                      AND (a.project_id IS NULL OR e.machine_id IS NOT NULL)
+                  ELSE e.machine_id IS NOT NULL AND (a.machine_id=m.id OR a.admin) AND
+                       NOT EXISTS(SELECT FROM pooled_machines x WHERE x.id=m.id)
+                  END
+             ORDER BY lower(m.name)"
+        );
+        self.query(&query).fetch_all(&self.app.db).await
+    }
+
+    /// The first use joins the same queue as an explicit checkout.
+    async fn checkout(&self, target: Usable, state: &Mutex<State>, alive: watch::Receiver<()>) -> Result<Checkout, String> {
+        if !target.test_box {
+            return Ok(Checkout::Ready(target));
+        }
+        if target.paused {
+            return Err(format!("{} is paused.", target.name));
+        }
+        renew_checkout(self, state, alive.clone());
+        if target.lease.is_some() {
+            return Ok(Checkout::Ready(target));
+        }
+        boxes::manage::qualifies(&self.app, target.machine.id).await.map_err(|e| e.1)?;
+        let name = target.name.clone();
+        let caller = self.caller();
+        tokio::select! {
+            () = gone(alive) => Err(ENDED.into()),
+            result = take(&caller, BoxArgs {
+                action: "take".into(), platform: None, machine: Some(name), capabilities: vec![],
+                image: None, why: Some("Machine work".into()),
+                local_path: None, remote_path: None,
+            }) => {
+                let result = result.map_err(|e| e.1)?;
+                if result["state"] == "waiting" || result["state"] == "preparing" {
+                    return Ok(Checkout::Waiting(result));
+                }
+                self.machines().await.map_err(|_| UNAVAILABLE)?.into_iter()
+                    .find(|machine| machine.machine.id == target.machine.id && machine.lease.is_some())
+                    .map(Checkout::Ready)
+                    .ok_or_else(|| ENDED.into())
+            }
+        }
+    }
+
+    async fn reservable(&self, target: &Usable) -> anyhow::Result<()> {
+        let all = self.visible_machines(false).await?;
+        let current = all.iter().find(|m| m.machine.id == target.machine.id
+            && m.machine.revision == target.machine.revision && m.test_box == target.test_box
+            && m.lease == target.lease && !m.paused);
+        let current = current.ok_or_else(|| anyhow::anyhow!(ENDED))?;
+        if current.setup && !current.test_box {
+            return Err(crate::runner::dev::MachineBusy("A setup check is using this box.").into());
+        }
+        Ok(())
     }
 
     /// Whether a command may go on.
     async fn still(&self, target: &Usable) -> bool {
-        self.machines().await.is_ok_and(|all| {
+        self.visible_machines(false).await.is_ok_and(|all| {
             all.iter().any(|m| {
                 m.machine.id == target.machine.id
                     && m.machine.revision == target.machine.revision
                     && m.test_box == target.test_box
                     && m.lease == target.lease
                     && !m.paused
-                    && !m.setup
+                    && (!m.setup || m.test_box)
             })
         })
     }
 
     async fn record(&self, name: &str, machine: Uuid, command: &str) -> sqlx::Result<i64> {
-        record(&self.app, self.run, machine, name, &scrub::scrub(command)).await
+        record(&self.app, self.run, machine, name, &detect::box_output(command)).await
     }
 }
 
@@ -339,8 +418,12 @@ pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
 
 /// The grant, where this turn has the tools.
 pub(crate) fn offered(job: &Job) -> Option<&Grant> {
-    job.machines.as_ref().filter(|_| {
-        (matches!(job.kind.as_str(), "ask" | "build" | "sprint") || job.verifying) && !job.bot_pr
+    job.machines.as_ref().filter(|grant| {
+        (matches!(job.kind.as_str(), "ask" | "build" | "sprint")
+            || job.kind == "ops" && grant.ops()
+            || matches!(job.kind.as_str(), "plan" | "review" | "conclusion")
+            || job.verifying)
+            && !job.bot_pr
     })
 }
 
@@ -354,10 +437,12 @@ fn specs(windows: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
-            description: "Run a command on another machine. The host connects for you; SSH does not work from here. Leave machine out to see their names. Use Windows pool machines directly. The command runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running.",
+            description: "Run a command on a machine you can use. The host connects for you; SSH does not work from here. Leave machine out to see their names. It runs in the account's home folder, with sh or on Windows PowerShell, and gets no input. Returns the exit code and the end of the output; a longer command keeps running until this turn ends. What a command starts ends with it: to keep a server up, leave its command running. Script first and choose the desktop for work a script cannot do, such as a window or dialog. On Windows, each command costs a start. Read, search, edit and run what you can in your server checkout, then group steps that need the box into one script.",
             schema: json!({"type":"object","properties":{
                 "machine":{"type":"string","description":"The machine's name."},
                 "command":{"type":"string","description":"A command line or a whole script."},
+                "keys":{"type":"array","items":{"type":"string"},"description":"Names of your marked vault test keys. Key example api becomes SF_TEST_KEY_EXAMPLE_API for this command."},
+                "admin":{"type":"boolean","description":"On Windows, work without admin and retry only the command Windows says needs it."},
                 "wait_seconds":{"type":"integer","description":"Seconds to wait before it answers with the command still running, 0 to 240. Default 120."}
             },"additionalProperties":false}),
         },
@@ -373,23 +458,23 @@ fn specs(windows: bool) -> Vec<Spec> {
         },
         Spec {
             name: BOX,
-            description: "Borrow a shared test box, also when this project uses Local. It needs no assignment, approval or message to another role and changes no dev setting. take waits for the first compatible free box. Use run_on_machine there. send copies this checkout with uncommitted changes to ~/work. Finish the current batch and release before another when someone waits. On rolling boxes use scratch or $TMPDIR, preserve working shared dependencies and updates, and clean up only your run. Managed boxes reset automatically. Only use save for an intentional managed image change. Never request backup confirmation. Never store credentials there.",
+            description: "Choose a box from the pool. Commands and Windows desktop calls check out the chosen box automatically. Use a rolling dev box for building and checking and a test box for installation tests. Either works for both. Prefer a box without special hardware when the task can use either. It needs no assignment, approval or message to another role and changes no dev setting. take waits for the first compatible free box. Use run_on_machine for work that needs the box, and group related Windows steps into one script. On Windows, work without admin and retry only the command Windows says needs it. send copies this working copy with uncommitted changes to ~/work. Use push and pull for a single file, and capture for a picture of a linked VM’s screen. A turn can check out several boxes. If a box is busy, you can work on another or return one while you wait. The server tries to remove staged project files from dev boxes. It restores the snapshot on test boxes. Only changes in the working copy sent to the box are saved automatically, so pull everything else, including build output, before you return the box. Send the commands and checks for a snapshot update to DevOps through the existing role message thread.",
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["list","take","send","save","extend","release"]},
-                "machine":{"type":"string","description":"For take: the box's name. Default: the first one free."},
+                "action":{"type":"string","enum":["list","take","send","push","pull","capture","release"]},
+                "machine":{"type":"string","description":"The box name. Take defaults to the first free match. Send and release default to your most recent checkout."},
+                "local_path":{"type":"string","description":"For push or pull: path relative to the project working copy. Pull creates a new file."},
+                "remote_path":{"type":"string","description":"For push or pull: file path on the box, absolute or relative to the account’s home."},
                 "platform":{"type":"string","enum":["linux","macos","windows"]},
-                "capabilities":{"type":"array","items":{"type":"string"},"description":"Required tools for take."},
-                "image":{"type":"string","enum":["fresh","ready"],"description":"For save, and for take on a snapshot box. Default for take: ready when there is one."},
-                "minutes":{"type":"integer","description":"For take and extend, 5 to 1440. Default 45."},
-                "why":{"type":"string","description":"For take: describe this batch in one line."},
-                "note":{"type":"string","description":"For release: one line on changes you did not make."}
+                "capabilities":{"type":"array","items":{"type":"string"},"description":"Required tools or hardware for take, such as rust, dedicated-gpu, revit-2027 or a listed card name."},
+                "image":{"type":"string","enum":["fresh","ready"],"description":"Compatibility for older snapshots. Omit for the pool default."},
+                "why":{"type":"string","description":"For take: describe this batch in one line."}
             },"required":["action"],"additionalProperties":false}),
         },
     ];
     if windows {
         specs.push(Spec {
             name: DESKTOP,
-            description: "See and use the desktop of this project's Windows machine: screenshots with numbered controls, clicks, typing, keys, waiting, and Python for the rest. Leave tool out once to read what each tool takes. observe first, then act on what it shows. One run holds a desktop at a time.",
+            description: "Script first with run_on_machine and choose the signed-in desktop when a script cannot do the work, such as a window, dialog or graphics card. See and use a Windows desktop: screenshots with numbered controls, clicks, typing, keys, waiting, and Python for the rest. Leave tool out once to read what each tool takes. observe first, then act on what it shows. One run holds a desktop at a time.",
             schema: json!({"type":"object","properties":{
                 "machine":{"type":"string","description":"The machine's name. Not needed when there is one."},
                 "tool":{"type":"string","description":"observe, act, wait or execute_script."},
@@ -400,11 +485,13 @@ fn specs(windows: bool) -> Vec<Spec> {
     specs
 }
 
+
+
 /// A started command.
 struct Started {
     id: i64,
     name: String,
-    test_box: bool,
+    machine: Uuid,
     log: Log,
     ended: watch::Receiver<Option<Ending>>,
     stop: watch::Sender<bool>,
@@ -421,6 +508,11 @@ enum Ending {
     },
 }
 
+enum Checkout {
+    Ready(Usable),
+    Waiting(Value),
+}
+
 #[derive(Default)]
 struct State {
     /// Each call's first answer, by call id.
@@ -429,77 +521,8 @@ struct State {
     beating: bool,
     /// Open desktops by machine.
     desktops: HashMap<Uuid, desktop::Session>,
-    /// Calls own the strong references, including while they wait for the guest.
-    windows: HashMap<Uuid, Weak<OnceCell<WindowsReservation>>>,
-}
-
-struct WindowsReservation {
-    _check: exclusion::Check,
-    cleanup_done: OnceCell<()>,
-    cleanup_deadline: tokio::time::Instant,
-    desktop: tokio::sync::Mutex<()>,
-}
-
-async fn windows_reservation(
-    grant: &Grant,
-    state: &Mutex<State>,
-    target: &Usable,
-) -> Result<Option<Arc<OnceCell<WindowsReservation>>>, String> {
-    if !target.pool_windows() || target.paused || target.setup {
-        return Ok(None);
-    }
-    let reservation = {
-        let mut state = state.lock().unwrap();
-        let slot = state.windows.entry(target.machine.id).or_default();
-        slot.upgrade().unwrap_or_else(|| {
-            let cell = Arc::new(OnceCell::new());
-            *slot = Arc::downgrade(&cell);
-            cell
-        })
-    };
-    let held = tokio::time::timeout(
-        WINDOWS_WAIT,
-        reservation.get_or_try_init(|| async {
-            loop {
-                if !grant.still(target).await {
-                    return Err(ENDED.to_owned());
-                }
-                if let Ok(check) = exclusion::begin(&grant.app.db, target.machine.id).await {
-                    if !check.shared() {
-                        return Err(ENDED.to_owned());
-                    }
-                    return Ok(WindowsReservation {
-                        _check: check,
-                        cleanup_done: OnceCell::new(),
-                        cleanup_deadline: tokio::time::Instant::now() + WINDOWS_CLEANUP,
-                        desktop: Default::default(),
-                    });
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-        }),
-    )
-    .await
-    .map_err(|_| {
-        format!(
-            "Another run or check is using {} right now. Try again in a moment, or use another machine.",
-            target.name
-        )
-    })??;
-    held.cleanup_done
-        .get_or_init(|| async {
-            if let Some(machine) = target.approved_windows(&grant.app.cfg.state) {
-                let cleanup =
-                    crate::test_files::clear_windows(&grant.app, &machine, Some(grant.project));
-                match tokio::time::timeout_at(held.cleanup_deadline, cleanup).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(_)) => eprintln!("Windows Test files cleanup failed."),
-                    Err(_) => eprintln!("Windows Test files cleanup timed out."),
-                }
-            }
-        })
-        .await;
-    Ok(Some(reservation))
+    /// Wait for the first command's Windows folder repair and cleanup.
+    windows_checkouts: HashMap<Uuid, Arc<tokio::sync::Mutex<bool>>>,
 }
 
 /// The machine tools of one lead turn. Its commands end when it is dropped.
@@ -529,9 +552,13 @@ fn no(text: impl Into<String>) -> Reply {
 #[serde(deny_unknown_fields)]
 struct RunArgs {
     #[serde(default)]
+    admin: bool,
+    #[serde(default)]
     machine: Option<String>,
     #[serde(default)]
     command: Option<String>,
+    #[serde(default)]
+    keys: Vec<String>,
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
@@ -560,11 +587,9 @@ struct BoxArgs {
     #[serde(default)]
     image: Option<String>,
     #[serde(default)]
-    minutes: Option<i64>,
-    #[serde(default)]
     why: Option<String>,
-    #[serde(default)]
-    note: Option<String>,
+    local_path: Option<String>,
+    remote_path: Option<String>,
 }
 
 /// Whether `tool` is one of these tools.
@@ -599,6 +624,7 @@ impl Turn {
             .find(|n| n.eq_ignore_ascii_case(name));
         match (tool, known) {
             (RUN, Some(name)) => format!("Running a command on {name}"),
+            (RUN, None) if self.grant.project.is_none() => "Looking up server machines".into(),
             (RUN, None) => "Looking up this project's machines".into(),
             (DESKTOP, Some(name)) => format!("Using the desktop of {name}"),
             (DESKTOP, None) => "Using a Windows desktop".into(),
@@ -629,8 +655,9 @@ impl Turn {
             let reply = match tool.as_str() {
                 RUN => run(&grant, &state, alive, args).await,
                 OUTPUT => output(&grant, &state, args).await,
-                DESKTOP => desktop::call(&grant, &state, args).await,
-                _ => test_box(&grant, &state, alive, args).await,
+                DESKTOP => desktop::call(&grant, &state, alive, args).await,
+                BOX => test_box(&grant, &state, alive, args).await,
+                _ => no(UNAVAILABLE),
             };
             state
                 .lock()
@@ -648,7 +675,7 @@ async fn gone(mut alive: watch::Receiver<()>) {
     while alive.changed().await.is_ok() {}
 }
 
-fn listing(all: &[Usable]) -> String {
+fn listing(grant: &Grant, all: &[Usable]) -> String {
     let names: Vec<_> = all
         .iter()
         .map(|m| {
@@ -662,12 +689,41 @@ fn listing(all: &[Usable]) -> String {
             format!("{} ({about})", m.name)
         })
         .collect();
-    format!("This project's machines: {}.", names.join(", "))
+    let scope = if grant.project.is_none() {
+        "This server's"
+    } else {
+        "This project's"
+    };
+    format!("{scope} machines: {}.", names.join(", "))
+}
+
+fn inventory_listing(grant: &Grant, all: &[Usable]) -> String {
+    let mut text = listing(grant, all);
+    for machine in all {
+        let mut details = Vec::new();
+        if let Some(hardware) = &machine.hardware {
+            details.push(format!("hardware {}", hardware));
+        }
+        if !machine.tools.is_empty() {
+            details.push(format!("tools {}", machine.tools.join(", ")));
+        }
+        if let Some(note) = &machine.sleep_note {
+            details.push(note.clone());
+        } else if let Some(holder) = &machine.holder {
+            details.push(format!("held by {holder}"));
+        } else if machine.test_box && !machine.paused && !machine.setup {
+            details.push("free".into());
+        }
+        if !details.is_empty() {
+            text.push_str(&format!("\n{} · {}", machine.name, details.join(" · ")));
+        }
+    }
+    detect::box_output(&text)
 }
 
 async fn run(
     grant: &Grant,
-    state: &Arc<Mutex<State>>,
+    state: &Mutex<State>,
     alive: watch::Receiver<()>,
     args: Value,
 ) -> Reply {
@@ -678,7 +734,11 @@ async fn run(
         return no(UNAVAILABLE);
     };
     if all.is_empty() {
-        let empty = "No machines are available yet. Use test_box to wait for one.";
+        let empty = if grant.ops() {
+            "No machines are available yet."
+        } else {
+            "No machines are available yet. Use test_box to wait for one."
+        };
         return match grant.active().await {
             Ok(true) if args.machine.is_none() && args.command.is_none() => yes(empty),
             Ok(true) => no(empty),
@@ -689,11 +749,12 @@ async fn run(
     let name = args.machine.unwrap_or_default();
     let name = name.trim();
     if name.is_empty() {
-        return yes(listing(&all));
+        return yes(inventory_listing(grant, &all));
     }
     let Some(at) = all.iter().position(|m| m.name.eq_ignore_ascii_case(name)) else {
-        return no(format!("No such machine here. {}", listing(&all)));
+        return no(format!("No such machine here. {}", listing(grant, &all)));
     };
+    let admin = args.admin && all[at].machine.platform == "windows";
     let command = args.command.unwrap_or_default();
     let wait = args.wait_seconds.unwrap_or(FIRST_WAIT);
     if command.trim().is_empty() || wait > MAX_WAIT {
@@ -702,12 +763,30 @@ async fn run(
     if command.len() > MAX_COMMAND || command.contains('\0') {
         return no(LONG);
     }
-    let target = all.swap_remove(at);
+    let target = match grant.checkout(all.swap_remove(at), state, alive.clone()).await {
+        Ok(Checkout::Ready(target)) => target,
+        Ok(Checkout::Waiting(reply)) => return yes(scrub::scrub_owned(reply.to_string())),
+        Err(why) => return no(why),
+    };
+    let keys = if args.keys.is_empty() {
+        Vec::new()
+    } else {
+        if !target.test_box || args.keys.len() > 16 {
+            return no("Use up to 16 test keys on a pool box.");
+        }
+        let Some(vault) = crate::vault::get() else {
+            return no("The vault is unavailable.");
+        };
+        match vault.box_keys(&grant.login, grant.project, &args.keys).await {
+            Ok(keys) => keys,
+            Err(error) => return no(error),
+        }
+    };
     let (name, machine) = (target.name.clone(), target.machine.id);
     let Ok(id) = grant.record(&name, machine, &command).await else {
         return no(UNAVAILABLE);
     };
-    let Ok(log) = Log::new() else {
+    let Ok(log) = Log::with_keys(&keys) else {
         finish(&grant.app, id, "refused", None).await;
         return no(UNAVAILABLE);
     };
@@ -716,51 +795,52 @@ async fn run(
     let started = Arc::new(Started {
         id,
         name,
-        test_box: target.uses_loan(),
+        machine,
         log,
         ended,
         stop,
     });
-    state.lock().unwrap().started.push(started.clone());
+    let checkout = {
+        let mut state = state.lock().unwrap();
+        state.started.push(started.clone());
+        (target.machine.platform == "windows").then(|| {
+            state.windows_checkouts.entry(target.lease.unwrap_or(machine)).or_default().clone()
+        })
+    };
     let task = (grant.clone(), started.clone());
-    let turn = state.clone();
     // From here the command has a life of its own: a harness that gives up
     // on this call still finds it with `machine_output`.
     tokio::spawn(async move {
         let (grant, started) = task;
-        let _using = if target.uses_loan() {
+        let _using = if target.test_box {
             Some(boxes::lease::using(machine).await)
         } else {
             None
         };
-        let ready = async {
-            let pool = windows_reservation(&grant, &turn, &target).await?;
-            let connection = connect(&grant, &target, command, pool.as_deref()).await?;
-            Ok::<_, String>((connection, pool))
+        let ready = tokio::select! {
+            biased;
+            _ = stopped.wait_for(|s| *s) => None,
+            () = gone(alive.clone()) => None,
+            result = connect(&grant, &target, command) => Some(result),
         };
-        let ready = if target.pool_windows() {
-            tokio::select! {
-                done = ready => done,
-                _ = stopped.wait_for(|s| *s) => Err("The command was stopped.".into()),
-                () = gone(alive.clone()) => Err(ENDED.into()),
-            }
-        } else {
-            ready.await
-        };
-        drop(turn);
-        let ((cmd, script, _held), pool) = match ready {
-            Ok(ready) => ready,
-            Err(why) => {
+        let (cmd, script, _held, device) = match ready {
+            Some(Ok(ready)) => ready,
+            refused => {
+                let (state, why) = match refused {
+                    Some(Err(why)) => ("refused", why),
+                    _ => {
+                        ("stopped", ENDED.into())
+                    }
+                };
                 started.log.finish();
-                finish(&grant.app, started.id, "refused", None).await;
+                finish(&grant.app, started.id, state, None).await;
                 let _ = end.send(Some(Ending::Refused(why)));
                 return;
             }
         };
+        // A test box has its own connection: Tailscale SSH.
         let state = &grant.app.cfg.state;
-        let granted = (!target.uses_loan())
-            .then(|| target.machine.granted(state))
-            .flatten();
+        let granted = device.granted(state);
         let revoked = AtomicBool::new(false);
         let stop = async {
             tokio::select! {
@@ -777,22 +857,24 @@ async fn run(
                 () = withdrawn(granted.as_ref(), state) => revoked.store(true, Ordering::Relaxed),
             }
         };
-        let how = remote::run(cmd, &target.machine.platform, &script, &started.log, stop)
+        let work = grant.project.map(crate::runner::boxes::short);
+        let options = WindowsCommand { admin, checkout: checkout.as_deref(), work: work.as_deref() };
+        let how = remote::run_as(cmd, &target.machine.platform, &script, &started.log, &keys, stop, options)
             .await
             .unwrap_or(End::NotStarted(Fault::NoAnswer));
         started.log.finish();
         let (kind, code) = match how {
             End::Exited(code) => ("exited", Some(code)),
-            End::NotStarted(Fault::NoAnswer) => ("unanswered", None),
+            End::NotStarted(Fault::NoAnswer) | End::ReadTimeout | End::Unread => ("unanswered", None),
             End::NotStarted(_) => ("refused", None),
             End::Lost => ("lost", None),
             End::Stopped => ("stopped", None),
         };
         finish(&grant.app, started.id, kind, code).await;
-        if started.test_box && matches!(how, End::Lost | End::Stopped) {
+        if target.test_box && matches!(how, End::Lost | End::Stopped) {
             grant.caller().unseen(machine).await;
         }
-        drop(pool);
+        drop(_held);
         let _ = end.send(Some(Ending::Ran {
             how,
             revoked: revoked.into_inner(),
@@ -807,79 +889,97 @@ async fn connect(
     grant: &Grant,
     target: &Usable,
     command: String,
-    pool: Option<&OnceCell<WindowsReservation>>,
 ) -> Result<
     (
         tokio::process::Command,
         String,
         Option<boxes::exclusion::Check>,
+        Machine,
     ),
     String,
 > {
     let name = &target.name;
+    let connection_problem = |error: anyhow::Error| {
+        let detail = error.to_string();
+        if detail == TAILNET_OFFLINE && let Some(note) = &target.sleep_note {
+            return note.clone();
+        }
+        format!("The host cannot use {name} now. {detail}")
+    };
     if target.paused {
         return Err(format!("{name} is paused."));
     }
-    if target.setup {
-        return Err(format!("{name} is being set up. Try again later."));
-    }
-    if target.uses_loan() {
+    if target.test_box && target.machine.platform != "windows" {
         if target.lease.is_none() || !grant.still(target).await {
             return Err(format!("Take {name} first. This run does not hold it."));
         }
-        let (box_target, layer) = grant
-            .caller()
-            .connection(target.machine.id)
-            .await
-            .map_err(|e| e.1)?;
-        let cmd = crate::runner::boxes::connect(&box_target)
-            .await
-            .map_err(|_| UNAVAILABLE)?;
+        let state = &grant.app.cfg.state;
+        let device = target.machine.pool_connection(&grant.app.db, state).await.map_err(|_| UNAVAILABLE)?;
+        let requested = device.as_ref().map_or(target.machine.id, |device| device.id);
+        let held = reserve_for_work(grant, target, requested, !command.is_empty()).await?;
+        let (cmd, device, layer) = if let Some(device) = device {
+            let prefix = if command.is_empty() { String::new() } else { grant.test_files(target, &device).await };
+            (device.connect(state).await.map_err(connection_problem)?, device, prefix)
+        } else {
+            let (box_target, layer) = grant.caller().connection(target.machine.id).await.map_err(|e| e.1)?;
+            (crate::runner::boxes::connect(&box_target).await.map_err(|_| UNAVAILABLE)?, target.machine.clone(), layer)
+        };
         if !grant.still(target).await {
             return Err(ENDED.into());
         }
-        return Ok((cmd, layer + &command, None));
-    }
-    let held = if target.pool_windows() {
-        if pool.and_then(OnceCell::get).is_none() {
-            return Err(ENDED.into());
-        }
-        None
-    } else {
-        let held = exclusion::begin(&grant.app.db, target.machine.id)
-            .await
-            .map_err(str::to_owned)?;
-        // A private target may have joined the pool since lookup.
-        if held.shared() {
-            return Err(ENDED.into());
-        }
-        Some(held)
-    };
-    if !grant.still(target).await {
-        return Err(ENDED.into());
+        return Ok((cmd, layer + &checkout_environment(target, &command) + &command, Some(held), device));
     }
     let state = &grant.app.cfg.state;
-    let approved;
-    let machine = if target.pool_windows() {
-        approved = target.approved_windows(state).ok_or_else(|| {
-            format!("{name} needs a connection the owner approves; DevOps proposes it.")
-        })?;
-        &approved
+    let device = if target.test_box {
+        target.machine.pool_connection(&grant.app.db, state).await.map_err(|_| UNAVAILABLE)?
+    } else if target.machine.platform == "windows" {
+        target.machine.connected(state).then(|| target.machine.clone())
     } else {
-        &target.machine
+        Some(target.machine.clone())
     };
-    let cmd = machine
-        .connect(state)
-        .await
-        .map_err(|e| format!("The host cannot use {name} now. {e}"))?;
-    let prefix = grant.test_files(target, machine).await;
-    if !grant.still(target).await
-        || (!prefix.is_empty()
-            && machine.preflight(state).await.is_err())
+    let device = device.ok_or_else(|| {
+        format!("No approved connection to {name}. DevOps proposes it for the server owner to approve.")
+    })?;
+    let held = reserve_for_work(grant, target, device.id, !command.is_empty()).await?;
+    // A formerly private device may have become a box since lookup.
+    if (held.shared() && target.machine.platform == "linux" && !grant.ops())
+        || !grant.still(target).await
     {
         return Err(ENDED.into());
     }
-    Ok((cmd, prefix + &command, held))
+    let cmd = device.connect(state).await.map_err(connection_problem)?;
+    let prefix = if command.is_empty() {
+        String::new()
+    } else {
+        grant.test_files(target, &device).await
+    };
+    if !grant.still(target).await
+        || (!prefix.is_empty()
+            && device
+                .preflight(&grant.app.cfg.state)
+                .await
+                .is_err())
+    {
+        return Err(ENDED.into());
+    }
+    Ok((cmd, prefix + &checkout_environment(target, &command) + &command, Some(held), device))
+}
+
+async fn reserve_for_work(
+    grant: &Grant, target: &Usable, device: Uuid, started: bool,
+) -> Result<boxes::exclusion::Check, String> {
+    boxes::exclusion::reserve_command(&grant.app, device, grant.run, started, || {
+        grant.reservable(target)
+    }).await.map_err(|e| e.to_string())
+}
+
+fn checkout_environment(target: &Usable, command: &str) -> String {
+    let Some(lease) = target.lease.filter(|_| !command.is_empty()) else { return String::new(); };
+    match target.machine.platform.as_str() {
+        "windows" => format!("$env:TEMP = Join-Path $env:USERPROFILE '.sf/checkout-{lease}'\n$env:TMP = $env:TEMP\n$env:TMPDIR = $env:TEMP\n[void][IO.Directory]::CreateDirectory($env:TEMP)\n"),
+        "macos" => format!("export TMPDIR=\"$HOME/.sf/checkout-{lease}\"; mkdir -p -- \"$TMPDIR\"; export TMP=\"$TMPDIR\" TEMP=\"$TMPDIR\"\n"),
+        _ => String::new(),
+    }
 }
 
 async fn output(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
@@ -913,8 +1013,7 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
     let ending = ended.borrow().clone();
     let (id, name) = (started.id, &started.name);
     let mut ok = true;
-    let answered =
-        matches!(ending, Some(Ending::Ran { how, .. }) if !matches!(how, End::NotStarted(_)));
+    let answered = matches!(ending, Some(Ending::Ran { how: End::Exited(_) | End::Lost | End::Stopped, .. }));
     let mut text = match ending {
         None => format!(
             "Command {id} is still running on {name}. {OUTPUT} waits for it, reads more or stops it."
@@ -940,6 +1039,14 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
                         format!("{name} did not answer. The command did not run.")
                     }
                 }
+            }
+            End::ReadTimeout => {
+                ok = false;
+                format!("{name} did not confirm receipt of the command within 30 seconds. The command did not run.")
+            }
+            End::Unread => {
+                ok = false;
+                format!("The connection to {name} closed before it confirmed receipt of the command. The command did not run.")
             }
             End::Lost => {
                 ok = false;
@@ -982,40 +1089,7 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
     }
 }
 
-async fn test_box(
-    grant: &Grant,
-    state: &Mutex<State>,
-    alive: watch::Receiver<()>,
-    args: Value,
-) -> Reply {
-    let Ok(args) = serde_json::from_value::<BoxArgs>(args) else {
-        return no(BOX_FIELDS);
-    };
-    if args.action == "take" {
-        let windows = match (args.platform.as_deref(), args.machine.as_deref()) {
-            (Some("windows"), _) => true,
-            (None, Some(name)) => match sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM dev_machines d JOIN box_aliases a ON a.machine_id=d.id
-                 JOIN test_boxes b ON b.machine_id=a.box_id
-                 WHERE lower(d.name)=lower($1) AND b.live AND b.platform='windows')",
-            )
-            .bind(name.trim())
-            .fetch_one(&grant.app.db)
-            .await
-            {
-                Ok(windows) => windows,
-                Err(_) => return no(UNAVAILABLE),
-            },
-            _ => false,
-        };
-        if windows {
-            return match grant.active().await {
-                Ok(true) => no(WINDOWS_TOOLS),
-                Ok(false) => no(ENDED),
-                Err(_) => no(UNAVAILABLE),
-            };
-        }
-    }
+fn renew_checkout(grant: &Grant, state: &Mutex<State>, alive: watch::Receiver<()>) {
     // The host keeps a box for a run it hears from, as `sc` does for Codex.
     if !std::mem::replace(&mut state.lock().unwrap().beating, true) {
         let (app, run) = (grant.app.clone(), grant.run);
@@ -1032,66 +1106,60 @@ async fn test_box(
             }
         });
     }
+}
+
+async fn test_box(
+    grant: &Grant,
+    state: &Mutex<State>,
+    alive: watch::Receiver<()>,
+    args: Value,
+) -> Reply {
+    let Ok(args) = serde_json::from_value::<BoxArgs>(args) else {
+        return no(BOX_FIELDS);
+    };
+    if matches!(args.action.as_str(), "push" | "pull" | "capture") {
+        return files::call(grant, state, alive, args).await;
+    }
+    renew_checkout(grant, state, alive.clone());
     let caller = grant.caller();
     let result = match args.action.as_str() {
         "list" => caller.handle(Request::List).await,
-        "take" => take(&caller, args).await,
-        "send" => caller.handle(Request::Put).await,
-        "extend" => {
-            let minutes = args.minutes.unwrap_or(45);
-            caller.handle(Request::Extend { minutes }).await
-        }
+        "take" => tokio::select! {
+            result = take(&caller, args) => result,
+            () = gone(alive) => return no(ENDED),
+        },
+        "send" => caller.handle_on(Request::Put, args.machine.as_deref()).await,
         "release" => {
             // Nothing of this run goes on there once the box is given back.
-            quiet(state).await;
-            caller.handle(Request::Release { note: args.note }).await
-        }
-        "save" => match args.image {
-            Some(image) => {
-                quiet(state).await;
-                save(&caller, image).await
+            match caller.selected_recent(args.machine.as_deref()).await {
+                Err(_) => caller.withdraw_waiting(args.machine.as_deref()).await,
+                Ok(machine) => {
+                    quiet(state, machine).await;
+                    caller.release_on(Some(machine)).await
+                }
             }
-            None => return no(BOX_FIELDS),
-        },
+        }
         _ => return no(BOX_FIELDS),
     };
     match result {
-        Ok(mut value) => {
-            if !value["guidance"].is_null() {
-                value["guidance"] = json!(CLEANUP);
-            }
-            yes(scrub::scrub_owned(value.to_string()))
-        }
+        Ok(value) => yes(scrub::scrub_owned(value.to_string())),
         Err(e) if e.0.is_client_error() => no(e.1),
         Err(_) => no(UNAVAILABLE),
     }
 }
 
-/// End this turn's commands on its test box.
-async fn quiet(state: &Mutex<State>) {
-    let running: Vec<_> = state.lock().unwrap().started.clone();
-    for started in running.iter().filter(|s| s.test_box) {
+/// End this turn's commands on the box it is returning.
+async fn quiet(state: &Mutex<State>, machine: Uuid) {
+    let running = {
+        let mut state = state.lock().unwrap();
+        state.desktops.remove(&machine);
+        state.started.clone()
+    };
+    for started in running.iter().filter(|s| s.machine == machine) {
         let _ = started.stop.send(true);
         let mut ended = started.ended.clone();
         let _ = ended.wait_for(Option::is_some).await;
     }
-}
-
-/// Save the box as an image and wait until it runs again.
-async fn save(caller: &Caller, image: String) -> crate::Api<Value> {
-    let until = tokio::time::Instant::now() + Duration::from_secs(MAX_WAIT);
-    let mut result = caller.handle(Request::Save { image }).await;
-    while result.as_ref().is_ok_and(|v| v["state"] == "saving") {
-        if tokio::time::Instant::now() >= until {
-            return result.map(|mut v| {
-                v["message"] = json!("Still saving. Take the box again to see when it is ready.");
-                v
-            });
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        result = caller.handle(Request::Saved).await;
-    }
-    result
 }
 
 /// Stay with the same request until the host grants it or reports a
@@ -1099,6 +1167,8 @@ async fn save(caller: &Caller, image: String) -> crate::Api<Value> {
 async fn take(caller: &Caller, args: BoxArgs) -> crate::Api<Value> {
     let mut key = Uuid::new_v4();
     let mut changes = caller.app.events.subscribe();
+    let mut shown = None;
+    let began = tokio::time::Instant::now();
     loop {
         let result = caller
             .handle(Request::Take {
@@ -1106,7 +1176,6 @@ async fn take(caller: &Caller, args: BoxArgs) -> crate::Api<Value> {
                 image: args.image.clone(),
                 platform: args.platform.clone(),
                 capabilities: args.capabilities.clone(),
-                minutes: args.minutes.unwrap_or(45),
                 why: args.why.clone().unwrap_or_else(|| "Testing".into()),
                 request_key: key,
             })
@@ -1117,7 +1186,22 @@ async fn take(caller: &Caller, args: BoxArgs) -> crate::Api<Value> {
         if let Some(batch) = result["request_key"].as_str() {
             key = Uuid::parse_str(batch).expect("host batch ID");
         }
-        let _ = tokio::time::timeout(BEAT, changes.recv()).await;
+        if let Some(message) = result["message"].as_str().filter(|s| Some(*s) != shown.as_deref()) {
+            let message = detect::box_output(message);
+            let _ = sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1 AND status='running' AND machine_wait_since IS NULL")
+                .bind(caller.run).bind(&message).execute(&caller.app.db).await;
+            caller.app.private_changed_in(&caller.login, crate::changes::What::of(caller.run));
+            shown = Some(message);
+        }
+        let report_after = Duration::from_secs(6);
+        if began.elapsed() >= report_after {
+            let mut result = result;
+            let detail = result["message"].as_str().unwrap_or("Waiting for the requested box.");
+            result["message"] = json!(format!("{detail} Use the release action with the box name to withdraw this request. You can take another box while you wait."));
+            return Ok(result);
+        }
+        let wait = report_after.checked_sub(began.elapsed()).filter(|d| !d.is_zero()).unwrap_or(BEAT);
+        let _ = tokio::time::timeout(wait, changes.recv()).await;
     }
 }
 

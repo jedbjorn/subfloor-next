@@ -133,8 +133,12 @@ for (const name of assets) {
   const text = built(name).toString()
   assert(!/\bshared\/design\b|\/home\/(?!(?:you|example)\b)|file:\/\//.test(text), name + ' refers to a private or local path')
 }
-// The page leads with the team's memory; the old line about a team of agents is gone everywhere.
-assert(!/team of coding agents/i.test(built('index.html').toString()))
+// The page leads with the team's memory; the old approval story is gone everywhere on it.
+const homeHtml = built('index.html').toString()
+assert(!/team of coding agents/i.test(homeHtml))
+assert(!/Decision logged|Preference logged|Proposed decision|scores each submission|recent feedback|admin approves|Tomas approved|plan for it|Linux alpha|It is an alpha|project and feature decisions/i.test(homeHtml))
+assert(!/\bApprove\b|\bReject\b|\bDefer\b/.test(homeHtml))
+assert(/## Release scope\n\nUse this beta /.test(read('docs/start.md')) && !read('docs/start.md').includes('Use this early Linux release'))
 const social = built('share.png')
 assert.equal(social.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
 assert.equal(social.readUInt32BE(16), 1200)
@@ -229,6 +233,11 @@ try {
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), base)
     assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), base)
     assert.equal(await page.locator('meta[property="og:image"]').getAttribute('content'), base + 'share.png')
+    assert.equal(await page.locator('meta[name=description]').getAttribute('content'), 'Your decisions steer your agents. Everyone on the project can read them, and agents can look them up. Project rules bind everyone. Self-hosted and open source for Claude Code, Codex and OpenCode.')
+    assert.equal(await page.locator('meta[property="og:description"]').getAttribute('content'), 'Your decisions steer your agents. Teammates can read them. Project rules bind everyone. Self-hosted and open source.')
+    assert.equal(await page.locator('meta[property="og:image:alt"]').getAttribute('content'), 'Subfloor Next: your team has perfect memory now. Your decisions steer your agents. Teammates can read them. Project rules bind everyone.')
+    assert.equal(await page.locator('.eyebrow').textContent(), 'Open source · Self-hosted · Linux beta')
+    assert.match(await page.locator('#why').innerText(), /It is a beta/)
     // Reduced motion: no arrival, no idle sway, the mark drawn at rest and still turnable.
     assert.equal(await page.locator('#mark').getAttribute('data-intro'), 'skipped')
     assert(await slabs() >= 12)
@@ -249,29 +258,52 @@ try {
     // The first screen leads with the team's memory and still says what this is.
     assert.equal(await page.locator('h1').textContent(), 'Your team has perfect memory now.')
     assert.match(await page.title(), /Your team has perfect memory now/)
-    assert.match(await page.locator('.hero .lede').textContent(), /current project and feature decisions\. Personal preferences stay private\. A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
+    assert.match(await page.locator('.hero .lede').textContent(), /Your decisions steer your agents\. Everyone on the project can read them\. A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
     const cta = page.locator('.cta')
     await cta.getByRole('link', { name: 'See it remember' }).click()
     assert.equal(page.url(), origin + '#memory')
 
-    // The memory scene is written at rest: a decision approved in one chat, shared with the team
-    // and explained from the current statement in a teammate's chat.
-    const scene = page.locator('#scene'), asked = page.locator('#scene-ask'), took = page.locator('#scene-took')
+    // The memory scene is written at rest: Tomas's decision is recorded without approval,
+    // replaces Decision 5 and keeps his name; in November Mira's agent looks it up and
+    // answers with his reason. No Approve, Reject or Defer anywhere on the page.
+    const scene = page.locator('#scene'), said = page.locator('#scene-said'), took = page.locator('#scene-took')
     const kept = page.locator('#scene-d12'), old = page.locator('#scene-d5'), teammate = scene.locator('.col').nth(2)
-    const request = teammate.getByText('Add refunds to the PDF export.'), followed = teammate.getByText('so the export does too.')
-    const why = teammate.getByText('Why zero?'), reason = teammate.getByText('A credit note shows any remaining refund.')
-    const oldReason = old.getByText('Accounting sees an overpayment at once.')
+    const oldActive = page.locator('#scene-d5-active'), oldReplaced = page.locator('#scene-d5-replaced')
+    const tomasWords = scene.locator('.col').nth(0).getByText('No more negative totals. Clients read them as money we owe. Put the rest on a credit note.', { exact: true })
+    const why = teammate.getByText('Why do totals stop at zero?', { exact: true }), lookup = page.locator('#scene-lookup')
+    const answer = page.locator('#scene-answer'), found = page.locator('#scene-found'), askExport = page.locator('#scene-ask-export')
+    const yes = teammate.getByText('Yes, do the same in the PDF export.', { exact: true })
+    const leftNote = teammate.getByText('Tomas left in June', { exact: true })
+    const miraSteps = [why, lookup, answer, yes, leftNote]
     const atRest = async () => {
-      assert(!await asked.isVisible())
-      assert.equal(await took.locator('.receipt').textContent(), 'Decision logged')
-      assert.match(await kept.textContent(), /Active\s*Decision #12 · Totals stop at zero\s*Clients read negative totals as money we owe\./)
-      assert(!await old.isVisible())
-      for (const part of [took, kept, request, followed, why, reason]) assert(await part.isVisible())
-      assert(await followed.getByText('Decision #12').isVisible())
+      assert(!await said.isVisible())
+      assert(await tomasWords.isVisible())
+      assert.equal(await took.locator('.receipt-head').textContent(), 'Decision recorded')
+      const decision = 'Totals stop at zero, because clients read negative totals as money we owe. Any remaining refund goes on a credit note.'
+      assert.equal(await took.locator('.receipt-body').textContent(), decision)
+      assert((await scene.locator('.col').nth(0).locator('[role=img]').getAttribute('aria-label')).includes(decision))
+      assert.equal(await took.locator('.receipt button, .receipt a, .receipt [role=button]').count(), 0)
+      assert(await took.getByText('Totals now stop at zero. What is left of a refund goes on a credit note.', { exact: true }).isVisible())
+      assert(await kept.getByText('Active', { exact: true }).isVisible())
+      assert.equal(await kept.locator('.rt').textContent(), 'Decision #12 · Totals stop at zero')
+      assert.equal(await kept.locator('.reason').textContent(), 'Clients read negative totals as money we owe. What is left of a refund goes on a credit note.')
+      assert.equal(await kept.locator('.files').textContent(), 'by Tomas')
+      // What it replaced stays readable as Replaced, never as Active.
+      assert(await old.isVisible() && await oldReplaced.isVisible() && !await oldActive.isVisible())
+      assert.equal(await old.locator('.rt').textContent(), 'Decision #5 · Negative totals show credit')
+      assert(await old.getByText('Accounting sees an overpayment at once.', { exact: true }).isVisible())
+      assert.equal(await scene.locator('.col').nth(0).locator('button, a').count(), 0)
+      for (const part of miraSteps) assert(await part.isVisible())
+      assert.equal(await lookup.textContent(), 'Looked up project decisions')
+      assert.equal(await found.textContent(), 'Tomas’s Decision #12 from March says totals stop at zero, and the rest of a refund goes on a credit note. His reason: clients read negative totals as money we owe.')
+      assert.equal(await found.locator('.lnk').textContent(), 'Decision #12')
+      assert(await found.locator('.lnk').isVisible())
+      assert.equal(await askExport.textContent(), 'Should the PDF export do the same?')
+      for (const label of ['Approve', 'Reject', 'Defer']) assert.equal(await page.getByText(label, { exact: true }).count(), 0, label)
     }
     await atRest()
-    // A record does not say which teammate made it: the people are in the chats only.
-    assert(!/Tomas|Mira/.test(await scene.locator('.recs').evaluate(e => e.outerHTML)))
+    assert.match(await scene.locator('.recs').innerText(), /by Tomas/)
+    assert(!/Mira/.test(await scene.locator('.recs').innerText()))
     const stepping = page.locator('#scene-play')
     if (width > 1040) {
       const tall = await scene.evaluate(e => e.getBoundingClientRect().height)
@@ -282,29 +314,30 @@ try {
         assert.equal(await scene.evaluate(e => e.getBoundingClientRect().height), tall)
       }
       assert.equal(await stepping.textContent(), 'Step through')
-      // The previous decision applies until an admin approves the replacement.
+      // Tomas's chat answers before the receipt stands, while Decision 5 is still Active.
       await stepTo(0)
-      for (const text of ['Feature #4 · Refunds · Proposed decision', 'Replaces Decision #5 · Negative totals show credit']) assert(await asked.getByText(text).isVisible())
-      for (const label of ['Approve', 'Reject', 'Defer']) assert(await asked.getByText(label, { exact: true }).isVisible())
-      assert(await old.getByText('Active', { exact: true }).isVisible())
-      assert(await oldReason.isVisible())
-      for (const part of [took, kept, request]) assert(!await part.isVisible())
+      assert(await said.isVisible() && !await took.isVisible())
+      assert(!await kept.isVisible() && await old.isVisible() && await oldActive.isVisible() && !await oldReplaced.isVisible())
+      for (const part of miraSteps) assert(!await part.isVisible())
       assert.equal(await stepping.textContent(), 'Next step')
-      // Only the current decision remains visible after approval.
+      // Recorded at once: receipt and Decision 12 appear together; #5 becomes Replaced.
       await stepTo(1)
-      for (const part of [took, kept]) assert(await part.isVisible())
-      for (const part of [asked, old, request]) assert(!await part.isVisible())
-      // A teammate asks. No answer is shown before it is given.
+      for (const part of [took, kept, old, oldReplaced]) assert(await part.isVisible())
+      assert(!await said.isVisible() && !await oldActive.isVisible())
+      for (const part of miraSteps) assert(!await part.isVisible())
+      // Mira asks. The agent works; it has not looked up or answered yet.
       await stepTo(2)
-      assert(await request.isVisible())
-      assert(await teammate.getByText('DEV working').first().isVisible())
-      assert(!await followed.isVisible())
+      assert(await why.isVisible() && await leftNote.isVisible())
+      assert(await teammate.getByText('DEV working', { exact: true }).isVisible())
+      for (const part of [lookup, answer, yes]) assert(!await part.isVisible())
+      assert(await took.isVisible() && await kept.isVisible())
+      // The lookup is shown before the answer.
       await stepTo(3)
-      assert(await followed.isVisible())
-      assert(!await why.isVisible())
+      assert(await lookup.isVisible() && !await teammate.getByText('DEV working', { exact: true }).isVisible())
+      assert(!await answer.isVisible() && !await yes.isVisible())
       await stepTo(4)
-      assert(await why.isVisible())
-      for (const part of [reason, old]) assert(!await part.isVisible())
+      assert(await lookup.isVisible() && await answer.isVisible() && await askExport.isVisible())
+      assert(!await yes.isVisible())
       await stepTo(5)
       await atRest()
       assert.equal(await stepping.textContent(), 'Step through')
@@ -312,9 +345,25 @@ try {
       // Stacked, its three parts are read top to bottom, at rest.
       assert(!await stepping.isVisible())
     }
-    // A feature shows current decisions, including the one planned for later.
-    assert.deepEqual(await page.locator('.dtree .rt').allTextContents(), ['Decision #12 · Totals stop at zero', 'Decision #14 · Credit notes go out by email'])
+    // What carries forward: decisions and preferences belong to a person, rules bind everyone.
+    const captionWords = await page.locator('#scene-cue').innerText()
+    assert.match(captionWords, /A decision steers only its owner’s agents\. Everyone on the project can read its line\./)
+    assert(!/approv/i.test(captionWords))
+    const tableWords = await page.locator('table.contrast').innerText()
+    assert.deepEqual(await page.locator('table.contrast td:first-child').allTextContents(), ['Decision', 'Preference', 'Project rule', 'This chat'])
+    for (const phrase of ['Steers only your agents', 'Every member reads the line by your name; any agent can look it up', 'Other people never read it', 'An admin saves it at the top of Decisions', 'not recorded as decisions']) assert(tableWords.includes(phrase), phrase)
+    assert(!/approv/i.test(tableWords))
+    assert.deepEqual(await page.locator('.dtree .rt').allTextContents(), ['Decision #12 · Totals stop at zero', 'Decision #20 · Refunds on the PDF export'])
+    const treeWords = await page.locator('.dtree').innerText()
+    assert.match(treeWords, /by Tomas · steers Tomas’s agents/)
+    assert.match(treeWords, /by Mira · steers Mira’s agents/)
+    assert(!/plan for it/i.test(treeWords))
     assert.equal(await page.getByRole('link', { name: 'Jev, a small decision model from TypeSafe' }).getAttribute('href'), 'help/workspace.html#decisions-and-documents')
+    const jevWords = await page.locator('#jev').innerText()
+    assert.match(jevWords, /Nobody approves a decision: it is yours and in force at once\./)
+    assert.match(jevWords, /judges intent, not wording/)
+    assert.match(jevWords, /Undo is your own edit, not an approval\./)
+    assert(!/scores each submission|recent feedback|admin approves|in one pass|Private preferences take effect automatically/i.test(jevWords))
     assert.equal(await page.locator('#how-title').textContent(), 'A sprint is done when a separate reviewer passes it, not when the builder says so.')
 
     // The sample sprint is written finished. With reduced motion nothing plays by itself:
@@ -437,13 +486,14 @@ try {
       await page.setViewportSize({ width, height: 820 })
     }
     // It plays on by itself, so the page itself notes each state and pauses at the second.
-    if (width > 1040) await noteUntil('#scene-play', '1', ['#scene-ask', '#scene-d12'])
+    if (width > 1040) await noteUntil('#scene-play', '1', ['#scene-said', '#scene-d12'])
     await scene.evaluate(e => scrollTo(0, scrollY + e.getBoundingClientRect().top - 120))
     if (width > 1040) {
       const [first, second] = await notes()
       assert.deepEqual(first, ['0', 'Pause', true, false])
       assert.deepEqual(second.slice(0, 2), ['1', 'Pause'])
-      assert(await page.locator('#scene-ask').getByText('Feature #4 · Refunds · Proposed decision').count())
+      assert(!await page.locator('#scene-said').isVisible())
+      assert.equal(await page.locator('#scene-took .receipt-head').textContent(), 'Decision recorded')
       assert.equal(await replay.textContent(), 'Play')
       // The decision lands a little off and corrects itself into its place in the project.
       const kept = page.locator('#scene-d12')
@@ -465,7 +515,7 @@ try {
     for (const line of await lines.locator('.pre, h2 span, .post').all()) assert.deepEqual(await line.evaluate(square), ['1', true])
     await learn.scrollIntoViewIfNeeded()
     await settled(learn)
-    assert.equal(await learn.locator('.receipt').textContent(), 'Preference logged')
+    assert.equal(await learn.locator('.receipt').textContent(), 'Project preference recorded')
     for (const part of await learn.locator('.prompt, .receipt').all()) assert.deepEqual(await part.evaluate(square), ['1', true])
     assert.equal(await page.locator('.will-land:not(.landed)').count(), 0)
 

@@ -78,7 +78,7 @@ impl Sprint<'_> {
         let mut news = String::new();
         if !updates.is_empty() {
             news += &format!(
-                "Accepted operator updates since, in order: {}\n",
+                "Accepted updates from the person, in order: {}\n",
                 json!(updates)
             );
         }
@@ -92,7 +92,7 @@ impl Sprint<'_> {
         }
         let round = &self.plan.rounds[attempt];
         news += &if round.check == "passed" && round.drive.is_none() {
-            "The host's dev check passed.\n".to_owned()
+            "The host's saved check passed.\n".to_owned()
         } else {
             format!("Host dev evidence: {}\n", self.evidence(job, round))
         };

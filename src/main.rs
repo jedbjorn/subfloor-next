@@ -221,7 +221,8 @@ impl From<sqlx::Error> for ApiError {
         eprintln!("Database operation failed: {e}");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Database operation failed".to_owned(),
+            "The server could not do this because of a database error. Check the server log or tell the server owner."
+                .to_owned(),
         )
     }
 }
@@ -232,10 +233,16 @@ fn conflict(msg: &str) -> ApiError {
     ApiError(StatusCode::CONFLICT, msg.into())
 }
 fn denied() -> ApiError {
-    ApiError(StatusCode::FORBIDDEN, "Permission denied".into())
+    ApiError(
+        StatusCode::FORBIDDEN,
+        "You do not have permission for this. Ask a project admin or the server owner.".into(),
+    )
 }
 fn missing() -> ApiError {
-    ApiError(StatusCode::NOT_FOUND, "Not found".into())
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "This item is not available. It may have been removed, or your access changed.".into(),
+    )
 }
 
 fn documentation_routes() -> Router<App> {
@@ -344,6 +351,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/skip", post(delivery::manage::set_skip))
         .route("/api/runs/{id}/steer", post(steering::send))
         .route("/api/runs/{id}/patch", get(api::patch))
+        .route("/api/runs/{id}/machine-commands", get(api::machine_commands))
         .route("/api/runs/{id}/leftovers/{leftover}", get(api::leftover))
         .route("/api/runs/{id}/bundle", get(runner::bundle::download))
         .route("/api/runs/{id}/report", get(report::open))
@@ -400,6 +408,10 @@ async fn proxy_listener(cfg: &Config) -> Result<TcpListener> {
 fn main() -> Result<()> {
     // The OpenCode sandbox entrypoint runs before any runtime or settings.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 1 && args[0] == "--print-dev-runner" {
+        std::io::Write::write_all(&mut std::io::stdout().lock(), runner::dev::bundled_runner())?;
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some(runner::opencode::forward::ARG) {
         std::process::exit(runner::opencode::forward::main(&args[1..]));
     }
@@ -695,4 +707,23 @@ async fn daemon() -> Result<()> {
     // Not a crash. After a lost database this cannot be said, nor is it so.
     let _ = resume::alive(&app.db, true).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn central_errors_name_the_next_step() {
+        assert_eq!(
+            denied().1,
+            "You do not have permission for this. Ask a project admin or the server owner."
+        );
+        let database = ApiError::from(sqlx::Error::PoolClosed);
+        assert_eq!(database.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            database.1,
+            "The server could not do this because of a database error. Check the server log or tell the server owner."
+        );
+    }
 }

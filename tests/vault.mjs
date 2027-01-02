@@ -240,7 +240,7 @@ try {
   const dialog = name => page.getByRole('dialog', { name, exact: true })
   await button('Vault').click()
   await page.getByRole('heading', { name: 'Token vault' }).waitFor()
-  await page.getByText('Global tokens serve every project').waitFor()
+  await page.getByText('Add a key to get started.').waitFor()
   await controls(page)
 
   // The first token of a new vault asks for a password before it; not now.
@@ -311,7 +311,7 @@ try {
   await form.getByLabel('Value').fill(OPENAI)
   await button('Save token').click()
   await row('OpenAI').waitFor()
-  assert.match(await row('OpenAI').innerText(), /OpenAI · Integrated · ••9e7c/)
+  assert.match(await row('OpenAI').innerText(), /OpenAI · Integrated · ••0027/)
   await row('OpenAI').getByLabel(/Expires in [45] days/).waitFor()
   assert.equal(await row('OpenAI').getByRole('button', { name: /Reveal|Copy/ }).count(), 0)
   // Test: the daemon asks the provider (a loopback fake here) and keeps only the outcome.
@@ -327,9 +327,9 @@ try {
   await shot(page, 'rotate-openai')
   await form.getByLabel('New value').fill(OPENAI_NEW)
   await form.getByRole('button', { name: 'Rotate', exact: true }).click()
-  await row('OpenAI').getByText('Old key ••9e7c: delete it at the provider.').waitFor()
+  await row('OpenAI').getByText('Old key ••0027: delete it at the provider.').waitFor()
   await keyLink(row('OpenAI').getByRole('link', { name: 'the provider' }))
-  assert.match(await row('OpenAI').innerText(), /••2d4f/)
+  assert.match(await row('OpenAI').innerText(), /••0028/)
   await clean(page)
   assert.equal(await chip.count(), 0)
   await button('Test OpenAI').click()

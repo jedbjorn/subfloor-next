@@ -2,9 +2,10 @@
 // four places, what an edit sends, the lists of a card's stream and the counts of the log.
 // Everything here is told by the server's codes and references. Nothing reads a line.
 import { reference, streamLabel } from './references.ts'
-import type { Decision, EntryBrief, EntryLog, EntryMark, EntryReceipt, Preference, RetiredWhy } from './api'
+import type { Decision, DecisionSummary, EntryBrief, EntryLog, EntryMark, EntryReceipt, Preference, PreferenceSummary, RetiredWhy } from './api'
 
 export type Entry = Decision | Preference
+export type EntrySummary = DecisionSummary | PreferenceSummary
 
 export const markNames: Record<EntryMark, string> = { later: 'Later', one_case: 'One case', taken_back: 'Taken back' }
 /** What a mark means for the entry, as agents are told it. */
@@ -165,7 +166,7 @@ export function splitFrom(streams: Stream[], id: string) {
 }
 
 /** The decisions in force that hold for work in one stream: its own, and those of other streams related to it. */
-export function streamLists(decisions: Decision[], streams: Stream[], stream: string) {
+export function streamLists(decisions: DecisionSummary[], streams: Stream[], stream: string) {
   const here = splitFrom(streams, stream)
   const current = decisions.filter(d => d.status === 'active')
   return {
@@ -175,13 +176,6 @@ export function streamLists(decisions: Decision[], streams: Stream[], stream: st
 }
 
 // Decisions.
-
-/** A change to any of the person's entries or receipts changes this, so an open entry is read again. */
-export function entriesMark(data?: { decisions: Decision[]; personal_preferences: Preference[]; entry_receipts: EntryReceipt[] }) {
-  if (!data) return ''
-  return [...data.decisions, ...data.personal_preferences].map(e => e.id + ':' + e.revision).join(',') + '|' +
-    data.entry_receipts.map(r => r.id + (r.undone ? 'u' : '') + (r.run_id ?? '')).join(',')
-}
 
 const reasons: Record<string, string> = {
   off: 'Jev was off', no_key: 'No TypeSafe key', rejected: 'The TypeSafe key was refused', secret: 'A vault value was in the text',
@@ -202,7 +196,7 @@ const whys: Record<RetiredWhy, string> = {
   repeat: 'Already recorded', distilled: 'Distilled', limit: 'Left the list at the limit', now_global: 'Now global', undone: 'Undone by you',
 }
 /** Why an entry is out of force. An older one has no reason recorded. */
-export function retiredWhy(entry: Entry) {
+export function retiredWhy(entry: Pick<EntrySummary, 'kind' | 'status' | 'retired_why' | 'replaced_by'>) {
   if (entry.retired_why) return whys[entry.retired_why]
   return entry.replaced_by || (entry.kind === 'decision' && entry.status === 'superseded') ? 'Replaced' : 'Retired'
 }
@@ -241,6 +235,6 @@ export function going(log: EntryLog): GoingRow[] {
 }
 
 /** A decision's heading: its number, and its line or a longer record's title. */
-export function decisionLabel(decision: Pick<Decision, 'number' | 'title' | 'body' | 'memory'>) {
-  return reference(decision.memory ? { number: decision.number, title: decision.body } : decision, 'Decision')
+export function decisionLabel(decision: Pick<Decision, 'number' | 'title' | 'memory'> & { body?: string }) {
+  return reference(decision.memory && decision.body ? { number: decision.number, title: decision.body } : decision, 'Decision')
 }

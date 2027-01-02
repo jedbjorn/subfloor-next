@@ -19,6 +19,7 @@ const MAX_FILE: u64 = (2 << 30) - 1;
 pub(super) struct Plan {
     #[serde(default = "tag")]
     pub tag: String,
+    #[serde(default)]
     pub build: Vec<Step>,
     pub files: Vec<String>,
     #[serde(default)]
@@ -58,8 +59,8 @@ impl Plan {
         if !plan.tag.contains("{version}") {
             return say("tag needs {version} in it.");
         }
-        if plan.build.is_empty() || plan.files.is_empty() {
-            return say("name at least one build step and one file.");
+        if plan.files.is_empty() {
+            return say("name at least one file.");
         }
         for step in plan.build.iter().chain(&plan.test) {
             let name = step.name.trim();
@@ -225,12 +226,32 @@ mod tests {
         ] {
             assert!(Plan::read(&with(invalid)).is_err(), "{invalid}");
         }
+        assert_eq!(
+            Plan::read(&with(r#""platform":"windows""#)).unwrap_err(),
+            ".subfloor/release.json: Use linux or macos for test_box.platform."
+        );
         assert!(
             Plan::read(
                 &with(r#""platform":"linux""#).replace("\"on\":\"test box\"", "\"on\":\"server\"")
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn release_can_collect_committed_files_without_a_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifact = dir.path().join("example.tar.gz");
+        std::fs::write(&artifact, "example artifact").unwrap();
+        for text in [
+            r#"{"files":["example.tar.gz"]}"#,
+            r#"{"build":[],"files":["example.tar.gz"]}"#,
+        ] {
+            let plan = Plan::read(text).unwrap();
+            assert!(plan.build.is_empty());
+            assert_eq!(plan.collect(dir.path(), "1.0").unwrap(), [artifact.clone()]);
+        }
+        assert!(Plan::read(r#"{"files":[]}"#).is_err());
     }
 
     #[test]

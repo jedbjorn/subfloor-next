@@ -54,6 +54,7 @@ pub(super) struct Work {
     pub project: Uuid,
     pub owner: String,
     pub path: String,
+    pub worktree: String,
     pub kind: String,
     pub base: String,
     pub tree: String,
@@ -77,12 +78,12 @@ pub(super) struct Work {
 
 pub(super) async fn load(app: &App, run: Uuid) -> sqlx::Result<Option<Work>> {
     sqlx::query_as(
-        "SELECT r.id AS run,p.id AS project,c.owner_login AS owner,p.path,r.kind,
+        "SELECT r.id AS run,p.id AS project,c.owner_login AS owner,p.path,r.worktree,r.kind,
                 r.delivery#>>'{rounds,-1,base}' AS base,r.delivery#>>'{rounds,-1,tree}' AS tree,
                 r.diff,jsonb_array_length(r.delivery->'rounds') AS round,
                 git_handoff(r,p.id,true) AS approved,
                 r.status IN ('queued','running') AND NOT r.cancel_requested
-                  AND r.delivery#>>'{rounds,-1,check}' IN ('passed','failed') AS in_review,
+                  AND r.delivery#>>'{rounds,-1,check}' IN ('passed','failed','unavailable') AS in_review,
                 r.delivery->>'stage'='merging' AS merging,
                 draft_prs_on(p.draft_prs) AND r.delivery->>'maintenance_base' IS NULL AS early,
                 g.revision,g.repository,
@@ -475,6 +476,13 @@ pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
     };
     // The approval holds whatever the text on GitHub says by now.
     mark(app, work.run).await?;
+    if work.approved {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            crate::worktrees::published(app, work.run, FsPath::new(&work.worktree), &work.tree),
+        )
+        .await;
+    }
     // The project's admins can merge it too.
     app.changed_in(What::of(work.run).on(About::Github));
     told
@@ -963,6 +971,7 @@ mod tests {
             project: Uuid::nil(),
             owner: String::new(),
             path: String::new(),
+            worktree: String::new(),
             kind: "build".into(),
             base: "a".repeat(40),
             tree: "b".repeat(40),

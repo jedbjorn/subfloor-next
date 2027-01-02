@@ -89,6 +89,9 @@ pub(crate) struct Finding {
     pub stand_in: Option<String>,
 }
 
+/// Identities already reported by the fixed checks for a release file.
+pub(crate) type Reported = HashSet<(Option<Uuid>, Option<String>)>;
+
 impl Finding {
     /// `src/app.ts:12: vault value "Deploy key"`.
     fn line(&self, names: bool) -> String {
@@ -137,7 +140,7 @@ fn held(findings: &[Finding]) -> &'static str {
 }
 
 /// The few words the run shows while its draft pull request is held.
-pub(super) fn note(findings: &[Finding]) -> &'static str {
+pub(crate) fn note(findings: &[Finding]) -> &'static str {
     match held(findings) {
         "private details" => "Draft PR held · private details found",
         _ => "Draft PR held · possible secret found",
@@ -166,7 +169,7 @@ pub(crate) fn receipt(findings: &[Finding]) -> String {
         out += &format!("- and {} more\n", findings.len() - LISTED);
     }
     if findings.iter().any(|f| f.stand_in.is_none()) {
-        out += "Take each value out, other copies too, and read it from the environment or the vault. A test takes a made-up one: example0000. Never print a value.\n";
+        out += "Take each value out, other copies too, and read it from the environment or the vault. A test takes a made-up one: examplepassword1 or examplepassword2. Never print a value.\n";
     }
     if findings.iter().any(|f| f.stand_in.is_some()) {
         out += "The repository is public. Put the stand-in in place of each private detail, other copies too, and keep the code working. Never print the detail.\n";
@@ -387,10 +390,13 @@ impl Checker {
         for dropped in ['\0', '\r'] {
             if text.contains(dropped) {
                 let short = text.replace(dropped, "");
-                let gone = gone(text, dropped);
-                for mut hit in self.matches_as(&short, path, names) {
-                    hit.range = original(&gone, &hit.range);
-                    found.push(hit);
+                let mut hits = self.matches_as(&short, path, names);
+                if !hits.is_empty() {
+                    let gone = gone(text, dropped);
+                    for hit in &mut hits {
+                        hit.range = original(&gone, &hit.range);
+                    }
+                    found.extend(hits);
                 }
             }
         }
@@ -401,6 +407,66 @@ impl Checker {
     pub(crate) fn hide(&self, text: &str, path: &str, marks: &mut Marks) -> String {
         let found = self.everywhere(text, path, &mut StandIns::default());
         cover(text, 0..text.len(), &marks.hits(&found), FAKE)
+    }
+
+    /// Mask a whole file while keeping the original line boundaries.
+    pub(crate) fn hide_lines(&self, text: &str, path: &str, marks: &mut Marks) -> Vec<String> {
+        let found = self.everywhere(text, path, &mut StandIns::default());
+        let hits = marks.hits(&found);
+        let (mut from, mut first) = (0, 0);
+        text.split_inclusive('\n')
+            .map(|line| {
+                let to = from + line.len();
+                while hits.get(first).is_some_and(|(range, _)| range.end <= from) {
+                    first += 1;
+                }
+                let remaining = &hits[first..];
+                let end = remaining.partition_point(|(range, _)| range.start < to);
+                let shown = cover(text, from..to, &remaining[..end], FAKE);
+                from = to;
+                shown.trim_end_matches(['\n', '\r']).to_owned()
+            })
+            .collect()
+    }
+
+    /// Concrete audit values and their marked context in a piece of text.
+    pub(crate) fn audit_values(
+        &self,
+        text: &str,
+        path: &str,
+        lines: &[(usize, usize, bool)],
+        starts: Range<usize>,
+        marks: &mut Marks,
+        reported: Option<&Reported>,
+    ) -> Vec<Candidate> {
+        let (found, details) = self.value_scan(text, path, &mut StandIns::default());
+        candidates(text, details, lines, starts, &found, marks, reported)
+    }
+
+    pub(crate) fn prepare_file_values(&self, text: &str, path: &str) -> PreparedValues {
+        PreparedValues {
+            found: self.everywhere(text, path, &mut StandIns::default()),
+            details: private::concrete(text, false),
+        }
+    }
+
+    fn value_scan(
+        &self,
+        text: &str,
+        path: &str,
+        names: &mut StandIns,
+    ) -> (Vec<Match>, Vec<(&'static str, Range<usize>)>) {
+        let mut check = || self.everywhere(text, path, names);
+        let extract = || private::concrete(text, matches!(path, "commit author" | "committer"));
+        if text.len() >= 1 << 20 {
+            std::thread::scope(|scope| {
+                let check = scope.spawn(check);
+                let details = extract();
+                (check.join().expect("fixed audit checks"), details)
+            })
+        } else {
+            (check(), extract())
+        }
     }
 
     /// The same for text that has its marks already, checked again right
@@ -633,9 +699,157 @@ fn cover(text: &str, part: Range<usize>, hits: &[(Range<usize>, usize)], same: &
     out
 }
 
+pub(crate) const BARE_HOST: &str = "bare host";
+pub(crate) const URL_HOST: &str = "host from URL";
+
+/// A concrete value and marked context at its first line.
+pub(crate) struct Candidate {
+    pub kind: &'static str,
+    pub value: String,
+    pub line: usize,
+    pub context: Vec<(usize, bool, String)>,
+    pub excerpt: String,
+}
+
+/// Matches gathered without assigning shared marks, so file windows can be
+/// scanned independently and numbered in order afterward.
+pub(crate) struct PreparedValues {
+    found: Vec<Match>,
+    details: Vec<(&'static str, Range<usize>)>,
+}
+
+impl PreparedValues {
+    pub(crate) fn candidates(
+        self,
+        text: &str,
+        lines: &[(usize, usize, bool)],
+        starts: Range<usize>,
+        marks: &mut Marks,
+        reported: Option<&Reported>,
+    ) -> Vec<Candidate> {
+        candidates(
+            text,
+            self.details,
+            lines,
+            starts,
+            &self.found,
+            marks,
+            reported,
+        )
+    }
+}
+
+fn candidates(
+    text: &str,
+    details: Vec<(&'static str, Range<usize>)>,
+    lines: &[(usize, usize, bool)],
+    starts: Range<usize>,
+    found: &[Match],
+    marks: &mut Marks,
+    reported: Option<&Reported>,
+) -> Vec<Candidate> {
+    if lines.is_empty() || details.is_empty() && (reported.is_none() || found.is_empty()) {
+        return Vec::new();
+    }
+    let hits = marks.hits(found);
+    // Sort order gives a bound on starts. Prefix maxima give a second bound
+    // on ends, including matches nested inside longer ones.
+    let ends: Vec<_> = hits
+        .iter()
+        .scan(0, |end, (range, _)| {
+            *end = (*end).max(range.end);
+            Some(*end)
+        })
+        .collect();
+    let overlapping = |range: &Range<usize>| {
+        let end = hits.partition_point(|(hit, _)| hit.start < range.end);
+        let start = ends[..end].partition_point(|&end| end <= range.start);
+        &hits[start..end]
+    };
+    let at = |n: usize| lines.get(n).map_or(text.len(), |(at, ..)| *at);
+    let shown = |range: Range<usize>| {
+        let hits = overlapping(&range);
+        cover(text, range, hits, FAKE)
+    };
+    let mut listed = HashSet::new();
+    let hidden = found.iter().filter_map(|hit| {
+        let reported = reported?;
+        if !starts.contains(&hit.range.start) {
+            return None;
+        }
+        let entry = match hit.what {
+            What::Vault(entry) => Some(entry),
+            _ => None,
+        };
+        if reported.contains(&(entry, hit.digest.clone())) {
+            return None;
+        }
+        let number = marks.number(hit);
+        listed
+            .insert((hit.range.start, number))
+            .then(|| ("hidden detail", hit.range.clone(), Some(number)))
+    });
+    details
+        .into_iter()
+        .map(|(kind, range)| (kind, range, None))
+        .chain(hidden)
+        .filter_map(|(kind, range, number)| {
+            if !starts.contains(&range.start) || number.is_none() && !overlapping(&range).is_empty()
+            {
+                return None;
+            }
+            let n = lines
+                .partition_point(|(at, ..)| *at <= range.start)
+                .saturating_sub(1);
+            let (_, line, added) = lines[n];
+            if !added {
+                return None;
+            }
+            let end = at(n + 1);
+            let focus = text.floor_char_boundary((range.start + 800).min(end));
+            let first = text.ceil_char_boundary(at(n).max(range.start.saturating_sub(60)));
+            let excerpt = shown(first..focus)
+                .trim_end_matches(['\r', '\n'])
+                .chars()
+                .take(200)
+                .collect();
+            let context = (n.saturating_sub(2)..(n + 3).min(lines.len()))
+                .map(|i| {
+                    let from = if i == n { first } else { at(i) };
+                    let to = text.floor_char_boundary(at(i + 1).min(from + 4_000));
+                    (
+                        lines[i].1,
+                        lines[i].2,
+                        shown(from..to).trim_end_matches(['\r', '\n']).to_owned(),
+                    )
+                })
+                .collect();
+            Some(Candidate {
+                kind,
+                value: number.map_or_else(
+                    || text[range].replace(MARK, FAKE),
+                    |n| format!("{MARK}{n}]"),
+                ),
+                line,
+                context,
+                excerpt,
+            })
+        })
+        .collect()
+}
+
+/// Where candidates stand, with the same identifiers as their source text.
+pub(crate) struct CandidatePlace<'a> {
+    pub place: &'a str,
+    pub commit: Option<&'a str>,
+    pub blob: Option<&'a str>,
+    pub file: bool,
+}
+
 /// One piece of what a history adds, as the audit's model may read it.
 pub(crate) struct Piece {
     pub commit: String,
+    pub time: i64,
     /// "commit message", "commit author", "committer" or the file's path,
     /// with marks for what its name holds.
     pub place: String,
@@ -652,6 +866,8 @@ pub(crate) trait Taker: Send {
     fn finding(&mut self, finding: Finding);
     fn marks(&mut self) -> &mut Marks;
     fn piece(&mut self, piece: Piece);
+    fn repository_lines(&mut self, lines: &str);
+    fn candidates(&mut self, place: CandidatePlace<'_>, values: Vec<Candidate>);
 }
 
 fn finding(place: String, line: Option<usize>, commit: Option<String>, found: &Match) -> Finding {
@@ -1199,6 +1415,14 @@ pub(super) async fn allow(
     tx.commit().await?;
     app.changed_in(changes::What::of(run).on(About::Github));
     if left.is_empty() {
+        sqlx::query(
+            "UPDATE runs SET status='running',finished_at=NULL,progress='Opening the pull request'
+             WHERE id=$1 AND conducted AND status='blocked' AND NOT cancel_requested
+               AND delivery->>'stage'='merging' AND review_fingerprint IS NOT NULL",
+        )
+        .bind(run)
+        .execute(&app.db)
+        .await?;
         super::draft::again(&app.db, run).await?;
     }
     // Work still in review goes on: its draft follows by itself.
@@ -1229,8 +1453,9 @@ pub(super) async fn repair(
 ) -> Api {
     let refusal = one(&app, &login, run).await?;
     let mut tx = app.db.begin().await?;
-    let found = sqlx::query_as::<_, (Uuid, Uuid, Option<String>, Option<Value>)>(
-        "SELECT c.project_id,c.id,r.workload,r.delivery->'reviewer'
+    let found = sqlx::query_as::<_, (Uuid, Uuid, Option<String>, Option<Value>, bool)>(
+        "SELECT c.project_id,c.id,r.workload,r.delivery->'reviewer',
+            coalesce(r.conducted AND r.status='blocked' AND r.delivery->>'stage'='merging',false)
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN github_refusals x ON x.run_id=r.id
          WHERE r.id=$1 AND c.owner_login=$2 AND r.status NOT IN ('queued','running')
@@ -1241,11 +1466,18 @@ pub(super) async fn repair(
     .bind(&login)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, conversation, workload, reviewer)) = found else {
+    let Some((project, conversation, workload, reviewer, resume)) = found else {
         return Err(conflict(
             "This chat is at work or moved on. Ask for the repair there.",
         ));
     };
+    if resume {
+        crate::delivery::manage::go_on(&mut tx, run).await?;
+        tx.commit().await?;
+        app.changed_in(changes::What::of(run).on(changes::About::Github));
+        crate::scheduler::wake();
+        return Ok(Json(json!({"id": run, "conversation_id": conversation})));
+    }
     let reviewer = reviewer.and_then(|v| serde_json::from_value(v).ok());
     let turn = crate::api::Turn::follow_up(
         conversation,
@@ -1260,7 +1492,7 @@ pub(super) async fn repair(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    app.changed_in(changes::What::around(run));
+    app.changed_in(changes::What::of(run).on(changes::About::Github));
     Ok(queued)
 }
 
@@ -1271,7 +1503,16 @@ pub(super) async fn set_aside(
     Path(run): Path<Uuid>,
 ) -> Api {
     one(&app, &login, run).await?;
-    clear(&app.db, run).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("DELETE FROM github_refusals WHERE run_id=$1")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM draft_pulls WHERE run_id=$1 AND note IS NOT NULL AND next_at IS NULL")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     app.changed_in(changes::What::of(run).on(About::Github));
     Ok(Json(json!({"ok": true})))
 }
@@ -1315,6 +1556,8 @@ pub(crate) struct Scan<'a> {
     seen: HashSet<Seen>,
     commit: Option<String>,
     place: String,
+    /// Commit time for ordering the model's material.
+    time: i64,
     /// The file's path with marks, and its Git ID, for the taker.
     shown: Option<String>,
     blob: Option<String>,
@@ -1327,6 +1570,8 @@ pub(crate) struct Scan<'a> {
     text: String,
     /// `text` goes on from earlier text of the same place.
     cut: bool,
+    /// The start range already considered for the audit's value list.
+    value_from: usize,
     /// Byte offset, line number, and whether the line is added.
     lines: Vec<(usize, usize, bool)>,
     names: StandIns,
@@ -1341,6 +1586,7 @@ impl<'a> Scan<'a> {
             seen: HashSet::new(),
             commit: None,
             place: String::new(),
+            time: 0,
             shown: None,
             blob: None,
             unnamed: None,
@@ -1350,6 +1596,7 @@ impl<'a> Scan<'a> {
             class: Class::Skip,
             text: String::new(),
             cut: false,
+            value_from: 0,
             lines: Vec::new(),
             names: StandIns::default(),
         }
@@ -1478,20 +1725,45 @@ impl<'a> Scan<'a> {
     /// `\0<id>\0<author>\0<committer>\0<message…>\0`, the message on as many
     /// lines as it has. Git allows no NUL inside any of them.
     fn commit_header(&mut self, line: &[u8]) -> Result<()> {
-        let mut parts = line[1..].splitn(4, |b| *b == 0);
+        let mut parts = line[1..].splitn(if self.taker.is_some() { 5 } else { 4 }, |b| *b == 0);
         let id = parts.next().map(trimmed).context("Unexpected patch")?;
         ensure!(
             matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit()),
             "Unexpected patch"
         );
         self.commit = Some(id);
+        if self.taker.is_some() {
+            self.time = parts
+                .next()
+                .map(trimmed)
+                .and_then(|at| at.parse().ok())
+                .context("Unexpected commit time")?;
+        }
         for place in ["commit author", "committer"] {
             let who = parts.next().map(trimmed).context("Unexpected patch")?;
             self.whole(place, &who);
             if let Some(taker) = &mut self.taker {
                 let text = self.checker.hide(&who, "", taker.marks());
+                let values = self.checker.audit_values(
+                    &who,
+                    place,
+                    &[(0, 1, true)],
+                    0..who.len(),
+                    taker.marks(),
+                    None,
+                );
+                taker.candidates(
+                    CandidatePlace {
+                        place,
+                        commit: self.commit.as_deref(),
+                        blob: None,
+                        file: false,
+                    },
+                    values,
+                );
                 taker.piece(Piece {
                     commit: self.commit.clone().unwrap_or_default(),
+                    time: self.time,
                     place: place.to_owned(),
                     file: false,
                     blob: None,
@@ -1507,7 +1779,7 @@ impl<'a> Scan<'a> {
     }
 
     fn message_line(&mut self, line: &[u8]) -> Result<()> {
-        let number = self.lines.len() + 1;
+        let number = self.lines.last().map_or(1, |(_, n, _)| n + 1);
         self.lines.push((self.text.len(), number, true));
         self.class = Class::Message;
         self.push(line);
@@ -1540,9 +1812,33 @@ impl<'a> Scan<'a> {
         // A name that holds a value is never repeated, whoever added it.
         let held = self.checker.matches(name, "");
         if let Some(taker) = &mut self.taker {
-            self.shown = Some(self.checker.hide(name, "", taker.marks()));
+            let shown = if name.contains(['\0', '\r']) {
+                self.checker.hide(name, "", taker.marks())
+            } else {
+                cover(name, 0..name.len(), &taker.marks().hits(&held), FAKE)
+            };
+            self.shown = Some(shown);
         }
         if new {
+            if let Some(taker) = &mut self.taker {
+                let values = self.checker.audit_values(
+                    name,
+                    "",
+                    &[(0, 1, true)],
+                    0..name.len(),
+                    taker.marks(),
+                    None,
+                );
+                taker.candidates(
+                    CandidatePlace {
+                        place: self.shown.as_deref().unwrap_or(name),
+                        commit: self.commit.as_deref(),
+                        blob: self.blob.as_deref(),
+                        file: true,
+                    },
+                    values,
+                );
+            }
             self.whole("a file name", name);
         }
         self.place = if held.is_empty() {
@@ -1571,8 +1867,21 @@ impl<'a> Scan<'a> {
     /// Check the text gathered so far. Unless it is `done`, its tail stays
     /// to be read again with what follows.
     fn check(&mut self, done: bool) {
+        if self.text.is_empty() {
+            self.lines.clear();
+            self.cut = false;
+            self.value_from = 0;
+            return;
+        }
         let checker = self.checker;
-        let mut found = checker.everywhere(&self.text, &self.place, &mut self.names);
+        let (mut found, details) = if self.taker.is_some() {
+            checker.value_scan(&self.text, &self.place, &mut self.names)
+        } else {
+            (
+                checker.everywhere(&self.text, &self.place, &mut self.names),
+                Vec::new(),
+            )
+        };
         // At a cut, half of a longer name or address can look like a whole
         // one. It is whole in the text before or after this.
         let (start, end) = (self.cut, (!done).then_some(self.text.len()));
@@ -1580,6 +1889,42 @@ impl<'a> Scan<'a> {
             !matches!(m.what, What::Detail(..))
                 || !(start && m.range.start == 0 || end == Some(m.range.end))
         });
+        if let Some(taker) = &mut self.taker {
+            let to = if done {
+                self.text.len()
+            } else {
+                self.text
+                    .floor_char_boundary(self.text.len().saturating_sub(OVERLAP / 2))
+            };
+            // The kept overlap includes any complete line that crossed a cut.
+            let mut lines = self.text.as_str();
+            if self.cut {
+                lines = lines.split_once('\n').map_or("", |(_, rest)| rest);
+            }
+            if !done && !lines.ends_with('\n') {
+                lines = lines.rsplit_once('\n').map_or("", |(whole, _)| whole);
+            }
+            taker.repository_lines(lines);
+            let values = candidates(
+                &self.text,
+                details,
+                &self.lines,
+                self.value_from..to,
+                &found,
+                taker.marks(),
+                None,
+            );
+            taker.candidates(
+                CandidatePlace {
+                    place: self.shown.as_deref().unwrap_or(&self.place),
+                    commit: self.commit.as_deref(),
+                    blob: self.blob.as_deref(),
+                    file: self.shown.is_some(),
+                },
+                values,
+            );
+            self.value_from = to;
+        }
         self.hand(&found, done);
         for hit in found {
             let first = self
@@ -1600,6 +1945,7 @@ impl<'a> Scan<'a> {
             self.text.clear();
             self.lines.clear();
             self.cut = false;
+            self.value_from = 0;
             return;
         }
         self.cut = true;
@@ -1610,6 +1956,7 @@ impl<'a> Scan<'a> {
             .lines
             .partition_point(|(at, ..)| *at <= cut)
             .saturating_sub(1);
+        self.value_from = self.value_from.saturating_sub(cut);
         self.text.drain(..cut);
         self.lines.drain(..first);
         for (at, ..) in &mut self.lines {
@@ -1632,11 +1979,17 @@ impl<'a> Scan<'a> {
         }
         let lines = whole.then(|| {
             let hits = taker.marks().hits(found);
+            let mut first = 0;
             let ends = self.lines.iter().skip(1).map(|(at, ..)| *at);
             let ends = ends.chain([self.text.len()]);
             (self.lines.iter().zip(ends))
                 .map(|((at, number, added), end)| {
-                    let line = cover(&self.text, *at..end, &hits, FAKE);
+                    while hits.get(first).is_some_and(|(range, _)| range.end <= *at) {
+                        first += 1;
+                    }
+                    let remaining = &hits[first..];
+                    let last = remaining.partition_point(|(range, _)| range.start < end);
+                    let line = cover(&self.text, *at..end, &remaining[..last], FAKE);
                     let line = line.trim_end_matches(['\n', '\r']).to_owned();
                     (*number, *added, line)
                 })
@@ -1644,6 +1997,7 @@ impl<'a> Scan<'a> {
         });
         taker.piece(Piece {
             commit: self.commit.clone().unwrap_or_default(),
+            time: self.time,
             place: self.shown.clone().unwrap_or_else(|| self.place.clone()),
             file: self.shown.is_some(),
             blob: self.blob.clone(),

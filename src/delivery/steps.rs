@@ -208,7 +208,11 @@ impl Plan {
 
     // A check can prevent delivery without replacing REV's verdict or findings.
     pub(super) fn checks_allow_approval(&self, round: &Round) -> bool {
-        round.sound()
+        let check = match round.check.as_str() {
+            "unavailable" => self.maintenance_base.is_none(),
+            _ => round.sound(),
+        };
+        check
             && match (&self.live_drive, &round.drive) {
                 (None, None) => true,
                 (Some(_), Some(d)) => d.passed,
@@ -252,10 +256,12 @@ impl Plan {
                     sync::KEPT
                 } else if self.rounds[attempt].unrelated().is_some() {
                     "REV approved this candidate. The failed check is not from this change."
+                } else if self.rounds[attempt].check == "unavailable" {
+                    "REV approved. The saved check could not run."
                 } else if self.accepted() {
-                    "Dev verification passed and you accepted this candidate."
+                    "Saved check passed and you accepted this candidate."
                 } else {
-                    "Dev verification passed and REV approved this candidate."
+                    "Saved check passed and REV approved this candidate."
                 },
             ),
             Verdict::Stalled => After::End(
@@ -375,7 +381,17 @@ impl Sprint<'_> {
             || self.plan.live_drive.is_some()
             || self.plan.maintenance_base.is_some();
         if checks && !self.plan.is_merged() && (self.opening || *next == Next::Plan) {
-            self.probe = Some(self.inspect(job).await?);
+            self.probe = Some(match self.inspect(job).await {
+                Ok(probe) => probe,
+                Err(error) if error.is::<runner::dev::MachineBusy>() && self.plan.maintenance_base.is_none() =>
+                    json!({"available": null, "detail": "Busy now. The saved check waits for it. This is no blocker."}),
+                Err(error) if error.is::<runner::dev::MachineBusy>() => return Err(error),
+                Err(error) if self.plan.maintenance_base.is_none() => {
+                    current(self.app, self.id).await?;
+                    json!({"available": false, "detail": crate::vault::scrub::scrub_owned(error.to_string())})
+                }
+                Err(error) => return Err(error),
+            });
         }
         Ok(())
     }
@@ -416,7 +432,6 @@ impl Sprint<'_> {
         );
         match next {
             Next::Plan => {
-                job.inbox = None;
                 job.session = None;
                 self.plan_step(job, context.post_plan.as_ref(), stop).await
             }
@@ -454,7 +469,6 @@ impl Sprint<'_> {
             }
             Next::Review(attempt) => {
                 job.session = None;
-                job.inbox = None;
                 self.review_step(job, *attempt, stop).await
             }
             Next::Repair(attempt) => {
@@ -467,7 +481,6 @@ impl Sprint<'_> {
             }
             Next::Respec(attempt) => {
                 job.session = None;
-                job.inbox = None;
                 self.respec_step(job, *attempt, stop).await
             }
             Next::Sync => {
@@ -480,11 +493,12 @@ impl Sprint<'_> {
             }
             Next::Conclude => {
                 job.session = None;
-                job.inbox = None;
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 if !self.plan.is_merged() {
-                    runner::confirm_delivery(job, &saved).await?;
+                    if self.plan.maintenance_base.is_some() {
+                        runner::confirm_delivery(job, &saved).await?;
+                    }
                     if self.checks_first().await? {
                         return Ok(());
                     }
@@ -501,19 +515,21 @@ impl Sprint<'_> {
 
     /// The dev target, as a turn of reviewed work used to inspect it first.
     async fn inspect(&self, job: &Job) -> Result<Value> {
+        use crate::environments::boxes::exclusion::Work;
+
         let machine = sqlx::query_as::<_, runner::dev::Machine>(
             "SELECT m.* FROM dev_machines m JOIN runs r ON r.machine_id=m.id WHERE r.id=$1",
         )
         .bind(self.id)
         .fetch_one(&self.app.db)
         .await?;
-        let check = machine
-            .wait_for_check(self.app, Some(self.id), || current(self.app, self.id))
-            .await?;
-        let _guest = machine
-            .prepare_tagged_probe(self.app, check.as_ref(), Some(self.project))
-            .await?;
-        let probe = machine.inspect(&self.app.cfg.state).await;
+        let work = if self.plan.maintenance_base.is_some() {
+            self.step.map_or(Work::Request, Work::Step)
+        } else {
+            Work::Request
+        };
+        let probe = machine.ready(self.app, work, Some(self.id), Some(self.project),
+            true, false, || current(self.app, self.id)).await?.finish(self.app).await?;
         ensure!(
             probe["runner"] == true && probe["available"] == true,
             "Dev target unavailable. {}",
@@ -536,8 +552,7 @@ impl Sprint<'_> {
         Ok(probe)
     }
 
-    /// Maintenance starts from an unchanged local base, and a planned
-    /// delivery from the checkout PLN inspected.
+    /// A maintenance change starts from its registered local base.
     async fn base_unchanged(&self, job: &Job) -> Result<()> {
         if self.carry.is_some() || self.restarted {
             return Ok(());
@@ -557,14 +572,6 @@ impl Sprint<'_> {
                     .await?
                     .is_none(),
                 "The maintenance source changed."
-            );
-        }
-        // A unit with its own checkout starts from the sprint's branch.
-        if let Some(spec) = self.plan.plan.as_ref().filter(|_| self.plan.part.is_none()) {
-            let checkout = runner::planned_checkout(job).await?;
-            ensure!(
-                checkout.tree == spec.tree(),
-                "The checkout changed after planning. Inspect the worktree before launching again."
             );
         }
         Ok(())
@@ -710,6 +717,28 @@ impl Sprint<'_> {
     ) -> Result<()> {
         if self.plan.rounds[attempt].check == "pending" {
             let mut candidate = self.unchecked(attempt).await?;
+            let checkout = runner::planned_checkout(job).await?;
+            if (candidate.base.as_str(), candidate.tree.as_str())
+                != (checkout.base.as_str(), checkout.tree.as_str())
+            {
+                let round = &mut self.plan.rounds[attempt];
+                round.base = checkout.base.clone();
+                round.tree = checkout.tree.clone();
+                round.has_patch = !checkout.diff.is_empty();
+                round.binary_omitted = checkout.diff.lines().any(|line| line == "GIT binary patch");
+                round.verified = None;
+                round.sync = None;
+                candidate = Outcome {
+                    answer: candidate.answer,
+                    ..checkout
+                };
+                self.save(
+                    "checking",
+                    "Checking the current checkout",
+                    Some(&candidate),
+                )
+                .await?;
+            }
             let known = self.plan.checked_before(attempt);
             // What an earlier round found on the same base still holds.
             candidate.before = self.plan.rounds[..attempt]
@@ -735,16 +764,69 @@ impl Sprint<'_> {
                 candidate.checks = round.checks.clone();
                 candidate
             } else {
-                jobs::dispatch(
+                let mut check_job = job.clone();
+                if let Some(step) = self.step.filter(|_| self.plan.maintenance_base.is_none()) {
+                    let (tries, waiting) = sqlx::query_as::<_, (i32, bool)>(
+                        "SELECT tries,machine_wait_since IS NOT NULL FROM runs WHERE id=$1",
+                    )
+                    .bind(step)
+                    .fetch_one(&self.app.db)
+                    .await?;
+                    if let Some(alternate) =
+                        runner::dev::Remote::alternate(self.app, self.id, tries, waiting, step).await?
+                    {
+                        check_job.remote = (alternate.machine.kind != "local").then_some(alternate);
+                    }
+                }
+                let fallback = Outcome {
+                    base: candidate.base.clone(),
+                    tree: candidate.tree.clone(),
+                    answer: candidate.answer.clone(),
+                    diff: candidate.diff.clone(),
+                    blocked: true,
+                    ..Outcome::default()
+                };
+                match jobs::dispatch(
                     self.app,
                     self.id,
                     self.login,
-                    job,
+                    &check_job,
                     Phase::Check(Box::new(candidate)),
                     stop,
                 )
-                .await?
+                .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        current(self.app, self.id).await?;
+                        if *stop.borrow() {
+                            return Err(error);
+                        }
+                        if error.is::<runner::dev::MachineBusy>() {
+                            return Err(error);
+                        }
+                        Outcome {
+                            verification: crate::vault::scrub::scrub_owned(format!(
+                                "The check could not run. {error}"
+                            )),
+                            ..fallback
+                        }
+                    }
+                }
             };
+            if candidate.blocked
+                && let Some(step) = self.step
+                && crate::conductor::retry_step(
+                    self.app,
+                    self.id,
+                    step,
+                    "The saved check could not run. It will try again.",
+                    false,
+                )
+                .await?
+            {
+                return Ok(());
+            }
             let round = &mut self.plan.rounds[attempt];
             // A preflight choice is not a review receipt. A later reserve
             // or login failure must leave the evidence without a reviewer.
@@ -759,50 +841,16 @@ impl Sprint<'_> {
             round.verification = candidate.verification.replace('\0', "");
             round.check = if candidate.verified {
                 "passed"
-            } else if candidate.blocked {
-                "blocked"
+            } else if candidate.blocked
+                && !round.checks.iter().any(|check| check.status == "failed")
+            {
+                "unavailable"
             } else {
                 "failed"
             }
             .into();
             self.save("checking", "Recording dev evidence", Some(&candidate))
                 .await?;
-            if candidate.blocked {
-                return self
-                    .end(
-                        job,
-                        &candidate,
-                        "blocked",
-                        "blocked",
-                        "The dev runner could not verify this candidate. Inspect the check log.",
-                    )
-                    .await;
-            }
-            if self.plan.legacy && !candidate.verified {
-                return self
-                    .end(
-                        job,
-                        &candidate,
-                        "blocked",
-                        "failed",
-                        "Dev check failed. Inspect the saved patch and check log.",
-                    )
-                    .await;
-            }
-            if attempt > 0
-                && self.plan.rounds[attempt].sync.is_none()
-                && self.plan.rounds[attempt - 1].base != candidate.base
-            {
-                return self
-                    .end(
-                        job,
-                        &candidate,
-                        "changes_requested",
-                        "blocked",
-                        "The repair changed the original base. Review the outstanding findings.",
-                    )
-                    .await;
-            }
             let binary = self.plan.rounds[attempt].binary_omitted;
             if self.plan.legacy && binary {
                 let reason = "This patch includes binary data. Inspect the download and verify the binary changes separately.";
@@ -812,7 +860,10 @@ impl Sprint<'_> {
                     .await;
             }
         }
-        if self.plan.live_drive.is_some() && self.plan.rounds[attempt].drive.is_none() {
+        if self.plan.live_drive.is_some()
+            && self.plan.rounds[attempt].drive.is_none()
+            && self.plan.rounds[attempt].check != "unavailable"
+        {
             let candidate = self.saved_candidate(attempt).await?;
             self.drive(job, &candidate, attempt).await?;
             self.save("driving", "Recording Live drive evidence", None)
@@ -835,7 +886,7 @@ impl Sprint<'_> {
         }
         crate::questions::reviewed(self.app, self.id).await?;
         let mut candidate = self.saved_candidate(attempt).await?;
-        if self.restarted || self.carry.is_some() {
+        if self.plan.maintenance_base.is_some() && (self.restarted || self.carry.is_some()) {
             runner::confirm_delivery(job, &candidate).await?;
         }
         if !self.plan.legacy && self.plan.rounds[attempt].binary_omitted {
@@ -984,7 +1035,7 @@ impl Sprint<'_> {
         }
         if lead != current && self.carry.is_none() {
             job.prompt += &format!(
-                "\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.\n",
+                "\nModel switch from {} ({}) to {} ({}). Continue the same conversation from the person’s messages and final answers.\n",
                 current.provider,
                 current.model.as_deref().unwrap_or("default"),
                 lead.provider,

@@ -1,7 +1,7 @@
 import type { Output } from './api'
 import { now } from './clock.svelte'
 
-export const types = { image: 'Image', video: 'Video', deck: 'Deck', markdown: 'Markdown' }
+export const types = { image: 'Image', video: 'Video', deck: 'Deck', markdown: 'Markdown', archive: 'Archive' }
 
 export function fileSize(bytes: number) {
   const units = ['B', 'KiB', 'MiB', 'GiB']

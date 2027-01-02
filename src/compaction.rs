@@ -94,7 +94,7 @@ pub(crate) fn manual(provider: &str) -> bool {
 pub(crate) const REGROUND: &str = "Your context was compacted since your last reply. Before you answer, re-read what you need from project_records and the checkout.\n";
 
 /// One turn's context readings, as the harness reported them.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Reading {
     /// The input side of the last top-level model request: uncached input,
     /// cache reads and cache writes.
@@ -109,7 +109,7 @@ pub struct Reading {
     pub(crate) open_done: bool,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Compacted {
     pub before: Option<i64>,
     pub after: Option<i64>,

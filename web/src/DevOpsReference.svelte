@@ -114,7 +114,7 @@
       </ul>
     </Card>
     {#if added < 2}
-      <p class="none">No dev machines yet. <button class="link" onclick={() => put('Help me connect a dev machine.')}>Add one with DevOps</button></p>
+      <p class="none">No dev boxes yet. <button class="link" onclick={() => put('Help me connect a dev box.')}>Add one with DevOps</button></p>
     {/if}
   {:else if reference.failed}
     <p class="none" role="status">Couldn’t read the machines. Refresh to try again.</p>

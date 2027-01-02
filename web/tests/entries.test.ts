@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { entriesMark, entryEdit, entryForm, going, placeOf, placeStreams, reasonName, receiptActions, receiptReads, receiptsByRun,
+import { entryEdit, entryForm, going, placeOf, placeStreams, reasonName, receiptActions, receiptReads, receiptsByRun,
   receiptsTitle, retiredWhy, splitFrom, streamLists } from '../src/entries.ts'
 import type { Decision, EntryBrief, EntryLog, EntryReceipt, Preference } from '../src/api.ts'
 
@@ -201,14 +201,7 @@ test('How it is going counts what the log payload holds', () => {
   assert.equal(reasonName('unavailable'), 'Jev could not be reached')
 })
 
-test('an open entry is read again when an entry or a receipt changes, and a retired one says why', () => {
-  const data = { decisions: [decision('d')], personal_preferences: [preference('p')], entry_receipts: [receipt('mark', brief('d', 'x'))] }
-  const before = entriesMark(data)
-  assert.equal(entriesMark({ ...data }), before)
-  assert.notEqual(entriesMark({ ...data, decisions: [decision('d', { revision: 5 })] }), before)
-  assert.notEqual(entriesMark({ ...data, personal_preferences: [] }), before)
-  assert.notEqual(entriesMark({ ...data, entry_receipts: [{ ...data.entry_receipts[0], undone: true }] }), before)
-  assert.equal(entriesMark(undefined), '')
+test('a retired entry says why', () => {
   assert.equal(retiredWhy(decision('d', { status: 'superseded', retired_why: 'combined' })), 'Combined')
   assert.equal(retiredWhy(preference('p', { status: 'retired', retired_why: 'now_global' })), 'Now global')
   // Records retired before reasons were kept.

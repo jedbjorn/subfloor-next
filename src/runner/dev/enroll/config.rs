@@ -47,6 +47,7 @@ fn approved(state: &Path, path: &Path) -> Option<Target> {
     let mut found = parse(&body, pin.into()).ok()?;
     let mut target = found.pop().filter(|_| found.is_empty())?;
     target.known_hosts = Some(known);
+    target.install = true;
     Some(target)
 }
 
@@ -210,7 +211,6 @@ pub(super) fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
             ),
             _ => bail!(INVALID),
         };
-        ensure!(!install || *platform == "linux", INVALID);
         // Every dev machine is a tailnet device reached by its tailnet name.
         ensure!(
             *kind == "tailscale"

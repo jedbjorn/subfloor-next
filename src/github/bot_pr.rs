@@ -398,9 +398,7 @@ pub(crate) async fn acquire(
     event: Option<&Expected<'_>>,
 ) -> Result<Verified, &'static str> {
     static READS: Semaphore = Semaphore::const_new(2);
-    let _slot = READS
-        .try_acquire()
-        .map_err(|_| "PR verification is busy. Try again shortly.")?;
+    let _slot = READS.acquire().await.map_err(|_| UNAVAILABLE)?;
     timeout(Duration::from_secs(120), verify(repo, path, number, event))
         .await
         .map_err(|_| UNAVAILABLE)?

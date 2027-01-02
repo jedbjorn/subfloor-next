@@ -43,7 +43,10 @@ for line in sys.stdin:
     else:
         assert message["method"] == "tools/call", message
         tool, args = params["name"], params["arguments"]
-        if tool == "observe":
+        if tool == "execute_script" and "Subfloor desktop check passed" in args.get("source", ""):
+            assert "SendMessage" in args["source"]
+            content = [{"type": "text", "text": "desktop click confirmed"}]
+        elif tool == "observe":
             text = Path("typed").read_text() if Path("typed").exists() else ""
             content = [{"type": "text", "text": "1 edit Name " + text},
                        # As large as a full screenshot, over one line of any harness.

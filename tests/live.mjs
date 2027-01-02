@@ -16,7 +16,7 @@ export async function live(page, browser, shot) {
   // A phone can miss every socket notification while in the background,
   // even when the browser still reports the socket as open.
   let sleeping = false
-  await phone.routeWebSocket('**/api/events', socket => {
+  await phone.routeWebSocket(/\/api\/events(?:\?|$)/, socket => {
     const host = socket.connectToServer()
     host.onMessage(data => { if (!sleeping) socket.send(data) })
   })

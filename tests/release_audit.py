@@ -44,13 +44,18 @@ def exercise(h, project, fresh):
         seen.append(json.dumps(result))
         return result
 
+    def write_plan(home, plan):
+        temp = home / "audit-plan-new"
+        temp.write_text(json.dumps(plan))
+        temp.replace(home / "audit.json")
+
     def steer(**plan):
         for home in homes.values():
-            (home / "audit.json").write_text(json.dumps(plan.get(home.name) or plan))
+            write_plan(home, plan.get(home.name) or plan)
 
     def each(**plans):
         for name, home in homes.items():
-            (home / "audit.json").write_text(json.dumps(plans.get(name, {})))
+            write_plan(home, plans.get(name, {}))
 
     def received():
         files = [home / "audit-received" for home in homes.values()]
@@ -59,8 +64,9 @@ def exercise(h, project, fresh):
     def forget():
         kept.extend(json.dumps(row, ensure_ascii=False) for row in received())
         for home in homes.values():
-            for name in ("audit-received", "audit-held"):
-                (home / name).unlink(missing_ok=True)
+            (home / "audit-received").unlink(missing_ok=True)
+            for path in home.glob("audit-held*"):
+                path.unlink(missing_ok=True)
 
     def prompts():
         return [row for row in received() if "portion" in row]
@@ -196,7 +202,11 @@ def exercise(h, project, fresh):
     for f in shown["findings"]:
         for place in f["places"]:
             found[(f["kind"], place["place"])] = (f, place)
-    assert shown["read"] == {"commits": 2, "texts": 6, "files": 7, "images": 1}, shown["read"]
+    read = shown["read"]
+    assert {k: read[k] for k in ("commits", "texts", "files", "images")} == {
+        "commits": 2, "texts": 6, "files": 7, "images": 1,
+    }, read
+    assert (read["full_parts"], read["images_read"]) == (1, 1), read
     hook, at = found[("vault value", "app.py")]
     assert hook["entry"] == "Deploy hook" and at["line"] == 2 and at["link"] == f"{url}/blob/{first}/app.py#L2", at
     assert ("vault value", "release v1.0.0: calculator.tar.gz/calculator/settings.ini") in found, list(found)
@@ -259,7 +269,9 @@ def exercise(h, project, fresh):
     broken = release("1.1.0")
     before = row(broken)
     until(lambda: (a := of(broken)) and a["status"] == "running" and a["retry"] and a, "the pause after an error", 60)
-    sql("UPDATE leak_audits SET tries=6,retry_at=now() WHERE status='running'")
+    sql("""UPDATE leak_audits SET retry_at=now(),
+          read_attempts=(SELECT jsonb_object_agg(key,jsonb_build_object('tries',6,'at',0))
+                         FROM jsonb_each(read_attempts)) WHERE status='running'""")
     failed = reaches(broken, "failed")
     assert failed["can"]["again"] and failed["problem"] and signs()[-1] == ("audit-failed", "amber"), (failed, signs())
     assert row(broken) == before and not folders()
@@ -275,26 +287,52 @@ def exercise(h, project, fresh):
     api(f"leaks/{leaks()[0]['id']}/done", {})
     print("✓ A failed audit leaves its release alone and its part to the next. Settled findings stay settled until they appear again.", flush=True)
 
-    # Five portions: the server goes away in the third, then the model is at its limit.
+    # Four sessions can run together. Two wait, one fails, and later
+    # portions can finish. Across a restart only the gaps go to the fallback.
     git("checkout", "-q", "main")
     line = lambda n, i: f"{n} {i} the sum of two numbers is their sum\n"
     commit({f"long/{n}.txt": "".join(line(n, i) for i in range(2200)) for n in "abcde"}, "Long")
     push("main:refs/heads/main")
     forget()
-    steer(hold=3)
+    steer(hold=[1, 3], fail=[2])
     long = release("1.2.0")
-    until(lambda: (homes["claude"] / "audit-held").exists(), "the third portion", 60)
-    assert (of(long)["portion"], of(long)["portions"]) == (2, 5), of(long)
+    until(lambda: (a := of(long)) and a["portion"] == 2, lambda: f"the later portions: {of(long)} {broke()}", 60)
+    long_audit = of(long)
+    assert long_audit["portions"] == 5, long_audit
+    assert sorted(p["portion"] for p in prompts()) == [1, 2, 3, 4, 5], prompts()
+    before = report(long_audit)
+    assert [(m["from"], m["to"]) for m in before["models"]] == [(4, 5)], before["models"]
+    assert before["read"]["full_parts"] == 2
+    assert sql(f"SELECT read_attempts#>>'{{1,tries}}' FROM leak_audits WHERE id='{long_audit['id']}'") == "1"
     h.crash()
     forget()
     each(claude={"limit": True})
+    sql(f"""UPDATE leak_audits SET read_attempts=jsonb_set(read_attempts,'{{1,at}}','0')
+            WHERE id='{long_audit['id']}'""")
     h.launch()
     shown = report(reaches(long, "done"))
-    assert [(p["who"], p["portion"], p["of"]) for p in prompts()] == [("codex", n, 5) for n in (3, 4, 5)], prompts()
-    assert [(m["from"], m["to"]) for m in shown["models"]] == [(1, 2), (3, 5)], shown["models"]
+    assert sorted((p["who"], p["portion"], p["of"]) for p in prompts()) == [
+        ("codex", n, 5) for n in (1, 2, 3)
+    ], prompts()
+    assert [(m["from"], m["to"]) for m in shown["models"]] == [(1, 3), (4, 5)], shown["models"]
+    assert shown["read"]["full_parts"] == 5
     counted = sql("SELECT count(*),count(DISTINCT coalesce(digest,entry_id::text)) FROM leak_findings").split("|")
     assert counted[0] == counted[1]
-    print("✓ After a restart it goes on with the portion it was at, and at a limit the next model takes over.", flush=True)
+    print("✓ Concurrent sessions keep successes around a failure. Restart reads only the gaps; a usage limit sends them to the fallback.", flush=True)
+
+    # Stop while all slots are occupied, before any session finishes.
+    commit({f"stop/{n}.txt": "".join(line(n, i) for i in range(2200)) for n in "abcde"}, "Stop example")
+    push("main:refs/heads/main")
+    forget()
+    steer(hold=[1, 2, 3, 4])
+    stop_id = release("1.2.1")
+    until(lambda: len(list(homes["claude"].glob("audit-held-*"))) + len(list(homes["codex"].glob("audit-held-*"))) == 4,
+          lambda: f"four sessions held: {of(stop_id)} {broke()}", 60)
+    api(f"audits/{of(stop_id)['id']}/stop", {})
+    stopped_four = reaches(stop_id, "stopped")
+    assert stopped_four["portion"] == 0 and not folders(), stopped_four
+    assert sorted(p["portion"] for p in prompts()) == [1, 2, 3, 4], prompts()
+    print("✓ Stop cuts off all four running sessions and counts none as read.", flush=True)
 
     # Stopped, and then everyone at a limit.
     commit({"last.txt": "The last line.\n"}, "Last")
@@ -373,7 +411,8 @@ def exercise(h, project, fresh):
     assert any(r.get("tool") == "finding" and not r["ok"] and "did not work" in r["text"] for r in received()), received()
     sql("DROP TRIGGER audit_finding_off ON leak_findings")
     sql("DROP FUNCTION audit_finding_off()")
-    sql(f"UPDATE leak_audits SET retry_at=now() WHERE release_id='{broken}'")
+    sql(f"""UPDATE leak_audits SET retry_at=now(),read_attempts=jsonb_set(read_attempts,'{{0,at}}','0')
+            WHERE release_id='{broken}'""")
     mended = reaches(broken, "done")
     assert [p["portion"] for p in prompts()] == [1, 1], prompts()
     found_retry = [f for f in report(mended)["findings"] if f["kind"] == "person" and f["status"] == "open"]

@@ -6,7 +6,7 @@
 use crate::{App, Change, auth};
 use axum::{
     extract::{
-        Extension, State,
+        Extension, Query, State,
         ws::{Message, WebSocketUpgrade},
     },
     response::Response,
@@ -27,8 +27,7 @@ use uuid::Uuid;
 pub(crate) enum About {
     /// Chats and their turns, with what hangs on them.
     Work,
-    /// A turn joined or left the queue. That is work in its project, and it
-    /// moves the place of every waiting turn on the server.
+    /// A turn joined or left the queue in its project.
     Queue,
     /// Work and its pull requests.
     Github,
@@ -133,12 +132,12 @@ struct Place {
     chats: Option<Arc<[Uuid]>>,
 }
 
-async fn place(app: &App, id: Uuid) -> Option<Place> {
+async fn place(app: &App, id: Uuid) -> sqlx::Result<Option<Place>> {
     static KNOWN: LazyLock<Mutex<HashMap<Uuid, Place>>> = LazyLock::new(Mutex::default);
     if let Some(known) = KNOWN.lock().unwrap().get(&id) {
-        return Some(known.clone());
+        return Ok(Some(known.clone()));
     }
-    let (project, owner, chats) = sqlx::query_as::<_, (Option<Uuid>, String, Option<Vec<Uuid>>)>(
+    let Some((project, owner, chats)) = sqlx::query_as::<_, (Option<Uuid>, String, Option<Vec<Uuid>>)>(
         "WITH RECURSIVE up(id) AS (
             SELECT $1::uuid
             UNION SELECT x.id FROM up JOIN runs r ON r.id=up.id CROSS JOIN LATERAL (
@@ -153,8 +152,10 @@ async fn place(app: &App, id: Uuid) -> Option<Place> {
     )
     .bind(id)
     .fetch_optional(&app.db)
-    .await
-    .ok()??;
+    .await?
+    else {
+        return Ok(None);
+    };
     let place = Place {
         project,
         owner,
@@ -165,7 +166,7 @@ async fn place(app: &App, id: Uuid) -> Option<Place> {
         known.clear();
     }
     known.insert(id, place.clone());
-    Some(place)
+    Ok(Some(place))
 }
 
 /// One person's connection: which projects they may hear about.
@@ -191,8 +192,7 @@ impl Ear {
         Ok(member)
     }
 
-    /// The event as this person gets it. Nothing about a project they are not
-    /// in, except that the queue moved.
+    /// The event as this person gets it.
     async fn frame(&mut self, what: What, private: bool) -> Option<Value> {
         let What {
             project,
@@ -203,9 +203,9 @@ impl Ear {
         let (project, place) = match of {
             None => (project, None),
             Some(id) => match place(&self.app, id).await {
-                Some(place) => (place.project, Some(place)),
-                // Gone, or the database is away: read everything.
-                None => return Some(json!({})),
+                Ok(Some(place)) => (place.project, Some(place)),
+                Ok(None) => return None,
+                Err(_) => return Some(json!({})),
             },
         };
         let member = match (project, &place) {
@@ -218,7 +218,7 @@ impl Ear {
             (None, None) => true,
         };
         if !member {
-            return (about == Some(About::Queue)).then(|| json!({"about": about, "chats": []}));
+            return None;
         }
         let mut frame = json!({});
         if let Some(project) = project {
@@ -242,11 +242,18 @@ impl Ear {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct EventOptions {
+    #[serde(default)]
+    details: bool,
+}
+
 pub(crate) async fn events(
     State(app): State<App>,
     Extension(auth::Operator(login)): Extension<auth::Operator>,
     Extension(auth::LocalConnection(local)): Extension<auth::LocalConnection>,
     device: Option<Extension<auth::OperatorDevice>>,
+    Query(options): Query<EventOptions>,
     ws: WebSocketUpgrade,
 ) -> Response {
     let mut updates = app.events.subscribe();
@@ -255,7 +262,7 @@ pub(crate) async fn events(
     ws.on_upgrade(move |mut socket| async move {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         // A client that did not ask for details reads everything each time.
-        let mut details = false;
+        let mut details = options.details;
         let mut ear = Ear { app: app.clone(), login: login.clone(), member: HashMap::new() };
         permissions.mark_changed();
         loop {
@@ -274,11 +281,10 @@ pub(crate) async fn events(
                     Ok(Change::Private(owner, _)) if *owner != login => continue,
                     Ok(Change::Activity(live)) if live.login != login => continue,
                     Err(RecvError::Closed) => break,
-                    _ if !details => Message::Text("refresh".into()),
                     // Even a still-permitted login can lose the current project.
                     Ok(Change::Access) | Err(RecvError::Lagged(_)) => {
                         ear.member.clear();
-                        Message::Text("revalidate".into())
+                        Message::Text(if details { "revalidate" } else { "refresh" }.into())
                     }
                     Ok(Change::Activity(live)) => {
                         if let Some(project) = live.project
@@ -286,14 +292,19 @@ pub(crate) async fn events(
                         {
                             continue;
                         }
-                        Message::Text(json!({"project": live.project, "live": live.turn}).to_string().into())
+                        let text = if details {
+                            json!({"project": live.project, "live": live.turn}).to_string()
+                        } else {
+                            "refresh".into()
+                        };
+                        Message::Text(text.into())
                     }
                     Ok(Change::Shared(what)) => match ear.frame(what, false).await {
-                        Some(frame) => Message::Text(frame.to_string().into()),
+                        Some(frame) => Message::Text(if details { frame.to_string() } else { "refresh".into() }.into()),
                         None => continue,
                     },
                     Ok(Change::Private(_, what)) => match ear.frame(what, true).await {
-                        Some(frame) => Message::Text(frame.to_string().into()),
+                        Some(frame) => Message::Text(if details { frame.to_string() } else { "refresh".into() }.into()),
                         None => continue,
                     },
                 },
@@ -313,6 +324,7 @@ pub(crate) async fn events(
                         details = true;
                         continue;
                     }
+                    Some(Ok(Message::Text(text))) if text == "ping" => Message::Text("pong".into()),
                     _ => continue,
                 },
             };
@@ -427,7 +439,7 @@ mod tests {
         }
         assert_eq!(
             out.frame(What::of(later).on(About::Queue), false).await,
-            Some(json!({"about": "queue", "chats": []}))
+            None
         );
         // An answer goes on for a mini-sprint, which another chat launched.
         let (ask, launching) = run(None).await?;
@@ -484,10 +496,17 @@ mod tests {
             one.frame(What::of(sprint), false).await,
             Some(json!({"project": project, "about": "work"}))
         );
-        // What nobody can place may be anything.
-        for what in [What::default(), What::of(Uuid::new_v4())] {
-            assert_eq!(out.frame(what, false).await, Some(json!({})));
-        }
+        assert_eq!(out.frame(What::default(), false).await, Some(json!({})));
+        let missing = What::of(Uuid::new_v4());
+        assert_eq!(out.frame(missing, false).await, None);
+        app.db.close().await;
+        assert_eq!(out.frame(missing, false).await, Some(json!({})));
+        assert_eq!(
+            ear("out@example.com")
+                .frame(What::project(project), false)
+                .await,
+            Some(json!({}))
+        );
         Ok(())
     }
 }

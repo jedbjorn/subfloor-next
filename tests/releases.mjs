@@ -3,13 +3,32 @@
 // SF_SCREENSHOTS is set. The last view presses `press` on the line.
 import { controls } from './controls.mjs'
 import { strict as assert } from 'node:assert'
+import { writeFileSync } from 'node:fs'
 import { launch } from './page.mjs'
+import { detailedPushes } from './pushes.mjs'
 const [port, payload] = process.argv.slice(2)
-const { project, name, version, line, buttons, settings, press } = JSON.parse(payload)
+const { project, name, version, line, buttons, settings, press, conversation, finishDrive } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const browser = await launch()
 const issues = []
 const views = [['Light', 1180, 860, ''], ['Dark', 1180, 860, ''], ['Dark', 390, 844, '-phone'], ['Light', 390, 844, '-phone']]
+if (finishDrive) {
+  try {
+    const page = await browser.newPage()
+    const details = await detailedPushes(page, change => change.about === 'work' && change.chats?.includes(conversation))
+    await page.goto(origin + '/?project=' + project + '&conversation=' + conversation)
+    await details()
+    const chat = page.getByRole('log', { name: 'Conversation' })
+    const verdict = chat.getByText('Live drive of release ' + version + ': 1 point to fix.', { exact: true })
+    await chat.getByText('Live drive of release ' + version, { exact: true }).waitFor()
+    assert.equal(await verdict.count(), 0)
+    writeFileSync(finishDrive, '')
+    await verdict.waitFor()
+  } finally {
+    await browser.close()
+  }
+  process.exit(0)
+}
 try {
   for (const [theme, width, height, suffix] of views) {
     const page = await browser.newPage({ viewport: { width, height } })
@@ -40,6 +59,9 @@ try {
       await page.goto(origin + '/?project=' + project + '&tab=settings&settings=releases')
     }
     const panel = page.getByRole('region', { name: 'Releases', exact: true })
+    await panel.getByRole('button', { name: 'Log' }).first().waitFor()
+    assert.equal(await page.getByText('Publishing deploys to a server', { exact: true }).count(), 0)
+    await page.getByText('How it is made', { exact: true }).click()
     for (const text of settings) await page.getByText(text).first().waitFor()
     await panel.getByRole('button', { name: 'Log' }).first().click()
     await panel.locator('pre').getByText('building ').first().waitFor()

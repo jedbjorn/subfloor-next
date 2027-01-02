@@ -203,6 +203,12 @@ pub(super) async fn refresh(
         ),
         None => None,
     };
+    let _permit = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        super::catalog::probe_slot(login, "codex").lock_owned(),
+    )
+    .await
+    .map_err(|_| conflict("A Codex refresh is already running."))?;
     let (cache, mut tx) = inspect(app, login, home).await?;
     // Reserve checks need only quota windows. Only an explicit refresh
     // supplies a snapshot and may update the catalog and opted-in presets.
@@ -226,7 +232,7 @@ pub(crate) async fn read_again(app: &App, login: &str) {
 }
 
 /// One bounded Codex probe under the harness permit. Quota windows are
-/// stored in the returned transaction. It waits for a probe that is running.
+/// stored in the returned transaction. The caller holds this profile's probe slot.
 pub(super) async fn inspect<'a>(
     app: &'a App,
     login: &str,
@@ -241,12 +247,6 @@ pub(super) async fn inspect<'a>(
             "Check the Codex installation before refreshing models.",
         ));
     }
-    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = tokio::time::timeout(std::time::Duration::from_secs(12), PROBES.acquire())
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .ok_or_else(|| conflict("A Codex refresh is already running."))?;
     let cache=probe::inspect(&app.cfg.codex,home).await.map_err(|_|bad(
         "Couldn’t read Codex. Check your CLI login on this server. Previous readings are unchanged."))?;
     let mut tx = app.db.begin().await?;

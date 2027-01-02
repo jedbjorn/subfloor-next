@@ -36,6 +36,7 @@ def _shell(words, text):
 
 
 run = _shell
+tool_call = None
 
 
 def in_shell(shell):
@@ -51,7 +52,8 @@ def in_shell(shell):
 
 def through(call):
     """The tool `sc`, on a Dependabot PR."""
-    global run
+    global run, tool_call
+    tool_call = call
     run = lambda words, text: call("sc", {"words": [text if w == "-" else w for w in words]})
 
 
@@ -66,7 +68,8 @@ def publish(folder):
     refused = []
     for path in sorted(Path(folder).iterdir()):
         ok, said = run(["output", "publish", str(path)], None)
-        assert said.startswith(("Published " if ok else "") + path.name), said
+        assert (said.startswith(("Published " if ok else "") + path.name)
+                or (ok and said == f"{path.name} is published already, unchanged.")), said
         if not ok:
             refused.append(said)
     return refused
@@ -274,7 +277,11 @@ class Inventory:
 
     def run(self, what):
         """Whether the operation worked."""
-        ok, said = ops({k: self.handle(v) for k, v in what.items()})
+        if "tool" in what:
+            assert tool_call is not None, what
+            ok, said = tool_call(what["tool"], what["args"])
+        else:
+            ok, said = ops({k: self.handle(v) for k, v in what.items()})
         said, _, news = said.partition(NEWS)
         for key, value in json.loads(news or "{}").items():
             self.now[key] = {**self.now[key], **value} if key == "server" and key in self.now else value

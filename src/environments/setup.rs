@@ -1,6 +1,6 @@
 //! Shared setup evidence is scoped to the machine, connection revision,
 //! versioned pack and (for Revit) selected year. No project data or raw logs.
-use super::{Actor, HERE, PROBES, Tx, lock_admin};
+use super::{Actor, HERE, Tx, lock_admin};
 use crate::{
     Api, App,
     auth::Operator,
@@ -15,7 +15,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -29,22 +29,28 @@ pub(crate) fn prerequisites<'a>(
     pack: &Pack,
     probe: &'a Value,
     year: &str,
-) -> Option<(&'static str, &'a str)> {
+) -> Option<(&'static str, Cow<'a, str>)> {
     if probe["runner"] != true {
         return Some((
             "unknown",
             probe["detail"]
                 .as_str()
-                .unwrap_or("Check the dev machine and pair its runner."),
+                .unwrap_or("Check the dev box and pair its runner.")
+                .into(),
         ));
     }
+    if pack.id == "revit"
+        && let Some(reason) = dev::revit_missing(probe, year)
+    {
+        return Some(("missing", reason.into()));
+    }
     if !contains(&probe["tools"], pack.id) {
-        return Some(("missing", pack.setup));
+        return Some(("missing", pack.setup.into()));
     }
     if pack.requires.is_some_and(|p| !contains(&probe["tools"], p)) {
         return Some((
             "missing",
-            "Restore the Windows add-on with PowerShell and Git.",
+            "Restore the Windows add-on with PowerShell and Git.".into(),
         ));
     }
     if (probe["legacy"] == true && pack.version != 1)
@@ -52,20 +58,21 @@ pub(crate) fn prerequisites<'a>(
     {
         return Some((
             "unsupported",
-            "Update the paired dev runner to support this add-on version.",
+            "Update the paired dev runner to support this add-on version.".into(),
         ));
     }
     if !year.is_empty() {
         if probe["setup_test"] != true {
             return Some((
                 "unsupported",
-                "Update the paired runner to check and use a specific Revit year.",
+                "Update the paired runner to check and use a specific Revit year.".into(),
             ));
         }
         if !contains(&probe["revit_years"], year) {
             return Some((
                 "missing",
-                "Install the selected Revit year or choose an installed year for this project.",
+                "Install the selected Revit year or choose an installed year for this project."
+                    .into(),
             ));
         }
     }
@@ -110,6 +117,7 @@ pub(super) fn readiness(target: &Value, machine: &Value, inventory: &Value) -> V
         };
         let saved = &inventory["tests"][format!("{}{year}", pack.id)];
         let test = &saved["test"];
+        let prerequisites = prerequisites(pack, probe, year);
         let (state, detail) = if target["pack_versions"][pack.id] != pack.version {
             (
                 "unsupported",
@@ -141,12 +149,12 @@ pub(super) fn readiness(target: &Value, machine: &Value, inventory: &Value) -> V
             )
         } else if inventory["fresh"] != true {
             if machine["checked_at"].is_null() && test.is_null() {
-                ("unknown", "Check the dev machine or test setup.")
+                ("unknown", "Check the dev box or test setup.")
             } else {
                 ("stale", "Refresh the machine check or test setup again.")
             }
-        } else if let Some(problem) = prerequisites(pack, probe, year) {
-            problem
+        } else if let Some((state, detail)) = &prerequisites {
+            (*state, detail.as_ref())
         } else if let Some(reason) = unavailable(pack, probe) {
             ("available", reason)
         } else if test.is_null() {
@@ -289,10 +297,10 @@ struct Test {
 }
 
 const CHANGED: &str = "The project, access or dev target changed. Refresh and test setup again.";
-const BUSY: &str = "Wait for work or maintenance on this dev machine to finish.";
+const BUSY: &str = "Wait for work or maintenance on this dev box to finish.";
 
 impl Test {
-    async fn reserve(app: &App, login: &str, pid: Uuid, id: Uuid, r: Request) -> Api<Self> {
+    async fn reserve(app: &App, login: &str, pid: Uuid, id: Uuid, r: &Request) -> Api<Option<Self>> {
         let mut tx = app.db.begin().await?;
         lock_admin(&mut tx, pid, login).await?;
         let pack = dev::catalog()
@@ -314,10 +322,10 @@ impl Test {
             .ok_or_else(|| conflict(CHANGED))?;
         let machine=sqlx::query_as::<_,Machine>(
             "SELECT d.* FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
-             WHERE d.id=$1 AND d.revision=$2 AND NOT s.paused AND s.setup_until<=statement_timestamp()
+             WHERE d.id=$1 AND d.revision=$2 AND NOT s.paused
              FOR SHARE OF d FOR UPDATE OF s")
             .bind(id).bind(r.machine_revision).fetch_optional(&mut *tx).await?
-            .ok_or_else(||conflict("Refresh the machine and wait for maintenance or setup tests to finish."))?;
+            .ok_or_else(||conflict(CHANGED))?;
         dev::validate_packs(&packs, &machine.platform)?;
         if !packs.contains(&r.pack) {
             return Err(bad("Enable this add-on on the selected machine first."));
@@ -333,7 +341,7 @@ impl Test {
                 .await?;
         }
         if crate::acceptance::busy(&mut tx, id).await? {
-            return Err(conflict(BUSY));
+            return Ok(None);
         }
         let token = Uuid::new_v4();
         sqlx::query(
@@ -346,7 +354,7 @@ impl Test {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Self {
+        Ok(Some(Self {
             machine,
             token,
             grant,
@@ -358,7 +366,7 @@ impl Test {
             } else {
                 String::new()
             },
-        })
+        }))
     }
 
     async fn recheck(&self, tx: &mut Tx<'_>) -> Api<()> {
@@ -392,24 +400,21 @@ impl Test {
     }
 
     async fn run(&self, app: &App) -> Api {
-        let _check = self.machine.checking(&app.db).await.map_err(conflict)?;
-        let guest = self
-            .machine
-            .prepare_tagged_probe(app, _check.as_ref(), Some(self.project))
-            .await
-            .map_err(|e| conflict(&e.to_string()))?;
-        let probe = self.machine.inspect(&app.cfg.state).await;
-        let pack = self.pack;
-        let receipt = exercise(app, &self.machine, pack, &self.year, &probe, async {
+        use super::boxes::exclusion::Work;
+        let current = || async {
             let mut tx = app.db.begin().await?;
-            self.recheck(&mut tx).await?;
+            self.recheck(&mut tx).await.map_err(|e| anyhow::Error::msg(e.1))?;
             tx.commit().await?;
-            Ok::<(), crate::ApiError>(())
-        })
-        .await?;
-        super::boxes::lease::finish_probe(app, guest)
-            .await
-            .map_err(|e| conflict(&e.to_string()))?;
+            Ok(())
+        };
+        let work = Work::Setup { run: None, token: self.token };
+        let ready = self.machine.ready(app, work, None, Some(self.project),
+            true, true, current).await.map_err(|e| conflict(&e.to_string()))?;
+        let pack = self.pack;
+        let (receipt, _) = exercise(app, &self.machine, pack, &self.year, &ready.probe,
+            work, current,
+        ).await.map_err(|e| conflict(&e.to_string()))?;
+        let probe = ready.finish(app).await.map_err(|e| conflict(&e.to_string()))?;
         let mut tx = app.db.begin().await?;
         self.recheck(&mut tx).await?;
         save(&mut tx, &self.machine, &probe, Some(self.token)).await?;
@@ -421,50 +426,60 @@ impl Test {
 
 // Manual setup and ADM proposals use identical built-in tests and evidence.
 // Their authority differs because a proposal may add a new pack or year.
-pub(crate) async fn exercise<E>(
+pub(crate) async fn exercise<F: Future<Output = anyhow::Result<()>> + Send>(
     app: &App,
     machine: &Machine,
     pack: &Pack,
     year: &str,
     probe: &Value,
-    authorize: impl Future<Output = Result<(), E>> + Send,
-) -> Result<Value, E> {
+    work: super::boxes::exclusion::Work,
+    authorize: impl Fn() -> F + Send + Sync,
+) -> anyhow::Result<(Value, String)> {
     let mut observed = String::new();
-    let (status, detail) = if let Some((_, issue)) = prerequisites(pack, probe, year) {
-        ("unknown", issue)
+    let mut output = String::new();
+    let prerequisites = prerequisites(pack, probe, year);
+    let (status, detail) = if let Some((_, issue)) = &prerequisites {
+        ("unknown", issue.as_ref())
     } else if let Some(reason) = unavailable(pack, probe) {
         ("unknown", reason)
     } else {
-        authorize.await?;
-        match timeout(
-            Duration::from_secs(25),
-            machine.test_setup(&app.cfg.state, pack, year, &probe["runner_version"]),
-        )
-        .await
-        {
-            Ok(Ok(Some(proof))) => {
+        let outcome = super::boxes::exclusion::acquire(app, work, || async {
+            authorize().await?;
+            let result = timeout(Duration::from_secs(25),
+                machine.test_setup(&app.cfg.state, pack, year, &probe["runner_version"])).await;
+            match result {
+                Ok(Err(error)) if error.is::<dev::MachineBusy>() => Err(error),
+                result => Ok(result),
+            }
+        }).await?;
+        match outcome {
+            Ok(Ok((Some(proof), _))) => {
                 observed = proof;
                 ("passed", pack.test)
             }
             // The browser test reads Chrome's libraries: a failure names them.
-            Ok(Ok(None)) if pack.id == "browser" => (
-                "failed",
-                crate::components::browser::failed(&machine.platform),
-            ),
-            Ok(Ok(None)) => ("failed", pack.setup),
+            Ok(Ok((None, log))) => {
+                output = log;
+                let detail = if pack.id == "browser" {
+                    crate::components::browser::failed(&machine.platform)
+                } else {
+                    pack.setup
+                };
+                ("failed", detail)
+            }
             Ok(Err(_)) => (
                 "unknown",
                 "No matching setup result. Check the sandbox or paired runner and try again.",
             ),
             Err(_) => (
                 "unknown",
-                "The test timed out. Check the dev machine and try again.",
+                "The test timed out. Check the dev box and try again.",
             ),
         }
     };
     let receipt = json!({"status":status,"detail":detail,"version":pack.version,"machine_revision":machine.revision,
             "runner_version":probe["runner_version"],"observed":observed});
-    Ok(receipt)
+    Ok((receipt, output))
 }
 
 pub(crate) async fn save_test(
@@ -495,11 +510,14 @@ pub(super) async fn test(
     Path((pid, id)): Path<(Uuid, Uuid)>,
     Json(request): Json<Request>,
 ) -> Api {
-    let _permit = PROBES
-        .try_acquire()
-        .map_err(|_| conflict("Two machine checks are running. Try again shortly."))?;
-    let _harness = app.harness.try_read().map_err(|_| conflict(BUSY))?;
-    let test = Test::reserve(&app, &login, pid, id, request).await?;
+    use super::boxes::exclusion;
+    let test = exclusion::brief(|| async {
+        match Test::reserve(&app, &login, pid, id, &request).await {
+            Ok(None) => Err(dev::MachineBusy(BUSY).into()),
+            Ok(Some(test)) => Ok(Ok(test)),
+            Err(error) => Ok(Err(error)),
+        }
+    }).await.map_err(|e| conflict(&e.to_string()))??;
     let result = tokio::select! {
         result = test.run(&app) => result,
         stopped = test.monitor(&app) => stopped,

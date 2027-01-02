@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert'
 import { launch } from './page.mjs'
 const [port, payload] = process.argv.slice(2)
-const { project, run, name, theme } = JSON.parse(payload)
+const { project, run, name, theme, resume } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const browser = await launch()
 const page = await browser.newPage({ viewport: { width: 1180, height: 860 } })
@@ -21,10 +21,12 @@ const expected = {
   checks_failed: [/^Checks failed · waiting for green$/, 'waiting', 'Merge when ready'],
   approval: [/^Needs your approval on GitHub$/, 'you', 'Approve on GitHub'],
   blocked: [/^Blocked on GitHub · approve it or check its rules$/, 'you', 'Approve on GitHub'],
+  github: [/^Waiting for GitHub · Could not read the head commit: GitHub refused this sign-in$/, 'waiting', 'Merge when ready'],
   rule: [/^Blocked by a repository rule · Commits must have verified signatures\.$/, 'waiting', 'Merge when ready'],
   behind: [/^Behind the base branch · waiting for a sync$/, 'waiting', 'Merge when ready'],
   conflicted: [/^Conflicts with the base branch · waiting for a fix$/, 'waiting', 'Merge when ready'],
   head_moved: [/^Head changed since approval · not merging$/, 'warning', 'Head changed'],
+  paused: [/^Paused · not merging$/, 'waiting', 'Paused'],
   merged: [/^Merged [0-9a-f]{7}$/, 'done', null],
 }[name]
 async function shot(target, file) {
@@ -49,7 +51,7 @@ try {
   const line = dialog.locator('.merge')
   await line.waitFor()
   const facts = (await line.locator('p.facts').innerText()).replace(/\s+/g, ' ').trim()
-  assert.match(facts, /^PR #\d+ · (?:(?:Draft|Ready for review) · )?sf\/\S+ · Dev check · (?:CI|No CI) · REV round \d+ · Merge: by you$/, facts)
+  assert.match(facts, /^PR #\d+ · (?:(?:Draft|Ready for review) · )?sf\/\S+ · Saved check · (?:CI|No CI) · REV round \d+ · Merge: by you$/, facts)
   const words = line.getByText(expected[0])
   await words.first().waitFor()
   // A sign carries its own glyph text: match the words without anchors.
@@ -67,7 +69,15 @@ try {
   const overflow = await page.locator('dialog, .merge')
     .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
   assert.deepEqual(overflow, [])
-  await shot(dialog, 'merge-' + name.replace('_', '-') + '-' + theme.toLowerCase())
+  if (!resume) await shot(dialog, 'merge-' + name.replace('_', '-') + '-' + theme.toLowerCase())
+  if (resume) {
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('button', { name: 'Resume work', exact: true }).waitFor()
+    await page.goto(origin + '/?project=' + project + '&tab=sprints')
+    const control = page.locator('[data-work="' + run + '"]').getByRole('button', { name: 'Resume work', exact: true })
+    await control.click()
+    await control.waitFor({ state: 'hidden' })
+  }
   if (name === 'approval') {
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })

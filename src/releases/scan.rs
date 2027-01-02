@@ -41,11 +41,40 @@ pub(crate) async fn unpacked(
     let all = places(files, scratch);
     let checker = Arc::new(checker);
     let found = tokio::task::spawn_blocking(move || {
-        let mut found = Vec::new();
-        for (path, place) in all {
-            read(&checker, &path, &place, &mut found)?;
-        }
-        Ok::<_, std::io::Error>(found)
+        // Large release assets can be checked independently. Restore file
+        // order before recording findings.
+        let workers = all.len().min(4);
+        std::thread::scope(|scope| {
+            let all = &all;
+            let checker = &checker;
+            let jobs: Vec<_> = (0..workers)
+                .map(|start| {
+                    scope.spawn(move || {
+                        let mut files = Vec::new();
+                        for n in (start..all.len()).step_by(workers) {
+                            let (path, place) = &all[n];
+                            let mut found = Vec::new();
+                            read(checker, path, place, &mut found)?;
+                            if !found.is_empty() {
+                                files.push((n, found));
+                            }
+                        }
+                        Ok::<_, std::io::Error>(files)
+                    })
+                })
+                .collect();
+            let mut found = Vec::new();
+            for job in jobs {
+                found.extend(job.join().expect("release file checks")?);
+            }
+            found.sort_unstable_by_key(|(n, _)| *n);
+            Ok::<_, std::io::Error>(
+                found
+                    .into_iter()
+                    .flat_map(|(_, found)| found)
+                    .collect::<Vec<_>>(),
+            )
+        })
     })
     .await??;
     // What the project's own files say in public is not private.

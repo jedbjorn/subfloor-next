@@ -36,7 +36,7 @@ On a Linux host with the repository or prebuilt archive ready, run `scripts/subf
 The default address is `http://127.0.0.1:39170/`. Set `SUBFLOOR_URL` when launching a standalone client to choose a different loopback port or trusted HTTPS server. On the server's own address the client signs in with the owner token from `SF_STATE` (or the default state folder) and sends it nowhere else. Use the root origin without credentials, paths, query strings or fragments. Plain HTTP is restricted to loopback. Quit an existing client before using a new environment value.
 
 ```sh
-SUBFLOOR_URL=https://subfloor.example.ts.net/ subfloor-desktop
+SUBFLOOR_URL=https://subfloor.example.ts.net/ scripts/subfloor desktop
 ```
 
 Closing the window hides it. Launching again or selecting **Show Subfloor** in the tray restores it. **Quit Subfloor** exits the client and leaves the daemon and active runs executing on the host. Linux needs a session D-Bus for single-instance behavior and an AppIndicator-compatible panel to display the tray menu. If tray creation fails, closing the window exits the client.
@@ -77,7 +77,7 @@ The browser version also offers a server chooser from the header, with **Open** 
 - Status requests use a four-second timeout, ignore proxy settings, follow no redirects and accept at most 4 KiB. They use the system trust roots.
 - The webview has no native command permissions. The main window stays on the chosen daemon origin or the bundled connection page. New-window HTTP and HTTPS links without credentials open in the system browser, except for requests to open the server chooser.
 
-The Linux package includes the host, CLI and tray app. A project can use a separate dev machine. See [dev runner setup](https://jedbjorn.github.io/subfloor-next/help/tailscale.html#4-pair-the-dev-runner) for those requirements.
+The Linux package includes the host, CLI and tray app. A project can use a separate dev box. See [dev runner setup](https://jedbjorn.github.io/subfloor-next/help/tailscale.html#4-pair-the-dev-runner) for those requirements.
 
 ## Build and package
 

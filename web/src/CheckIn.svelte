@@ -14,6 +14,7 @@
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
+  import Cancel from './Cancel.svelte'
   import OpenPulls from './OpenPulls.svelte'
   import { Button, Card, Checkbox, RoleCode, Status } from './lib/ui'
   import { cardLine, launchKinds } from './launchOptions'
@@ -36,6 +37,7 @@
   import { refusalLine } from './refusal'
   import { mergeWords } from './merge'
   import MergeAction from './MergeAction.svelte'
+  import ReleaseActions from './ReleaseActions.svelte'
   import { roleName as askerName } from './questions'
   import { opsQuestions, projectQuestions, unsentAmong } from './questions.svelte'
   import { ops } from './ops.svelte'
@@ -58,7 +60,8 @@
   let items = $state.raw<CheckIn>()
   let showHistory = $state(false)
   let openExposures = $derived((items?.exposures ?? []).filter(f => f.status === 'open'))
-  let history = $derived(handledHistory(items?.exposures ?? []))
+  let history = $state.raw<Exposure[]>()
+  let historyError = $state('')
   let checkRequest: AbortController | undefined
   let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
@@ -75,9 +78,32 @@
     return { ...list, recent, totals: { ...list.totals, recent: list.totals.recent - list.recent.length + recent.length } }
   }
 
-  // Assistant text streams without causing another check-in request.
   $effect(() => {
-    ws.anywhere()
+    ws.anywhere('research')
+    if (ws.stale) { running = []; return }
+    const controller = new AbortController()
+    api<{ runs: ResearchRun[] }>('/research?active=true', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) running = result.runs
+    }).catch(() => {})
+    return () => controller.abort()
+  })
+
+  $effect(() => {
+    ws.anywhere('attention')
+    if (!showHistory || ws.stale) { history = undefined; return }
+    historyError = ''
+    const controller = new AbortController()
+    api<{ findings: Exposure[] }>('/exposure?history=true', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) history = handledHistory(result.findings)
+    }).catch(e => { if (!controller.signal.aborted) historyError = message(e) })
+    return () => controller.abort()
+  })
+
+  // Assistant text streams without causing another check-in request.
+  let expired = $state(0)
+  $effect(() => {
+    ws.anywhere('work', 'queue', 'github', 'settings', 'releases', 'server', 'attention')
+    void expired
     if (ws.stale) {
       items = undefined
       failure = ''
@@ -85,19 +111,20 @@
     }
     const controller = checkRequest = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-    api<{ runs: ResearchRun[] }>('/research?active=true', undefined, signal).then(result => {
-      if (!controller.signal.aborted) running = result.runs
-    }).catch(() => {})
-    api<CheckIn>('/check-in', undefined, signal).then(result => {
+    let timer: ReturnType<typeof setTimeout>
+    api<CheckIn & { refresh_in?: number }>('/check-in', undefined, signal).then(result => {
       if (controller.signal.aborted) return
       items = undismissed(result)
       error = ''
+      if (result.refresh_in != null) {
+        timer = setTimeout(() => expired++, Math.max(100, result.refresh_in))
+      }
     }).catch(e => {
       if (controller.signal.aborted) return
       items = undefined
       error = message(e)
     })
-    return () => controller.abort()
+    return () => { controller.abort(); clearTimeout(timer) }
   })
 
   function choices(stop: StandstillItem) {
@@ -113,6 +140,7 @@
     // A check-in read started before the action must not restore the old list.
     checkRequest?.abort()
     items = { ...items, exposures: [finding, ...(items.exposures ?? []).filter(f => f.id !== finding.id)] }
+    if (history) history = handledHistory([finding, ...history.filter(f => f.id !== finding.id)])
   }
 
   // Its feature, where the files and Move all are.
@@ -223,11 +251,15 @@
     <section aria-label="Secret warning history">
       <h3>Secret warning history</h3>
       <ExposureExceptions/>
+      {#if historyError}<p class="alert" role="alert">{historyError}</p>
+      {:else if !history}<p class="small dim" role="status">Reading history…</p>
+      {:else}
       {#each history as finding (finding.id)}
         <ExposureCard {finding} onchange={updateExposure}/>
       {:else}
         <p class="dim small">No handled warnings.</p>
       {/each}
+      {/if}
     </section>
   {/if}
   {#if vault?.level === 'red'}
@@ -289,6 +321,33 @@
         {#each items.standstills ?? [] as stop (stop.id)}
           <Card as="article" class="item question">
             <Standstill {...stop} report={text => failure = text} actions={choices(stop)}/>
+          </Card>
+        {/each}
+        {#each items.releases ?? [] as release (release.id)}
+          <Card as="article" class="item question">
+            <h4>Release {release.version}</h4>
+            <p>{release.line}</p>
+            <ReleaseActions release={{ ...release, can: { ...release.can, clean_up: !release.can.continue && release.can.clean_up } }}/>
+          </Card>
+        {/each}
+        {#if items.server_update}
+          <Card as="article" class="item question">
+            <h4>Server update</h4>
+            <p>Waiting for running work to finish.</p>
+            <button class="link" onclick={async () => {
+              try { await api('/server-update', { action: 'cancel' }); await ws.refresh() }
+              catch (error) { failure = message(error) }
+            }}>Cancel update</button>
+          </Card>
+        {/if}
+        {#each items.cli_updates ?? [] as update (update.provider)}
+          <Card as="article" class="item question">
+            <h4>{update.provider === 'claude' ? 'Claude Code' : 'Codex'} update</h4>
+            <p>Waiting for running work to finish.</p>
+            <button class="link" onclick={async () => {
+              try { await api('/harness-updates', { ...update, action: 'cancel' }); await ws.refresh() }
+              catch (error) { failure = message(error) }
+            }}>Cancel update</button>
           </Card>
         {/each}
         {#each items.asked ?? [] as wait (wait.ids[0])}
@@ -398,7 +457,7 @@
           </Card>
         {/each}
       {/if}
-      {#each rows as item (item.id)}
+      {#each rows as item (item.waiting_check ?? item.id)}
         {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
         <Card as="article" class={['item', { question: !!item.question }]}>
           <div class="row wrap meta small dim">
@@ -457,6 +516,7 @@
               <button class="link open" onclick={() => { if (group.key === 'recent') void dismiss(item); visit(item, review) }}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>
+              {#if item.machine_wait}<Cancel run={item} check={item.waiting_check}/>{/if}
             {/if}
           </div>
         </Card>

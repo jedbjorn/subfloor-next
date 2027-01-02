@@ -146,7 +146,8 @@ impl Work {
             }
         }
         tx.commit().await?;
-        self.app.changed_in(What::project(self.row.project_id));
+        self.app
+            .changed_in(What::project(self.row.project_id).on(crate::changes::About::Releases));
         Ok(lines)
     }
 

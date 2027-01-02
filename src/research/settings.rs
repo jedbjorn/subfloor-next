@@ -177,7 +177,6 @@ impl Status {
     }
 }
 
-#[allow(dead_code)] // Read by the research run slices.
 /// The chosen backend. Errors are returned, never replaced by Native: a run
 /// must not switch on native web tools when the owner chose a client.
 pub(crate) async fn current(db: &PgPool) -> sqlx::Result<Backend> {
@@ -262,7 +261,10 @@ async fn write(
     .bind(backend.id())
     .execute(&app.db)
     .await?;
-    app.private_changed(&login);
+    app.private_changed_in(
+        &login,
+        crate::changes::What::about(crate::changes::About::Research),
+    );
     Ok(Json(status(&app.db, &login).await?.json()))
 }
 

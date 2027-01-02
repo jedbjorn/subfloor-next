@@ -16,7 +16,7 @@ def install(h):
     script = h.state.parent / "packs-ssh"
     h.env["SF_DEV_SSH"] = str(script)
     script.write_text("""#!/usr/bin/python3
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 fixture = %r
 if sys.argv[1] == "-G":
@@ -32,6 +32,9 @@ if not windows and not fault:
     os.execv(fixture, [fixture] + sys.argv[1:])
 request = json.loads(sys.stdin.buffer.readline())
 op = request["operation"]
+if op == "status" and fault == "busy-example":
+    sys.stdout.buffer.write(subprocess.check_output([fixture, *sys.argv[1:]], input=json.dumps(request).encode() + b"\\n"))
+    sys.exit(0)
 if op == "status" and fault == "miss":
     sys.exit(1)
 tools = ["windows","revit"] if windows else ["linux","postgres","pm2"]
@@ -47,10 +50,18 @@ elif fault == "version":
     result["pack_versions"]["postgres"] = 2
 elif fault == "changed":
     result["runner_version"] = "9.0.0"
+elif windows and fault == "runtime-example":
+    result["dotnet_sdk"] = False
+    result["tools"] = ["windows"]
+elif windows and fault == "sdk-example":
+    result["dotnet_sdk"] = True
 if op == "test":
     assert set(request) == {"protocol","operation","machine","run","pack","version","revit_year"}
     assert sys.stdin.buffer.read() == b""
     (state / "last-setup").write_text(json.dumps(request))
+    if fault == "busy-example":
+        print(json.dumps({**result, "ready": False, "busy": True}))
+        sys.exit(0)
     if fault == "wait":
         for i in range(120):
             if not defect.exists(): break
@@ -237,6 +248,18 @@ def exercise(h, project, fresh):
     repaired = test(vm, "postgres")
     assert repaired["checked_at"] != passed["checked_at"] and repaired["status"] == "passed"
     assert readiness(vm, "postgres", "passed") == repaired
+    last.unlink(missing_ok=True)
+    fault.write_text("busy-example")
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(test, vm, "postgres")
+        try:
+            until(last.exists)
+            assert not future.done()
+            assert readiness(vm, "postgres", "passed") == repaired
+        finally:
+            fault.unlink()
+        assert future.result(timeout=30)["status"] == "passed"
+    last.unlink()
     sql(f"UPDATE pack_tests SET checked_at=now()-interval '6 minutes' WHERE machine_id='{vm}'")
     call(check, {})
     readiness(vm, "postgres", "stale")
@@ -272,7 +295,7 @@ def exercise(h, project, fresh):
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(test, vm, "postgres", remote=h.USER, status=409)
         until(last.exists)
-        test(vm, "postgres", other, status=409)
+        assert not future.done()
         call(url + "/runs", {"kind": "build", "prompt": "Must wait"}, status=409)
         call(url + "/members", {"login": h.USER, "role": "user"})
         fault.unlink()
@@ -308,6 +331,11 @@ def exercise(h, project, fresh):
             "--revit-year", year, "--activate", "--verify", "echo check")
     assert testbox.designate(h, "win-dev") == win
     assert test(win, "revit")["status"] == "passed"
+    fault.write_text("runtime-example")
+    assert "No .NET SDK" in test(win, "revit")["detail"]
+    fault.write_text("sdk-example")
+    assert test(win, "revit")["status"] == "passed"
+    fault.unlink()
     assert json.loads(last.read_text())["revit_year"] == "2024"
     assert env(win, other)["readiness"]["revit"]["test"] is None
     assert test(win, "revit", other)["status"] == "passed"
@@ -321,6 +349,10 @@ def exercise(h, project, fresh):
     call(endpoint + "/" + win + "/check", {})
     assert env(win)["readiness"]["revit"]["state"] == "missing"
     assert test(win, "revit")["status"] == "unknown"
+    assert "Install the selected Revit year" in test(win, "revit")["detail"]
+    fault.write_text("sdk-example")
+    assert "Found: 2024, 2025." in test(win, "revit")["detail"]
+    fault.unlink()
     assert json.loads(last.read_text())["revit_year"] == "2025"
     call(endpoint, {**body,"revision":3,"revit_year":"2024"})
     sql(f"""UPDATE project_environments SET pack_versions='{{"revit":0,"windows":2}}'
@@ -346,8 +378,14 @@ def exercise(h, project, fresh):
     fault.write_text("wait")
     acceptance.start(h, run)
     until(verify.exists)
-    test(win, "revit", status=409)
-    fault.unlink()
+    last.unlink(missing_ok=True)
+    with ThreadPoolExecutor(1) as pool:
+        setup = pool.submit(test, win, "revit")
+        try:
+            assert not setup.done() and not last.exists()
+        finally:
+            fault.unlink()
+        assert setup.result(timeout=30)["status"] == "passed"
     current = acceptance.wait(h, run)
     assert current["current"] and current["target"]["revit_year"] == verify.read_text() == "2024"
     assert current["target"]["pack_versions"] == {"revit":1,"windows":2}
@@ -367,8 +405,13 @@ def exercise(h, project, fresh):
         fault.write_text("wait")
         started = call(url + "/runs", {"kind":"build", "prompt":"Correct addition"})
         until(verify.exists)
-        test(win, "revit", status=409)
-        fault.unlink()
+        with ThreadPoolExecutor(1) as pool:
+            setup = pool.submit(test, win, "revit")
+            try:
+                assert not setup.done()
+            finally:
+                fault.unlink()
+            assert setup.result(timeout=30)["status"] == "passed"
         build = h.wait_for(started, "verified", pid)
         assert build["revit_year"] == verify.read_text() == year
         assert build["pack_versions"] == {"revit":1,"windows":2}

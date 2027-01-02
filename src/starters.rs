@@ -268,7 +268,7 @@ impl Starter {
         if self.key == "mini-sprint" && !check.trim().is_empty() {
             let shown = crate::labels::single_line(check);
             let shown: String = shown.chars().take(400).collect();
-            out += &format!("The dev check: {shown}\n");
+            out += &format!("The saved check: {shown}\n");
         }
         if again {
             let grant = records::Grant::new(app, login, project, run, self.role, feature);

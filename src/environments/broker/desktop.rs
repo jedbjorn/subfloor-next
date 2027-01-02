@@ -6,15 +6,12 @@
 //!
 //! A desktop has one mouse and one keyboard, so one run holds it at a time:
 //! from its first call until its turn ends or it leaves the desktop alone.
-use super::{
-    Grant, State, UNAVAILABLE, Usable, WATCH, WindowsReservation, connect, finish, listing, no,
-    windows_reservation, yes,
-};
+use super::{Grant, State, UNAVAILABLE, Usable, WATCH, connect, finish, listing, no, yes};
 use crate::{
-    environments::boxes::{exclusion, lease},
+    environments::boxes::exclusion,
     relay::{self, Relay},
     research::tool::Reply,
-    runner::dev::{Target, withdrawn},
+    runner::dev::{Machine, Target, withdrawn},
     vault::detect,
 };
 use serde::Deserialize;
@@ -24,7 +21,6 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub(crate) const DESKTOP: &str = "windows_desktop";
@@ -62,11 +58,11 @@ impl Drop for Hold {
 /// An open connection to one desktop. Dropping it closes it.
 pub(super) struct Session {
     relay: Relay,
+    device: Machine,
     /// The owner's connection it runs over, unless set up by hand.
     granted: Option<Target>,
     used: Instant,
     _hold: Hold,
-    _check: Option<exclusion::Check>,
 }
 
 #[derive(Deserialize)]
@@ -86,7 +82,7 @@ fn windows(all: Vec<Usable>) -> Vec<Usable> {
         .collect()
 }
 
-pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) -> Reply {
+pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, alive: tokio::sync::watch::Receiver<()>, args: Value) -> Reply {
     let Ok(args) = serde_json::from_value::<Args>(args) else {
         return no(FIELDS);
     };
@@ -103,13 +99,23 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         Some(at) => at,
         // The only one there is needs no name.
         None if name.is_empty() && all.len() == 1 => 0,
-        None if all.is_empty() => return no("This project has no Windows machine now."),
-        None => return no(format!("Name a Windows machine. {}", listing(&all))),
+        None if all.is_empty() => return no("No Windows machine is available here now."),
+        None => return no(format!("Name a Windows machine. {}", listing(grant, &all))),
     };
-    let target = all.swap_remove(at);
+    let target = match grant.checkout(all.swap_remove(at), state, alive).await {
+        Ok(super::Checkout::Ready(target)) => target,
+        Ok(super::Checkout::Waiting(reply)) => return yes(crate::vault::scrub::scrub_owned(reply.to_string())),
+        Err(why) => return no(why),
+    };
     let (name, machine) = (target.name.clone(), target.machine.id);
+    let _using = if target.test_box {
+        Some(crate::environments::boxes::lease::using(machine).await)
+    } else {
+        None
+    };
     let tool = args.tool.unwrap_or_default();
     let fields = Value::Object(args.args.unwrap_or_default());
+
     // What changes something there is on record, like a command.
     let record = if matches!(tool.as_str(), "" | "observe" | "wait") {
         None
@@ -127,50 +133,31 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     let home = &grant.app.cfg.state;
-    let pool = match windows_reservation(grant, state, &target).await {
-        Ok(pool) => pool,
-        Err(why) => {
-            close("refused").await;
-            return no(why);
-        }
-    };
-    // Calls can share their turn's reservation. Desktop input is still serial.
-    let _desktop = match pool.as_ref().and_then(|pool| pool.get()) {
-        Some(reservation) => Some(reservation.desktop.lock().await),
-        None => None,
-    };
-    let using_loan = target.uses_loan();
-    let _using = if using_loan {
-        Some(lease::using(machine).await)
-    } else {
-        None
-    };
     // Out of the turn's state while in use: a dropped call closes it.
     let open = state.lock().unwrap().desktops.remove(&machine);
     // One that may not go on closes here, before another is opened.
     let open = open.filter(|session| {
-        !target.test_box
-            && !target.paused
-            && !target.setup
-            && session.granted.as_ref().is_none_or(|t| t.granted(home))
+        !target.paused && !target.setup && session.granted.as_ref().is_none_or(|t| t.granted(home))
     });
-    // Reusing a paired desktop skips connect(). Do not let an open
-    // session outlive a tag change or an inventory transition.
-    if open.is_some()
-        && (target.machine.preflight(home).await.is_err() || !grant.still(&target).await)
-    {
-        close("refused").await;
-        return no(UNAVAILABLE);
-    }
-    let mut session = match open {
-        Some(session) => session,
-        None => match start(grant, &target, pool.as_deref()).await {
-            Ok(session) => session,
-            Err(why) => {
-                close("refused").await;
-                return no(why);
+    // Keep the keyboard and mouse for the turn, but allow checks and
+    // commands between desktop calls.
+    let ready = async {
+        if let Some(session) = open {
+            let held = super::reserve_for_work(grant, &target, session.device.id, false).await?;
+            if session.device.preflight(home).await.is_err() || !grant.still(&target).await {
+                return Err(UNAVAILABLE.into());
             }
-        },
+            Ok((session, Some(held)))
+        } else {
+            start(grant, &target).await
+        }
+    };
+    let (mut session, _check) = match ready.await {
+        Ok(open) => open,
+        Err(why) => {
+            close("refused").await;
+            return no(detect::box_output(&why));
+        }
     };
     let granted = session.granted.clone();
     let work = async {
@@ -196,9 +183,6 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
                 () = withdrawn(granted.as_ref(), home) => {}
             }
         } => {
-            if using_loan {
-                grant.caller().unseen(machine).await;
-            }
             close("stopped").await;
             return no(format!("Stopped: this run may no longer use {name}."));
         }
@@ -206,12 +190,9 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
     let value = match answer {
         Ok(Ok(value)) => value,
         failed => {
-            if using_loan {
-                grant.caller().unseen(machine).await;
-            }
             close("lost").await;
             let why = match failed {
-                Ok(Err(e)) => format!("{e}."),
+                Ok(Err(e)) => format!("{}.", detect::box_output(&e.to_string())),
                 _ => "It took too long.".into(),
             };
             return no(format!(
@@ -220,50 +201,98 @@ pub(super) async fn call(grant: &Grant, state: &Arc<Mutex<State>>, args: Value) 
         }
     };
     close("exited").await;
-    if !target.test_box {
-        keep(state, machine, session);
-    }
+    keep(state, machine, session);
     if tool.is_empty() {
-        return yes(relay::manual(&value));
+        return yes(detect::box_output(&relay::manual(&value)));
     }
-    relay::result(&value, |text| {
+    let mut reply = relay::result(&value, |text| {
         detect::seen(
             detect::At::new("machine output", detect::Direction::Command)
                 .scope(grant.scope())
                 .detail(name.clone()),
             text,
         );
-    })
+    });
+    reply.text = detect::box_output(&reply.text);
+    reply
 }
 
 /// Hold the desktop and connect. Err is the agent's answer.
 async fn start(
     grant: &Grant,
     target: &Usable,
-    pool: Option<&OnceCell<WindowsReservation>>,
-) -> Result<Session, String> {
+) -> Result<(Session, Option<exclusion::Check>), String> {
     let name = &target.name;
-    let Some(hold) = Hold::take(target.machine.id, grant.run) else {
-        return Err(format!(
-            "Another run is using the desktop of {name}. Do something else first, then try again."
-        ));
-    };
-    let granted = (!target.uses_loan())
-        .then(|| target.machine.granted(&grant.app.cfg.state))
-        .flatten();
-    let (mut cmd, _, _check) = connect(grant, target, String::new(), pool).await?;
+    let hold = exclusion::brief(|| async {
+        grant.reservable(target).await?;
+        Hold::take(target.machine.id, grant.run)
+            .ok_or_else(|| crate::runner::dev::MachineBusy("Another run is using this desktop.").into())
+    }).await.map_err(|e| e.to_string())?;
+    let (mut cmd, _, check, device) = connect(grant, target, String::new()).await?;
+    let granted = device.granted(&grant.app.cfg.state);
     cmd.arg(ATTACH);
     match tokio::time::timeout(START, Relay::open(&mut cmd)).await {
-        Ok(Ok(relay)) => Ok(Session {
-            relay,
-            granted,
-            used: Instant::now(),
-            _hold: hold,
-            _check,
-        }),
+        Ok(Ok(relay)) => Ok((
+            Session {
+                relay,
+                device,
+                granted,
+                used: Instant::now(),
+                _hold: hold,
+            },
+            check,
+        )),
         Ok(Err(e)) => Err(format!("Desktop control on {name} did not start. {e}")),
         Err(_) => Err(format!("Desktop control on {name} did not start in time.")),
     }
+}
+
+/// Check our own disposable window through the same relay as the agent.
+pub(crate) async fn prove_pool_desktop(app: &crate::App, machine: &Machine, version: &str) -> sqlx::Result<()> {
+    let candidate = sqlx::query_scalar::<_, Uuid>(
+        "SELECT b.machine_id FROM test_boxes b JOIN box_pool p USING(machine_id)
+         WHERE b.live AND b.platform='windows' AND NOT p.paused
+           AND (b.machine_id=$1 OR EXISTS(SELECT FROM box_aliases a WHERE a.machine_id=$1 AND a.box_id=b.machine_id))
+           AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
+           AND NOT EXISTS(SELECT FROM box_desktop_proofs d WHERE d.machine_id=b.machine_id AND d.version=$2
+              AND (d.ready OR d.checked_at>now()-interval '10 minutes'))",
+    ).bind(machine.id).bind(version).fetch_optional(&app.db).await?;
+    let Some(box_id) = candidate else { return Ok(()); };
+    let Some(_hold) = Hold::take(box_id, Uuid::nil()) else { return Ok(()); };
+    const SOURCE: &str = include_str!("desktop-proof.py");
+    let path = &app.cfg.state;
+    let Ok(reservation) = machine.checking(&app.db).await else { return Ok(()); };
+    let connection = machine.connect(path).await;
+    // The desktop owns only its own session after the connection check.
+    // Scripts can proceed even when this relay is slow or unavailable.
+    drop(reservation);
+    let granted = machine.granted(path);
+    let proof = async {
+        let mut cmd = connection?;
+        cmd.arg(ATTACH);
+        let mut relay = Relay::open(&mut cmd).await?;
+        let click = relay.ask("tools/call", json!({
+            "name":"execute_script","arguments":{"source":SOURCE}
+        })).await?;
+        let click = relay::result(&click, |_| {});
+        if !click.ok || !click.text.contains("desktop click confirmed") {
+            return Ok::<_, anyhow::Error>(false);
+        }
+        let picture = relay.ask("tools/call", json!({
+            "name":"observe","arguments":{"window":"Subfloor desktop check passed"}
+        })).await?;
+        let picture = relay::result(&picture, |_| {});
+        Ok(picture.ok && !picture.images.is_empty())
+    };
+    let ready = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(22), proof) => matches!(result, Ok(Ok(true))),
+        () = withdrawn(granted.as_ref(), path) => false,
+    };
+    sqlx::query(
+        "INSERT INTO box_desktop_proofs(machine_id,version,ready) VALUES($1,$2,$3)
+         ON CONFLICT(machine_id) DO UPDATE SET version=$2,ready=$3,checked_at=clock_timestamp()",
+    ).bind(box_id).bind(version).bind(ready).execute(&app.db).await?;
+    Ok(())
 }
 
 /// Keep an open session for the next call and close it once it is idle.
@@ -288,6 +317,11 @@ fn keep(state: &Arc<Mutex<State>>, machine: Uuid, mut session: Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_desktop_line_fits_cmd() {
+        crate::runner::remote::assert_windows_ssh_line("desktop attach and proof", ATTACH);
+    }
 
     #[test]
     fn one_run_holds_a_desktop() {

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import type { Run } from './api'
   export type Storage = { bytes: number; limit: number; kept_bytes: number; kept_limit: number }
   type Disk = Storage & {
     checked_at: string; database_bytes: number | null; state_available_bytes: number | null; test_file_bytes: number
@@ -7,7 +8,8 @@
     later_bytes: number; later_count: number
     worktrees: {
       count: number; measured: number; bytes: number; partial: boolean
-      largest: { conversation_id: string; title: string; bytes: number; partial: boolean }[]
+      largest: { conversation_id: string; title: string; bytes: number; partial: boolean;
+        work?: Pick<Run, 'kind' | 'work_ref'> }[]
     }
   }
 
@@ -55,7 +57,7 @@
     busy = true
     error = ''
     try {
-      const disk = await api<Disk>('/outputs/disk', { project_id: project },
+      const disk = await api<Disk>('/outputs/disk', { project_id: project, labels: true },
         AbortSignal.any([signal, AbortSignal.timeout(15000)]))
       if (signal.aborted) return
       report = disk
@@ -158,16 +160,15 @@
           {#if trees.largest.length}
             <h4 class="small dim">My largest worktrees</h4>
             {#each trees.largest as tree (tree.conversation_id)}
-              {const thread = $derived(ws.data?.conversations.find(t => t.id === tree.conversation_id))}
               <div class="row">
                 <a href={'?tab=chats&project=' + project + '&conversation=' + tree.conversation_id} onclick={e => {
                   if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
                   e.preventDefault()
                   ws.openThread(tree.conversation_id)
                 }}>
-                  {#if thread?.work_ref}{workLabel(thread)}{/if}
-                  {#if !thread?.work_ref?.title.startsWith(tree.title)}
-                    <span class={{ chat: !!thread?.work_ref }}>Chat · {tree.title || 'Untitled'}</span>
+                  {#if tree.work?.work_ref}{workLabel(tree.work)}{/if}
+                  {#if !tree.work?.work_ref?.title.startsWith(tree.title)}
+                    <span class={{ chat: !!tree.work?.work_ref }}>Chat · {tree.title || 'Untitled'}</span>
                   {/if}
                 </a>
                 {@render size(tree.bytes, tree.partial)}

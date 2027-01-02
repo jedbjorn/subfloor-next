@@ -84,6 +84,7 @@
   })
   /** The sessions opened: their details are only drawn then. */
   let open = $state<Record<string, boolean>>({})
+  let openDays = $state<Record<string, boolean>>({})
   const id = (s: Session) => [s.chat, s.shell, s.harness, s.started].join()
 
   function narrow(changed: 'project' | 'harness' | 'model') {
@@ -205,33 +206,37 @@
         {#if !sessions.length}<p class="dim">No sessions in the loaded window.</p>{/if}
         {#each byDay as [day, list] (day)}
           <Card class="day">
-            <h3>{day}</h3>
-            {#each list as s (id(s))}
-              <details class="session" ontoggle={e => open[id(s)] = e.currentTarget.open}>
-                <summary>
-                  <span class="time">{localTime(s.started)}–{localTime(s.ended)}</span>
-                  {#if !project}<Tag>{s.project_name}</Tag>{/if}
-                  <Tag tone={s.shell ? undefined : 'warn'}>{s.shell ?? 'unattributed'}</Tag>
-                  <Tag>{harnessName(s.harness)}</Tag>
-                  {#if s.models}<span class="model dim">{s.models}</span>{/if}
-                  <span class="name truncate">{s.title && s.title.length > 100 ? s.title.slice(0, 100) + '…' : s.title ?? ''}</span>
-                  <span class="count">{tokens(total(s) || null)}</span>
-                </summary>
-                {#if open[id(s)]}
-                  <div class="detail">
-                    {#if s.title && s.title.length > 100}<div class="small">{s.title}</div>{/if}
-                    <div class="stats">
-                      {#each stats(s) as [name, value]}<span class="stat">{name} <b>{value}</b></span>{/each}
-                    </div>
-                    <div class="stats">
-                      <span class="stat">project <b>{s.project_name}</b></span>
-                      {#if s.status !== 'ok'}<span class="stat">status <b>{s.status}</b></span>{/if}
-                    </div>
-                    {#if s.session}<code>{s.session}</code>{/if}
-                  </div>
-                {/if}
-              </details>
-            {/each}
+            <details class="session-day" open={openDays[day]} ontoggle={e => openDays[day] = e.currentTarget.open}>
+              <summary>{day}</summary>
+              {#if openDays[day]}
+                {#each list as s (id(s))}
+                  <details class="session" open={open[id(s)]} ontoggle={e => open[id(s)] = e.currentTarget.open}>
+                    <summary>
+                      <span class="time">{localTime(s.started)}–{localTime(s.ended)}</span>
+                      {#if !project}<Tag>{s.project_name}</Tag>{/if}
+                      <Tag tone={s.shell ? undefined : 'warn'}>{s.shell ?? 'unattributed'}</Tag>
+                      <Tag>{harnessName(s.harness)}</Tag>
+                      {#if s.models}<span class="model dim">{s.models}</span>{/if}
+                      <span class="name truncate">{s.title && s.title.length > 100 ? s.title.slice(0, 100) + '…' : s.title ?? ''}</span>
+                      <span class="count">{tokens(total(s) || null)}</span>
+                    </summary>
+                    {#if open[id(s)]}
+                      <div class="detail">
+                        {#if s.title && s.title.length > 100}<div class="small">{s.title}</div>{/if}
+                        <div class="stats">
+                          {#each stats(s) as [name, value]}<span class="stat">{name} <b>{value}</b></span>{/each}
+                        </div>
+                        <div class="stats">
+                          <span class="stat">project <b>{s.project_name}</b></span>
+                          {#if s.status !== 'ok'}<span class="stat">status <b>{s.status}</b></span>{/if}
+                        </div>
+                        {#if s.session}<code>{s.session}</code>{/if}
+                      </div>
+                    {/if}
+                  </details>
+                {/each}
+              {/if}
+            </details>
           </Card>
         {/each}
         {#if data.older}
@@ -272,10 +277,11 @@
   .number { flex: none; color: var(--blue-text); font-variant-numeric: tabular-nums }
   .days { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px }
   .days :global(.day) { padding: 12px 16px 6px }
-  .days h3 { margin: 0 0 4px }
   .session + .session { border-top: 1px solid var(--line) }
   summary { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; list-style: none; font-size: 13.5px }
-  summary::-webkit-details-marker { display: none }
+  .session-day > summary { display: list-item; list-style: revert; font-weight: 600 }
+  .session-day > summary::-webkit-details-marker { display: inline }
+  .session > summary::-webkit-details-marker { display: none }
   .time { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums }
   .model { white-space: nowrap; font-size: 12.5px }
   .name { flex: 1 }

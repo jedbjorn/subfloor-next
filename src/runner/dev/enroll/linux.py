@@ -1,4 +1,4 @@
-"""Fixed SSH command for Linux and tagged Macs. Keep this single-quote free."""
+"""Fixed SSH command for Linux and macOS. Keep this single-quote free."""
 import fcntl
 import hashlib
 import json
@@ -43,8 +43,7 @@ upgrade = action == "upgrade"
 digest = sys.argv[2]
 tagged_install = install and sys.argv[4:] == ["tagged"]
 tagged_run = action == "run" and sys.argv[3:] == ["tagged"]
-tagged_mac = sys.platform == "darwin" and (tagged_run or tagged_install)
-require((sys.platform == "linux" or tagged_mac) and os.geteuid() != 0)
+require((sys.platform in ("linux", "darwin")) and os.geteuid() != 0)
 require(shutil.which("git") and os.access("/bin/sh", os.X_OK), "tools")
 os.umask(0o077)
 home = Path.home()
@@ -64,10 +63,14 @@ if found:
     current = hashlib.sha256(binary.read_bytes()).hexdigest()
     require(upgrade or tagged_install or current == digest, "binary")
 
-python = ["/usr/bin/python3", "-IS", str(binary)]
+python = [sys.executable, "-IS", str(binary)]
+legacy = shutil.which("subfloor-dev-runner")
 if not install and not upgrade:
-    if tagged_run:
-        require(found and pair_info, "missing")
+    if not found and pair_info:
+        require(False, "binary")
+    if not found and legacy and not tagged_run:
+        os.execv(legacy, [legacy])
+    require(found, "missing")
     require(found and pair_info and pair_info.st_size <= 64)
     os.execv(python[0], python)
 
@@ -77,13 +80,27 @@ require(request == {"protocol": 1, "operation": action, "machine": machine})
 data = sys.stdin.buffer.read(131073)
 require(len(data) <= 131072 and hashlib.sha256(data).hexdigest() == digest)
 require(not pair_info or (pair_info.st_size <= 64 and pair.read_text().strip() == machine), "pair")
-if upgrade or (tagged_install and found and current != digest):
-    # Replace only a copy a Subfloor server installed and nobody changed
-    # since: its digest must be one the server pinned.
+# A locally rebuilt release is recognized through its paired runner status.
+def released():
+    try:
+        status = json.loads(subprocess.check_output(
+            python, input=(json.dumps(dict(protocol=1, operation="status", machine=machine, inventory=False)) + "\n").encode(),
+            stderr=subprocess.DEVNULL, timeout=25))
+        version = status.get("runner_version", "").split(".")
+        return (status.get("machine") == machine and status.get("protocol") == 1
+                and len(version) == 3 and all(part.isdigit() for part in version)
+                and (1, 0, 0) <= tuple(map(int, version)) <= tuple(map(int, "@RUNNER_VERSION@".split("."))))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+if found and (upgrade or (tagged_install and current != digest)):
+    # Replace a pinned copy or an older runner that answers for this pairing.
     pins = sys.argv[3].split(",")
     require(found and pair_info, "pair")
     if current != digest:
-        require(current in pins, "binary")
+        known = current in pins
+        require(known or released(), "binary")
         # A check may outlive its SSH client. Hold the same kernel lock as
         # the paired runner until this one-shot installer exits.
         slot = os.open(root / "runner.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -100,6 +117,12 @@ if upgrade or (tagged_install and found and current != digest):
             require(unchanged(pair, pair_info) and pair.read_text().strip() == machine, "pair")
             require(unchanged(binary, found)
                     and hashlib.sha256(binary.read_bytes()).hexdigest() == current, "binary")
+            if not known:
+                try:
+                    with binary.with_name("previous-" + current).open("xb") as backup:
+                        backup.write(binary.read_bytes())
+                except FileExistsError:
+                    pass
             os.replace(tmp.name, binary)
         except BaseException:
             os.unlink(tmp.name)
@@ -110,7 +133,7 @@ if upgrade or (tagged_install and found and current != digest):
     print(json.dumps(receipt))
     sys.exit(0)
 if not found:
-    require(not shutil.which("subfloor-dev-runner"), "manual")
+    require(not upgrade or pair_info, "pair")
     binary.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Publish a complete copy exclusively. An interrupted or concurrent
     # installation can never replace an existing file.
@@ -124,4 +147,5 @@ if not pair_info:
     subprocess.run(python + ["--pair", machine], stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, check=True, timeout=5)
 require(owned(pair) and pair.read_text().strip() == machine, "pair")
-print(json.dumps({"protocol": 1, "machine": machine, "paired": True}))
+print(json.dumps({"protocol": 1, "machine": machine, "replaced": True} if upgrade
+                 else {"protocol": 1, "machine": machine, "paired": True}))

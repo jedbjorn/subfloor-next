@@ -38,6 +38,7 @@ impl Session<'_> {
             kind,
             body,
             thread,
+            completes: None,
         };
         let sent = crate::messages::send(&mut tx, &sender, message)
             .await

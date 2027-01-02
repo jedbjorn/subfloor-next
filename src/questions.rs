@@ -53,7 +53,7 @@ const HOLD: Duration = Duration::from_secs(1200);
 /// no code decides, counts or limits. The skill `sf-question` has examples.
 macro_rules! rule {
     () => {
-        "Ask the person when both hold. One: the choice changes what the finished thing does in a way they would notice, moderately or a lot. Two: the request, the spec and the decisions leave it open, or contradict each other. Look first: what a record settles is not a question. Decide everything else yourself and list it. One question for one choice, with two to four choices that really differ and the one you recommend. Say in the question what you go on with until they answer. A fair number of questions is fine; a question nobody had to ask is not."
+        "Ask the person when both hold. One: the choice changes what the finished thing does in a way they would notice, moderately or a lot. Two: the request, the spec and the decisions leave it open, or contradict each other. Look first, in this order: the decisions in force for this feature, then those of other features in the project's records. What one of them settles is not a question. Whether to extend an existing service or UI part or to add a new one is a question too when you are still unsure after that, also in the middle of the work. Three things are settled with the person before they are built, unless a decision or the spec settles them: who approves what, who can see or change whose data, and the database schema (a new table, a key or relation, a changed meaning; not a plain column). Decide everything else yourself and list it. One question for one choice, with two to four choices that really differ and the one you recommend. Say in the question what you go on with until they answer. A fair number of questions is fine; a question nobody had to ask is not."
     };
 }
 
@@ -247,7 +247,7 @@ impl New {
                 .all(|o| safe(&o.label, 256) && safe(&o.description, 1024));
         if !fits {
             return Err(
-                "Shorten the question and its choices, and leave out anything that looks like a key or password. Write a made-up one as example0000."
+                "Shorten the question and its choices, and leave out anything that looks like a key or password. Write a made-up one as examplepassword1."
                     .into(),
             );
         }

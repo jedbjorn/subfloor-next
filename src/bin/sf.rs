@@ -187,7 +187,7 @@ enum Action {
     /// Research a question on the web and print the sourced report, or
     /// manage research runs, leads and the web setting
     Research(research::Command),
-    /// Read the dev checks on a run's merged commit, or stop one
+    /// Read the saved checks on a run's merged commit, or stop one
     Acceptance {
         run: Uuid,
         #[command(subcommand)]
@@ -1061,12 +1061,6 @@ async fn main() -> Result<()> {
             let response = request(client.get(format!("{base}/runs/{run}/bundle")))
                 .await
                 .context("Git export requires your own run with a final approved patch.")?;
-            if response
-                .content_length()
-                .is_none_or(|size| size > 16 * 1024 * 1024)
-            {
-                bail!("Missing or oversized Git bundle.");
-            }
             let bundle = response.bytes().await?;
             if !bundle.starts_with(b"# v2 git bundle\n")
                 && !bundle.starts_with(b"# v3 git bundle\n")

@@ -25,6 +25,15 @@ fn private() -> tempfile::TempDir {
 }
 
 #[test]
+fn windows_runner_lines_fit_cmd() {
+    use crate::runner::remote::assert_windows_ssh_line;
+    for action in ["run", "install", "upgrade"] {
+        assert_windows_ssh_line(action, &windows_runner_line(action));
+    }
+    assert_windows_ssh_line("manual paired runner", super::super::MANUAL_RUNNER);
+}
+
+#[test]
 fn tagged_setup_replaces_only_a_paired_known_copy() {
     for platform in ["linux", "darwin"] {
         let state = private();
@@ -32,6 +41,8 @@ fn tagged_setup_replaces_only_a_paired_known_copy() {
         let home = private();
         let root = home.path().join(".config/subfloor-next");
         let binary = root.join("bin/subfloor-dev-runner");
+        let legacy = home.path().join(".local/bin/subfloor-dev-runner");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         let pair = root.join("dev-machine");
         let id = Uuid::new_v4();
         let header = json!({"protocol":1,"operation":"install","machine":id});
@@ -52,7 +63,7 @@ fn tagged_setup_replaces_only_a_paired_known_copy() {
                 .args(["-c", &script])
                 .env_clear()
                 .env("HOME", home.path())
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", format!("{}:/usr/bin:/bin", legacy.parent().unwrap().display()))
                 .stdin(fs::File::open(&input).unwrap())
                 .output()
                 .unwrap();
@@ -67,10 +78,19 @@ fn tagged_setup_replaces_only_a_paired_known_copy() {
                 .contains("fe040f9ec9686467a1a298d206dd7424ec2ffd03eb8fd2f13940a062aeafd895")
         );
         if platform == "darwin" {
-            let untagged = format!("/usr/bin/python3 -IS -c '{LINUX}' install {}", digest());
-            assert_eq!(invoke(untagged)["blocked"], "account");
+            let approved = format!("/usr/bin/python3 -IS -c '{LINUX}' install {}", digest());
+            assert_eq!(
+                invoke(approved),
+                json!({"protocol":1,"machine":id,"paired":true})
+            );
+            assert_eq!(fs::read_to_string(&pair).unwrap().trim(), id.to_string());
         }
         assert_eq!(setup()["paired"], true);
+        write(&legacy, b"example hand-installed copy", 0o700);
+        fs::remove_file(&binary).unwrap();
+        assert_eq!(invoke(tagged_run())["blocked"], "binary");
+        assert_eq!(setup()["paired"], true);
+        assert_eq!(fs::read(&legacy).unwrap(), b"example hand-installed copy");
         let old = b"previous server bundle";
         write(&binary, old, 0o700);
         assert_eq!(setup()["blocked"], "binary");
@@ -157,8 +177,6 @@ fn config_uses_only_exact_private_literal_grants() {
             "HostName guest.example.ts.net",
             "HostName other.example.ts.net",
         ),
-        CONFIG.replace("linux", "macos"),
-        CONFIG.replace("linux", "windows"),
         CONFIG.replace("sfdev", "root"),
         CONFIG.replace("sfdev", "sfdev\n    User other"),
         CONFIG.replace("sfdev", "sfdev\n    ProxyCommand arbitrary"),
@@ -206,6 +224,20 @@ fn config_uses_only_exact_private_literal_grants() {
     fs::create_dir(&checkout).unwrap();
     assert!(read().is_err());
     fs::remove_dir(&checkout).unwrap();
+    for platform in ["macos", "windows"] {
+        write(&config, CONFIG.replace("linux", platform), 0o600);
+        let target = read().unwrap().remove(0);
+        assert!(target.install);
+        if platform == "windows" {
+            let device = machine(&target, Uuid::nil());
+            let command = target.ssh(state.path(), &device, false).unwrap();
+            let remote = command.as_std().get_args().last().unwrap().to_string_lossy();
+            assert!(remote.len() <= 8191 && !remote.contains(&digest()));
+            let request = b"{\"operation\":\"status\"}\n".to_vec();
+            assert_eq!(runner_input(Some(&target), request.clone()),
+                       [digest().as_bytes(), b"\n", request.as_slice()].concat());
+        }
+    }
     let other = CONFIG.replace("install ", "").replace("linux", "windows");
     write(&config, other, 0o600);
     let win = read().unwrap().remove(0);
@@ -332,7 +364,7 @@ async fn isolated_enrollment() {
         format!("{:x}", Sha256::digest(old)),
         0o600,
     );
-    let probe = m.inspect(state).await;
+    let probe = machine(&t, id).inspect(state).await;
     assert_eq!(probe["runner"], true, "{probe}");
     assert!(
         probe["detail"]
@@ -410,9 +442,12 @@ async fn isolated_enrollment() {
     fs::remove_file(&binary).unwrap();
 
     fs::create_dir(state.join("bin")).unwrap();
-    write(&state.join("bin/subfloor-dev-runner"), RUNNER, 0o700);
-    assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
-    assert!(!binary.exists());
+    let legacy = state.join("bin/subfloor-dev-runner");
+    write(&legacy, RUNNER, 0o700);
+    t.install(state, &m, async { Ok(()) }).await.unwrap();
+    assert_eq!(fs::read(&binary).unwrap(), RUNNER);
+    assert_eq!(fs::read(&legacy).unwrap(), RUNNER);
+    assert_eq!(fs::read_to_string(&pairing).unwrap(), format!("{id}\n"));
     write(&config, CONFIG.replace(" install", ""), 0o600);
     let manual = trusted_targets(state).unwrap().remove(0);
     let mut m = machine(&manual, id);
@@ -436,7 +471,7 @@ async fn isolated_enrollment() {
     t.bind(&mut m).unwrap();
     let gate = state.join("hold-transport");
     write(&gate, "", 0o600);
-    let call = m.call(state, Some(&t), json!({"operation":"check"}), Vec::new());
+    let call = m.call(state, Some(&t), json!({"operation":"check"}), &[]);
     let owner = async {
         while fs::read_to_string(&gate).unwrap() != "held" {
             tokio::time::sleep(Duration::from_millis(20)).await;

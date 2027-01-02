@@ -31,7 +31,8 @@ RUNNER = ("tests/integration.py", "tests/suites.py", "scripts/release/test-all",
 LIST = "tests/suites.txt"
 # The unit tests are built from these folders, and name what else they read.
 UNITS = {"host-unit": ["src"], "desktop-unit": ["desktop"], "web-unit": ["web"],
-         "runner-unit": ["scripts/release/test_run_side_by_side.py"]}
+         "runner-unit": ["scripts/release/test_run_side_by_side.py"],
+         "mac-bench-unit": ["tests/mac_bench.py", "scripts/mac-bench"]}
 MADE = {"node_modules", "target", "dist", "__pycache__"}
 # The help pages and `sc docs` are the documentation too.
 DOCS = re.compile(r"(?:\.\./|(?<![\w/]))docs/|\bhelp/")

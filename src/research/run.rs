@@ -321,7 +321,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             app: app.clone(),
             login: a.login.clone(),
             project: a.project_id,
-            lead: lead.clone(),
+            lead: lead.run(),
             question: a.question.clone(),
             found: Default::default(),
         };

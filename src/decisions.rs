@@ -59,6 +59,8 @@ pub fn routes() -> Router<App> {
         .route("/api/entries/{id}/again", post(again))
         .route("/api/entries/receipts/{id}/undo", post(undo))
         .route("/api/projects/{id}/entries/retired", get(retired))
+        .route("/api/projects/{id}/entries", get(summaries))
+        .route("/api/projects/{id}/entry-bodies", get(bodies))
 }
 
 /// One filing from a chat or from a step of reviewed work.
@@ -552,6 +554,33 @@ async fn retired(
         .fetch_one(&app.db)
         .await?;
     Ok(Json(store::retired(&app, &login, project).await?))
+}
+
+async fn summaries(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(project): Path<Uuid>,
+    Query(list): Query<store::EntryList>,
+) -> Api {
+    crate::api::access(&app, project, &login, false).await?;
+    Ok(Json(store::summaries(&app, &login, Some(project), &list).await?))
+}
+
+#[derive(Deserialize)]
+struct BodyIds {
+    ids: String,
+}
+
+async fn bodies(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(project): Path<Uuid>,
+    Query(body): Query<BodyIds>,
+) -> Api {
+    crate::api::access(&app, project, &login, false).await?;
+    let ids = body.ids.split(',').map(str::parse).collect::<Result<Vec<_>, _>>()
+        .map_err(|_| bad("Unknown entry."))?;
+    Ok(Json(store::bodies(&app, &login, project, &ids).await?))
 }
 
 #[derive(Deserialize)]
