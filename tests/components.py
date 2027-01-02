@@ -1,9 +1,8 @@
 """Only run via integration.py --components, with its disposable host and database.
 
-A loopback fake of GitHub's releases stands in for every download host, and a
-fake Windows dev account runs the real runner with only setup, PowerShell's
-signature check and dos-win-mcp's status replaced. Nothing is downloaded from
-the internet and no downloaded file is run.
+A loopback fake of GitHub's releases stands in for every download host. A fake
+Windows dev account runs the real runner and checkout cleanup. Nothing is
+downloaded from the internet and no downloaded file is run.
 """
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,8 +118,9 @@ def install(h):
     log = h.state.parent / "runner-calls.jsonl"
     desktop = h.state.parent / "components-desktop.py"
     desktop.write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
+    cleanup = h.ROOT / "src/runner/boxes/cleanup.py"
     script.write_text(f"""#!/usr/bin/python3 -I
-import json, subprocess, sys
+import base64, json, os, subprocess, sys
 from pathlib import Path
 if sys.argv[1] == "-G":
     hosts = {{"runner-fixture": "linux-dev", "windows-fixture": "win-dev"}}
@@ -128,11 +128,18 @@ if sys.argv[1] == "-G":
     sys.exit(0)
 state = Path({str(h.state)!r})
 if sys.argv[-2] == "windows-fixture":
-    if sys.argv[-1] == "dos-win-mcp attach":
+    home = state / "windows-home"
+    command = sys.argv[-1]
+    if command == "dos-win-mcp attach":
         sys.exit(subprocess.run(["/usr/bin/python3", "-I", {str(desktop)!r}],
-                                cwd=state / "windows-home").returncode)
+                                cwd=home).returncode)
+    cleanup = Path({str(cleanup)!r})
+    encoded = base64.b64encode(cleanup.read_bytes()).decode("ascii")
+    if command == f'''python -IS -c "exec(__import__('base64').b64decode('{{encoded}}'))"''':
+        sys.exit(subprocess.run(["/usr/bin/python3", "-IS", str(cleanup)], cwd=home,
+                                env=dict(os.environ, HOME=str(home))).returncode)
     child = ["/usr/bin/python3", "-I", {str(h.ROOT / "tests/fixture_windows_runner.py")!r},
-             {str(h.ROOT / "scripts/subfloor-dev-runner")!r}, str(state / "windows-home"), {str(log)!r}]
+             {str(h.ROOT / "scripts/subfloor-dev-runner")!r}, str(home), {str(log)!r}]
     sys.exit(subprocess.run(child).returncode)
 head = sys.stdin.buffer.readline()
 with open({str(log)!r}, "a") as out:
@@ -395,6 +402,9 @@ def windows_check(h, pid, previous, win, home):
     old = home / ".sf-tests" / previous[:8]
     (old / "s").mkdir(parents=True)
     (old / "s/part").write_bytes(b"previous project")
+    stale_checkout = home / ".sf" / f"checkout-{previous}"
+    stale_checkout.mkdir(parents=True)
+    (stale_checkout / "example.txt").write_text("example leftover checkout")
     h.sql(f"INSERT INTO test_file_copies(project_id,machine_id) VALUES ('{previous}','{win}')")
     test_files.put(h, pid, "private.rfa", b"private sample")
     long = Path(*(["example-" + "x" * 60] * 5), "example.txt")
@@ -449,6 +459,7 @@ def windows_check(h, pid, previous, win, home):
                                               "selection": {"provider": "codex", "workload": "medium"}})
         until((home / "checking").exists)
         assert not old.exists()
+        assert not stale_checkout.exists()
         # The host keeps the reservation in memory and marks the durable
         # lease for return before dispatch so a restart can release it.
         assert h.sql(f"SELECT holder_kind||':'||phase FROM box_leases WHERE machine_id='{win}'") == "upkeep:releasing"

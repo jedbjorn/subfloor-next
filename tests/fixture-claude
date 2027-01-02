@@ -811,7 +811,7 @@ import fixture_compaction
 fixture_compaction.launched(args, prompt)
 if request.startswith("DEV_CONTEXT"):
     assert prompt.count("You are a builder.") == int(not resumed)
-    assert "Saved check: " in prompt and "PLN spec: " in prompt
+    assert "Host saved check: " in prompt and "PLN spec: " in prompt
     assert "\nAfter planning: " not in prompt
 if "require resume" in request:
     assert resumed

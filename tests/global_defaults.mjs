@@ -88,7 +88,7 @@ export async function globalDefaults(page, browser, url, { project, other }, sho
   await post('defaults/delivery', { user, defaults: { quick: (await global()).quick, review_rounds: 3 } })
 
   // ---- The server owner's own.
-  await server.getByRole('checkbox', { name: 'Open a draft PR before review' }).uncheck()
+  await server.getByRole('checkbox', { name: 'Open a draft PR before review' }).click()
   await text('Global', server).waitFor()
   await button('Small team', server).click()
   await button('Use suggested', server).nth(1).waitFor()
