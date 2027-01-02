@@ -7,6 +7,7 @@ import uuid
 
 from fixture_marks import halted
 import opencode
+from package import paired_runner
 import testbox
 from waiting import ended, until
 
@@ -555,12 +556,7 @@ def exercise(h, project, fresh):
     installed = guest / "bin/subfloor-dev-runner"
     identity = pairing.stat().st_ino, installed.stat().st_ino
     assert pairing.read_text().strip() == vm
-    bundled = (h.ROOT / "scripts/subfloor-dev-runner").read_text()
-    for key, path in (("WINDOWS_START", "src/runner/remote/start.ps1"),
-                      ("WINDOWS_WRAPPER", "src/runner/remote/run.ps1"),
-                      ("WINDOWS_HELPER", "scripts/windows-command.ps1")):
-        bundled = bundled.replace(f"{key} = None", f'{key} = r"""{(h.ROOT / path).read_text()}"""')
-    assert installed.read_bytes() == bundled.encode()
+    assert installed.read_bytes() == paired_runner()
     print("✓ One owner goal installed and paired the runner, exercised PostgreSQL and activated Builder", flush=True)
 
     # A chosen dev target and its failed check stay saved together.
