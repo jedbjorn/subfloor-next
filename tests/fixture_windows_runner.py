@@ -1,9 +1,7 @@
 """A fake Windows dev account for integration.py --components.
 
-Runs the real scripts/subfloor-dev-runner with only the Windows programs
-replaced: PowerShell's signature check, dos-win-mcp's setup and its service
-status. Every command line the runner builds is checked here. Never opens a
-network connection and never runs a downloaded file.
+Runs the real scripts/subfloor-dev-runner with stand-ins for Windows programs
+and the desktop task. Never opens a network connection or runs a downloaded file.
 
     python3 -I fixture_windows_runner.py RUNNER HOME LOG
 """
@@ -18,8 +16,10 @@ import runpy
 import shutil
 import stat
 import sys
+import tempfile
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 RUNNER, HOME, LOG = sys.argv[1:4]
 home = Path(HOME)
@@ -76,6 +76,25 @@ def private_directory(info):
     return stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
 
 
+@contextlib.contextmanager
+def open_check_input(path, create=False):
+    # Stand in for a Windows handle with delete-on-close sharing.
+    with path.open("x+b" if create else "rb") as source:
+        try:
+            yield source
+        finally:
+            if create:
+                path.unlink()
+
+
+def launch_desktop_check(path):
+    # Give the real runner the staged header and candidate as the task would.
+    with tempfile.TemporaryDirectory(prefix="w-", dir=path.parent) as scratch, \
+            open_check_input(path) as source, io.TextIOWrapper(source, encoding="utf-8") as stdin, \
+            patch.object(sys, "stdin", stdin), patch.dict(os.environ, TMP=scratch, TEMP=scratch, TMPDIR=scratch):
+        G["main"](desktop=True)
+
+
 def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=False):
     if "-File" in command:
         assert awake
@@ -86,7 +105,7 @@ def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=Fals
         assert env["HOME"] == str(home) and env["GIT_TERMINAL_PROMPT"] == "0"
         assert env["TMP"] == env["TEMP"] == env["TMPDIR"] == str(Path(command[-1]).parent)
         candidate = Path(cwd)
-        assert candidate.name == "workspace" and candidate.parent.name.startswith("candidate-")
+        assert candidate.name == "workspace" and candidate.parent.name.startswith("w-")
         assert candidate.parent.parent == home / ".sf"
         assert len(str(candidate / "calculator.py")) <= 260
         assert (candidate / "calculator.py").is_file()
@@ -180,7 +199,7 @@ with contextlib.suppress(ValueError):
         sys.exit(0)
 sys.stdin = io.TextIOWrapper(io.BufferedReader(Tee(head, sys.stdin.buffer)))
 G.update(SYSTEM="windows", SHELL="pwsh", runner_slot=slot, execute=execute, private_directory=private_directory,
-         windows_drive_job=lambda: None)
+         open_check_input=open_check_input, launch_desktop_check=launch_desktop_check, windows_drive_job=lambda: None)
 sys.argv = [RUNNER]
 run = G["sp"].run
 

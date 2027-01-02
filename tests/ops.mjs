@@ -377,6 +377,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await size(1366, 'adm-setup')
   await send()
   await projectLog.getByText(/Local is active/).waitFor({ timeout: 15000 })
+  // Setup is saved first. The check of this commit follows.
+  await page.waitForFunction(head => document.querySelector('main')?.innerText.includes(head), head, { timeout: 15000 })
   assert.equal(goals.length, 1)
   assert.equal(goals[0].role, 'ADM')
   assert.equal(goals[0].setup, undefined)

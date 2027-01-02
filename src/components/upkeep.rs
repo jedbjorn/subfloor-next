@@ -591,10 +591,9 @@ async fn install(
             INSTALL, machine.install_component(&app.cfg.state, header.clone(), files),
         ).await;
         if let Ok(Ok(value)) = &reply {
+            // Another operation holds the runner. An add-on that is in use is
+            // a result: recorded below, tried again at the next check.
             MachineBusy::check(value)?;
-            if value["component"]["outcome"] == "busy" {
-                return Err(MachineBusy("The paired runner is busy.").into());
-            }
         }
         Ok(reply)
     }).await
@@ -617,6 +616,7 @@ async fn settle(
             match r["outcome"].as_str() {
                 Some("installed") if installed && r["elevated"] == true => ("elevated", None),
                 Some("installed") if installed => ("installed", None),
+                Some("busy") => ("busy", None),
                 Some("checksum") => ("checksum", None),
                 Some("signer") => ("signer", None),
                 _ => (
