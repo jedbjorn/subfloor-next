@@ -25,7 +25,7 @@ from suites import SKIPPED, listed
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = {"desktop", "converter-desktop"}
 # The archive has no sources for these to read. tests/pilot.py runs by itself below.
-FROM_SOURCE = {"pilot", "browser-pack", "cleanup", "decision-learning", "decision-review", "docs", "joined-pass", "ops-fleet",
+FROM_SOURCE = {"pilot", "browser-pack", "cleanup", "decision-learning", "decision-review", "docs", "joined-pass", "ops-admin", "ops-fleet",
                "ops-limits", "posture", "questions", "releases", "review-advice", "teammates", "testbox", "update"}
 
 
@@ -122,6 +122,17 @@ def operator_docs(tree, headings):
     print(f"✓ {len(listed)} exact sections shared by offline CLI lookup and web help", flush=True)
 
 
+def paired_runner():
+    """The runner as a paired machine gets it: one file, its Windows parts inside."""
+    runner = (ROOT / "scripts/subfloor-dev-runner").read_text()
+    for key, path in (("WINDOWS_START", "src/runner/remote/start.ps1"),
+                      ("WINDOWS_WRAPPER", "src/runner/remote/run.ps1"),
+                      ("WINDOWS_HELPER", "scripts/windows-command.ps1")):
+        assert runner.count(f"{key} = None") == 1, key
+        runner = runner.replace(f"{key} = None", f'{key} = r"""{(ROOT / path).read_text()}"""')
+    return runner.encode()
+
+
 def contents(tree):
     version = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.MULTILINE)[1]
     web = tree / "web/dist" / version
@@ -142,7 +153,8 @@ def contents(tree):
         if path.parent == tree / "bin":
             source = ROOT / ("desktop" if path.name == "subfloor-desktop" else "") / "target/release" / path.name
         data = path.read_bytes()
-        assert data == source.read_bytes(), relative
+        expected = paired_runner() if relative == Path("scripts/subfloor-dev-runner") else source.read_bytes()
+        assert data == expected, relative
         # Nothing from the machine that packaged it, binaries' panic paths included.
         assert home == b"//" or home not in data, f"{relative} contains the packaging home path"
         # Also reproduce the release worker's home check on a developer build.
