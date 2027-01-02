@@ -242,7 +242,8 @@ def exercise(h, project, fresh):
     result = turn(goal, role="ADM", setup=True, request_id=str(uuid.uuid4()))
     check(result, "admin#give-adm-a-setup-goal")
     text = prompts(h)[-1]
-    assert "Current inventory" in text and "with sc ops (sc ops help lists the operations)" in text
+    assert "Current inventory" in text and "Use sc ops help to list operations." in text
+    assert "Only the person can authorize merging no." in text
     assert result["answer"] == "Check the test dependencies." and result["context_stats"].get("receipt", 0) == 0
     spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
                                 "body": "Help me enable mixed helpers in Subfloor."})["id"]

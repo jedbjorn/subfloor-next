@@ -226,6 +226,8 @@ def exercise(h, project, fresh):
     message = "What does ADM need to get started?\n$subfloor-docs admin#give-adm-a-setup-goal"
     answer = f"Give ADM the test goal. [Set up a dev check]({guide})"
     check = "Check Local.\n$subfloor-docs admin#choose-a-dev-environment"
+    adm_setup = ("Use sc ops to change this project's dev setup when the person asks or when DevOps "
+                 "or a role in this project wakes your turn with a setup request.")
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({
         message: answer, check: {"action": "check", "target": "local"},
     }))
@@ -246,7 +248,7 @@ def exercise(h, project, fresh):
         fresh_prompt(text, role, chat=role == "ADM")
         assert guide in text
         assert ("Run operations with sc ops" in text) == (role == "OPS")
-        assert ("Setup operations: change this project's dev setup yourself" in text) == (role == "ADM")
+        assert (adm_setup in text) == (role == "ADM")
         assert "sc message send " in text and "JSON object" not in text
         assert advice["answer"] == answer and advice["context_stats"].get("receipt", 0) == 0
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{advice['id']}'") == "f"
@@ -257,7 +259,7 @@ def exercise(h, project, fresh):
             assert advice["answer"] in again and feature_link not in again
         else:
             # The session has its instructions already.
-            assert result["context_stats"]["resumed"] and "Setup operations: " not in again
+            assert result["context_stats"]["resumed"] and adm_setup not in again
         assert "Current inventory" in again
         assert docs_url("help/admin.html#choose-a-dev-environment") in again
         assert result["answer"].startswith("Local · ")

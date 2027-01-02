@@ -813,51 +813,105 @@ def local_port():
         for path in (tree / "scripts", tree / "bin", web, site):
             path.mkdir(parents=True)
         state.mkdir(mode=0o700)
-        for name in ("scripts/subfloor", "scripts/env"):
-            shutil.copy2(ROOT / name, tree / name)
+        shutil.copy2(ROOT / "scripts/subfloor", tree / "scripts/subfloor")
+        # Some release workers deny binds to the installed app's ports even
+        # in a private namespace. Change only the fixture's default number.
+        source = (ROOT / "scripts/env").read_text()
+        default = "    SF_PORT=39170\n"
+        assert source.count(default) == 1
+        (tree / "scripts/env").write_text(source.replace(default, '    SF_PORT=$EXAMPLE_SETUP_PORT\n'))
         shutil.copy2(shutil.which("python3"), tree / "bin/subfloord")
         (site / "sitecustomize.py").write_text(DAEMON)
         (web / "index.html").write_text("<html></html>")
         script = r'''set -e
 ip link set lo up
+EXAMPLE_SETUP_PORT=$(python3 - <<'PY'
+from contextlib import ExitStack
+import socket
+
+for base in range(48000, 64000, 32):
+    try:
+        with ExitStack() as stack:
+            for offset in (0, 2, 10, 20, 21, 25):
+                sock = stack.enter_context(socket.socket())
+                sock.bind(("127.0.0.1", base + offset))
+    except OSError:
+        continue
+    print(base)
+    break
+else:
+    raise SystemExit("No bindable range for the setup port fixture")
+PY
+)
+export EXAMPLE_SETUP_PORT
+echo "$EXAMPLE_SETUP_PORT"
 sf() { env "$@" scripts/subfloor "${cmd[@]}" 2>&1; }
+holder=
+release() {
+    if [[ -n $holder ]]; then
+        kill "$holder" 2>/dev/null || true
+        wait "$holder" 2>/dev/null || true
+        holder=
+    fi
+}
+trap release EXIT
+hold() {
+    rm -f example-port-ready
+    python3 -c 'from pathlib import Path
+import socket, sys, time
+with socket.socket() as sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", int(sys.argv[1])))
+    sock.listen()
+    Path("example-port-ready").touch()
+    time.sleep(60)' "$1" &
+    holder=$!
+    while [[ ! -e example-port-ready ]]; do
+        kill -0 "$holder" 2>/dev/null || wait "$holder"
+        sleep .02
+    done
+}
 cmd=(start); sf; cmd=(stop); sf; ls "$SF_STATE"
-python3 -c 'import socket, time; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", 39170)); s.listen(); time.sleep(60)' &
-holder=$!; sleep .3
+hold "$EXAMPLE_SETUP_PORT"
 cmd=(start); sf; cat "$SF_STATE/port"; cmd=(stop); sf
-kill $holder; wait $holder 2>/dev/null || true
+release
 cmd=(start); sf; cmd=(status); sf; cmd=(stop); sf
-cmd=(start); sf SF_PORT=39180; cmd=(stop); sf SF_PORT=39180; cat "$SF_STATE/port"
-cmd=(start); sf; cmd=(port 39190); sf; cat "$SF_STATE/port"; cmd=(status); sf
-python3 -c 'import socket, time; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", 39195)); s.listen(); time.sleep(60)' &
-holder=$!; sleep .3
-cmd=(port 39195); sf || true; cmd=(port 39190); sf; cmd=(port 39191); sf SF_PORT=39191 || true
-kill $holder; wait $holder 2>/dev/null || true
+explicit=$((EXAMPLE_SETUP_PORT + 10))
+moved=$((EXAMPLE_SETUP_PORT + 20))
+next=$((EXAMPLE_SETUP_PORT + 21))
+busy=$((EXAMPLE_SETUP_PORT + 25))
+cmd=(start); sf "SF_PORT=$explicit"; cmd=(stop); sf "SF_PORT=$explicit"; cat "$SF_STATE/port"
+cmd=(start); sf; cmd=(port "$moved"); sf; cat "$SF_STATE/port"; cmd=(status); sf
+hold "$busy"
+cmd=(port "$busy"); sf || true; cmd=(port "$moved"); sf; cmd=(port "$next"); sf "SF_PORT=$next" || true
+release
 cmd=(stop); sf'''
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "SF_STATE": str(state), "SF_WEB": str(web),
                "SF_DATABASE_URL": "postgresql:///unused", "PYTHONHOME": "/usr", "PYTHONPATH": str(site),
                "LC_ALL": "C"}
         out = subprocess.run(["unshare", "-rn", "bash", "-c", script], cwd=tree, env=env, text=True,
                              capture_output=True, timeout=60)
-        assert out.stdout.splitlines() == [
-            "Subfloor is running at http://127.0.0.1:39170", "Stopped Subfloor.",
+        assert out.returncode == 0, (out.stdout, out.stderr)
+        base, *lines = out.stdout.splitlines()
+        base = int(base)
+        fallback, explicit, moved, busy = (base + offset for offset in (2, 10, 20, 25))
+        assert lines == [
+            f"Subfloor is running at http://127.0.0.1:{base}", "Stopped Subfloor.",
             "daemon.log",
-            "Subfloor uses local port 39172 on this server.",
-            "Subfloor is running at http://127.0.0.1:39172", "39172", "Stopped Subfloor.",
-            "Subfloor is running at http://127.0.0.1:39172",
-            "Subfloor is running at http://127.0.0.1:39172: 0 running, 0 need action.", "Stopped Subfloor.",
-            "Subfloor is running at http://127.0.0.1:39180", "Stopped Subfloor.", "39172",
+            f"Subfloor uses local port {fallback} on this server.",
+            f"Subfloor is running at http://127.0.0.1:{fallback}", str(fallback), "Stopped Subfloor.",
+            f"Subfloor is running at http://127.0.0.1:{fallback}",
+            f"Subfloor is running at http://127.0.0.1:{fallback}: 0 running, 0 need action.", "Stopped Subfloor.",
+            f"Subfloor is running at http://127.0.0.1:{explicit}", "Stopped Subfloor.", str(fallback),
             # One command moves the local port: it restarts on the new one and keeps it.
-            "Subfloor is running at http://127.0.0.1:39172",
-            "Subfloor uses local port 39190 on this server.", "39190",
-            "Subfloor is running at http://127.0.0.1:39190: 0 running, 0 need action.",
-            "Port 39195 is in use. Choose another.", "Subfloor already uses local port 39190.",
+            f"Subfloor is running at http://127.0.0.1:{fallback}",
+            f"Subfloor uses local port {moved} on this server.", str(moved),
+            f"Subfloor is running at http://127.0.0.1:{moved}: 0 running, 0 need action.",
+            f"Port {busy} is in use. Choose another.", f"Subfloor already uses local port {moved}.",
             "SF_PORT is set: change it there instead.",
             "Stopped Subfloor.",
         ], (out.stdout, out.stderr)
-    print("✓ The local port is 39170 when free; otherwise a free one is stored once and kept, "
+    print("✓ The default local port is used when free; otherwise a free one is stored once and kept, "
           "SF_PORT still wins and `scripts/subfloor port N` moves it", flush=True)
 
 

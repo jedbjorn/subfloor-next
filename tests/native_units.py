@@ -180,14 +180,16 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     codex = root.parent/"codex"
     fallback = root.parent/"claude"
 
-    def active(number, marker):
-        return await_input(turn,lambda r:r["delivery"].get("active_unit")==number and marker.exists(),25)
+    def active(number, marker, ready=lambda _: True):
+        return await_input(
+            turn, lambda r: r["delivery"].get("active_unit") == number and marker.exists() and ready(r), 25)
 
     report = active(3,codex/"investigating")
     assert not report["input_open"]
     request(path,{**update(MISSED),"unit":3},status=409)
     (codex/"investigating-go").touch()
-    edit = active(1,codex/"editing")
+    # The HTTP fixture can mark a unit before the host publishes its input and diff.
+    edit = active(1, codex/"editing", lambda r: r["input_open"] and "return a + b" in r["diff"])
     assert edit["input_open"] and "return a + b" in edit["diff"]
     meter_sql = "SELECT used FROM rate_windows WHERE login='local' AND provider='codex' AND bucket='codex' AND minutes=300"
     assert sql(meter_sql)=="12"
@@ -197,7 +199,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     request(path,correction)
     await_input(turn,lambda r:r["inputs"] and r["inputs"][-1]["status"]=="accepted")
     (codex/"editing-go").touch()
-    switched = active(2,fallback/"fallback")
+    switched = active(2, fallback/"fallback", lambda r: r["input_open"])
     assert switched["input_open"] and sql(meter_sql)=="94"
     assert request(path,correction)=={"id":correction["id"],"unit":1,"status":"accepted"}
     request(path,{**update(MISSED),"unit":1},status=409)
