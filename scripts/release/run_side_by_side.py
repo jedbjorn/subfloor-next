@@ -122,7 +122,7 @@ def run(commands, logs, jobs, env=None, ended=lambda result: None):
 
 def ending(name, log):
     lines = log.read_text(errors="replace").splitlines()
-    return f"\n--- {name}, the end of {log}\n" + "\n".join(lines[-30:])
+    return f"\n--- {name}, the end of {log}\n" + "\n".join(lines[-120:])
 
 
 def finish(results, commands, logs, env=None, ended=lambda result: None, kept={}, summarized=lambda text: None):
