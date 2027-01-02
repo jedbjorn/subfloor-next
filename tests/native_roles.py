@@ -240,7 +240,7 @@ def inspect_calls(profile, request, delivery, report):
         assert correction not in str(first["input"]) and correction in str(last["input"])
         assert TOOL in str(outputs(last))
     assert field(prompt_of(lead),"PLN spec")==SPEC
-    assert field(prompt_of(lead),"Host verification command")==case["CHECK"]
+    assert field(prompt_of(lead),"Host saved check")==case["CHECK"]
     assert field(prompt_of(lead),"Live drive scenario")==DRIVE
     assert HIGH in prompt_of(repair) and LOW not in prompt_of(repair)
     rev1, seen1, _, rev2, seen2, _ = calls("claude")

@@ -12,7 +12,7 @@
   import DevSetup from './DevSetup.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
-  import { activeDocument, featureScope } from './planning'
+  import { activeDocument, featureScope, type Feature } from './planning'
   import { featureLabel, specLabel } from './references'
   import { directTurnText, turnText } from './delivery'
   import type { LaunchDraft, LaunchValues } from './devSetup.svelte'
@@ -53,7 +53,9 @@
   })
   const linked = target.feature
   const key = untrack(() => [ws.data!.user, project.id, ws.data!.delivery_defaults!.grant, 'launch', target.conversation, linked, lane, plannerLane, from?.run ?? fromPlan].join('/'))
-  let feature = $derived(ws.plan.features.find(f => f.id === linked))
+  let card = $derived(ws.plan.features.find(f => f.id === linked))
+  let detail = $state.raw<Feature & { criteria: string }>()
+  let feature = $derived(card && detail?.revision === card.revision ? { ...card, criteria: detail.criteria } : undefined)
   let specs = $derived(ws.plan.docs.filter(d => linked && d.feature_id === linked && d.kind === 'spec' && activeDocument(d)))
   let scope = $derived(feature && {
     title: feature.title, summary: feature.summary, criteria: feature.criteria,
@@ -73,7 +75,7 @@
     return { workload: kind === 'sprint' ? models.seat(seat, 'big') : launchKinds[kind].preset }
   }
   function proposedScope() {
-    return offer?.request || (feature ? featureScope(feature) : '')
+    return offer?.request || (card ? featureScope(card) : '')
   }
   function initial(): LaunchValues {
     const kind = offer?.kind ?? asked
@@ -172,6 +174,25 @@
   }
   let pending = $derived(ws.pending[key])
   let snapshot = $state.raw(untrack(() => resume?.snapshot ?? settings()))
+  let seeding = untrack(() => !resume)
+  let detailError = $state('')
+  $effect(() => {
+    const id = card?.id
+    if (!id) return
+    void card?.revision
+    const controller = new AbortController()
+    ws.getFeature(id, controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      detail = result
+      detailError = ''
+      if (seeding) {
+        seeding = false
+        if (!v.criteria && offer?.criteria === undefined && initialCriteria === undefined) v.criteria = result.criteria
+        snapshot = settings()
+      }
+    }).catch(e => { if (!controller.signal.aborted) detailError = message(e) })
+    return () => controller.abort()
+  })
   let current = $derived(settings())
   let scopeChanged = $derived(!pending && snapshot.scope !== current.scope)
   let changed = $derived(!pending && (scopeChanged || preview(snapshot) !== preview(current)))
@@ -191,12 +212,13 @@
     if (project.environment_revision !== ws.project!.environment_revision || project.machine_id !== ws.project!.machine_id)
       return 'The dev target changed. Reopen this form to confirm the check.'
     if (ws.project!.dev_paused) return project.dev + ' is paused for maintenance. New ' + (sprint ? 'sprints' : 'builds') + ' cannot start here until it resumes.'
-    if (linked && !feature) return 'The linked feature is no longer available.'
+    if (linked && !card) return 'The linked feature is no longer available.'
+    if (linked && !feature) return detailError || 'Loading the saved scope…'
     if (target.conversation && (previous !== ws.runs.at(-1)?.id || active(ws.runs.at(-1)?.status)))
       return 'This chat has a newer turn. Review it before starting.'
     if (scopeChanged) return 'Linked scope changed. Check the current requirements before starting.'
     if (changed) return 'Settings changed. Check the current choices.'
-    if (setup) return hasCheck ? 'Live drive needs a saved scenario.' : 'Review needs a saved dev check.'
+    if (setup) return hasCheck ? 'Live drive needs a saved scenario.' : 'Review needs a saved check.'
     const route = lead.issue ?? (review ? models.resolve('REV', v.reviewer).issue : undefined) ??
       (planning ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
@@ -381,7 +403,7 @@
         {/if}
         {#each others.filter(s => s.more) as option (option.key)}{@render other(option)}{/each}
         <div class="check">
-          <h3>Dev check · {project.dev}</h3>
+          <h3>Saved check · {project.dev}</h3>
           {#if hasCheck}
             <code>{project.verify}</code>
             <CheckSequence labels={project.check_labels}/>

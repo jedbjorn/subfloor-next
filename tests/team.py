@@ -285,7 +285,7 @@ def exercise(h, project):
         SET CONSTRAINTS ALL IMMEDIATE;
         DROP TRIGGER team_roster ON projects;
         DROP TRIGGER release_seats ON runs;
-        DROP FUNCTION team_roster(),release_seats(),resize_team(uuid),choose_seat(uuid),
+        DROP FUNCTION team_roster(),release_seats(),resize_team(uuid),
             team_seats(uuid),close_drained_seats(uuid);
         DROP VIEW seat_work;
         DROP FUNCTION team_size(text,text);

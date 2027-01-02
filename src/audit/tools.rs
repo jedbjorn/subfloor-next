@@ -16,10 +16,11 @@ use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     future::Future,
     pin::Pin,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -76,10 +77,11 @@ pub(super) struct Reading {
     app: App,
     audit: Audit,
     folder: Folder,
-    index: Index,
+    index: Arc<Index>,
     marks: Mutex<Marks>,
-    /// This session looks at pictures.
-    pictures: bool,
+    /// Only these pictures are assigned to this session.
+    pictures: HashSet<usize>,
+    opened: Mutex<HashSet<usize>>,
     /// A tool failed on the server in this session: the portion is not read.
     failed: AtomicBool,
     #[cfg(test)]
@@ -119,8 +121,8 @@ impl Reading {
         app: &App,
         audit: &Audit,
         folder: &Folder,
-        index: Index,
-        pictures: bool,
+        index: Arc<Index>,
+        pictures: &[usize],
     ) -> Self {
         Self {
             app: app.clone(),
@@ -128,7 +130,8 @@ impl Reading {
             folder: folder.clone(),
             marks: Mutex::new(Marks::from(index.marks.clone())),
             index,
-            pictures,
+            pictures: pictures.iter().copied().collect(),
+            opened: Mutex::default(),
             failed: AtomicBool::new(false),
             #[cfg(test)]
             fixed: None,
@@ -138,6 +141,10 @@ impl Reading {
     /// Whether a tool failed on the server in this session.
     pub(super) fn failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn opened(&self) -> HashSet<usize> {
+        self.opened.lock().expect("opened pictures").clone()
     }
 
     /// The checks as they are now.
@@ -165,22 +172,33 @@ impl Reading {
     /// One block as the model gets it now. What the checks know only since
     /// then is hidden too, and becomes a finding.
     async fn current(&self, checker: &Checker, mut block: Block) -> Result<Block> {
-        let before = self.marks.lock().expect("marks").list.len();
         let body = block.body();
-        let hidden = self.hide(checker, &body, &block.place);
-        block.place = self.hide(checker, &block.place, "");
+        let (before, hidden, new) = {
+            let mut marks = self.marks.lock().expect("marks");
+            let before = marks.list.len();
+            let hidden = checker.hide_again(&body, &block.place, &mut marks);
+            block.place = checker.hide_again(&block.place, "", &mut marks);
+            if let Some(value) = &mut block.value {
+                value.text = checker.hide_again(&value.text, &block.place, &mut marks);
+                value.excerpt = checker
+                    .hide_again(&value.excerpt, &block.place, &mut marks)
+                    .chars()
+                    .take(200)
+                    .collect();
+            }
+            (before, hidden, marks.list[before..].to_vec())
+        };
         if hidden != body {
             let old = std::mem::take(&mut block.lines);
             let (number, added) = old.first().map_or((1, true), |l| (l.0, l.1));
             let lines = hidden.split('\n').enumerate();
             block.lines = lines
                 .map(|(n, line)| {
-                    let added = old.get(n).map_or(added, |l| l.1);
-                    (number + n, added, line.to_owned())
+                    let (number, added) = old.get(n).map_or((number + n, added), |l| (l.0, l.1));
+                    (number, added, line.to_owned())
                 })
                 .collect();
         }
-        let new: Vec<Mark> = self.marks.lock().expect("marks").list[before..].to_vec();
         for (mark, number) in new.iter().zip(before + 1..) {
             let line = self.line(&block, &format!("{MARK}{number}]"));
             let place = [(block.at(line), block.stamp.clone())];
@@ -199,6 +217,11 @@ impl Reading {
 
     fn line(&self, block: &Block, text: &str) -> Option<usize> {
         let first = text.lines().next()?;
+        if let Some(value) = &block.value
+            && value.text.contains(first)
+        {
+            return Some(value.line);
+        }
         let line = block.lines.iter().find(|(.., l)| l.contains(first))?;
         Some(line.0)
     }
@@ -216,7 +239,10 @@ impl Reading {
             include_str!("prompt.md"),
             self.audit.repository,
         );
-        if self.pictures {
+        if portion.values {
+            out += "This portion is a list of distinct concrete values. Judge every value. Use `look` at its first place when the line is not enough.\n";
+        }
+        if portion.pictures {
             out += "These places are pictures. Open each one with `look` and read what it shows: names, addresses, keys, notifications, windows in the background.\n";
         }
         out += "\nPORTION BEGINS\n";
@@ -232,15 +258,21 @@ impl Reading {
 
     async fn look(&self, args: &Value) -> Answer<(String, Vec<String>)> {
         let id = number_of(&args["place"]).ok_or_else(|| refuse("Give the number of a place."))?;
-        let block = self.block(id)?;
+        let mut block = self.block(id)?;
         if block.is_picture() {
-            return self.picture(&block).await;
+            if !self.pictures.contains(&id) {
+                return Err(refuse("That picture is outside this session's portion."));
+            }
+            let result = self.picture(&block).await?;
+            self.opened.lock().expect("opened pictures").insert(id);
+            return Ok(result);
         }
         let checker = self.checker().await?;
-        if let (Some(line), Some(blob)) = (number_of(&args["line"]), &block.blob) {
-            let Some(data) = self.folder.blob(blob, LARGE).await? else {
-                return Err(refuse("That file is too large to show."));
-            };
+        let wanted = number_of(&args["line"]);
+        let line = wanted.or_else(|| block.value.as_ref().map(|value| value.line));
+        if let (Some(line), Some(blob)) = (line, &block.blob)
+            && let Some(data) = self.folder.blob(blob, LARGE).await?
+        {
             let text = String::from_utf8_lossy(&data);
             let text = {
                 let mut marks = self.marks.lock().expect("marks");
@@ -248,16 +280,42 @@ impl Reading {
             };
             let from = line.saturating_sub(AROUND + 1);
             let lines = text.lines().zip(1..).skip(from).take(2 * AROUND + 1);
-            let mut out = format!("Place {id}, {} from line {}:\n", block.place, from + 1);
+            let place = self.hide(&checker, &block.place, "");
+            let mut out = format!("Place {id}, {place} from line {}:\n", from + 1);
             for (line, _) in lines {
                 out += line;
                 out.push('\n');
             }
             return Ok((clip(&out, PORTION), Vec::new()));
         }
+        if wanted.is_some() && block.blob.is_some() && block.value.is_none() {
+            return Err(refuse("That file is too large to show."));
+        }
+        let mut start = block.first;
+        if let Some(value) = &block.value {
+            if let Some(source) = value.source {
+                // Start with the source part that contains this line.
+                for part in source..self.index.blocks() {
+                    let source_block = self.folder.block(&self.index, part)?;
+                    if source_block.first != source {
+                        break;
+                    }
+                    if source_block.lines.iter().any(|(n, ..)| *n == value.line) {
+                        start = part;
+                        break;
+                    }
+                }
+            }
+            if start == block.first {
+                block = self.current(&checker, block).await?;
+                block.value = None;
+                return Ok((clip(&block.text(id), PORTION), Vec::new()));
+            }
+            block = self.folder.block(&self.index, start)?;
+        }
         // All parts of a text that was cut.
         let mut out = String::new();
-        for id in block.first..self.index.blocks() {
+        for id in start..self.index.blocks() {
             let part = self.folder.block(&self.index, id)?;
             if part.first != block.first || out.len() > PORTION {
                 break;
@@ -268,9 +326,6 @@ impl Reading {
     }
 
     async fn picture(&self, block: &Block) -> Answer<(String, Vec<String>)> {
-        if !self.pictures {
-            return Err(refuse("That is a picture. Another session looks at it."));
-        }
         let data = match (&block.picture, &block.blob) {
             (Some(name), _) => Some(std::fs::read(self.folder.0.join("pictures").join(name))?),
             (None, Some(blob)) => self.folder.blob(blob, super::material::PICTURE).await?,
@@ -349,18 +404,29 @@ impl Reading {
             if mark.digest.as_ref().is_some_and(|d| checker.allows(d)) {
                 return Ok(NOTED.to_owned());
             }
-            // One that only stood beside something new has no row yet.
-            let places = if findings::known(&self.app, &self.audit, mark).await? {
+            let mut mark = mark.clone();
+            let places = if findings::known(&self.app, &self.audit, &mark).await? {
+                if mark.detail && !real {
+                    return Ok(NOTED.into());
+                }
                 Vec::new()
+            } else if let Some(block) = self.marked(number).await? {
+                // A release file can hold a private-looking value the fixed
+                // check left for the model to judge.
+                if block.file && block.commit.is_none() {
+                    mark.detail = false;
+                }
+                let line = self.line(&block, &format!("{MARK}{number}]"));
+                vec![(block.at(line), block.stamp)]
             } else {
-                self.marked(number).await?
+                Vec::new()
             };
             let judged = Judged {
                 why: reason(None),
                 real,
             };
             let began = &self.index.began;
-            findings::put(&self.app, &self.audit, began, mark, &places, Some(judged)).await?;
+            findings::put(&self.app, &self.audit, began, &mark, &places, Some(judged)).await?;
             return Ok(NOTED.to_owned());
         }
         let (Some(id), Some(text)) = (number_of(&args["place"]), args["text"].as_str()) else {
@@ -378,6 +444,9 @@ impl Reading {
             ));
         }
         let block = self.block(id)?;
+        if block.is_picture() && !self.opened.lock().expect("opened pictures").contains(&id) {
+            return Err(refuse("Open the picture with look first."));
+        }
         let Some((text, line)) = self.stands(&checker, &block, text).await? else {
             return Err(refuse(&format!("That text does not stand at place {id}.")));
         };
@@ -431,6 +500,11 @@ impl Reading {
         if block.is_picture() {
             return Ok(Some((text.to_owned(), None)));
         }
+        if let Some(value) = &block.value
+            && value.text.contains(text)
+        {
+            return Ok(Some((text.to_owned(), Some(value.line))));
+        }
         let body = block.body();
         for text in [text, bare.trim()] {
             if text.is_empty() {
@@ -469,21 +543,25 @@ impl Reading {
     }
 
     /// Where this mark stands first.
-    async fn marked(&self, number: usize) -> Result<Vec<(findings::Place, String)>> {
+    async fn marked(&self, number: usize) -> Result<Option<Block>> {
         let (folder, mark) = (self.folder.clone(), format!("{MARK}{number}]"));
-        let block = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let mut found = None;
             folder.all(|_, block| {
-                if block.place.contains(&mark) || block.lines.iter().any(|l| l.2.contains(&mark)) {
+                if block.place.contains(&mark)
+                    || block.lines.iter().any(|l| l.2.contains(&mark))
+                    || block
+                        .value
+                        .as_ref()
+                        .is_some_and(|value| value.text.contains(&mark))
+                {
                     found = Some(block);
                 }
                 found.is_none()
             })?;
             Ok::<_, anyhow::Error>(found)
         })
-        .await??;
-        let at = |b: Block| (b.at(self.line(&b, &format!("{MARK}{number}]"))), b.stamp);
-        Ok(block.map(at).into_iter().collect())
+        .await?
     }
 
     async fn answer(&self, tool: &str, args: &Value) -> Answer<(String, Vec<String>)> {

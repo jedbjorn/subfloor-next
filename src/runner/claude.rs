@@ -268,7 +268,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     let answer = event["result"].as_str().unwrap_or_default();
     ensure!(
-        !answer.trim().is_empty() || marks::done(job).await,
+        !answer.trim().is_empty()
+            || (job.kind == "review" && job.role() == "DEV")
+            || marks::done(job).await,
         "Claude Code completed without a final answer"
     );
     if !echoed {
@@ -484,7 +486,7 @@ async fn stream(
                 held = Some(waiting);
             } else {
                 let response = if event["request"]["subtype"] == "can_use_tool" {
-                    deny(id, REFUSED)
+                    deny(id, if held.is_some() { WAITING } else { REFUSED })
                 } else {
                     json!({"type":"control_response","response":{"request_id":id,
                         "subtype":"error","error":"Unsupported control request."}})
@@ -565,7 +567,7 @@ async fn stream(
                     ensure!(daemon.listed(&event), POSTURE);
                 }
                 if !open && let Some(input) = inbox {
-                    input.open().await?;
+                    input.open(job.kind == "review").await?;
                 }
                 model = event["model"].as_str().map(str::to_owned);
                 open = true;
@@ -709,6 +711,7 @@ fn deny(id: &Value, message: &str) -> Value {
 }
 
 const REFUSED: &str = "No answer or permission was provided.";
+const WAITING: &str = "Another command is still waiting for the person's answer in this chat. Ask again after that answer arrives.";
 
 /// What a stopped tool use wanted, as the person sees it: the shell
 /// command, or the file an edit would change.

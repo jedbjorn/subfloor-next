@@ -210,6 +210,46 @@ fn common_machine_names_and_tailnets_of_one_word_never_count() {
 }
 
 #[test]
+fn factory_routers_are_generic_but_known_machines_in_the_example_subnet_count() {
+    let mut known = Known::default();
+    let defaults = [
+        "192.168.0.1",
+        "192.168.1.1",
+        "192.168.88.1",
+        "192.168.178.1",
+        "10.0.0.1",
+        "192.168.1.254",
+    ];
+    let routes: String = defaults
+        .iter()
+        .copied()
+        .chain(["10.0.0.17"])
+        .map(|address| {
+            let ip = address.parse::<Ipv4Addr>().unwrap();
+            format!(
+                "example0 00000000 {:08X} 0003 0 0 100 00000000\n",
+                u32::from_le_bytes(ip.octets())
+            )
+        })
+        .collect();
+    known.read_network(&routes, "", "nameserver 192.168.1.1\n");
+    known.addresses.insert("10.0.0.1".parse().unwrap());
+    let mut checker = super::super::Checker::sample(&[]);
+    let example = "10.0.0.7 10.0.0.42";
+    let generic = format!("{} {example}", defaults.join(" "));
+    checker.private = Some(Arc::new(known.clone()));
+    assert!(checker.text("example", &generic).is_empty());
+    assert_eq!(checker.redact(&generic), generic);
+    assert_eq!(checker.text("example", "10.0.0.17").len(), 1);
+    known.addresses.insert("10.0.0.7".parse().unwrap());
+    known.machine("10.0.0.42");
+    checker.private = Some(Arc::new(known));
+    assert_eq!(checker.text("example", example).len(), 2);
+    assert_eq!(checker.built("example", example).len(), 2);
+    assert_eq!(checker.redact(example), "192.0.2.10 192.0.2.11");
+}
+
+#[test]
 fn the_public_owners_name_stays_where_it_is_the_owner() {
     let mut known = known();
     known.words = vec![("cquill-labs".into(), None)];
@@ -258,4 +298,156 @@ fn a_large_file_full_of_details_is_read_in_seconds() {
     known().find(&text, &mut StandIns::default());
     let took = busy() - started;
     assert!(took.as_secs() < 5, "{took:?}");
+}
+
+#[test]
+fn the_local_gateway_and_dns_addresses_are_private_details() {
+    let mut known = Known::default();
+    let gateway = Ipv4Addr::new(192, 168, 249, 1);
+    let next = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0xa);
+    let dns = Ipv4Addr::new(172, 31, 253, 2);
+    let ipv4 = format!(
+        "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n\
+         example0 00000000 {:08X} 0003 0 0 100 00000000 0 0 0\n\
+         example0 00000000 0900000A 0001 0 0 100 00000000 0 0 0\n",
+        u32::from_le_bytes(gateway.octets())
+    );
+    let ipv6 = format!(
+        "{:032x} 00 {:032x} 00 {:032x} 00000010 00000000 00000000 00000003 example0",
+        0,
+        0,
+        next.to_bits()
+    );
+    let outside = "127.0.0.53 ::1 1.1.1.1 10.0.0.7";
+    let resolv = format!(
+        "nameserver {dns}\n{}",
+        outside
+            .split_whitespace()
+            .map(|ip| format!("nameserver {ip}\n"))
+            .collect::<String>()
+    );
+    known.read_network(&ipv4, &ipv6, &resolv);
+    assert_eq!(
+        known.network,
+        [gateway.into(), next.into(), dns.into()].into()
+    );
+    let mut checker = super::super::Checker::sample(&[]);
+    checker.private = Some(Arc::new(known));
+    let text = format!("gateway {gateway}, [{next}%example0], DNS {dns}");
+    assert_eq!(checker.text("example", &text).len(), 3);
+    assert_eq!(checker.built("example", &text).len(), 3);
+    assert_eq!(
+        checker.redact(&text),
+        "gateway 192.0.2.10, [2001:db8::b%example0], DNS 192.0.2.12"
+    );
+    assert!(checker.text("example", outside).is_empty());
+    assert!(checker.built("example", outside).is_empty());
+}
+
+#[test]
+fn the_documented_connection_string_passes_every_guard() {
+    let text = "postgres://example:examplepassword1@server.example/example";
+    let check = super::super::Checker::sample_public(&[]);
+    assert_eq!(check.redact(text), text);
+    assert!(check.text("example", text).is_empty());
+    assert!(check.built("example", text).is_empty());
+    assert!(crate::vault::detect::shapes(text).is_empty());
+    let values = concrete(text, false);
+    assert!(values.is_empty(), "{values:?}");
+    assert!(concrete("10.0.0.7 00:00:5E:00:53:0A 0000.5e00.53aa", false).is_empty());
+}
+
+#[test]
+fn bare_hosts_need_a_host_ending_and_host_context() {
+    let code = [
+        "let next = vault.key.unwrap_or(self.app);",
+        "const name = state?.owner.io() ?? m.project;",
+        "value = self.client_api.net + config.dev() + self.settings.local + bundle.zip",
+        "SELECT row.id, row.name, row.app, metadata.key FROM app.users;",
+        "let scripts = [main.rs, run.sh, tool.py, docs.md];",
+    ];
+    for line in code {
+        assert!(concrete(line, false).is_empty(), "{line}");
+    }
+
+    let hosts = [
+        "audit-17.audit-42.com",
+        "audit-17.internal",
+        "audit-17.intranet",
+        "audit-17.local",
+        "audit-17.lan",
+        "audit-17.corp",
+        "audit-17.home",
+        "audit-17.home.arpa",
+        "audit-17.localdomain",
+        "audit-17.private",
+        "audit-17.audit-42.ts.net",
+    ];
+    for host in hosts {
+        let line = format!("Connect to {host}.");
+        let found = concrete(&line, false);
+        assert_eq!(found.len(), 1, "{host}");
+        assert_eq!(found[0].0, super::super::BARE_HOST);
+        assert_eq!(&line[found[0].1.clone()], host);
+    }
+    let line = "https://audit-17.key/ auditor-17@audit-17.py auditor-17@audit-17.sh:work";
+    let found = concrete(line, false);
+    for (kind, value) in [
+        (super::super::URL_HOST, "audit-17.key"),
+        (EMAIL, "auditor-17@audit-17.py"),
+        (MACHINE, "audit-17.sh"),
+        ("account", "auditor-17"),
+    ] {
+        assert!(
+            found
+                .iter()
+                .any(|(k, range)| *k == kind && &line[range.clone()] == value)
+        );
+    }
+    let binary = "\u{fffd}x@y\u{fffd}\u{fffd}::a\u{fffd}\0auditor-17@audit-17\0";
+    let found = concrete(binary, false);
+    assert_eq!(
+        found
+            .into_iter()
+            .map(|(kind, range)| (kind, &binary[range]))
+            .collect::<Vec<_>>(),
+        [("account", "auditor-17"), (MACHINE, "audit-17")]
+    );
+}
+
+#[test]
+fn the_audit_extracts_concrete_network_and_login_values() {
+    let host = format!("audit-{}.internal", 17);
+    let account = format!("audit-user-{}", 17);
+    let url = format!("postgres://{account}@{host}/example");
+    let dsn = format!("host={host} user={account} dbname=example");
+    let query = format!("postgres://{host}/example?user={account}&password=examplepassword1");
+    let ip4 = Ipv4Addr::new(198, 18, 30, 0).to_string();
+    let ip6 = Ipv6Addr::new(0xfd42, 0, 0, 0, 0, 0, 0, 0).to_string();
+    let mac = [2, 0, 0, 0, 0, 39].map(|n| format!("{n:02x}")).join(":");
+    let phone = "+1 202 555 0119";
+    let text = format!(
+        "{url}\n{dsn}\n{query}\n{account}@{host}:example\n{ip4}/24 [{ip6}]/64\n{mac}\n{phone}"
+    );
+    let values: Vec<_> = concrete(&text, false)
+        .into_iter()
+        .map(|(kind, range)| (kind, &text[range]))
+        .collect();
+    for expected in [
+        ("connection string", url.as_str()),
+        ("connection string", dsn.as_str()),
+        ("connection string", query.as_str()),
+        ("account", account.as_str()),
+        (MACHINE, host.as_str()),
+        (ADDRESS, ip4.as_str()),
+        (ADDRESS, ip6.as_str()),
+        ("MAC address", mac.as_str()),
+        ("phone number", phone),
+    ] {
+        assert!(
+            values.contains(&expected),
+            "{expected:?} missing in {values:?}"
+        );
+    }
+    assert!(values.iter().all(|(kind, _)| *kind != EMAIL));
 }

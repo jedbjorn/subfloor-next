@@ -69,7 +69,7 @@
 <Field label="Dev runner SSH alias (optional)">
   <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
   {#if shared && !machine.runner.trim()}
-    <small>Leave this blank to use the shared box account for dev checks.</small>
+    <small>Leave this blank to use the shared box account for saved checks.</small>
   {:else}
     <small>For a private dev connection, use the SSH alias configured on the server.</small>
   {/if}

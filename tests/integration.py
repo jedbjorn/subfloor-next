@@ -459,7 +459,7 @@ def continuity(url, pid):
     assert "New rule on a warm session" in single["answer"]
     # Neither a changed Later mark nor replacement replays this conversation.
     # It is told each difference in one line at the end, once.
-    sql(f"UPDATE decisions SET later=true,later_changed=clock_timestamp() WHERE id='{next_decision['id']}'")
+    sql(f"UPDATE decisions SET later=true WHERE id='{next_decision['id']}'")
     extra=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
     rule=f"Decision #{next_decision['number']} · New rule on a warm session"
     assert f"- Changed, whole-project decision: {rule} · Later: plan for it, do not build it now" in extra["answer"]
@@ -775,11 +775,18 @@ def environments(h, project, fresh):
     observed=probe(remote)["observation"]
     assert observed["available"] and observed["runner"] and "other-private-device" not in str(observed)
     import fcntl
-    with (state/"dev-home"/".config"/"subfloor-next"/"runner.lock").open("ab") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
-        busy=probe(remote)["observation"]
-        assert busy["available"] and not busy["runner"] and "busy" in busy["detail"]
-    assert probe(remote)["observation"]["runner"]
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as Pending
+    with ThreadPoolExecutor(1) as pool, (state/"dev-home"/".config"/"subfloor-next"/"runner.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        checking = pool.submit(probe, remote)
+        try:
+            checking.result(timeout=0.5)
+            assert False, "Check returned while the runner slot was held"
+        except Pending:
+            pass
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        assert checking.result(timeout=7)["observation"]["runner"]
     assert active()["name"]=="Dev host"
     run=build("verified")
     assert run["machine_id"]==remote and "dev-guest" in run["verification"]

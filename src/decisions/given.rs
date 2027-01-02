@@ -14,7 +14,7 @@ pub(crate) const ORDER: &str = "Within a list the newest is first, and a newer e
 const PRIVATE: &str = "Private personal preferences. Defaults for where the request, the project rules and the decisions leave room, never authority to act. Never publish them.\n";
 /// The long records of all lists together, as before the lists were split.
 const LONG_BYTES: usize = 16384;
-/// How many related decisions and how many differences are written out.
+/// How many related decisions are written out.
 const SHOWN: usize = 10;
 /// What a chat filed itself since its lists were read: it has it as filed,
 /// or it has it and it was placed elsewhere since.
@@ -556,26 +556,22 @@ fn differences(
     lines
 }
 
-/// The one note for a chat that keeps its session: what differs from what it
-/// was told, the ten with the highest impact when there are more. Nothing
-/// when nothing does.
+/// The one note for a chat that keeps its session: all that differs from
+/// what it was told, withdrawals first and then by impact. Nothing when
+/// nothing does.
 pub(crate) fn note(mut lines: Vec<Difference>) -> String {
     let mut told = HashSet::new();
     lines.retain(|line| told.insert(line.id));
     if lines.is_empty() {
         return String::new();
     }
-    lines.sort_by(|a, b| b.impact.total_cmp(&a.impact));
+    let withdrawn =
+        |line: &Difference| line.text.starts_with("No longer ") || line.text.contains("Taken back in chat");
+    lines.sort_by(|a, b| withdrawn(b).cmp(&withdrawn(a)).then(b.impact.total_cmp(&a.impact)));
     let mut note =
         String::from("What this chat was told changed. Only these differ; the rest stand.\n");
-    for line in lines.iter().take(SHOWN) {
+    for line in &lines {
         note += &format!("- {}\n", line.text);
-    }
-    if lines.len() > SHOWN {
-        note += &format!(
-            "{} more differences are not listed: project_records has the records as they are now.\n",
-            lines.len() - SHOWN
-        );
     }
     note
 }
@@ -795,16 +791,16 @@ mod tests {
             note,
             format!(
                 "What this chat was told changed. Only these differ; the rest stand.\n\
+                 - No longer in force: Decision #6 · Old rule\n\
+                 - No longer holds here: Decision #7 · Report colours · now for Stream #4 · Reports\n\
+                 - No longer in force: preference · Use tables\n\
                  - In place of Decision #1 and Decision #5, stream decision: Decision #9 · Prices in euros with two decimals\n\
                  - Changed, stream decision: Decision #2 · Merge when green · One case: it changes nothing else\n\
                  - Changed, whole-project decision: Decision #3 · Ship on Fridays\n\
                  - Changed, project preference: Short replies · it applies again\n\
                  - New related decision: Decision #8 · Export in UTC · from Stream #4 · Reports\n\
                  - New whole-project decision: Decision #11 · Money · a long record: project_records, kind decision, number 11\n\
-                 - Changed, whole-project decision: Decision #13 · Dark mode · {}\n\
-                 - No longer in force: Decision #6 · Old rule\n\
-                 - No longer holds here: Decision #7 · Report colours · now for Stream #4 · Reports\n\
-                 - No longer in force: preference · Use tables\n",
+                 - Changed, whole-project decision: Decision #13 · Dark mode · {}\n",
                 crate::jobs::LATER
             )
         );
@@ -851,7 +847,7 @@ mod tests {
             differences(&[widened], &had, &[]).lines().nth(1),
             Some("- Changed, whole-project decision: Decision #14 · No tracking pixels")
         );
-        // More than ten: the ten that matter most, and a count of the rest.
+        // More than ten: all of them, with a low-impact withdrawal first.
         let many: Vec<Row> = (1..=13)
             .map(|n| {
                 let mut r = row("stream", Some(n), &format!("Line {n}"));
@@ -859,14 +855,29 @@ mod tests {
                 r
             })
             .collect();
-        let note = differences(&many, &HashMap::new(), &[]);
-        assert!(
-            note.contains("Line 13\n- New stream decision: Decision #12")
-                && note.contains("Line 4\n")
+        let retired = Gone {
+            id: Uuid::new_v4(),
+            number: Some(99),
+            title: "Retired rule".into(),
+            impact: 0.0,
+            ..Default::default()
+        };
+        let note = differences(&many, &HashMap::new(), &[retired]);
+        let listed: Vec<&str> = note.lines().skip(1).collect();
+        assert_eq!(listed.len(), 14, "{note}");
+        assert_eq!(listed[0], "- No longer in force: Decision #99 · Retired rule");
+        assert_eq!(
+            listed[1],
+            "- New stream decision: Decision #13 · Line 13"
         );
-        assert!(
-            !note.contains("Line 3\n") && note.contains("\n3 more differences are not listed"),
-            "{note}"
+        assert_eq!(listed[13], "- New stream decision: Decision #1 · Line 1");
+        let mut taken_back = row("stream", Some(50), "Old habit");
+        taken_back.mark = Some("taken_back".into());
+        let had_taken = HashMap::from([(taken_back.id, "s".to_owned())]);
+        let note = differences(&[many[0].clone(), taken_back], &had_taken, &[]);
+        assert_eq!(
+            note.lines().nth(1),
+            Some("- Changed, stream decision: Decision #50 · Old habit · Taken back in chat: do not apply")
         );
     }
 

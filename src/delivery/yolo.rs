@@ -17,7 +17,8 @@
 //! Review check-ins: the setting is the person's "go" given in advance for
 //! the round-5 style check-ins (each recorded as a liberty); from the point where
 //! the spec is the likely problem (`escalation::SPEC_ROUNDS`) PLN corrects the
-//! spec and the work goes on (`respec`).
+//! spec up to three times and the work goes on (`respec`); after that the next
+//! check-in stops for the person.
 use super::*;
 use crate::marks::{Args, Grant, Mark};
 
@@ -29,13 +30,6 @@ const SIGN_IN: &str = "If the work truly needs a sign-in, key or other credentia
 
 /// REV's note: YOLO removes the stopping, not the bar.
 pub(crate) const REVIEW: &str = "YOLO is on for this work: the team goes on with its own choice on open points and lists the liberties it took. That does not lower your bar.\n";
-
-/// HOOK (launch by agent): a role that launches a sprint or mini-sprint for
-/// the person from chat adds this to its launch guidance. Today no role
-/// launches work itself (the person uses Start sprint or Build options); the
-/// agent-opened launch form sets `yolo` on the launch from this judgment.
-#[allow(dead_code)]
-pub(crate) const OFFER: &str = "A sprint or mini-sprint can run in YOLO: the team delivers without stopping to discuss, decides open points itself and ends with a checked list of the liberties it took. Turn it on when the person says to just deliver (\"yolo\", \"just get it done\", \"don't ask me\"). Offer it in one line when the work is well understood and the person wants it done rather than discussed. Never for work that needs a sign-in or key they have not entered yet.\n";
 
 /// Liberties per step, and the size of each field, the host keeps.
 const PER_STEP: usize = 20;

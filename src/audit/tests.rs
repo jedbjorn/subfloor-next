@@ -140,6 +140,15 @@ impl Scene {
     }
 
     async fn collect(&self, texts: &[(&str, &str)], files: Option<&FsPath>) -> Index {
+        let releases: Vec<_> = files.into_iter().map(|files| ("v1.0.0", files)).collect();
+        self.collect_releases(texts, &releases).await
+    }
+
+    async fn collect_releases(
+        &self,
+        texts: &[(&str, &str)],
+        releases: &[(&str, &FsPath)],
+    ) -> Index {
         let _ = fs::remove_dir_all(&self.folder.0);
         private_dir(&self.folder.0).unwrap();
         let to = self.folder.repository();
@@ -153,7 +162,7 @@ impl Scene {
             Self::checker(),
             &self.folder,
             texts,
-            files,
+            releases,
         )
         .await
         .unwrap()
@@ -161,7 +170,7 @@ impl Scene {
 
     fn desk(&self, checker: Checker) -> Reading {
         let index = self.folder.index().unwrap();
-        let mut desk = Reading::new(&self.app, &self.audit, &self.folder, index, false);
+        let mut desk = Reading::new(&self.app, &self.audit, &self.folder, Arc::new(index), &[]);
         desk.fixed = Some(checker);
         desk
     }
@@ -349,6 +358,186 @@ async fn each_value_is_found_in_its_place_and_reaches_nothing() {
         clean("the refusal", &text, &values());
     }
     clean("the rows", &scene.kept().await, &values());
+}
+
+#[tokio::test]
+async fn only_the_newest_archive_is_opened_and_repository_lines_are_left_out() {
+    let Some(scene) = Scene::new().await else {
+        return;
+    };
+    let lines: Vec<_> = (1..=15).map(|n| format!("example line {n}")).collect();
+    let vault = format!("example setting = {VAULT}");
+    let repo = format!("{}\n{vault}\n", lines.join("\n"));
+    scene.write("docs/example-repo.txt", &repo);
+    scene.commit("Example page", "Tester <tester@example.com>");
+
+    let root = tempfile::tempdir().unwrap();
+    let make = |version: &str, changed: bool| {
+        let source = root.path().join(format!("example-source-{version}"));
+        let files = root.path().join(format!("example-files-{version}"));
+        let package = format!("example-{version}");
+        let docs = source.join(&package).join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        fs::create_dir(&files).unwrap();
+        let mut page = lines.clone();
+        if changed {
+            page[7] = format!("Example contact is {PERSON}.");
+            page[11] = "Example later change.".into();
+        }
+        fs::write(
+            docs.join(format!("example-page-{version}.txt")),
+            page.join("\n"),
+        )
+        .unwrap();
+        fs::write(docs.join(format!("example-repo-{version}.txt")), &repo).unwrap();
+        assert!(
+            Command::new("tar")
+                .arg("-cf")
+                .arg(files.join(format!("{package}.tar")))
+                .arg("-C")
+                .arg(&source)
+                .arg(&package)
+                .status()
+                .unwrap()
+                .success()
+        );
+        files
+    };
+    let newest = make("3.0.0", true);
+    let older = make("2.0.0", false);
+    let unopened = root.path().join("example-not-present");
+    let index = scene
+        .collect_releases(
+            &[],
+            &[
+                ("v3.0.0", &newest),
+                ("v2.0.0", &older),
+                ("v1.0.0", &unopened),
+            ],
+        )
+        .await;
+    let mut pages = Vec::new();
+    scene
+        .folder
+        .all(|_, block| {
+            if block.place.starts_with("release ") {
+                pages.push(block);
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!(pages.len(), 1, "{pages:?}");
+    assert!(pages[0].place.starts_with("release v3.0.0:"));
+    assert_eq!(
+        pages[0]
+            .lines
+            .iter()
+            .map(|(n, new, _)| (*n, *new))
+            .collect::<Vec<_>>(),
+        [(8, true), (12, true)]
+    );
+    assert_eq!(index.read.files, 4);
+    assert_eq!(
+        index.skipped["older release files"].names,
+        ["v2.0.0", "v1.0.0"]
+    );
+    let prompts = scene.prompts().await;
+    assert!(
+        prompts.contains(&format!("+Example contact is {PERSON}.")),
+        "{prompts}"
+    );
+    let row = scene.row("vault value").await;
+    // The checks still cover duplicate lines in the newest archive.
+    assert_eq!(row["count"], 3, "{row}");
+    clean("the prompt", &prompts, &[VAULT.into()]);
+}
+
+#[tokio::test]
+async fn hidden_details_in_unreadable_release_files_are_listed_by_mark() {
+    let Some(scene) = Scene::new().await else {
+        return;
+    };
+    scene.commit("Example release", "Example <tester@example.com>");
+    let release = tempfile::tempdir().unwrap();
+    let home = format!("/home/audit-{}/.config/example", 17);
+    let ip = std::net::Ipv4Addr::new(100, 97, 18, 35).to_string();
+    let other_ip = std::net::Ipv4Addr::new(100, 97, 18, 39).to_string();
+    fs::write(
+        release.path().join("example.bin"),
+        format!("Example binary\0\nExample build folder {home}\0\n"),
+    )
+    .unwrap();
+    fs::write(
+        release.path().join("example.min.js"),
+        format!("Example minified\nconst address = '{ip}';\n"),
+    )
+    .unwrap();
+    // This address is inside the overlap, after the first window's cut.
+    let mut large = vec![b' '; (4 << 20) - (64 << 10) + 10];
+    large[0] = b'\n';
+    large.extend_from_slice(format!("Example address {other_ip}\n").as_bytes());
+    large.resize((4 << 20) + 5, b' ');
+    fs::write(release.path().join("example.large"), large).unwrap();
+    let index = scene.collect(&[], Some(release.path())).await;
+    assert!(scene.found().await.is_empty());
+    assert_eq!(index.skipped["binary"].count, 1);
+    assert_eq!(index.skipped["minified"].count, 1);
+    assert_eq!(index.skipped["over 1 MB"].count, 1);
+    let marked: Vec<_> = index
+        .portions
+        .iter()
+        .filter(|part| part.values)
+        .flat_map(|part| part.blocks.iter())
+        .filter_map(|&id| {
+            let block = scene.folder.block(&index, id).unwrap();
+            let value = block.value.unwrap();
+            value
+                .text
+                .starts_with("[hidden ")
+                .then_some((block.place, value))
+        })
+        .collect();
+    assert_eq!(marked.len(), 3);
+    let prompts = scene.prompts().await;
+    clean("release prompt", &prompts, &[home, ip, other_ip]);
+    let desk = scene.desk(Scene::checker());
+    for (place, value) in marked {
+        assert_eq!(value.line, 2);
+        assert!(value.excerpt.contains(&value.text));
+        let mark = value
+            .text
+            .trim_start_matches("[hidden ")
+            .trim_end_matches(']')
+            .parse::<usize>()
+            .unwrap();
+        let real = !place.ends_with("example.bin");
+        let kind = if real { "address" } else { "person" };
+        let (noted, refused) = use_tool(
+            &desk,
+            "finding",
+            json!({
+                "mark": mark, "kind": kind, "real": real, "why": "Example build detail."
+            }),
+        )
+        .await;
+        assert!(!refused && noted == "Noted.", "{noted}");
+        assert!(
+            scene
+                .found()
+                .await
+                .iter()
+                .any(|(_, found, line)| found == &place && *line == Some(2))
+        );
+    }
+    let rows = findings::shown(&scene.app.db, "local", Some(scene.audit.id), None)
+        .await
+        .unwrap();
+    assert!(
+        rows.iter()
+            .map(|row| row.view())
+            .any(|row| { row["kind"] == "home folder" && row["harmless"] == true })
+    );
+    assert_eq!(scene.row("network address").await["harmless"], false);
 }
 
 /// What the checks learn after the text was written down is hidden all the
@@ -547,6 +736,177 @@ async fn a_failed_finding_call_is_remembered() {
     assert!(!fresh.failed(), "a clean run stays clean");
 }
 
+#[tokio::test]
+async fn the_value_list_leads_and_uses_the_original_place() {
+    let Some(scene) = Scene::new().await else {
+        return;
+    };
+    let address = std::net::Ipv4Addr::new(198, 18, 0, 7).to_string();
+    let host = format!("audit-{}.internal", 17);
+    let account = format!("auditor-{}", 17);
+    let mail = format!("{account}@{host}");
+    let author = format!("Audit Person {}", 17);
+    let hidden = format!("{}\n", samples::github());
+    let notes = format!(
+        "See https://{host}/, {mail}, ssh://{account}@{host}, and /home/{account}/.\n{address}\n{hidden}"
+    );
+    // A lock file and a file with a line too long to read in full still
+    // contribute to the list.
+    scene.write("example.lock", &notes);
+    scene.write(
+        "example.txt",
+        &format!("{} {address}\n", "x".repeat(4_300_000)),
+    );
+    scene.commit("Report example", &format!("{author} <{mail}>"));
+    let other_host = format!("audit-{}.internal", 42);
+    let issue = format!("{other_host}\n\nExample one.\nExample two.\nExample three.\nExample end.");
+    let index = scene.collect(&[("issue #2", &issue)], None).await;
+    assert!(index.portions[0].values);
+    let mut listed = Vec::new();
+    for portion in index.portions.iter().take_while(|portion| portion.values) {
+        for &id in &portion.blocks {
+            let block = scene.folder.block(&index, id).unwrap();
+            listed.push((id, block));
+        }
+    }
+    let entry = |wanted: &str| {
+        listed
+            .iter()
+            .find(|(_, block)| block.value.as_ref().unwrap().text == wanted)
+            .unwrap()
+    };
+    let (id, block) = entry(&address);
+    let value = block.value.as_ref().unwrap();
+    assert_eq!(value.count, 2);
+    assert_eq!((block.place.as_str(), value.line), ("example.lock", 2));
+    assert_eq!(entry(&mail).1.value.as_ref().unwrap().count, 2);
+    assert_eq!(entry(&author).1.place, "commit author");
+    assert_eq!(entry(&format!("/home/{account}")).1.place, "example.lock");
+    entry(&account);
+    entry(&host);
+    assert!(
+        !listed
+            .iter()
+            .any(|(_, block)| block.value.as_ref().unwrap().text == hidden.trim())
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|(_, block)| block.value.as_ref().unwrap().excerpt.chars().count() <= 200)
+    );
+    let desk = scene.desk(Scene::checker());
+    let (other, _) = entry(&other_host);
+    let (looked, failed) = use_tool(&desk, "look", json!({"place": other})).await;
+    assert!(!failed && looked.contains("Example end."), "{looked}");
+    let (looked, failed) = use_tool(&desk, "look", json!({"place": id})).await;
+    assert!(!failed && looked.contains(&host));
+    assert!(!looked.contains(hidden.trim()));
+    let (noted, failed) = use_tool(&desk, "finding", json!({
+        "place": id, "text": address, "kind": "address", "why": "Check the network.", "real": true
+    })).await;
+    assert!(!failed && noted == "Noted.", "{noted}");
+    assert!(
+        scene
+            .found()
+            .await
+            .iter()
+            .any(|(_, path, line)| path == "example.lock" && *line == Some(2))
+    );
+}
+
+#[tokio::test]
+async fn full_reading_prefers_messages_and_documents_and_caps_pictures() {
+    let Some(scene) = Scene::new().await else {
+        return;
+    };
+    let text = |tag: &str| {
+        (0..1_200)
+            .map(|n| format!("{tag} {n} {}\n", "word".repeat(22)))
+            .collect::<String>()
+    };
+    for n in 0..14 {
+        scene.write(
+            &format!("example-code-{n}.rs"),
+            &text(&format!("example code {n}")),
+        );
+    }
+    scene.write("example-guide.md", &text("example guide"));
+    for n in 0..41 {
+        fs::write(scene.work.join(format!("example-{n:02}.png")), [b'X', n]).unwrap();
+    }
+    scene.commit("Example first", "Tester <tester@example.com>");
+    fs::write(scene.work.join("example-new.png"), b"new picture").unwrap();
+    scene.commit("Example newest", "Tester <tester@example.com>");
+    let index = scene
+        .collect(&[("issue #1", "Example issue text")], None)
+        .await;
+    let full: Vec<_> = index
+        .portions
+        .iter()
+        .filter(|p| !p.values && !p.pictures)
+        .collect();
+    assert_eq!(full.len(), material::READ);
+    let places: Vec<_> = full
+        .iter()
+        .flat_map(|p| &p.blocks)
+        .map(|&id| scene.folder.block(&index, id).unwrap().place)
+        .collect();
+    assert!(places.iter().any(|name| name == "commit message"));
+    assert!(places.iter().any(|name| name == "issue #1"));
+    assert!(places.iter().any(|name| name == "example-guide.md"));
+    let skipped = &index.skipped["full reading limit"].names;
+    assert!(skipped.iter().any(|name| name.ends_with(".rs")));
+    assert!(!skipped.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            "commit message" | "issue #1" | "example-guide.md"
+        )
+    }));
+    let pictures: Vec<_> = index
+        .portions
+        .iter()
+        .filter(|p| p.pictures)
+        .flat_map(|p| &p.blocks)
+        .collect();
+    assert_eq!(pictures.len(), 40);
+    assert_eq!(
+        scene.folder.block(&index, *pictures[0]).unwrap().place,
+        "example-new.png"
+    );
+    assert_eq!(index.skipped["picture limit"].names.len(), 2);
+    let mut skipped = None;
+    scene
+        .folder
+        .all(|id, block| {
+            if block.is_picture() && index.skipped["picture limit"].names.contains(&block.place) {
+                skipped = Some(id);
+            }
+            true
+        })
+        .unwrap();
+    let assigned = index
+        .portions
+        .iter()
+        .find(|p| p.pictures)
+        .unwrap()
+        .blocks
+        .clone();
+    let mut desk = Reading::new(
+        &scene.app,
+        &scene.audit,
+        &scene.folder,
+        Arc::new(index),
+        &assigned,
+    );
+    desk.fixed = Some(Scene::checker());
+    let (answer, refused) = use_tool(&desk, "look", json!({"place": skipped.unwrap()})).await;
+    assert!(
+        refused && answer.contains("outside this session"),
+        "{answer}"
+    );
+    assert!(!desk.failed());
+}
+
 /// A committed picture over what `look` can show is named as not read.
 #[tokio::test]
 async fn a_picture_too_large_to_show_is_not_counted_as_read() {
@@ -636,7 +996,7 @@ async fn try_again_reads_only_the_parts_not_yet_read() {
     assert_ne!(one, two);
     assert_ne!(two, three);
 
-    // Portion 0 (part one) was read; then the audit failed and its folder went.
+    // The first and third parts finished around a gap before the folder went.
     let at = first
         .portions
         .iter()
@@ -650,10 +1010,34 @@ async fn try_again_reads_only_the_parts_not_yet_read() {
             &first,
             &first.portions[number],
             Some("model"),
+            &[],
         )
         .await
         .unwrap();
     }
+    let last = first
+        .portions
+        .iter()
+        .position(|p| p.blocks.contains(&parts[2]))
+        .unwrap();
+    finished(
+        &scene.app,
+        &scene.audit,
+        last,
+        &first,
+        &first.portions[last],
+        Some("model"),
+        &[],
+    )
+    .await
+    .unwrap();
+    let progress = load(&scene.app, scene.audit.id).await.unwrap().unwrap();
+    let missing = first
+        .portions
+        .iter()
+        .position(|p| p.blocks.contains(&parts[1]))
+        .unwrap();
+    assert_eq!(first.pending(&progress.given), [missing]);
     finish(&scene.app, scene.audit.id, "failed").await;
     fs::remove_dir_all(&scene.folder.0).unwrap();
 
@@ -673,12 +1057,12 @@ async fn try_again_reads_only_the_parts_not_yet_read() {
         }
     }
     let bodies: Vec<String> = left.iter().map(material::Block::body).collect();
-    assert_eq!(left.len(), 2, "only parts two and three: {bodies:?}");
+    assert_eq!(left.len(), 1, "only part two: {bodies:?}");
     assert!(!bodies.iter().any(|b| b.contains(&one)), "part one again");
     assert!(bodies.iter().any(|b| b.contains(&two)), "part two missing");
     assert!(
-        bodies.iter().any(|b| b.contains(&three)),
-        "part three missing"
+        !bodies.iter().any(|b| b.contains(&three)),
+        "part three again"
     );
 }
 
@@ -788,6 +1172,52 @@ fn spot(file: &str) -> Vec<(findings::Place, String)> {
         ..Default::default()
     };
     vec![(place, String::new())]
+}
+
+#[tokio::test]
+async fn concurrent_findings_keep_both_places() {
+    let Some(scene) = Scene::new().await else {
+        return;
+    };
+    // Let both calls reach the database while the first insert is in flight.
+    sqlx::raw_sql(
+        "CREATE FUNCTION example_slow_insert() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN PERFORM pg_sleep(0.2); RETURN NEW; END $$;
+         CREATE TRIGGER example_slow_insert BEFORE INSERT ON leak_findings
+         FOR EACH ROW EXECUTE FUNCTION example_slow_insert();",
+    )
+    .execute(&scene.app.db)
+    .await
+    .unwrap();
+    let entry = boundary::Mark {
+        entry: Some(Uuid::new_v4()),
+        digest: None,
+        kind: None,
+        detail: false,
+    };
+    let began = "2026-01-01T00:00:00Z";
+    for mark in [key(&"a".repeat(64)), entry] {
+        let one = spot("example-one.txt");
+        let two = spot("example-two.txt");
+        let (a, b) = tokio::join!(
+            findings::put(&scene.app, &scene.audit, began, &mark, &one, None),
+            findings::put(&scene.app, &scene.audit, began, &mark, &two, None),
+        );
+        a.unwrap();
+        b.unwrap();
+        let row = scene
+            .row(mark.kind.as_deref().unwrap_or("vault value"))
+            .await;
+        assert_eq!(row["count"], 2);
+        let places = row["places"].as_array().unwrap();
+        assert!(places.iter().any(|p| p["place"] == "example-one.txt"));
+        assert!(places.iter().any(|p| p["place"] == "example-two.txt"));
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM leak_findings")
+        .fetch_one(&scene.app.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
 }
 
 /// Criteria 11 and 13: who sees a finding, who settles it, and what brings

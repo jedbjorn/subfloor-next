@@ -45,7 +45,7 @@
   let query = $state('')
   let connection = $state<keyof typeof kinds | ''>('')
   let system = $state<(typeof systems)[number] | ''>('')
-  let checking = $state('')
+  let checking = $state<string[]>([])
   let testing = $state<{ id: string; pack: string; error?: string }>()
   let busy = $state(false)
   let now = $state(Date.now())
@@ -145,26 +145,30 @@
   async function refresh(mode: 'stale' | 'all' | 'reload' | 'background' | 'one', id?: string) {
     if (busy) return
     const background = mode === 'background'
-    if (!background) busy = true
+    if (!background && mode !== 'one') busy = true
     error = ''
     try {
       const server = view === 'Server' && owner
       await read(server)
-      const items = server ? machines : targets
-      for (const machine of items) {
-        if (background || mode === 'reload' || (mode === 'one' && id !== machine.id)) continue
-        if (mode === 'stale' && !expired(machine.checked_at, now)) continue
-        checking = machine.id
-        const url = server ? '/machines' : endpoint
+      if (background || mode === 'reload') return
+      const items = (server ? machines : targets).filter(machine =>
+        !checking.includes(machine.id) &&
+        (mode !== 'one' || id === machine.id) &&
+        (mode !== 'stale' || expired(machine.checked_at, now)))
+      if (!items.length) return
+      checking = [...checking, ...items.map(machine => machine.id)]
+      const url = server ? '/machines' : endpoint
+      const failures = await Promise.all(items.map(async machine => {
         try {
           await api(url + '/' + machine.id + '/check', {})
           if (testing?.id === machine.id) testing = undefined
-        } catch (e) { error = machine.name + ' · ' + message(e) }
-      }
-      // Recompute readiness for every project sharing this observation.
-      if (!background && checking) await read(server)
+        } catch (e) { return machine.name + ' · ' + message(e) }
+        finally { checking = checking.filter(id => id !== machine.id) }
+      }))
+      error = failures.filter(Boolean).join('\n')
+      await read(server)
     } catch (e) { error = message(e) }
-    finally { if (!background) { checking = ''; busy = false } }
+    finally { if (!background && mode !== 'one') busy = false }
   }
 
   async function testSetup(target: Environment, pack: string) {
@@ -272,14 +276,14 @@
   {const off = $derived(offBetweenRuns(m))}
   <div class="health">
     <div class="row wrap">
-      {const reach = $derived(checking === m.id ? 'Checking…' : off ? 'Off between runs'
+      {const reach = $derived(checking.includes(m.id) ? 'Checking…' : off ? 'Off between runs'
         : available && m.box?.live && !m.observation?.runner ? 'Online on Tailscale'
         : available ? 'Available' : available === false ? 'Offline' : 'Unknown')}
       {const setup = $derived(state && dev ? (state.ready ? (m.paused || off ? 'Setup ready' : 'Ready')
         : off ? 'Setup unverified' : stale ? 'Check needed' : 'Not ready')
         : m.paused && view === 'Server' && !comparison ? 'New work paused' : '')}
       <!-- One status for the machine: the more serious of the two facts is drawn, both are written. -->
-      {const health = $derived(combine([machineState(off ? null : available, checking === m.id), reach],
+      {const health = $derived(combine([machineState(off ? null : available, checking.includes(m.id)), reach],
         setup && [state?.ready && dev ? 'done' : 'warning', setup]))}
       <strong class="st-written">
         {#if health}<Status state={health.state} live={false} decorative/>{/if}
@@ -287,7 +291,7 @@
       </strong>
     </div>
     {#if off}
-      <span class="dim small">The host starts this guest automatically for tests and saved checks.</span>
+      <span class="dim small">The host starts this box automatically for tests and saved checks.</span>
     {/if}
     {#if dev && off && !stale && m.observation && (m.observation.runner || available === false)}
       <details class="dim small"><summary>Last runner check</summary>{state?.detail ?? m.observation.detail}</details>
@@ -310,7 +314,7 @@
         Checked {new Date(m.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
       </time>
     {/if}
-    <Button aria-label={'Check ' + m.name} disabled={busy} onclick={() => refresh('one', m.id)}>Check</Button>
+    <Button aria-label={'Check ' + m.name} disabled={busy || checking.includes(m.id)} onclick={() => refresh('one', m.id)}>Check</Button>
   </div>
 {/snippet}
 
@@ -342,7 +346,7 @@
       <RefreshCw size={14} class={busy ? 'spin' : ''}/><span class="secondary-label">{view === 'Server' ? 'Check all' : 'Refresh'}</span>
     </Button>
     {#if view === 'Server'}
-      <Button size={globalPool ? 'field' : 'md'} title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
+      <Button size={globalPool ? 'field' : 'md'} title="Refresh counts and dev box requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
     {/if}
     {#if owner && view !== 'Server'}
       <Button variant="primary" class="add-environment" disabled={!inventory || busy} onclick={() => add()}>
@@ -360,22 +364,21 @@
   {:else if view === 'Server'}
     {#if globalPool}
       {#if !boxes.length}
-        <p class="page-note">No shared test boxes found. Tag a disposable guest <code>tag:sf-test</code> on Tailscale, check the test account and refresh counts.
+        <p class="page-note">No shared test boxes found. Tag a test box <code>tag:sf-test</code> on Tailscale, check the test account and refresh counts.
           {@render boxHelp()}</p>
       {/if}
     {:else}
       <div class="row wrap page-note">
-        <span class="grow">Manage dev machines, shared test boxes and requests.</span>
-        <Button onclick={() => ws.navigate({ global: 'machines' })}>Open VM pool</Button>
+        <Button onclick={() => ws.navigate({ global: 'machines' })}>Open Box pool</Button>
         <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
       </div>
     {/if}
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
     {#each trust.pending as device (device.id)}<div class="approval"><TrustCard {device}/></div>{/each}
     {#if requests.length || comparison}
-      <Card as="section" pad class="requests" aria-label="Dev machine requests">
+      <Card as="section" pad class="requests" aria-label="Dev box requests">
         <div class="row wrap">
-          <h3 class="grow">{comparison ? 'Compare machines' : 'Dev machine requests · ' + requests.length}</h3>
+          <h3 class="grow">{comparison ? 'Compare machines' : 'Dev box requests · ' + requests.length}</h3>
           {#if comparison}
             <Button onclick={() => compare()}>Show all machines</Button>
           {/if}
@@ -411,7 +414,7 @@
     {/if}
     <div class="page-note reading">
       <span role="status">Assignments as of <time datetime={asOf}>{new Date(asOf).toLocaleString()}</time></span>
-      <span>All Subfloor operators. Check outside use separately.</span>
+      <span>All people using Subfloor. Check outside use separately.</span>
     </div>
     {#each fleet as machine (machine.id)}
       {const match = $derived(choices.get(machine.id))}
@@ -421,7 +424,7 @@
           {@render availability(machine, undefined)}
           {@render probe(machine)}
         </div>
-        {#if match && !checking}<MachineFit {machine} {match} {now}/>{/if}
+        {#if match && !checking.includes(machine.id)}<MachineFit {machine} {match} {now}/>{/if}
         <MachineWork {machine} {now} catalog={serverPacks}/>
         <TestBox {machine} owner {now} {busy} {globalPool} changed={() => refresh('reload')}/>
         <div class="actions">
@@ -462,7 +465,7 @@
       </Button>
       {#if inventory && !inventory.request}
         <Button variant={owner ? 'default' : 'primary'} disabled={busy}
-          onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev machine</Button>
+          onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev box</Button>
       {/if}
     </div>
     {#if inventory?.request}
@@ -483,7 +486,10 @@
         <div class="row wrap footer">
           <div class="grow">
             {#if target.verify}<code class="command">{target.verify}</code>
-            {:else}<div class="dim small">No verification command</div>{/if}
+            {:else}<div class="dim small">No saved check</div>{/if}
+            {#if target.setup_result}
+              <p class="small" role="status">Saved setup check {target.setup_result.passed ? 'passed' : 'failed'} · {new Date(target.setup_result.at).toLocaleString()}</p>
+            {/if}
             <CheckSequence labels={target.named_checks?.map(c => c.label)}/>
             {#if target.live_drive}
               <details class="small">
@@ -513,7 +519,7 @@
     {#if !showing.length && !pool.length}<p class="page-note">No matching environments.</p>{/if}
     {#if pool.length}
       <h2>Shared test boxes</h2>
-      <p class="page-note">All projects can borrow the first free match. Tests wait automatically. Your active dev target stays the same.</p>
+      <p class="page-note">Tests wait for a free box. <HelpLink page="admin" section="use-test-boxes" label="How checkouts work"/></p>
       {#each pool as machine (machine.id)}
         <Card as="article" pad aria-label={machine.name}>
           <div class="row wrap"><h2>{machine.name}</h2><span class="small dim">{platforms[machine.platform]}</span></div>
@@ -522,7 +528,7 @@
       {/each}
     {:else if inventory && !query && !connection}
       <h2>Shared test boxes</h2>
-      <p class="page-note">No shared boxes are visible. A disposable VM joins when the server sees its Tailscale <code>tag:sf-test</code> tag.
+      <p class="page-note">No shared boxes are visible. A test box joins when the server sees its Tailscale <code>tag:sf-test</code> tag.
         {@render boxHelp()}</p>
     {/if}
   {:else if selected}

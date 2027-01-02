@@ -15,6 +15,7 @@
   import type { Stream } from './planning'
   import Flags from './Flags.svelte'
   import { Button, Picker } from './lib/ui'
+  import { message } from './api'
 
   let tab = $derived(ws.route.tab)
   let stream = $derived(ws.plan.streams.find(s => s.id === ws.route.stream))
@@ -26,6 +27,21 @@
   let asking = $state.raw<Stream>()
   let query = $state('')
   let terms = $derived(query.trim())
+  let criteria = $state.raw<{ query: string; ids: Set<string> }>()
+  let searchError = $state('')
+  $effect(() => {
+    const term = terms
+    searchError = ''
+    if (tab !== 'Roadmap' || !term || /^#\d+$/.test(term)) return
+    void ws.data?.plan_marks?.features
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      ws.searchCardCriteria(term, controller.signal).then(ids => {
+        if (!controller.signal.aborted) criteria = { query: term, ids: new Set(ids) }
+      }).catch(e => { if (!controller.signal.aborted) searchError = message(e) })
+    }, 180)
+    return () => { clearTimeout(timer); controller.abort() }
+  })
   let streams = $derived(new Map(ws.plan.streams.map(s => [s.id, s])))
   let selected = $derived(tab === 'Docs' ? 'documents' : tab === 'Flags' ? 'flags' : 'features')
   let labels = $derived(tab === 'Docs' ? 'New document' : tab === 'Flags' ? 'Raise flag' : 'Add feature')
@@ -109,7 +125,10 @@
     <Flags searching={!!terms} items={ws.plan.flags.filter(f => (!scope || scope.has(flagStream(f))) &&
       (!terms || matchesItem(terms, f, reference(f, 'Flag'), f.body, linkedFeature(f.feature_id), linkedStream(flagStream(f)))))}/>
   {:else}
-    <Roadmap features={!terms ? features : features.filter(f => matchesItem(terms, f, featureLabel(f), f.summary, f.criteria, linkedStream(f.stream_id)))}/>
+    {#if searchError}<p class="alert" role="alert">{searchError}</p>{/if}
+    <Roadmap features={!terms ? features : features.filter(f =>
+      criteria?.query === terms && criteria.ids.has(f.id) ||
+      matchesItem(terms, f, featureLabel(f), f.summary, linkedStream(f.stream_id)))}/>
   {/if}
 </WorkspacePage>
 

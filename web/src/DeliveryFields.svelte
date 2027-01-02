@@ -53,7 +53,7 @@
 <div class="options">
   <div class="column">
     <section>
-      <h3>Dev check · {project.dev}</h3>
+      <h3>Saved check · {project.dev}</h3>
       {#if hasCheck}
         <code>{project.verify}</code>
         <CheckSequence labels={project.check_labels}/>
@@ -85,7 +85,7 @@
         <span class="dim small">{choice.repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}</span>
         <Checkbox line bind:checked={choice.yolo}>YOLO</Checkbox>
         <span class="dim small">{choice.yolo
-          ? 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.'
+          ? 'Runs with Full access and keeps going past review check-ins. Sign-ins still ask; it stops after three spec corrections.'
           : 'Deliver without stopping to ask. Runs with Full access.'}</span>
       {:else}
         <p class="dim small">Live drive includes review.</p>

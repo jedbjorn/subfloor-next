@@ -18,7 +18,9 @@ interface Entry extends ItemRef {
 }
 export interface Feature extends Entry {
   summary: string
-  criteria: string
+  criteria?: string
+  has_criteria?: boolean
+  stamp?: string
   status: FeatureStatus
   stream_id: string | null
   changed_at: string | null
@@ -108,6 +110,7 @@ export interface Plan {
   flags: Flag[]
   runs: FeatureRun[]
 }
+export type CardDelivery = Pick<Feature, 'id' | 'delivered' | 'release'>
 export const emptyPlan: Plan = { streams: [], features: [], docs: [], flags: [], runs: [] }
 
 // The first line is already visible in the numbered heading. Leave

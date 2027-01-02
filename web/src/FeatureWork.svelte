@@ -21,7 +21,7 @@
     else miniSprintDraft(feature)
   }
   // Without either there is something to decide first. A nudge: both stay.
-  let agreed = $derived(!!feature.criteria.trim() ||
+  let agreed = $derived((feature.has_criteria ?? !!feature.criteria?.trim()) ||
     ws.plan.docs.some(d => d.feature_id === feature.id && d.kind === 'spec' && activeDocument(d)))
   let turns = $derived(ws.plan.runs.filter(r => r.feature_id === feature.id))
 </script>

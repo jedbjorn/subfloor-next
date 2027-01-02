@@ -164,20 +164,20 @@ impl Machine {
 pub struct EnvironmentRef {
     project: Uuid,
     machine: Uuid,
-    /// Use the environment's settings_revision from env list
+    /// For detach and test, use the environment's settings_revision from env list
     #[arg(long)]
-    revision: i64,
+    revision: Option<i64>,
 }
 
 #[derive(Args, Default)]
 pub struct Settings {
-    /// Saved verification command. Pass an empty string to clear
+    /// Saved check. Pass an empty string to clear
     #[arg(long)]
     verify: Option<String>,
     /// Replace additional checks in order. Repeat for up to 12 LABEL=SCRIPT pairs
     #[arg(long, value_name = "LABEL=SCRIPT")]
     check: Vec<String>,
-    /// Remove all additional checks and keep the main verification command
+    /// Remove all additional checks and keep the main saved check
     #[arg(long, conflicts_with = "check")]
     clear_checks: bool,
     /// Live drive script. Pass an empty string to clear
@@ -325,6 +325,8 @@ impl Env {
                 pack,
                 machine_revision,
             } => {
+                let revision = revision
+                    .context("Use the environment's settings_revision from env list with --revision.")?;
                 return Ok(client.post(format!("{}/{machine}/test", url(project)))
                     .timeout(std::time::Duration::from_secs(600))
                     .json(&json!({"pack":pack,"revision":revision,"machine_revision":machine_revision})));
@@ -355,6 +357,8 @@ impl Env {
                 machine,
                 revision,
             }) => {
+                let revision = revision
+                    .context("Use the environment's settings_revision from env list with --revision.")?;
                 return Ok(client.post(url(project)).json(&json!({
                     "action":"detach","id":machine,"revision":revision
                 })));
@@ -368,8 +372,7 @@ impl Env {
             ),
             Self::Configure { target, settings } => (target, settings),
         };
-        // Copy omitted settings from the server, but always submit the
-        // operator's original revision so a concurrent edit wins safely.
+        // Copy omitted settings from the server. The last settings save wins.
         let url = url(target.project);
         let saved = request(client.get(&url))
             .await?
@@ -402,7 +405,7 @@ impl Env {
             settings.pack
         };
         Ok(client.post(url).json(&json!({
-            "action":"configure","id":target.machine,"revision":target.revision,
+            "action":"configure","id":target.machine,
             "verify":settings.verify.unwrap_or(saved.verify),"named_checks":checks,
             "live_drive":settings.live_drive.unwrap_or(saved.live_drive),
             "packs":packs,"activate":settings.activate,

@@ -13,7 +13,7 @@ use crate::{
     App,
     changes::{About, What},
     environments::boxes::exclusion,
-    runner::dev::Machine,
+    runner::dev::{Machine, MachineBusy},
 };
 use serde_json::{Value, json};
 use std::{
@@ -238,7 +238,7 @@ async fn record(
 /// Read the live list when it is older than ten minutes. A newer patch
 /// within the pinned minor is fetched, verified and pinned here; a newer
 /// minor or major is remembered for the owner.
-async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<()> {
+async fn refresh(app: &App, upstream: &Upstream, c: &Component, pool_desktop: bool) -> sqlx::Result<()> {
     let due = sqlx::query_scalar::<_, bool>(&format!(
         "SELECT NOT EXISTS(SELECT FROM component_listings WHERE component=$1 AND platform=$2
            AND checked_at > clock_timestamp()-interval '{LISTING}')"
@@ -270,7 +270,9 @@ async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<
     };
     let current = current(&app.db, c).await?;
     let mut plan = catalog::plan(current.version, &releases);
-    if !c.auto_patch() {
+    if pool_desktop {
+        plan.adopt = plan.adopt.max(plan.held.take());
+    } else if !c.auto_patch() {
         // Every newer release waits for the owner's Use.
         plan.held = plan.held.max(plan.adopt.take());
     }
@@ -401,17 +403,27 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
                 Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
             }
         }
-        if changed && let Ok(_check) = machine.checking(&app.db).await {
-            let probe = machine.inspect(&app.cfg.state).await;
+        let mut latest = observation;
+        if changed && let Ok(probe) = exclusion::acquire(&app, exclusion::Work::Request, || async {
+            let _check = exclusion::reserve(&app.db, machine.id, None).await?;
+            machine.free_runner(&app.cfg.state, true).await
+        }).await {
             if let Ok(mut tx) = app.db.begin().await
                 && crate::environments::setup::save(&mut tx, &machine, &probe, None)
                     .await
                     .is_ok()
             {
                 let _ = tx.commit().await;
+                latest = probe;
             }
         }
         drop(_running);
+        let desktop = &latest["components"]["dos-win-mcp"];
+        if let Some(version) = desktop["version"].as_str()
+            && let Err(e) = crate::environments::broker::prove_pool_desktop(&app, &machine, version).await
+        {
+            eprintln!("Windows desktop setup check stopped: {e}");
+        }
         app.changed_in(What::about(About::Machines));
     });
 }
@@ -444,9 +456,13 @@ async fn bring(
         return bring_browsers(app, machine, observation, c).await;
     }
     let upstream = Upstream::new()?;
+    let pool_desktop = c.desktop() && sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM test_boxes b LEFT JOIN box_aliases a ON a.box_id=b.machine_id
+            WHERE b.live AND (b.machine_id=$1 OR a.machine_id=$1))",
+    ).bind(machine.id).fetch_one(&app.db).await?;
     let (pin, path) = {
         let _one = FETCH.lock().await;
-        refresh(app, &upstream, c).await?;
+        refresh(app, &upstream, c, pool_desktop).await?;
         let pin = current(&app.db, c).await?;
         let installed = observation["components"][&c.id]["version"].as_str();
         if installed == Some(pin.version.to_string().as_str()) {
@@ -486,17 +502,9 @@ async fn bring(
         };
         (pin, path)
     };
-    // The machine's exclusion gate: a check and an install never overlap.
-    let Ok(_gate) = exclusion::begin(&app.db, machine.id).await else {
-        return Ok(false);
-    };
     let header = json!({"protocol": 1, "operation": "component", "machine": machine.id, "id": c.id,
         "version": pin.version.to_string(), "sha256": pin.sha256, "size": pin.size, "signer": pin.signer});
-    let reply = tokio::time::timeout(
-        INSTALL,
-        machine.install_component(&app.cfg.state, header, &[(path, pin.size as u64)]),
-    )
-    .await;
+    let reply = install(app, machine, &header, &[(path, pin.size as u64)]).await?;
     settle(app, machine, c, pin.version, reply).await?;
     Ok(true)
 }
@@ -514,7 +522,7 @@ async fn bring_browsers(
     let state = &app.cfg.state;
     let (pin, header, files) = {
         let _one = FETCH.lock().await;
-        refresh(app, &upstream, c).await?;
+        refresh(app, &upstream, c, false).await?;
         let pin = current(&app.db, c).await?;
         let installed = observation["components"][&c.id]["version"].as_str();
         if installed == Some(pin.version.to_string().as_str())
@@ -565,17 +573,34 @@ async fn bring_browsers(
     let reply = if machine.kind == "local" {
         tokio::time::timeout(INSTALL, browser::install_local(state, header, &files)).await
     } else {
-        let Ok(_gate) = exclusion::begin(&app.db, machine.id).await else {
-            return Ok(false);
-        };
-        tokio::time::timeout(INSTALL, machine.install_component(state, header, &files)).await
+        install(app, machine, &header, &files).await?
     };
     settle(app, machine, c, pin.version, reply).await?;
     Ok(true)
 }
 
-/// Record one install attempt with a fixed message. Tool text stays in the
-/// server log.
+async fn install(
+    app: &App,
+    machine: &Machine,
+    header: &Value,
+    files: &[(PathBuf, u64)],
+) -> anyhow::Result<Result<anyhow::Result<Value>, tokio::time::error::Elapsed>> {
+    exclusion::acquire(app, exclusion::Work::Request, || async {
+        let _check = exclusion::reserve(&app.db, machine.id, None).await?;
+        let reply = tokio::time::timeout(
+            INSTALL, machine.install_component(&app.cfg.state, header.clone(), files),
+        ).await;
+        if let Ok(Ok(value)) = &reply {
+            MachineBusy::check(value)?;
+            if value["component"]["outcome"] == "busy" {
+                return Err(MachineBusy("The paired runner is busy.").into());
+            }
+        }
+        Ok(reply)
+    }).await
+}
+
+/// Record an install attempt. Keep the runner reply diagnostic if the exchange failed.
 async fn settle(
     app: &App,
     machine: &Machine,
@@ -584,15 +609,14 @@ async fn settle(
     reply: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
 ) -> sqlx::Result<()> {
     let wanted = version.to_string();
+    let mut diagnostic = None;
     let (outcome, error) = match reply {
-        Ok(Ok(v)) if v["busy"] == true => ("busy", None),
         Ok(Ok(v)) => {
             let r = &v["component"];
             let installed = r["installed_version"].as_str() == Some(wanted.as_str());
             match r["outcome"].as_str() {
                 Some("installed") if installed && r["elevated"] == true => ("elevated", None),
                 Some("installed") if installed => ("installed", None),
-                Some("busy") => ("busy", None),
                 Some("checksum") => ("checksum", None),
                 Some("signer") => ("signer", None),
                 _ => (
@@ -603,8 +627,16 @@ async fn settle(
                 ),
             }
         }
-        Ok(Err(e)) => ("no_answer", Some(format!("{e:#}"))),
-        Err(_) => ("no_answer", Some("timed out".into())),
+        Ok(Err(error)) => {
+            let private = [app.cfg.state.to_str().unwrap_or_default(), machine.address()];
+            let message = crate::runner::boxes::output_tail(&error.to_string(), &private);
+            diagnostic = Some(message.trim_start().to_owned());
+            ("failed", None)
+        }
+        Err(_) => {
+            diagnostic = Some("The add-on install timed out.".to_owned());
+            ("failed", None)
+        }
     };
     if let Some(e) = error {
         // Tool text stays in the server log.
@@ -613,23 +645,16 @@ async fn settle(
             c.id, machine.id
         );
     }
-    let stored = if outcome == "no_answer" {
-        "failed"
-    } else {
-        outcome
-    };
-    let detail = if outcome == "installed" {
-        ""
-    } else {
-        outcome_message(outcome)
-    };
+    let detail = diagnostic.as_deref().unwrap_or_else(|| {
+        if outcome == "installed" { "" } else { outcome_message(outcome) }
+    });
     sqlx::query(
         "INSERT INTO component_installs(machine_id,component,version,outcome,detail) VALUES($1,$2,$3,$4,$5)",
     )
     .bind(machine.id)
     .bind(&c.id)
     .bind(wanted)
-    .bind(stored)
+    .bind(outcome)
     .bind(detail)
     .execute(&app.db)
     .await?;

@@ -46,7 +46,7 @@ impl Caller {
             Request::List => {
                 access(&self.app, self.project, &self.login, false).await?;
                 self.link(&project).await?;
-                listing(&self.app, self.project).await
+                listing(&self.app, self.project, true).await
             }
             Request::Add {
                 source,

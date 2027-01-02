@@ -18,7 +18,7 @@ use super::{Job, Progress, Reply, process};
 use crate::{background::Mailbox, models::Telemetry};
 use anyhow::{Context, Result, bail, ensure};
 pub(super) use compact::compact;
-pub(crate) use levels::levels;
+pub(crate) use levels::{Levels, levels};
 pub(crate) use profile::{
     Executable, Launch, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models, pin,
     settle, valid_model,

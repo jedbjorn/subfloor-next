@@ -61,15 +61,17 @@ pub(crate) struct Observation {
 async fn lookup(repo: &Repository<'_>, settings: &Settings, pin: Pin<'_>) -> Snapshot {
     static READS: Semaphore = Semaphore::const_new(2);
     let ci = settings.ci != "off";
-    let request = async {
-        let _slot = READS.try_acquire()?;
-        compare::compare(repo, pin, ci, &settings.required).await
+    let Ok(_slot) = READS.acquire().await else {
+        return Snapshot::empty("unavailable", ci);
     };
-    timeout(Duration::from_secs(25), request)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_else(|| Snapshot::empty("unavailable", ci))
+    timeout(
+        Duration::from_secs(25),
+        compare::compare(repo, pin, ci, &settings.required),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_else(|| Snapshot::empty("unavailable", ci))
 }
 
 fn receipt(snapshot: Snapshot, number: i32, id: Uuid) -> Value {

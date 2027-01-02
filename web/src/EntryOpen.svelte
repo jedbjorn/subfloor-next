@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { api, message, type EntryView } from './api'
   import { Button, Checkbox, Dialog, Field, Picker, Status } from './lib/ui'
-  import { entriesMark, entryEdit, entryForm, entryName, markNames, markNotes, placeName, placeStreams, reasonName, type Entry } from './entries'
+  import { entryEdit, entryForm, entryName, markNames, markNotes, placeName, placeStreams, reasonName, type Entry } from './entries'
   import { featureLabel, streamLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
 
@@ -42,7 +42,6 @@
   let record = $derived(latest?.kind === 'decision' ? latest.distilled_from : null)
   let originals = $derived([['Combined from', 'combined'], ['Reworded from', 'reworded']].map(([label, why]) =>
     ({ label, entries: view?.from.filter(o => o.why === why) ?? [] })).filter(group => group.entries.length))
-  let mark = $derived(entriesMark(ws.data))
   let chosenName = $derived.by(() => {
     if (form.place === 'global') return 'Preference · all my projects'
     if (form.place === 'preference') return 'Preference · this project'
@@ -74,7 +73,7 @@
   }
   // Read again when any of the person's entries changes, on this client or another.
   $effect(() => {
-    void mark
+    ws.here('decisions')
     const controller = new AbortController()
     api<EntryView>('/entries/' + id, undefined, controller.signal).then(next => untrack(() => took(next)))
       .catch(e => { if (!controller.signal.aborted) error = message(e) })

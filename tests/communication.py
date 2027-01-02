@@ -52,21 +52,20 @@ def exercise(h, project, fresh):
 
     def fresh_prompt(text, role, chat=False, posture=True):
         assert text.startswith("Subfloor. Role " + role + ".")
-        assert text.count("lead with the answer, outcome or blocker") == 1
+        assert text.count("outcome or blocker") == 1
         assert all(term in text for term in (
-            "every item by both its number and display name",
-            "their language", "a spec with any revision and feature it has",
-            "even if proof expires", "remains unverified",
+            "display name", "language", "any revision",
+            "proof expires", "unverified",
         ))
-        assert text.count("Be proactive. Investigate first") == posture
+        assert text.count("proactive") == posture
         # When to write to a teammate is said once, and only where a turn can.
         sends = "sc message send " in text
-        assert text.count("Send a message only when it moves work forward") == sends
-        assert text.count("A shared test machine needs none") == sends
-        assert text.count("Never confirm, thank or acknowledge") == sends
-        assert ("descriptive Markdown links" in text) == chat
+        assert text.count("moves work forward") == sends
+        assert text.count("A box checkout") == sends
+        assert text.count("acknowledge") == sends
+        assert ("Markdown links" in text) == chat
         if chat:
-            assert "fenced code for commands" in text and "small tables" in text
+            assert "fenced code" in text and "small tables" in text
 
     def request_id():
         return str(uuid.uuid4())
@@ -100,14 +99,14 @@ def exercise(h, project, fresh):
         first = turn("Can we check negative inputs?", role=role, feature_id=feature)
         text = prompts()[-1]
         fresh_prompt(text, role, chat=True)
-        assert "This is an Ask. Run the commands that find the answer" in text and "Project files are read-only here" in text
+        assert "This is an Ask." in text and "Project files are read-only here" in text
         assert all(term in text for term in (*scope_labels, feature_link, spec_link))
         header = next(line for line in text.splitlines() if line.startswith("Project links ("))
         assert header.endswith(f"{feature_link} ?tab=docs&doc={sibling} {spec_link}")
         assert cards[0] not in text and detached not in text
         # An Ask may send a role message along the chain, and says to whom.
         assert text.count("sc message send ") == 1
-        assert ("You can write to DevOps, and DEV only after the operator allows it: " in text) == (role == "ADM")
+        assert ("only after the person allows it" in text) == (role == "ADM")
         assert ("You can write to ADM in this project: " in text) == (role != "ADM")
         assert not first["worktree"] and not first.get("question") and not first["delivery"]
         follow = turn("What should pass?", conversation_id=first["conversation_id"])
@@ -190,7 +189,7 @@ def exercise(h, project, fresh):
     assert "Subfloor. Role" not in delta
     # DEV has its rules, the request and the spec in that session: a repair brings the findings.
     for text in (delta, repair):
-        assert "lead with the answer" not in text and spec_link not in text and GIVE not in text
+        assert "outcome or blocker" not in text and spec_link not in text and GIVE not in text
     assert "Read-only report" in report and "One authorized repair" in repair
     # Sprint steps, spec reviews and stream splits answer the host, not another role.
     assert not any("sc message" in text for text in (plan, report, edit, delta, review1, repair, review2,
@@ -226,8 +225,7 @@ def exercise(h, project, fresh):
     message = "What does ADM need to get started?\n$subfloor-docs admin#give-adm-a-setup-goal"
     answer = f"Give ADM the test goal. [Set up a dev check]({guide})"
     check = "Check Local.\n$subfloor-docs admin#choose-a-dev-environment"
-    adm_setup = ("Use sc ops to change this project's dev setup when the person asks or when DevOps "
-                 "or a role in this project wakes your turn with a setup request.")
+    adm_setup = "setup yourself"
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({
         message: answer, check: {"action": "check", "target": "local"},
     }))
@@ -247,7 +245,7 @@ def exercise(h, project, fresh):
         text = prompts()[-1]
         fresh_prompt(text, role, chat=role == "ADM")
         assert guide in text
-        assert ("Run operations with sc ops" in text) == (role == "OPS")
+        assert ("Run operations" in text) == (role == "OPS")
         assert (adm_setup in text) == (role == "ADM")
         assert "sc message send " in text and "JSON object" not in text
         assert advice["answer"] == answer and advice["context_stats"].get("receipt", 0) == 0

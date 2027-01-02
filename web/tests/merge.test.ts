@@ -26,6 +26,7 @@ test('who granted the merge', () => {
 
 test('waiting is motion; approval on GitHub needs you; nothing is red', () => {
   const cases: [MergeView['wait'], string, string][] = [
+    ['paused', 'waiting', 'Paused · not merging'],
     ['review', 'waiting', 'Waiting for REV'],
     ['checks_running', 'waiting', 'Waiting for checks'],
     ['checks_failed', 'waiting', 'Checks failed · waiting for green'],
@@ -39,7 +40,7 @@ test('waiting is motion; approval on GitHub needs you; nothing is red', () => {
   assert.deepEqual(waitLine(view({ wait: 'rule', reason: 'Signed commits' })),
     { state: 'waiting', label: 'Blocked by a repository rule · Signed commits' })
   for (const wait of ['checks_running', 'checks_failed', 'approval', 'blocked', 'rule', 'behind', 'conflicted', 'head_moved', 'github',
-    'closed', 'binding', 'authority', 'approval_changed', 'refused'] as const) {
+    'closed', 'binding', 'authority', 'approval_changed', 'refused', 'paused'] as const) {
     assert.notEqual(waitLine(view({ wait }))?.state, 'failed', wait)
   }
   assert.equal(waitLine(view({ grant: null })), undefined)
@@ -55,6 +56,7 @@ test('after the merge', () => {
   assert.equal(waitLine(merged({})), undefined)
   assert.deepEqual(mergeChip(merged({})), { state: 'done', label: 'Merged' })
   assert.deepEqual(mergeChip(view({ wait: 'approval' })), { state: 'you', label: 'Approve on GitHub' })
+  assert.deepEqual(mergeChip(view({ wait: 'paused' })), { state: 'waiting', label: 'Paused' })
   assert.equal(mergeChip(view({ grant: null })), undefined)
 })
 
@@ -97,6 +99,7 @@ test('a finished pull request is yours until you said merge; CI and a queue are 
   assert.equal(needsPerson(pr(view({ wait: 'approval' }))), true)
   assert.equal(needsPerson(pr(view({ wait: 'blocked' }))), true)
   assert.equal(needsPerson(pr(view({ wait: 'checks_running' }))), false)
+  assert.equal(needsPerson(pr(view({ wait: 'paused' }))), false)
   assert.equal(needsPerson(pr(view({}))), false)
   assert.equal(needsPerson({ state: 'closed', merge: view({ grant: null }) }), false)
   assert.equal(runState('running', { stage: 'merging', merge: true }), 'you')

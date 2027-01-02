@@ -11,9 +11,9 @@ test('a turn names each record it changed by number and title', () => {
   assert.equal(recordLabel({ kind: 'decision', number: null, title: 'Use one queue' }), 'Decision Number unavailable · Use one queue')
 })
 
-test('moves say from where, proposals that they wait for an admin', () => {
+test('moves say from where, proposals that they wait for a project admin', () => {
   assert.equal(recordNote({ action: 'moved', detail: 'from next to in_progress' }), 'from next to in progress')
-  assert.equal(recordNote({ action: 'proposed', detail: '' }), 'awaits an admin')
+  assert.equal(recordNote({ action: 'proposed', detail: '' }), 'awaits a project admin')
   assert.equal(recordNote({ action: 'resolved', detail: 'Raised the limit' }), '')
 })
 

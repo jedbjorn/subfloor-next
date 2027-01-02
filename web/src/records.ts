@@ -44,6 +44,6 @@ export function recordLabel(write: Pick<RecordWrite, 'kind' | 'number' | 'title'
 // Moves say where from; a proposal says it is not yet a rule.
 export function recordNote(write: Pick<RecordWrite, 'action' | 'detail'>) {
   if ((write.action === 'moved' || write.action === 'edited' || write.action === 'reported') && write.detail) return write.detail.replaceAll('_', ' ')
-  if (write.action === 'proposed') return 'awaits an admin'
+  if (write.action === 'proposed') return 'awaits a project admin'
   return ''
 }

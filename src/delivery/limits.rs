@@ -308,6 +308,9 @@ impl Sprint<'_> {
         let Err(error) = result else {
             return Ok(());
         };
+        if error.is::<crate::held::Expired>() || error.is::<crate::runner::dev::MachineBusy>() {
+            return Err(error);
+        }
         // It waits for its background jobs, back in the queue.
         if error.is::<waiting::Parked>() {
             return Ok(());
@@ -544,7 +547,7 @@ impl Sprint<'_> {
         let before = &pause.at.lead;
         if switch && before != lead {
             note += &format!(
-                "Model switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers. ",
+                "Model switch from {} ({}) to {} ({}). Continue the same conversation from the person’s messages and final answers. ",
                 before.provider,
                 before.model.as_deref().unwrap_or("default"),
                 lead.provider,
@@ -552,11 +555,11 @@ impl Sprint<'_> {
             );
         }
         note += if pause.choice.as_deref() == Some(UNAVAILABLE) {
-            "The previous turn on this step stopped when its model was no longer available. Its edits are in this checkout: inspect them and continue the same task.\n"
+            "The previous turn on this step stopped when its model was no longer available. Its edits are in this working copy. Inspect them and continue the same task.\n"
         } else if pause.provider.is_some() {
-            "The previous turn on this step stopped at a usage limit. Its edits are in this checkout: inspect them and continue the same task.\n"
+            "The previous turn on this step stopped at a usage limit. Its edits are in this working copy. Inspect them and continue the same task.\n"
         } else {
-            "The operator stopped the previous turn on this step to switch models. Its edits are in this checkout: inspect them and continue the same task.\n"
+            "The person stopped the previous turn on this step to switch models. Its edits are in this working copy. Inspect them and continue the same task.\n"
         };
         note
     }

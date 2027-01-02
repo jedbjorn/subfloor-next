@@ -174,7 +174,6 @@ pub(crate) struct Resolved {
     /// Value version, so a check result is never recorded on a newer value.
     pub version: i32,
     pub project_id: Option<Uuid>,
-    pub alias: Option<String>,
     pub base_url: Option<String>,
     pub models: Vec<String>,
     pub value: Secret,
@@ -472,7 +471,6 @@ impl Vault {
             id: entry.id,
             version: entry.version,
             project_id: entry.project_id,
-            alias: entry.alias,
             base_url: entry.base_url,
             models,
             value: Secret(value),

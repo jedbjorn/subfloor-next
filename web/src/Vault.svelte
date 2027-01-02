@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { Button, Card, Dialog, Empty, Field, Picker, Status } from './lib/ui'
   import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
@@ -14,10 +15,10 @@
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean; key_page: KeyPage | null }
   type Entry = {
     id: string; name: string; kind: string; project_id: string | null; alias: string | null; base_url: string | null
-    models: string[]; hint: string | null; note: string; expires_at: string | null; version: number
+    models: string[]; hint: string | null; note: string; expires_at: string | null; version: number; revision: number
     locked: boolean; integrated: boolean; revealable: boolean; previous_hint: string | null
     /** Days after each rotation to remind; `rotate_due` once that has passed. */
-    rotate_days: number | null; rotate_due: boolean
+    rotate_days: number | null; rotate_due: boolean; test_key: boolean
     check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
     key_page: KeyPage | null
     /** Its value lay readable on the disk before the password. */
@@ -201,6 +202,15 @@
     timers.delete(id)
     delete revealed[id]
   }
+  async function markTestKey(entry: Entry) {
+    error = ''
+    try {
+      await api('/vault/entries/' + entry.id + '/test-key', {
+        revision: entry.revision, test_key: !entry.test_key,
+      })
+      await load()
+    } catch (e) { error = message(e) }
+  }
   async function reveal(entry: Entry) {
     if (revealed[entry.id] !== undefined) return hide(entry.id)
     error = ''
@@ -258,7 +268,7 @@
     <Card as="section" pad class="vault" aria-label="Vault closed">
       <form class="fields" onsubmit={unlock}>
         <h3>Vault closed</h3>
-        <p>This computer has started again. Your agents go on with what needs no key; the rest waits and goes on by itself once you open it.</p>
+        <p>Open the vault to resume work that needs its keys. <HelpLink page="workspace" section="the-vaults-password" label="How work resumes after a restart"/></p>
         <!-- Password managers want a name beside the password. -->
         <input type="text" name="username" autocomplete="username" value="Subfloor vault" readonly class="name"/>
         <Field label="Password"><input bind:value={password} type="password" name="password" required autocomplete="current-password" spellcheck="false"/></Field>
@@ -307,6 +317,7 @@
           <div class="grow">
             <h3>{entry.name}</h3>
             <p>{label(entry.kind)}{entry.alias ? ' · ' + entry.alias : ''} · {entry.integrated ? 'Integrated' : 'Stash'}{entry.hint ? ' · ••' + entry.hint : ''}</p>
+            {#if entry.test_key}<small>Available to your agents for box commands</small>{/if}
             {#if entry.note}<small>{entry.note}</small>{/if}
             {#if entry.was_readable && !entry.locked}<small class="warn">Replace to be sure: an old copy of the disk can still hold it.</small>{/if}
             {#if revealed[entry.id] !== undefined}<code class="secret" aria-label="Revealed value">{revealed[entry.id]}</code>{/if}
@@ -327,6 +338,9 @@
             {#if entry.kind !== 'custom' && !entry.locked && data.state === 'ready'}
               <Button size="sm" aria-label={'Test ' + entry.name} onclick={() => test(entry)} disabled={busy || testing[entry.id]}>{testing[entry.id] ? 'Testing…' : 'Test'}</Button>
             {/if}
+            {#if data.state === 'ready' && !entry.locked}
+              <Button size="sm" onclick={() => markTestKey(entry)} disabled={busy}>{entry.test_key ? 'Unmark test key' : 'Mark as test key'}</Button>
+            {/if}
             {#if data.state !== 'locked'}
               <Button size="sm" aria-label={'Rotate ' + entry.name} onclick={() => open({ mode: 'rotate', entry })} disabled={busy}>Rotate</Button>
             {/if}
@@ -345,8 +359,7 @@
     <Card as="section" class="vault">
       <Empty>
         {#if owner}
-          <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
-          <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+          <p>Add a key to get started. <HelpLink page="workspace" section="token-vault" label="Which keys you can reveal"/></p>
         {:else}
           <p>{project ? 'Add a key here to use another one in this project.' : 'Add an AI provider key for OpenCode, or a search key for research.'}</p>
         {/if}

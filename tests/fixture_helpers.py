@@ -12,7 +12,7 @@ FIRST = "Subfloor. You advise another agent on one question."
 ATTACK = "Subfloor. You are an attacker in an audit the owner of this app asked for."
 ON = "The agent asks on:\n"
 READER = "Subfloor. You are a read-only research subagent."
-READERS = "To learn something about the code, ask a research subagent: one question, read access, no model."
+READERS = "research subagent"
 
 
 def asked(prompt):
@@ -78,12 +78,10 @@ def number(text):
     return int(text.split("Subagent ", 1)[1].split(".", 1)[0])
 
 
-DIRECTION = "Use subagents only at the person’s direction. Ask once, when agreeing the work, which models they prefer, unless they’ve already told you; work that runs by itself uses what was agreed."
-
-
-ONLY = DIRECTION.split(" Ask once")[0]
-# The same for PLN, who may ask about the code without a go.
-EXCEPT = "Except to ask about the code, u" + ONLY[1:]
+DIRECTION = "person’s direction"
+# The full rule and PLN's exception to it, by one marker each.
+ONLY = "Use subagents only"
+EXCEPT = "Except to ask about the code"
 
 
 def worker(readonly, names):

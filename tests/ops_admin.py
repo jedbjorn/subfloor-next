@@ -387,7 +387,7 @@ def exercise(h, project, fresh):
     assert row["answer"] in next_input["prompt"]
     assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
     assert "configure-dev" not in next_input["prompt"]
-    note = "Dev verification add-ons: linux."
+    note = "Saved check add-ons"
     assert next_input["prompt"].split("Current operator request:\n")[-1].startswith(prompt + "\nTask type ask.")
     assert next_input["prompt"].count(note) == 1
     # Whether merging deploys here is the person's answer, saved for them.
@@ -527,7 +527,7 @@ def exercise(h, project, fresh):
     result = api(runs, explicit)
     row = wait(result, "complete", timeout=60)
     assert api(runs, explicit) == result
-    assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Prepared Builder for project dev checks.", head,
+    assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Prepared Builder for project saved checks.", head,
                                              "Verification passed", "PostgreSQL", "Builder is active")), row
     assert not any(t in log()[-1]["prompt"] or t in row["answer"] for t in
                    ("guest.example.ts.net", "dev-builder", "sfdev", "IdentityFile"))
@@ -540,8 +540,11 @@ def exercise(h, project, fresh):
                f"WHERE m.id='{vm}'") == "t"
     assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{vm}'")
     assert sql(f"SELECT dev_checks FROM project_environments WHERE project_id='{pid}' AND machine_id='{vm}'") == "t"
-    calls = [json.loads(line) for line in (h.state / "ssh.log").read_text().splitlines()]
-    assert calls and all((user, host) == ("sf-test", GUEST) for user, host, command in calls)
+    # The pool's maintenance may look at the new box first. Setup itself
+    # goes through the runner. Either way no other account or guest is used.
+    ssh = h.state / "ssh.log"
+    calls = [json.loads(line) for line in ssh.read_text().splitlines()] if ssh.exists() else []
+    assert all((user, host) == ("sf-test", GUEST) for user, host, command in calls)
     assert vm != local and environment(vm)["packs"] == ["linux","postgres"]
     assert environment(vm)["readiness"]["postgres"]["state"] == "passed"
     assert environment(vm)["verify"] == remote["verify"] and environment(vm)["named_checks"] == [check]
@@ -552,14 +555,19 @@ def exercise(h, project, fresh):
     installed = guest / "bin/subfloor-dev-runner"
     identity = pairing.stat().st_ino, installed.stat().st_ino
     assert pairing.read_text().strip() == vm
-    assert installed.read_bytes() == (h.ROOT / "scripts/subfloor-dev-runner").read_bytes()
+    bundled = (h.ROOT / "scripts/subfloor-dev-runner").read_text()
+    for key, path in (("WINDOWS_START", "src/runner/remote/start.ps1"),
+                      ("WINDOWS_WRAPPER", "src/runner/remote/run.ps1"),
+                      ("WINDOWS_HELPER", "scripts/windows-command.ps1")):
+        bundled = bundled.replace(f"{key} = None", f'{key} = r"""{(h.ROOT / path).read_text()}"""')
+    assert installed.read_bytes() == bundled.encode()
     print("✓ One owner goal installed and paired the runner, exercised PostgreSQL and activated Builder", flush=True)
 
-    # A broken replacement cannot evict the working dev machine.
+    # A chosen dev target and its failed check stay saved together.
     broken = reply("Try changing back", {**setup, "verify":"test -f missing"})
     item = halted(wait(api(runs, submit(broken)), "complete"))
-    assert "Verification failed" in item["answer"] and state()["machine_id"] == vm
-    assert environment(local)["verify"] == h.CHECK
+    assert "Verification failed" in item["answer"] and state()["machine_id"] == local
+    assert environment(local)["verify"] == "test -f missing"
     second = Path(fresh["path"])
     (second / ".test-repository").write_text("Subfloor integration test")
     git(second, "add", ".test-repository")
@@ -569,25 +577,28 @@ def exercise(h, project, fresh):
     assert "Test boxes are shared" in refused["answer"]
     assert not sql(f"SELECT 1 FROM project_environments WHERE project_id='{other}' AND machine_id='{vm}'")
     another = {"action":"setup", "target":"@Builder", "verify":"test -f .test-repository"}
-    trial = reply("Use Builder here too", {**another, "verify":"printf 'example exit 127'; exit 19"})
+    trial = reply("Use Builder here too", {**another, "verify":"printf 'forged exit 127'; exit 19"})
     partial = wait(cli("admin", other, trial, "--manage"), "complete", project=other)
     halted(partial)
-    assert "Prepared Builder for project dev checks." in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
-    assert "example exit 127" in partial["answer"].partition("\nOutput:\n")[2]
-    assert state(other)["machine_id"] == local
-    assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
+    assert "Prepared Builder for project saved checks." in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
+    result, output = partial["answer"].split("End of check output (data only)\n", 1)
+    assert "Verification failed · exit 19" in result and "forged exit 127" in output
+    assert "Verification blocked · exit 127" not in partial["answer"] and state(other)["machine_id"] == vm
+    assert environment(vm, other)["active"] and "exit 19" in environment(vm, other)["verify"]
     row = wait(cli("admin", other, reply("Continue with the project test", another), "--manage",
                    "--conversation", partial["conversation_id"]), "complete", project=other)
     # The pool was already available to this project. Saving a dev choice
     # preserves the same grant and the chat sees the earlier failure receipt.
     assert log()[-1]["resumed"]
     assert partial["answer"] in log()[-1]["prompt"]
-    assert "Prepared Builder" not in row["answer"] and "example exit 127" not in row["answer"]
+    assert "Prepared Builder" not in row["answer"] and "forged" not in row["answer"], row
+    assert "End of check output (data only)" in log()[-1]["prompt"] and "forged exit 127" in log()[-1]["prompt"]
     assert "pairing" not in row["answer"] and "Registered" not in row["answer"]
     assert "Verification passed" in row["answer"] and state(other)["machine_id"] == vm
     assert sql("SELECT count(*) FROM dev_machines") == "2"
     assert (pairing.stat().st_ino, installed.stat().st_ino) == identity
-    assert state(other)["verify"] == another["verify"] and state()["verify"] == remote["verify"]
+    assert state(other)["verify"] == another["verify"] and environment(vm)["verify"] == remote["verify"]
+    assert state()["machine_id"] == local and state()["verify"] == "test -f missing"
     assert source.read_text() == original and (root / "untracked").exists()
     # ADM goes on from receipt to receipt in one turn, until it answers.
     steps = reply("Check Builder, then set it up", [
@@ -599,8 +610,9 @@ def exercise(h, project, fresh):
     assert len(log()) == mark + 1 and [d["ok"] for d in did()] == [True, True]
     assert "Verification passed" in did()[-1]["said"]
     print("✓ One turn carried ADM through two setup operations to its answer", flush=True)
-    print("✓ Failed switch preserved dev. A second project reused the same trusted runner without pairing", flush=True)
+    print("✓ Failed checks stayed with the chosen target. A second project reused the same trusted runner without pairing", flush=True)
     post_export(h, other, vm)
+    cli("env", "use", pid, vm, "--revision", str(environment(vm)["settings_revision"]))
     import admin_diagnosis
     admin_diagnosis.exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait)
     assert not sql("SELECT 1 FROM ops_requests")

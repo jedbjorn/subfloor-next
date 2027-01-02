@@ -36,7 +36,7 @@
   type Draft = Omit<Skill, 'id' | 'roles'> & { id?: string; roles: string[] }
 
   const bytes = (value: string) => new TextEncoder().encode(value).length
-  const person = (login: string) => login === 'local' ? 'Host operator' : login
+  const person = (login: string) => login === 'local' ? 'Server owner' : login
   function triggerLabel(skill: Skill) {
     if (skill.role) return skill.role + ' card'
     if (skill.builtin && skill.name === 'configure-dev') return 'ADM setup'

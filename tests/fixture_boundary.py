@@ -16,11 +16,15 @@ def turn(prompt, request, resumed):
     home = Path(os.environ["CODEX_HOME"])
     plan = json.loads((home / "boundary.json").read_text())
     again = told(prompt, request)
-    with (home / "boundary.log").open("a") as log:
+    path = home / "boundary.log"
+    tries = len(path.read_text().splitlines()) if path.exists() else 0
+    with path.open("a") as log:
         log.write(json.dumps({"told": again, "resumed": resumed, "prompt": prompt if again else ""}) + "\n")
     step = plan["told"] if again else plan["first"]
     if "still there" in prompt + request:
         step = plan.get("again", step)
+    if tries >= 2 and "retry" in plan["told"]:
+        step = plan["told"]["retry"]
     calculator = Path("calculator.py")
     calculator.write_text(calculator.read_text().replace("a - b", "a + b"))
     for name, text in step.get("write", {}).items():

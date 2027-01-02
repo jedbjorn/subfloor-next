@@ -1,25 +1,31 @@
+<script lang="ts" module>
+  export type GroupedModel = { id: string; label: string; efforts: string[]; reason?: string | null }
+  export type ModelGroup = { label: string; options: GroupedModel[] }
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { models, providers, type ListedModel, type Provider } from './models.svelte'
+  import { models, providers, type Provider } from './models.svelte'
   import { optionText, updatedAgo } from './modelList'
   import { efforts } from './leadChoices'
   import { Field, Picker, Search } from './lib/ui'
 
   // The one set of fields that names a model: provider, model and effort, each from the list the
   // harness or the vault gives. A saved model that left its list stays, marked as not listed.
-  let { provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate,
-    only, plain = false, focus = false, changed }:
-    { provider: Provider; model: string; effort: string; /** What an empty choice stands for. */ inherited?: { model: string; effort: string };
+  let { provider = $bindable('codex'), model = $bindable(''), effort = $bindable(''), inherited, source, alternate,
+    groups, plain = false, focus = false, changed }:
+    { provider?: Provider; model: string; effort: string; /** What an empty choice stands for. */ inherited?: { model: string; effort: string };
       source?: string; /** What a fallback is called: its own fields, set apart. */ alternate?: string
-      /** Just these models of a provider chosen elsewhere. */ only?: ListedModel[]
+      /** A model catalog grouped by provider, with the levels for each option. */
+      groups?: ModelGroup[]
       /** The model dialog: no model description. */ plain?: boolean
       focus?: boolean; /** After each choice, for a screen that saves at once. */ changed?: () => void } = $props()
   const id = $props.id()
   let open = $derived(provider === 'opencode')
   let profile = $derived(models.opencode)
   let available = $derived(profile?.status === 'configured')
-  let usual = $derived(open && !only ? models.host(provider) : inherited)
-  let offered = $derived(only ?? models.offers(provider))
+  let usual = $derived(open ? models.host(provider) : inherited)
+  let offered = $derived(groups ? [] : models.offers(provider))
   let query = $state('')
   let matches = $derived(offered.filter(m => query.toLowerCase().trim().split(/\s+/).every(word => optionText(m).toLowerCase().includes(word))))
   let search = $state<HTMLInputElement>()
@@ -27,7 +33,7 @@
   let issue = $derived(models.issue(provider, model))
   let list = $derived(models.list(provider))
   let shown = $derived(models.listed(provider, model || usual?.model || ''))
-  let levels = $derived(only ? [...new Set((model ? only.filter(m => m.id === model) : only).flatMap(m => m.efforts ?? []))]
+  let levels = $derived(groups ? [...new Set(groups.flatMap(g => g.options).find(m => m.id === model)?.efforts)]
     : efforts(provider, model || usual?.model || ''))
   let inherit = $derived(usual && (usual.effort === 'default' || levels.includes(usual.effort)))
   let loading = $derived(!open && models.listing[provider as 'claude' | 'codex'])
@@ -35,6 +41,7 @@
   // The project header normally has the cache already. OPS can open before the first
   // project exists. The host reads a CLI's list only when its cached copy is old.
   onMount(() => {
+    if (groups) return
     if (!models.data || models.error) void models.read()
     void models.loadAvailable()
   })
@@ -75,14 +82,35 @@
 
   let first = $derived.by(() => {
     if (!usual?.model) return 'Choose a model'
-    if (only || usual.model === providers[provider] + ' default') return usual.model
+    if (usual.model === providers[provider] + ' default') return usual.model
     const known = offered.find(m => m.id === usual.model)
     return 'Inherit · ' + (known ? optionText(known) : usual.model)
   })
 </script>
 
-<div class={alternate || only ? 'pair' : 'fields'}>
-  {#if !only}
+<div class={alternate || groups ? 'pair' : 'fields'}>
+  {#if groups}
+    <Field label="Model" class="model grow">
+      <Picker label="Model" value={model} onchange={e => {
+        const next = e.currentTarget.value
+        const options = groups?.flatMap(g => g.options)
+        if (!options?.find(m => m.id === next)?.efforts.includes(effort)) effort = ''
+        model = next
+        changed?.()
+      }}>
+        <option value="">Automatic</option>
+        {#each groups as group (group.label)}
+          <optgroup label={group.label}>
+            {#each group.options as option (option.id)}
+              <option value={option.id} disabled={!!option.reason} title={option.reason ?? undefined}>
+                {option.label}{option.reason ? ' · ' + option.reason : ''}
+              </option>
+            {/each}
+          </optgroup>
+        {/each}
+      </Picker>
+    </Field>
+  {:else}
     <Field label="Provider">
       <Picker aria-label={named('provider')} data-focus={focus || undefined} value={provider} onchange={e => choose(e.currentTarget.value as Provider)}>
         <option value="codex">{providers.codex}</option>
@@ -93,7 +121,7 @@
       </Picker>
     </Field>
   {/if}
-  {#if only || !open || available}
+  {#if !groups && (!open || available)}
     {#snippet label()}Model{#if usual?.model && !model && source}<small>{' · From ' + source}</small>{/if}{/snippet}
     <Field {label} for={id + '-model'} class="model">
       {#if offered.length > 10}
@@ -117,9 +145,9 @@
           <option value={model}>{model}{!offered.length || offered.some(m => m.id === model) ? '' : ' · Not listed'}</option>
         {/if}
       </Picker>
-      {#if shown?.description && !plain && !only}<small>{shown.description}</small>
+      {#if shown?.description && !plain}<small>{shown.description}</small>
       {:else if model.length > 24}<small>{model}</small>{/if}
-      {#if !open && !only}
+      {#if !open}
         <div class="status small" role="status">
           <span>
             {#if loading}Reading models from {providers[provider]}…
@@ -135,18 +163,18 @@
         </div>
       {/if}
     </Field>
-    {#if levels.length || effort || !open && !only}
-      <Field label="Reasoning effort">
-        <Picker value={effort} onchange={e => { effort = e.currentTarget.value; changed?.() }} required={!inherit}
-          aria-label={alternate ? named('effort') : 'Reasoning effort'}>
-          <option value="" disabled={!inherit}>{!inherit ? 'Choose effort' : usual!.effort === 'default' ? 'Default effort' : 'Inherit · ' + usual!.effort}</option>
-          {#each levels as level (level)}<option value={level}>{level}</option>{/each}
-          {#if effort && !levels.includes(effort)}<option value={effort}>{effort} · Not listed</option>{/if}
-        </Picker>
-      </Field>
-    {/if}
   {/if}
-  {#if open && issue && (model || !available)}<p class="small warn" role="status">{issue}</p>{/if}
+  {#if groups ? levels.length || effort : (!open || available) && (levels.length || effort || !open)}
+    <Field label={groups ? 'Thinking' : 'Reasoning effort'}>
+      <Picker value={effort} onchange={e => { effort = e.currentTarget.value; changed?.() }} required={!groups && !inherit}
+        aria-label={groups ? 'Thinking' : alternate ? named('effort') : 'Reasoning effort'}>
+        <option value="" disabled={!groups && !inherit}>{groups ? 'Default' : !inherit ? 'Choose effort' : usual!.effort === 'default' ? 'Default effort' : 'Inherit · ' + usual!.effort}</option>
+        {#each levels as level (level)}<option value={level}>{level}</option>{/each}
+        {#if effort && !levels.includes(effort)}<option value={effort}>{effort} · Not listed</option>{/if}
+      </Picker>
+    </Field>
+  {/if}
+  {#if !groups && open && issue && (model || !available)}<p class="small warn" role="status">{issue}</p>{/if}
 </div>
 
 <style>

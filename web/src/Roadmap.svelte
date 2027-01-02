@@ -47,8 +47,7 @@
     busy = true
     error = ''
     try {
-      await ws.editPlan('features', card.id, ({ title, summary, criteria, blockers, decisions, stream_id }) =>
-        ({ title, summary, criteria, blockers, decisions, stream_id, status }))
+      await ws.moveCard(card.id, status)
     } catch (e) { error = message(e) }
     finally { busy = false }
   }

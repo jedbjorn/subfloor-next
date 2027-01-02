@@ -361,11 +361,17 @@ struct Seen {
     have: Have,
 }
 
+impl Seen {
+    fn informs_launch(&self) -> bool {
+        !self.have.none() || self.at.elapsed() < FRESH
+    }
+}
+
 static SEEN: LazyLock<Mutex<HashMap<String, Seen>>> = LazyLock::new(Mutex::default);
 /// Who is being read, and whether something changed meanwhile.
 static READING: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
 
-/// A launch reads again after this long.
+/// A request for current offerings reads again after this long.
 const FRESH: Duration = Duration::from_secs(20);
 /// A page someone has open reads again after this long, sooner while nothing
 /// is connected.
@@ -407,10 +413,48 @@ async fn current(app: &App, login: &str) -> Have {
     }
 }
 
-/// Read the lists before a launch opens its transaction.
-pub(crate) async fn warm(app: &App, login: &str) {
-    if app.cfg.role_defaults() {
-        current(app, login).await;
+pub(crate) fn was_read(login: &str) -> bool {
+    SEEN.lock()
+        .unwrap()
+        .get(login)
+        .is_some_and(Seen::informs_launch)
+}
+
+pub(crate) fn was_read_for(login: &str, role: &str) -> bool {
+    SEEN.lock()
+        .unwrap()
+        .get(login)
+        .is_some_and(|seen| seen.at.elapsed() < FRESH || !seen.have.chain(role).is_empty())
+}
+
+/// Reuse what the picker saw. An explicitly named model needs no cold probe.
+pub(crate) async fn for_launch(
+    app: &App,
+    login: &str,
+    role: &str,
+    explicit: bool,
+) -> Option<(Lead, Option<Fallback>)> {
+    let known = SEEN
+        .lock()
+        .unwrap()
+        .get(login)
+        .map(|seen| (seen.have.clone(), seen.at.elapsed()));
+    if let Some((have, age)) = known {
+        let picked = policy(have.chain(role));
+        if picked.is_some() {
+            if age >= SHOWN {
+                refresh(app, login);
+            }
+            return picked;
+        }
+        if age < FRESH {
+            return None;
+        }
+    }
+    if explicit {
+        None
+    } else {
+        choice(app, login, role).await
     }
 }
 
@@ -601,6 +645,67 @@ mod tests {
                 (0, "ollama-cloud/deepseek-v4.1-flash"),
             ]),
         }
+    }
+
+    #[tokio::test]
+    async fn a_launch_refreshes_an_old_model_list() -> anyhow::Result<()> {
+        use clap::Parser;
+        use std::sync::Arc;
+
+        let state = tempfile::tempdir()?;
+        let socket = state.path().join("postgres");
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new().socket(socket));
+        db.close().await;
+        let app = App {
+            cfg: Arc::new(crate::Config::parse_from([
+                "subfloord",
+                "--state",
+                state.path().to_str().unwrap(),
+                "--default-leads",
+                "roles",
+                "--opencode",
+                state.path().join("opencode").to_str().unwrap(),
+            ])),
+            db,
+            events: tokio::sync::broadcast::channel(4).0,
+            input: Arc::default(),
+            permissions: tokio::sync::watch::channel(()).0,
+            markdown: Arc::default(),
+            access: Arc::new(std::sync::RwLock::new(connections::Access {
+                owner: crate::auth::LOCAL.into(),
+                host: None,
+                port: None,
+                operators: false,
+            })),
+            harness: Arc::default(),
+        };
+        let login = "example-launch@example.com";
+        let mut events = app.events.subscribe();
+        let old = || Seen {
+            at: Instant::now() - SHOWN,
+            have: Have {
+                codex: offers(&["gpt-6.2-sol"]),
+                ..Have::default()
+            },
+        };
+        SEEN.lock().unwrap().insert(login.into(), old());
+        assert!(was_read_for(login, "DEV"));
+        let (lead, _) = for_launch(&app, login, "DEV", false).await.unwrap();
+        assert_eq!(lead.model.as_deref(), Some("gpt-6.2-sol"));
+        assert!(READING.lock().unwrap().contains_key(login));
+        assert!(SEEN.lock().unwrap()[login].at.elapsed() >= SHOWN);
+
+        let other = "example-review@example.com";
+        SEEN.lock().unwrap().insert(other.into(), old());
+        assert!(!was_read_for(other, "REV"));
+        assert!(for_launch(&app, other, "REV", false).await.is_none());
+        assert!(SEEN.lock().unwrap()[other].at.elapsed() < FRESH);
+        tokio::time::timeout(Duration::from_secs(5), events.recv()).await??;
+        SEEN.lock()
+            .unwrap()
+            .retain(|name, _| name != login && name != other);
+        Ok(())
     }
 
     /// Sonnet, Sol, DeepSeek Flash, Kimi Flash on medium, or the nearest level

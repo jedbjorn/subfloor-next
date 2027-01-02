@@ -2,14 +2,16 @@
 
 A sprint or mini-sprint launched with yolo delivers without stopping to ask:
 a step that would ask decides and declares a liberty, review check-ins
-continue on their own, PLN corrects the spec at round 8, a needed key still
-goes to Check in, and REV marks each liberty against the code in its review.
+continue on their own, PLN corrects the spec at most three times and then
+stops for the person, a needed key still goes to Check in, and REV marks each
+liberty against the code in its review.
 Markers: tests/fixture_yolo.py.
 """
 import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from waiting import until
 
 
@@ -141,3 +143,34 @@ def exercise(h, project):
     kept = stopped["delivery"]["liberties"]
     assert kept["checked"] and "skipped" not in kept and {i["mark"] for i in kept["items"]} == {"host"}, kept
     print("✓ When PLN could not help either, round 8 stopped for the operator; stopping kept the list REV had checked", flush=True)
+
+    # 9. Flag #60: REV always asks for changes and PLN always returns a usable
+    # correction. Three corrections are allowed (rounds 8, 11, 14); the next
+    # escalation point (round 17) ends the loop with a Check in card saying
+    # what REV still objects to. A restart after two corrections keeps the count.
+    h.ask_after(pid, 5)
+    loop = mini("Never approved. SPEC_LOOP")
+    until(lambda: int(sql(f"SELECT coalesce(jsonb_array_length(delivery->'respecs'),0) FROM runs WHERE id='{loop['id']}'") or "0") >= 2,
+          "two spec corrections saved", timeout=300)
+    h.stop()
+    h.launch()
+    loop = wait(loop, "blocked", timeout=500)
+    d = loop["delivery"]
+    assert d["stage"] == "escalated" and len(d["rounds"]) == 17, (d["stage"], len(d["rounds"]))
+    assert [r["round"] for r in d["respecs"]] == [8, 11, 14], [r["round"] for r in d["respecs"]]
+    assert [(e["round"], e.get("auto", False), e.get("corrected", False)) for e in d["escalations"]] == [
+        (5, True, False), (8, True, True), (11, True, True), (14, True, True), (17, False, False)], d["escalations"]
+    assert all("choice" in e for e in d["escalations"][:4]) and "choice" not in d["escalations"][-1]
+    assert sql(f"SELECT count(*) FROM runs WHERE parent_run='{loop['id']}' AND step='respec' AND status='complete'") == "3"
+    assert "Round 17 of review" in loop["question"] and "REV still objects: Credit note rule uncovered" in loop["question"], \
+        loop["question"]
+    assert loop["progress"] == "Waiting for you after round 17 of review."
+    cards = [i for i in request("check-in")["questions"] if i["id"] == loop["id"]]
+    assert len(cards) == 1 and cards[0]["question"] == loop["question"] and cards[0]["escalation"]["round"] == 17, cards
+    # It starts nothing more by itself.
+    time.sleep(3)
+    assert sql(f"SELECT status || ':' || (delivery->>'stage') || ':' || jsonb_array_length(delivery->'respecs') "
+               f"FROM runs WHERE id='{loop['id']}'") == "blocked:escalated:3"
+    assert sql(f"SELECT count(*) FROM runs WHERE parent_run='{loop['id']}' AND step='respec'") == "3"
+    print("✓ Under YOLO three usable spec corrections are the most, also across a restart: round 17 stopped by itself "
+          "with REV's objections in Check in", flush=True)

@@ -4,18 +4,18 @@ admin#browser-testing browser testing|playwright|chrome for testing|headless chr
 admin#choose-a-dev-environment dev environment|dev target|libvirt|activate dev|set up dev environment|setup dev environment
 admin#decisions-and-preferences-on-this-server entries in each list|decision limit|list limit|decision settings|jev switch|use jev
 admin#desktop-control-on-windows desktop control|dos-win-mcp|windows desktop|autologon|desktop session|signed out desktop|locked desktop
-admin#give-adm-a-setup-goal adm|local dev|dev setup|setup dev|set up local|dev checks|setup checks|set up checks|verification command|set up verification|baseline|local verification|set up this project|check my setup|dev check setup|check setup|set up the checks|set up a check|configure checks|configure verification|verification setup|set up dev|set up a dev check|set up this dev environment
+admin#give-adm-a-setup-goal adm|saved check|saved checks|local dev|dev setup|setup dev|set up local|dev checks|setup checks|set up checks|verification command|set up verification|baseline|local verification|set up this project|check my setup|dev check setup|check setup|set up the checks|set up a check|configure checks|configure verification|verification setup|set up dev|set up a dev check|set up this dev environment
 admin#give-devops-a-server-goal devops|ops|offer machine|fleet|enroll a machine|offer a machine
 admin#inspect-the-project worktrees|services|dependencies
 admin#live-drive live drive|live drive setup|set up live drive
 admin#prepare-a-machine-for-maintenance pause machine|machine maintenance|resume machine
-admin#request-a-dev-machine request machine|request a dev machine|request a private machine
+admin#request-a-dev-machine request machine|request a dev box|request a dev machine|request a private machine
 admin#run-several-checks-on-one-candidate additional checks|named checks|several checks|multiple checks
 admin#test-a-shared-setup test setup|test pack|pack version
 admin#bring-a-v1-project-in v1|legacy|import|legacy project|subfloor 1|old subfloor|migrate|migration
 admin#try-the-cases-against-the-real-jev jev cases|real jev|test jev
 admin#use-admin-from-the-server-terminal admin cli|machine cli|cli admin
-admin#use-test-boxes shared pool|borrow|borrow a vm|request a vm|request a test vm|use a test box|use a test vm|guest maintenance|prepare guest|rolling vm|test box cleanup|change box account
+admin#use-test-boxes shared pool|box checkout|check out a box|return a box|box maintenance|prepare box|borrow|borrow a vm|request a vm|request a test vm|use a test box|use a test vm|guest maintenance|prepare guest|rolling vm|test box cleanup|change box account
 delivery#answer-questions multiple choice|open questions|sf question|defer question|you decide|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
 delivery#connect-github-and-choose-ci github|pull request|ci policy|ci|set up ci|review pr|github login for project
 delivery#check-in-across-projects check in|questions for you
@@ -51,10 +51,10 @@ models#read-usage usage|quota|rate limits
 models#set-up-the-four-workloads presets|model presets|workloads|suggested presets
 models#update-a-shared-cli cli update|update cli|harness updates
 tailscale#1-set-up-access-in-tailscale tailscale|tailnet|device tags
-tailscale#4-pair-the-dev-runner runner|pair a dev machine|pair machine|runner pairing|pair a machine|pair a runner|pair the runner
+tailscale#4-pair-the-dev-runner runner|pair a dev box|pair a dev machine|pair machine|runner pairing|pair a machine|pair a runner|pair the runner
 tailscale#connect-a-members-provider-account member account|member login|member profile
 tailscale#invite-collaborators invite|invitation|invitations|invite member|join project
-tailscale#let-devops-enroll-a-trusted-dev-machine enroll|enrollment|trusted machine|trusted dev machine|pinned ssh|private linux dev machine|private dev machine|private dev vm|private ssh connection
+tailscale#let-devops-enroll-a-trusted-dev-machine enroll|enrollment|trusted machine|trusted dev box|trusted dev machine|pinned ssh|private linux dev machine|private dev box|private dev machine|private dev vm|private ssh connection
 tailscale#test-boxes dev machine|dev vm|test vm|shared vm|shared test vm|test box|linux vm|local vm|connect vm|set up dev machine|set up dev vm|set up a dev machine|set up a dev vm|connect a machine|onboard a vm|add a vm|new vm|onboard a test vm
 tailscale#pair-the-host-and-use-official-sign-in sign in|login|log in|check connections|pair tailscale|connections|provider setup|setup provider|set up provider|provider account|github login|remote access|connect my phone|connect a phone|connect your phone|use my phone|from my phone|tailscale serve|private serve
 tailscale#switch-between-shared-servers switch server|shared servers

@@ -14,6 +14,7 @@
   import { checkStates, unitStatus } from './statusMap'
   import Outputs from './Outputs.svelte'
   import Cancel from './Cancel.svelte'
+  import Hold from './Hold.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
   import { botLabel } from './github'
   import GitHubResults from './GitHubResults.svelte'
@@ -44,6 +45,9 @@
     {#if units.length && canSteer(run)}
       <button class="link" disabled={ws.stale} onclick={() => ws.openThread(run.conversation_id)}>Steer DEV</button>
     {/if}
+  {#if run.delivery && run.status === 'blocked' && !run.cancel_requested && !run.question && !run.resume_ms}
+    <div class="row"><Hold {run} stopped/><Cancel {run}/></div>
+  {/if}
     {#if active(run.status)}<Cancel {run}/>{/if}
   </div>
   {#if run.assignments?.length}<AgentAssignments steps={run.assignments}/>{/if}
@@ -187,7 +191,7 @@
     </div>
   </details>
   <div class="check">
-    <h4>Dev check · {run.dev} · Environment {run.environment_revision}</h4>
+    <h4>Saved check · {run.dev} · Environment {run.environment_revision}</h4>
     <code>$ {run.verify}</code>
     {#if run.packs.length}<p class="small dim">Add-ons · {run.packs.join(', ')}</p>{/if}
     {#if delivery.live_drive}

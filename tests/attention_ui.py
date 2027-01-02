@@ -39,6 +39,7 @@ def check(h, project, fresh):
 
         sign_in_ends(datetime.timedelta(days=3))
         assert items() == [("connections", "claude-sign-in", "amber")]
+        assert 47 * 3600000 < api("attention")["refresh_in"] <= 48 * 3600000
         browser("amber")
 
         sign_in_ends(datetime.timedelta(hours=12))
@@ -51,12 +52,12 @@ def check(h, project, fresh):
         expires.unlink()
         api("connections")
         soon = (datetime.date.today() + datetime.timedelta(days=5)).isoformat()
-        api("vault/entries", {"name": "Deploy hook", "kind": "custom", "value": "sk-test-attention-5d1e",
+        api("vault/entries", {"name": "Deploy hook", "kind": "custom", "value": "examplepassword-0029",
                               "expires_at": soon})
         assert items() == [("vault", "vault-unprotected", "amber"), ("vault", "vault-expiry", "amber")]
         api("vault/without", {})
         assert items() == [("vault", "vault-expiry", "amber")]
-        api("vault/entries", {"name": "Fresh deploy", "kind": "custom", "value": "sk-test-attention-9c2a",
+        api("vault/entries", {"name": "Fresh deploy", "kind": "custom", "value": "examplepassword-0030",
                               "project_id": fresh["id"], "expires_at": soon})
         scoped = api("attention")["items"]
         assert {"area": "tokens", "source": "vault-expiry", "level": "amber", "project": fresh["id"],

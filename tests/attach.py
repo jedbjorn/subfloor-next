@@ -196,6 +196,48 @@ def exercise(h, project, fresh):
     api(f"projects/{fresh['id']}/files/path", {"path": "."}, remote=h.USER, status=404)
     api(path + "/members", {"login": h.USER, "role": "user"})
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
+    # The source root sets access, even if the chooser opens in a member's project.
+    example_other = Path(fresh["path"])
+    example_file = example_other / "example-boundary.txt"
+    example_file.write_text("example")
+    example_shared = root.parent / "example-shared"
+    example_shared.mkdir(exist_ok=True)
+    (example_shared / example_file.name).write_text("example shared")
+    example_link = root / "example-link.txt"
+    example_link.symlink_to(example_file)
+    example_nested = root / "example-nested"
+    api("projects", {"path": str(example_nested), "name": "Example nested", "create": True})
+    (example_nested / example_file.name).write_text("example nested")
+    for source in (example_file, example_link, example_nested / example_file.name):
+        assert typed(source, remote=h.USER) == {"missing": True, "near": None}
+        assert typed(source)["bytes"] > 0
+    assert typed(example_shared / example_file.name, remote=h.USER)["bytes"] > 0
+    assert api(path + "/files/suggest", {"path": str(example_other) + "/example"}, remote=h.USER) == []
+    assert api(path + "/files/suggest", {"path": "example"}, remote=h.USER) == []
+
+    other_url = f"projects/{fresh['id']}"
+    invite = api(other_url + "/members", {"login": h.USER, "role": "user"})
+    assert invite["status"] == "invited"
+    accepted, = api("state", remote=h.USER)["invitations"]
+    api("invitations/" + accepted["id"], {"action": "join"}, remote=h.USER)
+    example_chat = sql(f"""INSERT INTO conversations(project_id,owner_login,title,role)
+                          VALUES ('{fresh['id']}','{h.USER}','Example checkout','DEV') RETURNING id""").splitlines()[0]
+    example_tree = h.state / "worktrees" / example_chat
+    example_tree.mkdir()
+    example_work = example_tree / example_file.name
+    example_work.write_text("example checkout")
+    sql(f"""INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,worktree)
+            VALUES ('{example_chat}','build','Example','Local','','complete','{example_tree}')""")
+    assert typed(example_work, remote=h.USER)["bytes"] > 0
+    assert typed(example_work) == {"missing": True, "near": None}
+    assert api(path + "/files/suggest", {"path": str(example_tree) + "/example"}) == []
+    api(other_url + "/members", {"login": h.USER, "role": "remove"})
+    assert typed(example_work, remote=h.USER)["missing"]
+    assert typed(example_file, remote=h.USER)["missing"]
+    assert api(path + "/files/suggest", {"path": str(example_tree) + "/example"}, remote=h.USER) == []
+    assert typed(example_work) == {"missing": True, "near": None}
+    print("✓ Typed files and suggestions follow membership at the resolved root", flush=True)
+
     api("files/" + mine["id"], remote=h.USER, status=404)
     api("files/" + mine["id"], None, remote=h.USER, method="DELETE")
     theirs = add("theirs.txt", b"theirs", remote=h.USER)
@@ -423,8 +465,11 @@ def exercise(h, project, fresh):
 
 def check_blockers(sql, project, chat, run, built):
     def blocked(facts, expected="t"):
-        check = sql(f"BEGIN; {facts}; SELECT chat_ready_to_close('{chat}'); ROLLBACK")
-        assert check.splitlines()[-2] == expected, (check, facts)
+        check = sql(f"""BEGIN; {facts};
+            UPDATE conversations SET auto_close=true,closed_at=NULL WHERE id='{chat}';
+            SELECT chat_ready_to_close('{chat}'),'{chat}'::uuid IN (SELECT chat_close_candidates());
+            ROLLBACK""")
+        assert check.splitlines()[-2] == f"{expected}|{expected}", (check, facts)
 
     blocked("SELECT 1")
     for status in ("queued", "running"):

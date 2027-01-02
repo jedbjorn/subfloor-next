@@ -23,7 +23,7 @@
 
   let of = $derived(scope === 'all' ? '' : ws.project!.id)
   $effect(() => {
-    ws.anywhere()
+    ws.anywhere('github', 'work', 'queue', 'settings')
     const key = of
     if (ws.stale) return
     const controller = new AbortController()

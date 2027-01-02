@@ -81,7 +81,7 @@ export const launchSwitches: LaunchSwitch[] = [
   { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,
     detail: {
       off: 'Deliver without stopping to ask. Runs with Full access.',
-      on: 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.',
+      on: 'Runs with Full access and keeps going past review check-ins. Sign-ins still ask; it stops after three spec corrections.',
     } },
 ]
 

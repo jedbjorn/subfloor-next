@@ -19,16 +19,22 @@ pub(super) struct Key {
 }
 
 impl Key {
-    pub fn valid(&self) -> bool {
+    fn valid_issuer(&self) -> bool {
         (1..=9_007_199_254_740_991).contains(&self.issuer)
+    }
+
+    pub fn valid(&self) -> bool {
+        self.valid_issuer()
             && (1..=160).contains(&self.name.len())
             && self.name.trim() == self.name
-            && !self.name.chars().any(|c| {
-                c.is_control()
-                    || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' |
-                    '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-            })
+            && !self.name.chars().any(invisible)
     }
+}
+
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' |
+            '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 #[derive(Serialize)]
@@ -37,6 +43,8 @@ pub(super) struct Check {
     key: Key,
     required: bool,
     state: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unselectable: bool,
 }
 
 impl Check {
@@ -47,7 +55,7 @@ impl Check {
 
 fn conclusion(run: &Value) -> &'static str {
     match (run["status"].as_str(), run["conclusion"].as_str()) {
-        (Some("completed"), Some("success")) => "success",
+        (Some("completed"), Some("success" | "neutral" | "skipped")) => "success",
         (
             Some("completed"),
             Some("failure" | "timed_out" | "cancelled" | "action_required" | "startup_failure"),
@@ -100,7 +108,7 @@ async fn read(repo: &Repository<'_>, head: &str, source: Source) -> Result<Vec<C
             issuer: issuer.as_u64().context("missing issuer")?,
             name: name.as_str().context("missing name")?.into(),
         };
-        ensure!(key.valid());
+        ensure!(key.valid_issuer());
         // GitHub returns statuses newest first. Only the latest update to one
         // context counts. Different authors or spelling make it ambiguous.
         // Check runs already use filter=latest. Multiple hits are inconclusive.
@@ -119,12 +127,17 @@ async fn read(repo: &Repository<'_>, head: &str, source: Source) -> Result<Vec<C
             }
         }
         list.push(Check {
+            unselectable: !key.valid(),
             key,
             required: false,
             state,
         });
     }
     Ok(list)
+}
+
+fn check_label(name: &str) -> String {
+    crate::labels::single_line(&name.replace(invisible, " "))
 }
 
 /// The project's CI policy as the PR watcher reads it.
@@ -169,11 +182,11 @@ pub(super) struct Seen {
     outcome: Outcome,
 }
 
-/// The distinct checks behind what was seen.
+/// The distinct checks that can be selected in settings.
 pub(super) fn keys(seen: &[Seen]) -> Vec<Key> {
     let mut keys: Vec<Key> = Vec::new();
     for s in seen {
-        if !keys.contains(&s.key) {
+        if s.key.valid() && !keys.contains(&s.key) {
             keys.push(s.key.clone());
         }
     }
@@ -196,7 +209,7 @@ pub(super) fn seen_runs(repository: &str, head: &str, page: &Value) -> Result<Ve
             issuer: row["app"]["id"].as_u64().context("missing issuer")?,
             name: row["name"].as_str().context("missing name")?.into(),
         };
-        ensure!(key.valid());
+        ensure!(key.valid_issuer());
         list.push(Seen {
             key,
             id,
@@ -222,7 +235,7 @@ pub(super) fn seen_statuses(repository: &str, head: &str, page: &Value) -> Resul
             issuer: row["creator"]["id"].as_u64().context("missing issuer")?,
             name: row["context"].as_str().context("missing name")?.into(),
         };
-        ensure!(key.valid());
+        ensure!(key.valid_issuer());
         if list.iter().any(|s| s.key == key) {
             continue;
         }
@@ -283,7 +296,7 @@ pub(super) fn verdict(
     let mut failing: Vec<String> = counted
         .iter()
         .filter(|(_, o)| failed(o))
-        .map(|(n, _)| n.clone())
+        .map(|(name, _)| check_label(name))
         .collect();
     failing.sort();
     failing.dedup();
@@ -338,7 +351,14 @@ pub(super) async fn collect(
                     key: key.clone(),
                     required: true,
                     state: absent,
+                    unselectable: false,
                 });
+            }
+        }
+        // Match required checks by their GitHub names before cleaning receipt labels.
+        for check in &mut rows {
+            if check.unselectable {
+                check.key.name = check_label(&check.key.name);
             }
         }
         list.append(&mut rows);
@@ -402,12 +422,9 @@ mod tests {
             assert_eq!(v.failing, ["Tests"]);
         }
         for conclusion in ["success", "neutral", "skipped"] {
-            let v = verdict(
-                &open(),
-                runs(vec![run(1, "Tests", "completed", Some(conclusion))]),
-                false,
-                false,
-            );
+            let check = run(1, "Tests", "completed", Some(conclusion));
+            assert_eq!(super::conclusion(&check), "success");
+            let v = verdict(&open(), runs(vec![check]), false, false);
             assert_eq!((v.state, v.total, v.done), ("green", 1, 1), "{conclusion}");
         }
     }
@@ -445,6 +462,31 @@ mod tests {
         ]);
         let names: Vec<_> = keys(&seen).into_iter().map(|k| k.name).collect();
         assert_eq!(names, ["Tests", "Lint"]);
+    }
+
+    #[test]
+    fn unusual_names_count_without_becoming_choices() {
+        let mut seen = runs(vec![
+            run(1, "Example tests", "completed", Some("success")),
+            run(2, &"example".repeat(24), "completed", Some("success")),
+        ]);
+        seen.extend(
+            seen_statuses(
+                REPO,
+                &head(),
+                &json!([{
+                    "id": 1, "state": "failure", "context": "Example\u{202e}\n status",
+                    "creator": {"id": 24},
+                    "url": format!("https://api.github.com/repos/{REPO}/statuses/{}", head())
+                }]),
+            )
+            .unwrap(),
+        );
+        let names: Vec<_> = keys(&seen).into_iter().map(|k| k.name).collect();
+        assert_eq!(names, ["Example tests"]);
+        let v = verdict(&open(), seen, false, false);
+        assert_eq!((v.state, v.total, v.done), ("red", 3, 3));
+        assert_eq!(v.failing, ["Example status"]);
     }
 
     #[test]

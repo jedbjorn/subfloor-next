@@ -55,7 +55,7 @@ const phases = {
   },
   async passed() {
     await open()
-    await latest.getByText('Dev check passed', {exact:true}).waitFor()
+    await latest.getByText('Saved check passed', {exact:true}).waitFor()
     for (const hash of [commit, base, tree, head]) await latest.getByText(hash, {exact:true}).waitFor()
     assert.equal(await latest.getByText('success', {exact:true}).count(), 2)
     await latest.getByText('Operator record · Released externally').waitFor()
@@ -78,14 +78,14 @@ const phases = {
           continue
         }
         await button('Git handoff', remote).click()
-        await remote.getByText('Dev check passed', {exact:true}).waitFor()
+        await remote.getByText('Saved check passed', {exact:true}).waitFor()
       } finally { await remote.close() }
     }
     console.log('✓ Passed check with merged PR, CI, Live drive proof, an earlier record and its history, only for its owner')
   },
   async stale() {
     await open()
-    await latest.getByText(/Historical · Dev check passed/).waitFor()
+    await latest.getByText(/Historical · Saved check passed/).waitFor()
     await latest.getByText(/dev target or saved checks changed/).waitFor()
   },
 }

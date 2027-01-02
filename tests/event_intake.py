@@ -1,5 +1,5 @@
 """Private event imports with a disposable profile, local gh and fake models."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 from pathlib import Path
 import base64
 import hashlib
@@ -251,15 +251,36 @@ def exercise(h, project, fresh):
     assert not count() and h.sql("SELECT count(*) FROM model_usage") == "0"
     print("✓ Only the confirmed alert or same-bot PR can match, with fail-closed read coverage and no PR spending", flush=True)
 
-    # A slow broker read holds neither owner controls nor stale authority.
+    # Event settings wait for a read slot without locking the project.
+    example_repo = "example/other"
+    ask(binding, {"revision": ask(binding)["revision"], "repository": example_repo, "ci": "off", "required": []})
+    mode(h, other, "track")
+    bot.scenario(h, example_repo, [], [], identity={
+        "id": 12346, "full_name": example_repo, "url": f"https://api.github.com/repos/{example_repo}"})
+    other_path = f"projects/{other}/maintenance/events"
+    enable = form("sync", revision=state(h, other)["events"]["revision"], repository_id="12346")
     row, packet = alert(h, 16)
     scenario([row], "sleep")
-    with ThreadPoolExecutor(1) as pool:
+    pulls = f"/repos/{REPO}/pulls?state=open&per_page=100"
+    previous_reads = log.read_text().splitlines().count(pulls)
+    with ThreadPoolExecutor(3) as pool:
         result = pool.submit(post, packet, status=403)
-        until(lambda: (root/"waiting").exists(), timeout=3)
-        change("off")
-        (root/"release").touch()
+        second = pool.submit(post, alert(h, 160)[1], status=403)
+        try:
+            until(lambda: log.read_text().splitlines().count(pulls) >= previous_reads + 2, timeout=5)
+            saving = pool.submit(ask, other_path, enable)
+            if wait_for_futures([saving], timeout=0.25).done:
+                saving.result()
+                raise AssertionError("event settings saved before a read slot opened")
+            assert h.sql(f"SELECT id FROM projects WHERE id='{other}' FOR UPDATE NOWAIT") == other
+            change("off")
+        finally:
+            (root/"release").touch()
         result.result()
+        second.result()
+        saving.result()
+    assert state(h, other)["events"]["action"] == "sync"
+    ask(other_path, form("off", revision=state(h, other)["events"]["revision"]))
     (root/"waiting").unlink()
     (root/"release").unlink()
     change("prepare")

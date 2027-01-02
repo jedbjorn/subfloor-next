@@ -12,7 +12,7 @@ try {
   for (const theme of ['Dark', 'Light']) {
     assert((await page.request.post(origin + '/api/preferences', { data: { theme } })).ok())
     await page.goto(origin + '/?project=' + project + '&review=' + run)
-    const line = page.locator('.leftover')
+    const line = page.locator('.leftover').filter({ hasText: 'files left in the worktree after the merge' })
     await line.waitFor()
     assert.match((await line.innerText()).replace(/\s+/g, ' '), /^5 files left in the worktree after the merge · Download patch · kept 30 days$/)
     const file = await page.request.get(origin + await line.getByRole('link').getAttribute('href'))

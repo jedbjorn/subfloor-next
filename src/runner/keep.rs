@@ -65,6 +65,7 @@ pub(crate) struct State {
     from: String,
     /// Files under shared/ that are kept elsewhere, so they are no part of it.
     apart: Vec<String>,
+    keep_marker: bool,
     /// Repositories inside it with something of their own: no patch holds it.
     pub nested: Vec<String>,
     /// None when its new files alone are too big to read.
@@ -73,6 +74,20 @@ pub(crate) struct State {
 
 impl State {
     pub async fn read(path: &Path, from: &str, apart: Vec<String>) -> Result<Self> {
+        Self::snapshot(path, from, apart, true).await
+    }
+
+    /// Match the index used by Git's sync, which leaves the output folder alone.
+    pub async fn before_sync(path: &Path, from: &str) -> Result<Self> {
+        Self::snapshot(path, from, Vec::new(), false).await
+    }
+
+    async fn snapshot(
+        path: &Path,
+        from: &str,
+        apart: Vec<String>,
+        keep_marker: bool,
+    ) -> Result<Self> {
         let scratch = process::scratch()?;
         fs::create_dir(scratch.path().join("objects")).await?;
         let mut state = Self {
@@ -81,6 +96,7 @@ impl State {
             scratch,
             from: from.to_owned(),
             apart,
+            keep_marker,
             nested: Vec::new(),
             tree: None,
         };
@@ -172,7 +188,7 @@ impl State {
             update.args(["update-index", "--add", "--remove", "-z", "--stdin"]);
             fed(&mut update, &names).await?;
         }
-        if fs::try_exists(self.path.join(git::KEEP)).await? {
+        if self.keep_marker && fs::try_exists(self.path.join(git::KEEP)).await? {
             let mut keep = self.git("index");
             keep.args(["add", "-f", "--", git::KEEP]);
             process::output(&mut keep, 1024).await?;
@@ -538,6 +554,24 @@ mod tests {
         restore(&repo, &work, &place, &made, &patch).await?;
         assert_eq!(std::fs::read(work.join("one"))?, b"one\n");
         assert_eq!(git::task_tree(&work, true).await?, made);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sync_leaves_the_keep_marker_in_the_checkout() -> Result<()> {
+        let repo = tempfile::tempdir()?;
+        let repo = repo.path().canonicalize()?;
+        git::initialize(&repo).await?;
+        let from = tree(&repo, "HEAD").await.unwrap();
+        std::fs::create_dir_all(repo.join(".subfloor-outputs"))?;
+        std::fs::write(repo.join(git::KEEP), "example.md\n")?;
+
+        assert_eq!(
+            State::before_sync(&repo, &from).await?.tree.as_deref(),
+            Some(from.as_str())
+        );
+        let state = State::read(&repo, &from, Vec::new()).await?;
+        assert_eq!(state.changes().await?, vec![(git::KEEP.to_owned(), 11)]);
         Ok(())
     }
 }

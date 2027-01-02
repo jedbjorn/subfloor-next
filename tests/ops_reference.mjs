@@ -105,7 +105,7 @@ export async function reference(page, url, { project, other }, shot) {
   await machine('Runner Two').waitFor()
   const expected = {
     Local: [/server/i, null], Builder: [/dev\s*test box\s*Linux · /i, 'connected'], 'Runner Two': [/dev\s*test box\s*Linux/i, 'connected'],
-    'Win Bench': [/dev\s*test box\s*Windows/i, 'offline'], 'Mac Mini': [/dev\s*test box\s*macOS/i, 'waiting'], 'Box One': [/test box\s*Linux/i, 'you'],
+    'Win Bench': [/dev\s*test box\s*Windows/i, 'offline'], 'Mac Mini': [/dev\s*test box\s*macOS/i, 'waiting'], 'Box One': [/test box\s*Linux/i, 'connected'],
     spare: [/test box\s*Linux/i, 'connected'], release: [/prod\s*Linux · Off limits/i, 'connected'],
   }
   // A long list folds: six rows, then the rest on request.
@@ -118,7 +118,7 @@ export async function reference(page, url, { project, other }, shot) {
   }
   assert.match(await machine('Builder').innerText(), new RegExp(project.name))
   assert.equal(await machine('Mac Mini').getByRole('img').getAttribute('aria-label'), 'Box paused · Online · Paused · Disk swap')
-  assert.equal(await machine('Box One').getByRole('img').getAttribute('aria-label'), 'Box needs a look · Reachable · Checked just now')
+  assert.equal(await machine('Box One').getByRole('img').getAttribute('aria-label'), 'Reachable · Checked just now')
   // The projects and where each lives.
   const projects = panel.getByRole('region', { name: 'Projects' })
   assert.equal(await projects.locator('.list-row').count(), 2)
@@ -145,8 +145,7 @@ export async function reference(page, url, { project, other }, shot) {
   await message.fill('')
   await request.getByRole('button').click()
   assert.equal(await message.inputValue(), 'Offer a machine for ' + other.name + '’s request.')
-  await button('Clean up Box One', panel).click()
-  assert.match(await message.inputValue(), /request\.\nTest box Box One has changes left after a run\. Help me clean it up\.$/)
+  assert.equal(await panel.getByRole('button', { name: 'Clean up Box One' }).count(), 0)
   assert.equal(sends.length, 0)
   assert(!await button('Send message').isDisabled())
   await message.fill('')

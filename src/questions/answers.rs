@@ -320,7 +320,7 @@ pub(crate) async fn reviewed(app: &App, run: Uuid) -> sqlx::Result<()> {
 /// What a missed question tells reviewed work.
 fn receipt(questions: &str) -> String {
     format!(
-        "Host receipt, not the person's words: no answer came in time to:\n{questions}Go on with the choice you recommended, unless a decision in force for this project and the feature in scope says otherwise: look with project_records. Mark each choice, for example sc liberty took \"Rounded totals to cents\" --why \"No answer came\" --decision \"Decision #4\" --variance \"small: the spec leaves rounding open\". --variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
+        "Host receipt, not the person's words: no answer came in time to:\n{questions}Make your best guess from what there is, in this order. One: a decision in force for the feature in scope, then those of other features: look with project_records. Two, when that leaves it open: look up the best practice for this kind of task with one quick run of research, if you have it; this message is the direction for it. Ask it as a public question, without names or data of the project, and weigh what it finds against this project. If it finds nothing useful or cannot run, go on with the choice you recommended. Say in --why what the choice rests on, with the source. Mark each choice, for example sc liberty took \"Rounded totals to cents\" --why \"No answer came\" --decision \"Decision #4\" --variance \"small: the spec leaves rounding open\". --variance says how far it moves from the spec: none, small or large, and how. The question stays open: a later answer is a correction."
     )
 }
 

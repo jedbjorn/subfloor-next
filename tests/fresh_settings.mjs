@@ -16,7 +16,7 @@ try {
   await page.goto(origin + '/?global=1')
   await page.getByRole('heading', { name: 'Personal preferences' }).waitFor()
   await controls(page)
-  await button('VM pool').tap()
+  await button('Box pool').tap()
   await page.getByText(/No shared test boxes found/).waitFor()
   await page.getByRole('article', { name: 'Local' }).waitFor()
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth))

@@ -98,7 +98,7 @@ async fn list(
     if !(1..=50).contains(&limit)
         || !matches!(
             q.kind.as_deref(),
-            None | Some("image" | "video" | "deck" | "markdown")
+            None | Some("image" | "video" | "deck" | "markdown" | "archive")
         )
         || !matches!(
             q.status.as_deref(),
@@ -264,6 +264,24 @@ enum Saved {
     Replaced,
 }
 
+pub(crate) async fn save_box_archive(app: &App, run: Uuid, name: &str, file: std::fs::File) -> anyhow::Result<()> {
+    save(app, run, name, file, Some(("archive", "application/gzip"))).await?.map_err(anyhow::Error::msg)?;
+    app.changed();
+    Ok(())
+}
+
+pub(crate) async fn save_box_note(
+    app: &App, run: Uuid, name: &str, scratch: &FsPath, message: &str,
+) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut note = tempfile::NamedTempFile::new_in(scratch)?;
+    note.write_all(message.as_bytes())?;
+    save(app, run, name, note.reopen()?, Some(("markdown", "text/markdown")))
+        .await?.map_err(anyhow::Error::msg)?;
+    app.changed();
+    Ok(())
+}
+
 /// Save one file of a turn for the person, or say why not. The same name again
 /// in one run is the same file: a changed one takes the place of the first.
 /// Also returned: what the person will find wrong with it.
@@ -272,6 +290,7 @@ async fn save(
     rid: Uuid,
     name: &str,
     file: std::fs::File,
+    host_format: Option<(&'static str, &'static str)>,
 ) -> anyhow::Result<Result<(Saved, u64, Option<String>), String>> {
     let refused = |why: String| Ok(Err(why));
     if name.starts_with('.')
@@ -280,7 +299,7 @@ async fn save(
     {
         return refused("its name has to be a plain file name of up to 180 bytes".into());
     }
-    let Some((kind, mime)) = format(name) else {
+    let Some((kind, mime)) = host_format.or_else(|| format(name)) else {
         return refused(format!("it is not {KINDS}"));
     };
     let meta = file.metadata()?;
@@ -406,7 +425,7 @@ impl crate::marks::Act for Publish {
             };
             let own = path.rsplit('/').next().unwrap_or_default().to_owned();
             let name = named.unwrap_or(own);
-            match save(&self.app, self.run, &name, file).await {
+            match save(&self.app, self.run, &name, file, None).await {
                 Ok(Ok((how, bytes, wrong))) => {
                     let said = match how {
                         Saved::New => format!("Published {name}, {}.", size(bytes)),
@@ -448,7 +467,7 @@ fn at(file: &std::fs::File) -> PathBuf {
 
 // Keep proof files distinct from ordinary developer attachments. Validate
 // again on the server, including replies from a paired runner. No active
-// document types or paths from the dev machine are accepted here.
+// document types or paths from the dev box are accepted here.
 pub(crate) fn proof_format(name: &str, data: &[u8]) -> Option<(&'static str, &'static str)> {
     if name.is_empty()
         || name.len() > 180
@@ -627,7 +646,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid, role: &str) -> anyhow:
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(entry.path());
         let saved = match file {
-            Ok(file) => save(app, rid, &name, file).await?,
+            Ok(file) => save(app, rid, &name, file, None).await?,
             Err(_) => Err("it is not a plain file".into()),
         };
         match saved {

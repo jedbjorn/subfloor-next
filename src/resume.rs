@@ -199,6 +199,24 @@ pub(crate) async fn later(
     Ok(left.rows_affected() == 1)
 }
 
+/// A loan can return between looks. Waiting for it does not spend a runner retry.
+pub(crate) async fn borrowed(
+    tx: &mut sqlx::PgConnection,
+    table: &'static str,
+    id: Uuid,
+) -> sqlx::Result<bool> {
+    let moved = sqlx::query(&format!(
+        "UPDATE {table} SET machine_wait_since=coalesce(machine_wait_since,now()),
+            retry_at=now()+$2*interval '1 second'
+         WHERE id=$1"
+    ))
+    .bind(id)
+    .bind(secs(PAUSE.0))
+    .execute(tx)
+    .await?;
+    Ok(moved.rows_affected() != 0)
+}
+
 // ---------- What a continued turn is told ----------
 
 /// How a turn that already began goes on.

@@ -74,9 +74,9 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06 I04 D13 R07
 
 ## Onboard a machine with DevOps
 
-Share a test machine on your tailnet once, and every project can borrow it.
+Share a test box on your tailnet once, and every project can check it out.
 
-[Use test boxes](admin.md#use-test-boxes) · [Let DevOps enroll a trusted dev machine](tailscale.md#let-devops-enroll-a-trusted-dev-machine)
+[Use test boxes](admin.md#use-test-boxes) · [Let DevOps enroll a trusted dev box](tailscale.md#let-devops-enroll-a-trusted-dev-machine)
 
 Checks D19 D07 S07 A06 D03
 
@@ -197,7 +197,7 @@ Checks W16 W13 W01 U09
 
 Each check has its own name, log and time.
 
-[Run several checks on one candidate](admin.md#run-several-checks-on-one-candidate) · [Read the result of each dev check](delivery.md#read-the-result-of-each-dev-check)
+[Run several checks on one candidate](admin.md#run-several-checks-on-one-candidate) · [Read the result of each saved check](delivery.md#read-the-result-of-each-dev-check)
 
 Checks V07 D12 D14 V05 V19
 
@@ -210,7 +210,7 @@ Checks V07 D12 D14 V05 V19
 
 ## Set up Live drive
 
-The change is started and used on your dev machine, and leaves pictures or a video.
+The change is started and used on your dev box, and leaves pictures or a video.
 
 [Live drive](admin.md#live-drive)
 
@@ -420,7 +420,7 @@ Checks R01 R02 R03 R04 D15 M05
 
 ## Verify a Dependabot PR
 
-Check the exact update on your dev machine before it is merged.
+Check the exact update on your dev box before it is merged.
 
 [Verify a Dependabot PR](delivery.md#verify-a-dependabot-pr)
 
@@ -688,7 +688,7 @@ Checks D03 D04 D06 D09 D10 D11
 
 Ask the server owner for a machine. They compare what there is and offer one.
 
-[Request a dev machine](admin.md#request-a-dev-machine)
+[Request a dev box](admin.md#request-a-dev-machine)
 
 Checks D03 D04 D06 D07 W16
 

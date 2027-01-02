@@ -10,7 +10,7 @@ use crate::{
     runner::{
         boxes::{
             self as transport, Outcome as Ran, Target,
-            hypervisor::{Domain, Hypervisor, Outcome, Owned, Power, Provider, Snapshot},
+            hypervisor::{Domain, Hypervisor, Outcome, Power, Provider, Snapshot},
         },
         client::Fault,
     },
@@ -42,19 +42,15 @@ pub const SHUT_DOWN: &str = "Shut down the VM first.";
 pub const NO_VMS: &str = "The server could not read its VMs.";
 pub(super) const START_MEMORY: &str =
     "The server has too little free memory to start this machine now.";
-pub(super) const START_NO_ANSWER: &str = "The machine started but did not answer in time.";
 pub(super) const START_FAILED: &str = "The machine did not start.";
 pub const RESET_UNKNOWN: &str = "The host could not confirm the VM reset. Check the VM.";
 pub const RESET_REFUSED: &str = "The VM refused the reset. Check the VM.";
-pub const NO_ANSWER: &str =
-    "The test box did not answer. Check its Tailscale SSH rule and account.";
 pub const SUDO: &str = "The box account needs passwordless sudo.";
 pub const DISK: &str = "The test box needs at least 2 GiB free.";
 pub const CREDENTIALS: &str = "Remove the saved credentials first.";
-pub const SAVE_FAILED: &str = "The host could not save the Fresh image. Check the VM.";
 pub const REREGISTER: &str = "This box already has a managed reset image.";
 pub const CHECKING: &str = "A check is running on this machine. Try again shortly.";
-pub const NO_IMAGE: &str = "This test box has no image yet. Ask the owner.";
+pub const NO_IMAGE: &str = "This test box has no image yet. Ask the server owner.";
 
 /// The VM behind one test box, from the recorded link only.
 pub struct Vm {
@@ -63,7 +59,7 @@ pub struct Vm {
     pub managed: bool,
     /// Someone works on it by hand.
     pub paused: bool,
-    windows: bool,
+    native_connection: bool,
     pub to_clear: Vec<Uuid>,
     pub provider: Provider,
     pub domain: Domain,
@@ -71,10 +67,14 @@ pub struct Vm {
 }
 
 impl Vm {
+    pub(crate) async fn capture(&self, app: &App) -> Outcome<Vec<u8>> {
+        self.change(app, self.provider.capture(&self.domain)).await
+    }
+
     pub async fn load(app: &App, machine: Uuid) -> sqlx::Result<Option<Self>> {
         type Row = (Uuid, String, Option<Uuid>, bool, bool, bool, Vec<Uuid>);
         let row = sqlx::query_as::<_, Row>(
-            "SELECT hypervisor_id,domain,domain_uuid,b.reset='snapshots',p.paused,b.platform='windows',to_clear
+            "SELECT hypervisor_id,domain,domain_uuid,b.reset='snapshots',p.paused,b.platform IN ('windows','macos'),to_clear
              FROM test_boxes b JOIN box_pool p USING(machine_id)
              WHERE machine_id=$1 AND domain IS NOT NULL",
         )
@@ -82,12 +82,12 @@ impl Vm {
         .fetch_optional(&app.db)
         .await?;
         Ok(row.and_then(
-            |(hypervisor, domain, uuid, managed, paused, windows, to_clear)| {
+            |(hypervisor, domain, uuid, managed, paused, native_connection, to_clear)| {
                 Some(Self {
                     machine,
                     managed,
                     paused,
-                    windows,
+                    native_connection,
                     to_clear,
                     provider: Provider::for_box(hypervisor)?,
                     domain: Domain::parse(&domain)?,
@@ -132,20 +132,19 @@ impl Vm {
         call.await
     }
 
-    /// Wait for the started guest. Windows has no shell to ask: there it is
-    /// up when the tailnet sees it.
+    /// Wait for the started guest. On Windows and macOS, the tailnet
+    /// sees the guest before its approved SSH connection is ready.
     pub(super) async fn answers(&self, target: &Target, wait: Duration) -> Result<(), Stop> {
-        until(target, wait, !self.windows)
+        until(target, wait, !self.native_connection)
             .await
-            .map_err(Stop::Unreached)
     }
 }
 
 /// The current image of a kind, as recorded by the server.
 pub async fn image(app: &App, machine: Uuid, kind: &str) -> sqlx::Result<Option<Snapshot>> {
     let name = sqlx::query_scalar::<_, String>(
-        "SELECT snapshot FROM box_images WHERE machine_id=$1 AND kind=$2 AND state='current'
-            AND project_id IS NULL",
+        "SELECT snapshot FROM box_images WHERE machine_id=$1 AND (kind=$2 OR ($2='fresh' AND kind='recovery')) AND state='current'
+            AND project_id IS NULL ORDER BY (kind=$2) DESC LIMIT 1",
     )
     .bind(machine)
     .bind(kind)
@@ -162,7 +161,7 @@ pub enum Stop {
     /// The hypervisor said no.
     Refused(&'static str),
     /// The box booted but the host could not run a command there in time.
-    Unreached(Fault),
+    Unreached(Fault, String),
     /// The server cannot carry the VM now. Nothing was started.
     Memory,
 }
@@ -172,22 +171,22 @@ impl Stop {
         match self {
             Self::Unknown(_) => "unknown",
             Self::Refused(_) | Self::Memory => "reset_failed",
-            Self::Unreached(Fault::Client) => "no_client",
-            Self::Unreached(Fault::Refused) => "not_let_in",
-            Self::Unreached(Fault::NoAnswer) => "no_answer",
+            Self::Unreached(Fault::Client, _) => "no_client",
+            Self::Unreached(Fault::Refused, _) => "not_let_in",
+            Self::Unreached(Fault::NoAnswer, _) => "no_answer",
         }
     }
     fn operation(&self) -> &'static str {
         match self {
             Self::Unknown(op) | Self::Refused(op) => op,
-            Self::Unreached(_) | Self::Memory => "start",
+            Self::Unreached(..) | Self::Memory => "start",
         }
     }
     /// Why a start failed, for whoever waits for the machine.
-    pub fn message(&self) -> &'static str {
+    pub fn message(&self) -> &str {
         match self {
             Self::Memory => START_MEMORY,
-            Self::Unreached(fault) => lease::unreached(*fault, START_NO_ANSWER),
+            Self::Unreached(_, message) => message,
             _ => START_FAILED,
         }
     }
@@ -365,36 +364,30 @@ fn patience(fault: Fault, wait: Duration) -> Duration {
 }
 
 /// Poll the tailnet and then the box itself until it runs a command.
-pub async fn answer(target: &Target, wait: Duration) -> Result<(), Fault> {
-    until(target, wait, true).await
-}
-
-async fn until(target: &Target, wait: Duration, shell: bool) -> Result<(), Fault> {
+async fn until(target: &Target, wait: Duration, shell: bool) -> Result<(), Stop> {
     let end = tokio::time::Instant::now() + wait;
     let mut fault = Fault::NoAnswer;
     let mut since = tokio::time::Instant::now();
     loop {
-        let online = match transport::status().await {
-            Ok(status) => transport::authorize(&status, target) == Ok(true),
-            Err(_) => false,
+        let (next, detail) = match transport::status().await {
+            Err(_) => (Fault::Client, transport::STATUS_FAILED.to_owned()),
+            Ok(status) => match transport::authorize(&status, target) {
+                Err(problem) => return Err(Stop::Unreached(Fault::Refused, problem.to_owned())),
+                Ok(false) => (Fault::NoAnswer, transport::OFFLINE.to_owned()),
+                Ok(true) if !shell => return Ok(()),
+                Ok(true) => match transport::exec(target, "true", vec![], 4096, Duration::from_secs(20)).await {
+                    Ok(ran) if ran.outcome == Ran::Exited(0) => return Ok(()),
+                    Ok(ran) => (ran.fault(), ran.problem(target, "connection probe")),
+                    Err(error) => (Fault::Client, format!("The server could not read the connection probe: {error}")),
+                },
+            },
         };
-        if online && !shell {
-            return Ok(());
-        }
-        if online
-            && let Ok(ran) =
-                transport::exec(target, "true", vec![], 1024, Duration::from_secs(20)).await
-        {
-            if ran.outcome == Ran::Exited(0) {
-                return Ok(());
-            }
-            if ran.fault() != fault {
-                fault = ran.fault();
-                since = tokio::time::Instant::now();
-            }
+        if next != fault {
+            fault = next;
+            since = tokio::time::Instant::now();
         }
         if since.elapsed() >= patience(fault, wait) || tokio::time::Instant::now() >= end {
-            return Err(fault);
+            return Err(Stop::Unreached(fault, detail));
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -518,15 +511,15 @@ fn adoption_stop(stop: Stop) -> crate::ApiError {
         Stop::Unknown(_) => conflict(RESET_UNKNOWN),
         Stop::Refused(_) => conflict(RESET_REFUSED),
         Stop::Memory => conflict(stop.message()),
-        Stop::Unreached(fault) => bad(lease::unreached(fault, NO_ANSWER)),
+        Stop::Unreached(_, message) => bad(&message),
     }
 }
 
 /// Adopt an owner-picked snapshot as Fresh generation 1: reset to it, boot,
-/// prove the box healthy and free of credentials, reset again and save the
+/// check access and record any health notes, then reset again and save the
 /// server's own copy offline. The adopted snapshot becomes the recovery
 /// image, never deleted or overwritten. Never repeat an interrupted change.
-pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
+pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<Vec<&'static str>> {
     let provider = Provider::for_box(crate::environments::HERE).ok_or_else(|| conflict(NO_VMS))?;
     let domain = picked_domain(&provider, a.domain).await?;
     let snapshot = Snapshot::parse(a.snapshot).ok_or_else(|| bad(PICK_SNAPSHOT))?;
@@ -570,14 +563,6 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         Outcome::Done(_) => return Err(conflict(SHUT_DOWN)),
         _ => return Err(conflict(NO_VMS)),
     }
-    // The next free generation: never reuse a name already on the VM.
-    let generation = names
-        .iter()
-        .filter_map(|n| Owned::generation(n, None))
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let fresh = Owned::fresh(generation);
     let Outcome::Done(facts) = provider.facts(&domain).await else {
         return Err(conflict(NO_VMS));
     };
@@ -588,7 +573,7 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         machine: a.machine,
         managed: true,
         paused: false,
-        windows: false,
+        native_connection: false,
         to_clear: vec![],
         provider,
         domain,
@@ -652,35 +637,23 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
             .execute(&app.db)
             .await?;
     }
-    let fingerprint = health?;
-    if vm.change(app, p.create(&vm.domain, &fresh)).await != Outcome::Done(()) {
-        return Err(conflict(SAVE_FAILED));
-    }
-    match p.info(&vm.domain, fresh.snapshot()).await {
-        Outcome::Done(saved) if saved.offline && saved.internal => {}
-        Outcome::Done(_) => {
-            // Not the offline internal image the server asked for: remove
-            // the server's own copy. The adopted snapshot is never touched.
-            let _ = vm.change(app, p.delete(&vm.domain, &fresh)).await;
-            return Err(conflict(SAVE_FAILED));
-        }
-        _ => return Err(conflict(SAVE_FAILED)),
-    }
+    let (facts, notes) = health?;
     let mut tx = app.db.begin().await?;
     let saved = sqlx::query(
-        "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power,domain_uuid)
-         VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off',$6)
+        "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power,domain_uuid,reference)
+         VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off',$6,$7)
          ON CONFLICT (machine_id) DO UPDATE SET reset='snapshots',account=$2,os=$3,checked_at=now(),
-            hypervisor_id=$4,domain=$5,power='off',domain_uuid=$6,reference=NULL,cleanup=NULL,operation=NULL,revision=test_boxes.revision+1
+            hypervisor_id=$4,domain=$5,power='off',domain_uuid=$6,reference=$7,cleanup=NULL,operation=NULL,revision=test_boxes.revision+1
          WHERE test_boxes.reset='rolling' AND test_boxes.state='idle'
             AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
     )
     .bind(a.machine)
     .bind(&a.target.account)
-    .bind(json!(fingerprint.get("os")))
+    .bind(json!(facts.get("os")))
     .bind(crate::environments::HERE)
     .bind(vm.domain.as_str())
     .bind(vm.uuid)
+    .bind(json!({"hardware":facts.get("hardware")}))
     .execute(&mut *tx)
     .await?;
     if saved.rows_affected() == 0 {
@@ -689,14 +662,11 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
     // The adopted snapshot's own age is the image's OS age.
     sqlx::query(
         "INSERT INTO box_images(machine_id,kind,gen,snapshot,state,os_checked_at,created_at,proven_at)
-         VALUES($1,'recovery',0,$2,'current',to_timestamp($4),coalesce(to_timestamp($4),now()),now()),
-               ($1,'fresh',$3,$5,'current',coalesce(to_timestamp($4),now()),now(),now())",
+         VALUES($1,'recovery',0,$2,'current',to_timestamp($3),coalesce(to_timestamp($3),now()),now())",
     )
     .bind(a.machine)
     .bind(snapshot.as_str())
-    .bind(generation as i32)
     .bind(info.created.map(|c| c as f64))
-    .bind(fresh.as_str())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -706,50 +676,38 @@ pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
         "registered",
         None,
         None,
-        json!({"reset":"snapshots","generation":generation}),
+        json!({"reset":"snapshots","notes":notes}),
     )
     .await;
     app.changed_in(What::about(About::Machines));
     lease::poke();
-    Ok(())
+    Ok(notes)
 }
 
-/// The adoption health check: the box answers as its account, has
-/// passwordless sudo and room to work, and holds no saved credentials.
-async fn health(target: &Target) -> Api<transport::Fingerprint> {
-    let unreached = |fault| bad(lease::unreached(fault, NO_ANSWER));
-    answer(target, boot_wait()).await.map_err(unreached)?;
-    let fingerprint = transport::fingerprint(target).await.map_err(unreached)?;
-    if let Some(gap) = super::manage::setup_gap(&fingerprint) {
-        return Err(bad(gap));
+/// Make sure the guest answers. Record other findings with the adoption.
+async fn health(target: &Target) -> Api<(transport::Facts, Vec<&'static str>)> {
+    until(target, boot_wait(), true).await.map_err(adoption_stop)?;
+    let facts = transport::probe(target, "snapshot").await.map_err(|problem| bad(&problem))?;
+    let mut notes = Vec::new();
+    if let Some(gap) = super::manage::setup_gap(&facts) {
+        notes.push(gap);
     }
-    if !transport::credentials(&fingerprint).is_empty() {
-        return Err(conflict(CREDENTIALS));
+    if !transport::credentials(&facts).is_empty() {
+        notes.push(CREDENTIALS);
     }
-    // We copy the unmodified snapshot, not this temporary boot. Removing
-    // staging here would not remove it from the image.
-    if !matches!(transport::no_staging(target).await, Ok(Ran::Exited(0))) {
-        return Err(conflict(
-            "Choose a snapshot without cached Test files or workspaces.",
-        ));
+    if !transport::no_staging(target).await.is_ok_and(|ran| ran.clean()) {
+        notes.push("This snapshot may contain cached Test files or workspaces.");
     }
     let free = transport::exec(
-        target,
-        "df -Pk \"$HOME\" | awk 'NR==2 {print $4}'",
-        vec![],
-        1024,
-        Duration::from_secs(20),
-    )
-    .await
-    .map_err(|_| bad(NO_ANSWER))?;
-    if free.outcome != Ran::Exited(0) || free.truncated {
-        return Err(bad(NO_ANSWER));
+        target, "df -Pk \"$HOME\" | awk 'NR==2 {print $4}'", vec![], 1024, Duration::from_secs(20),
+    ).await.ok().filter(|free| free.outcome == Ran::Exited(0) && !free.truncated)
+      .and_then(|free| free.stdout.trim().parse::<u64>().ok());
+    match free {
+        Some(kib) if kib < FREE_KIB => notes.push(DISK),
+        None => notes.push("The host could not check free disk space."),
+        _ => {}
     }
-    let kib: u64 = free.stdout.trim().parse().map_err(|_| bad(NO_ANSWER))?;
-    if kib < FREE_KIB {
-        return Err(bad(DISK));
-    }
-    Ok(fingerprint)
+    Ok((facts, notes))
 }
 
 #[cfg(test)]
@@ -762,7 +720,7 @@ mod tests {
         assert_eq!(Stop::Unknown("revert").operation(), "revert");
         assert_eq!(Stop::Refused("destroy").reason(), "reset_failed");
         let reasons = [Fault::Client, Fault::Refused, Fault::NoAnswer]
-            .map(|fault| Stop::Unreached(fault).reason());
+            .map(|fault| Stop::Unreached(fault, String::new()).reason());
         assert_eq!(reasons, ["no_client", "not_let_in", "no_answer"]);
     }
 }

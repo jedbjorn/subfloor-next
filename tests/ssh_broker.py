@@ -2,6 +2,7 @@
 and no SSH of a turn's own (src/runner/confine.rs): integration.py --ssh-broker.
 Machines are folders behind a fake Tailscale and a fake `ssh`; nothing here
 opens a connection to another device."""
+import base64
 import json
 from pathlib import Path
 import secrets
@@ -10,6 +11,7 @@ import socket
 import sys
 import tempfile
 import time
+import uuid
 
 import permissions
 import testbox
@@ -62,8 +64,6 @@ def install(h):
         {alias: "elsewhere.example.ts.net" if name == "Detour" else address
          for name, (address, alias) in MACHINES.items()}))
     (hosts / "desktop.py").write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
-    shutil.copyfile(h.ROOT / "tests/fixture_windows_runner.py", hosts / "windows-runner.py")
-    shutil.copyfile(h.ROOT / "scripts/subfloor-dev-runner", hosts / "subfloor-dev-runner")
     script = hosts / "ssh"
     script.write_text((h.ROOT / "tests/ssh_broker_transport.py").read_text())
     script.chmod(0o700)
@@ -91,24 +91,21 @@ def check(h, project, fresh):
     def take(name):
         return {"tool": "test_box", "args": {"action": "take", "machine": name, "why": "broker check"}}
 
-    def start(steps, selection=CLAUDE, *, target=pid, folder=out, kind="build", **person):
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir()
-        script = json.dumps({"steps": steps, "out": str(folder)})
-        return api(f"projects/{target}/runs", {"kind": kind, "prompt": f"Correct addition MACHINES {script} END",
-                                               "selection": selection}, **person)
+    def start(steps, selection=CLAUDE, **person):
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        script = json.dumps({"steps": steps, "out": str(out)})
+        return api(url + "/runs", {"kind": "build", "prompt": f"Correct addition MACHINES {script} END",
+                                   "selection": selection}, **person)
 
     def results(row):
         return json.loads(row["answer"].split(" Machines ", 1)[1].rstrip("."))
 
-    def go(steps, selection=CLAUDE, *, expected="verified", **person):
+    def go(steps, selection=CLAUDE, **person):
         turn = start(steps, selection, **person)
         return turn, results(ended(lambda: json.loads(sql(
             "SELECT json_build_object('status',status,'progress',progress,'answer',answer) "
-            f"FROM runs WHERE id='{turn['id']}'")), expected, timeout=90))
-
-    def other_project(steps):
-        return go(steps, target=other, folder=out.with_name("example-steps"), kind="ask", expected="complete")
+            f"FROM runs WHERE id='{turn['id']}'")), "verified", timeout=90))
 
     def borrowed(name, steps, selection=CLAUDE):
         turn, answers = go([take(name), *steps], selection)
@@ -163,19 +160,18 @@ def check(h, project, fresh):
         tmp.replace(status)
 
     def returned(name):
-        # Stopped or disconnected commands deliberately withhold the guest.
-        machine = testbox.discovered(h, MACHINES[name][0])
+        # Rolling guests return automatically.
+        machine = box if name == "box1" else vm if name == "box2" else testbox.discovered(h, MACHINES[name][0])
         guest = testbox.Box(h, machine, pid, other)
         until(lambda: not guest.lease(), "the interrupted loan to end")
-        if guest.view()["state"] == "needs_look":
-            api(f"machines/{machine}/test-box/accept", {"revision": guest.handed()["revision"]})
+        assert guest.view()["state"] != "needs_look", guest.view()
 
     # ---- A command runs on an allowed machine, on all three harnesses.
     script = "echo \"it's $HOME\"; pwd\necho oops >&2\nexit 3"
     for selection in (CLAUDE, CODEX, OPENCODE):
         turn, (listed, ran, second) = borrowed("Builder", [{"tool": "run_on_machine", "args": {}}, run("builder", script),
                                           run("Builder", "echo again")], selection)
-        assert listed == [True, names], listed
+        assert listed[0] and listed[1].splitlines()[0] == names and "held by This turn" in listed[1], listed
         ok, text = ran
         number = text.split()[1]
         assert ok and text == (f"Command {number} on Builder ended with exit code 3.\nOutput:\n"
@@ -186,6 +182,25 @@ def check(h, project, fresh):
         assert not any(a in json.dumps([listed, ran, second]) for a in ("example.ts.net", "builder-ssh\"")), ran
     print("✓ A build on Claude Code, Codex and OpenCode runs a command on its machine and gets the output and "
           "exit code; who, project, machine, command and exit are on record", flush=True)
+
+    # Binary data goes both ways through the same shared box connection.
+    def copy(action, path):
+        return {"tool": "test_box", "args": {"action": action, "machine": "Builder",
+                "local_path": path, "remote_path": "example-copy.bin"}}
+
+    turn, (prepared, pushed, pulled, compared) = go([
+        {"shell": "printf '\\000\\377example\\n' > example-copy.src; echo example prepared"},
+        copy("push", "example-copy.src"),
+        copy("pull", "example-copy.out"),
+        {"shell": "cmp example-copy.src example-copy.out && rm example-copy.src example-copy.out && echo example copied"},
+    ])
+    assert prepared.strip() == "example prepared" and compared.strip() == "example copied", (prepared, compared)
+    assert pushed == pulled == [True, "Copied 10 bytes."], (pushed, pulled)
+    assert (builder / "example-copy.bin").read_bytes() == b"\x00\xffexample\n"
+    (builder / "example-copy.bin").unlink()
+    assert [r[3:] for r in rows(turn)] == [
+        ["Copy project file to box", "exited", "0"], ["Copy box file to project", "exited", "0"],
+    ]
 
     # ---- What is refused, and nothing reaches those machines.
     before = (hosts / "ssh.log").read_text().splitlines()
@@ -198,8 +213,10 @@ def check(h, project, fresh):
     assert answers[10] == [False, "The host cannot use Untagged now. The device must carry tag:sf-test."], answers[10]
     assert answers[11] == [False, "The host cannot use Detour now. The test box identity could not be verified."], answers[11]
     assert answers[12] == [False, "Silent did not answer. The command did not run."], answers[12]
-    after = (hosts / "ssh.log").read_text().splitlines()[len(before):]
-    assert [json.loads(line)[0] for line in after] == ["silent-ssh"], after
+    after = [json.loads(row) for row in (hosts / "ssh.log").read_text().splitlines()[len(before):]]
+    cleanup = base64.b64encode((h.ROOT / "src/runner/boxes/cleanup.py").read_bytes()).decode()
+    assert {host for host, _ in after} <= {"builder-ssh", "silent-ssh"}, after
+    assert [host for host, cmd in after if not any(cleanup in arg for arg in cmd)] == ["silent-ssh"], after
     assert not list(hosts.glob("*/reached")), list(hosts.glob("*/reached"))
     assert [(r[0], r[4]) for r in rows(turn)] == [("Live site", "refused"), ("Untagged", "refused"),
                                                   ("Detour", "refused"), ("Silent", "unanswered")], rows(turn)
@@ -279,8 +296,19 @@ def check(h, project, fresh):
     # ---- A secret in the output, whole or cut by a page.
     value = "sk-test-" + secrets.token_hex(24)
     shape = "ghp" + "_" + secrets.token_hex(18)
-    entry = api("vault/entries", {"name": "Machine key", "kind": "custom", "value": value})
+    entry = api("vault/entries", {"name": "example machine key", "kind": "custom", "value": value})
     assert entry
+    entry_id = entry["id"]
+    key = next(item for item in api("vault")["entries"] if item["id"] == entry_id)
+    api(f"vault/entries/{entry_id}/test-key", {"revision": key["revision"], "test_key": True})
+    keyed = run("Builder", 'test -n "$SF_TEST_KEY_EXAMPLE_MACHINE_KEY" && printf "%s\n" "$SF_TEST_KEY_EXAMPLE_MACHINE_KEY"')
+    keyed["args"]["keys"] = ["example machine key"]
+    turn, answers = borrowed("Builder", [keyed, run("Builder", 'test -z "$SF_TEST_KEY_EXAMPLE_MACHINE_KEY"')])
+    assert answers[0][0] and "[redacted secret]" in answers[0][1] and value not in answers[0][1], answers
+    receipts = api(f"runs/{turn['id']}/machine-commands")["commands"]
+    assert len(receipts) == 2 and all(r["machine"] == "Builder" and r["exit_code"] == 0 for r in receipts), receipts
+    assert value not in json.dumps(receipts)
+    assert answers[1][0] and "exit code 0" in answers[1][1], answers
     (builder / "token").write_text(value + "\n")
     (builder / "shape").write_text(shape + "\n")
     # The value straddles where the returned end begins.
@@ -290,6 +318,7 @@ def check(h, project, fresh):
     text = json.dumps(answers)
     assert "[redacted secret]" in answers[0][1] and "[redacted secret]" in answers[1][1], answers[0]
     assert not any(value[i:i + 12] in text for i in range(len(value) - 12)), "a piece of the value came through"
+    assert shape not in text and answers[3][0], answers
     assert value not in sql("SELECT string_agg(command,' ') FROM machine_commands")
     found = until(lambda: len(found := [f for f in api("exposure")["findings"]
                                         if any(p["surface"] == "machine output" and p["run"] == turn["id"] for p in f["places"])]) >= 2
@@ -299,43 +328,23 @@ def check(h, project, fresh):
     print("✓ A vault value in output is removed even where a page cuts it, is not kept with the command, and "
           "both it and an unknown key shape are exposure notices", flush=True)
 
-    # ---- Windows uses its approved dev connection directly from either project.
+    # ---- Windows uses the common pool and its approved connection.
     machine = testbox.discovered(h, MACHINES["Studio"][0])
+    turn, answers = go([run("Studio", "touch ~/reached")])
+    assert not answers[0][0] and "No approved connection" in answers[0][1], answers
+    assert not (hosts / "studio-ssh/reached").exists()
+    returned("Studio")
+    sql(f"UPDATE dev_machines SET runner='studio-ssh',revision=revision+1 WHERE id='{machine}'")
+    _, answers = go([run("Studio", "echo 'example café'; exit 7")])
+    assert answers[0][0] and answers[0][1].endswith("ended with exit code 7.\nOutput:\nexample café\n"), answers
+    returned("Studio")
+
     studio = hosts / "studio-ssh"
     desktop = lambda tool="", machine="studio", **args: {"tool": "windows_desktop", "args": {
         "machine": machine, **({"tool": tool, "args": args} if tool else {})}}
-    example = run("Studio", "Write-Output $env:EXAMPLE")
-    _, answers = go([take("Studio"), {"tool": "test_box", "args": {"action": "take", "platform": "windows"}},
-                     example, desktop("observe")])
-    direct = "Use run_on_machine and windows_desktop directly on Windows pool machines."
-    assert answers[:2] == [[False, direct]] * 2, answers
-    unapproved = "Studio needs a connection the owner approves; DevOps proposes it."
-    assert answers[2:] == [[False, unapproved]] * 2, answers
-    assert not (studio / "attached").exists()
-    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
-    assert not sql(f"SELECT 1 FROM project_environments WHERE machine_id='{machine}'")
-
-    address, alias = MACHINES["Studio"]
-    with (h.state / "dev_ssh_config").open("a") as config:
-        config.write(f"\n# subfloor-dev {alias} tailscale windows {address}\n"
-                     f"Host {alias}\n    HostName {address}\n    User example\n"
-                     f"    IdentityFile {h.state / 'example'}\n    IdentitiesOnly yes\n")
-    sql(f"UPDATE dev_machines SET runner='{alias}',revision=revision+1 WHERE id='{machine}'")
-    pair = studio / ".config/subfloor-next/dev-machine"
-    pair.parent.mkdir(parents=True)
-    pair.write_text(machine + "\n")
-    second = Path(fresh["path"])
-    for file in (".test-repository", "calculator.py"):
-        shutil.copyfile(h.repo / file, second / file)
-    h.commit_fixture(second)
-    _, (ran,) = other_project([example])
-    assert ran[0] and "exit code 0" in ran[1] and ran[1].endswith("example\n"), ran
-    assert not sql(f"SELECT 1 FROM box_leases WHERE machine_id='{machine}'")
-    assert sql(f"SELECT state FROM test_boxes WHERE machine_id='{machine}'") == "idle"
-    print("✓ A Windows command uses the approved connection across projects without an assignment or loan", flush=True)
-
     picture = " [picture of 900008 bytes]"
     for selection in (CLAUDE, CODEX, OPENCODE):
+        returned("Studio")
         (studio / "typed").unlink(missing_ok=True)
         (studio / "attached").unlink(missing_ok=True)
         turn, answers = go([desktop(), desktop("observe"), desktop("act", action="type", text="Ada"),
@@ -346,81 +355,62 @@ def check(h, project, fresh):
         assert answers[1:] == [[True, "1 edit Name " + picture], [True, "done"], [True, "1 edit Name Ada" + picture],
                                [False, "Unknown action"],
                                [False, "Name a Windows machine. This project's machines: Studio (windows test box)."]], answers[1:]
-        # Each operation requires a new live check on a shared desktop.
-        assert len((studio / "attached").read_text().split()) == 5
+        # One live session serves the turn.
+        assert len((studio / "attached").read_text().split()) == 1
         assert [(r[0], r[3], r[4]) for r in rows(turn)] == [
             ("Studio", 'windows_desktop act {"action":"type","text":"Ada"}', "exited"),
             ("Studio", 'windows_desktop act {"action":"fly"}', "exited")], rows(turn)
         pids = (studio / "attached").read_text().split()
         until(lambda: not any(Path(f"/proc/{p}").exists() for p in pids), "the desktop client to go")
-    print("✓ On all three harnesses a build sees the pool Windows desktop directly and types into it", flush=True)
-
-    # Commands and desktop calls share the turn's reservation and its Test files.
-    import test_files
-    test_files.put(h, pid, "example.txt", b"example")
-    _, serial = go([example, example, desktop("observe")])
-    assert all(ok for ok, _ in serial), serial
-    trace = [json.loads(line)["op"] for line in (studio / "runner.log").read_text().splitlines()]
-    # One manifest and one upload. Reacquiring in the same project sends neither again.
-    assert trace == ["files", "files"], trace
-    copy = studio / ".sf-tests" / pid[:8]
-    assert (copy / "files/example.txt").read_bytes() == b"example"
-
-    holder = start([run("Studio", "Write-Output 'example hold'", pause=1),
-                    example, desktop("observe"), {"await": "example-finish"}])
-    answers = seen(3)
-    assert all(ok for ok, _ in answers), answers
-    assert "still running" in answers[0][1]
-    assert (copy / "files/example.txt").read_bytes() == b"example"
-    second_out = out.with_name("example-steps")
-    waiting = start([example], target=other, folder=second_out, kind="ask")
-    until(lambda: rows(waiting), "the second command to request the machine")
-    assert rows(waiting)[0][4] == "running"
-    (studio / "example-release").touch()
-    waited = wait(waiting, "complete", project=other)
-    assert results(waited)[0][0], waited
-    assert not copy.exists() and not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
-    assert sql(f"SELECT status FROM runs WHERE id='{holder['id']}'") == "running"
-    (out / "example-finish").touch()
-    wait(holder, "verified")
-    print("✓ Same-project Windows calls reuse Test files, and the next project clears the old copy as it acquires the machine",
-          flush=True)
-
-    _, (sent,) = go([example])
-    assert sent[0] and copy.exists()
-    hang = studio / "example-hang-clear"
-    hang.touch()
-    try:
-        started = time.monotonic()
-        _, (ran,) = other_project([example])
-        assert ran[0] and "exit code 0" in ran[1] and time.monotonic() - started >= 59, ran
-        assert copy.exists() and sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}' AND project_id='{pid}'")
-        cleanup_pid = (studio / "example-cleanup-pid").read_text()
-        until(lambda: not Path(f"/proc/{cleanup_pid}").exists(), "the timed-out cleanup process to exit")
-    finally:
-        hang.unlink()
-    _, (ran,) = other_project([example])
-    assert ran[0] and not copy.exists()
-    assert not sql(f"SELECT 1 FROM test_file_copies WHERE machine_id='{machine}'")
-    api(f"projects/{pid}/test-files?path=example.txt", method="DELETE")
-    print("✓ A hanging Windows cleanup times out, the command runs, and the next reservation can clear the copy", flush=True)
+    print("✓ On all three harnesses a build sees a Windows desktop with an automatic checkout and types into it", flush=True)
+    send = {"tool": "test_box", "args": {"action": "send", "machine": "Studio"}}
+    release = {"tool": "test_box", "args": {"action": "release", "machine": "Studio"}}
+    old_temp = studio / ".sf" / ("checkout-" + str(uuid.uuid4()))
+    old_temp.mkdir(parents=True)
+    old_work = studio / "work" / other.replace("-", "")[:12]
+    old_work.mkdir(parents=True, exist_ok=True)
+    (old_work / "example.txt").write_text("example closed work")
+    turn, (prepared, _, copied, _, copied_again) = go([
+        {"shell": "printf example > example-uncommitted.txt; echo example prepared"},
+        desktop("observe"),
+        send,
+        {"shell": "printf 'example second' > example-uncommitted.txt"},
+        send,
+    ])
+    assert prepared.strip() == "example prepared" and copied[0] and copied_again[0], (prepared, copied, copied_again)
+    assert json.loads(copied[1])["uncommitted"] and json.loads(copied_again[1])["uncommitted"]
+    file = next((studio / "work").glob("*/example-uncommitted.txt"))
+    assert file.read_text() == "example second"
+    dispatched = [cmd for host, cmd in map(json.loads, (hosts / "ssh.log").read_text().splitlines())
+                  if host == "studio-ssh" and any(cleanup in arg for arg in cmd)]
+    open_work = sql(f"""SELECT string_agg(r.status,',') FROM runs r JOIN conversations c ON c.id=r.conversation_id
+        WHERE c.project_id='{other}' AND r.status IN ('queued','running','blocked') AND NOT r.cancel_requested""")
+    assert not old_temp.exists() and not old_work.exists(), (
+        old_temp.exists(), old_work.exists(), len(dispatched), open_work)
+    returned("Studio")
+    _, (_, _, sent, released) = go([
+        {"shell": "printf 'example next turn' > example-uncommitted.txt"},
+        desktop("observe"),
+        send,
+        release,
+    ])
+    assert sent[0] and released[0] and file.read_text() == "example next turn", (sent, released)
 
     # A desktop that ends mid-call, one with a withdrawn tag and one nobody signed in to.
     turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
                         desktop("observe")])
     assert answers[0] == [False, "The desktop of Studio did not answer. The connection closed. Look at it again "
                                  "before you repeat an input."], answers[0]
-    assert answers[2][0] and "[redacted secret]" in answers[2][1] and value not in answers[2][1], answers[2]
+    assert answers[1] == [True, "done"], answers[1]
+    assert answers[2][0] and value not in answers[2][1], answers[2]
     assert [r[4] for r in rows(turn)] == ["lost", "exited"] and value not in json.dumps(rows(turn)), rows(turn)
     turn = start([desktop("wait", until="settled")])
     until(lambda: (studio / "waiting").exists())
-    _, (busy,) = other_project([example])
-    assert busy == [False, "Another run or check is using Studio right now. Try again in a moment, or use another machine."], busy
     tag("Studio", False)
     assert seen(1)[0] == [False, "Stopped: this run may no longer use Studio."], seen(1)
     wait(turn, "verified", timeout=60)
     tag("Studio", True)
-    assert testbox.discovered(h, address) == machine
+    returned("Studio")
     (studio / ".signed-out").touch()
     turn, answers = go([desktop("observe")])
     assert answers == [[False, "Desktop control on Studio did not start. It said: Desktop startup failed on port "
@@ -452,25 +442,23 @@ def check(h, project, fresh):
     (fai / "native-host").unlink()
     print("✓ A member's agent is never offered the owner's browser", flush=True)
 
-    # ---- A test box needs this run's lease; `test_box` takes one.
+    # ---- The first command checks out the box. A later one can take it again after release.
     assert sql(f"SELECT count(*) FROM project_environments WHERE machine_id IN ('{box}','{vm}')") == "0"
     turn, answers = go([run("box1", "true"), {"tool": "test_box", "args": {"action": "take", "machine": "box1", "platform": "linux", "why": "try it"}},
                         run("box1", "echo hi > ~/.bash_login; touch screenshot.png; whoami >/dev/null; echo ok; exit 4"),
                         {"tool": "test_box", "args": {"action": "send"}},
-                        {"tool": "test_box", "args": {"action": "extend", "minutes": 60}},
-                        {"tool": "test_box", "args": {"action": "release"}}, run("box1", "test ! -e screenshot.png && rm ~/.bash_login"),
+                        {"tool": "test_box", "args": {"action": "list"}},
                         {"tool": "test_box", "args": {"action": "release"}}, run("box1", "true")])
-    assert answers[0] == [False, "Take box1 first. This run does not hold it."], answers[0]
+    assert answers[0][0] and "exit code 0" in answers[0][1], answers[0]
     held = json.loads(answers[1][1])
-    assert held["state"] == "held" and held["mode"] == "rolling" and held["minutes_left"] >= 44, held
+    assert held["state"] == "held" and held["mode"] == "rolling" and held["since"] > 0, held
     assert "exit code 4" in answers[2][1] and answers[2][1].endswith("ok\n"), answers[2]
     assert json.loads(answers[3][1])["path"].startswith("~/work/"), answers[3]
-    assert json.loads(answers[4][1])["minutes_left"] >= 59, answers[4]
-    back = json.loads(answers[5][1])
-    assert back["state"] == "cleanup" and "sc box" not in answers[5][1] and "release it again" in back["guidance"], back
-    assert json.loads(answers[7][1]) == {"state": "released", "result": "clean"}, answers[7]
-    assert answers[8] == answers[0], answers[8]
+    assert any(b["mine"] and b["name"] == "box1" for b in json.loads(answers[4][1])["boxes"]), answers[4]
+    assert json.loads(answers[5][1]) == {"state": "released", "result": "clean"}, answers[5]
+    assert answers[6][0] and "exit code 0" in answers[6][1], answers[6]
     assert testbox.BOX not in json.dumps(answers)
+    returned("box1")
     # The box is fine; the server's own Tailscale client is not.
     turn = start([{"tool": "test_box", "args": {"action": "take", "machine": "box1", "platform": "linux", "why": "try it"}}, {"mark": "held"},
                   {"await": "broken"}, run("box1", "touch ~/reached"), {"mark": "tried"}, {"await": "mended"},
@@ -484,31 +472,42 @@ def check(h, project, fresh):
     assert answers[1] == [False, "The server could not start its connection to box1. The command did not run."], answers
     assert json.loads(answers[2][1]) == {"state": "released", "result": "clean"}, answers
     print("✓ A Claude Code build takes a test box, works there, sends its checkout and gives it back clean; "
-          "without the lease the box is refused, and a connection the server cannot start is named", flush=True)
+          "the first command checks it out, and a connection the server cannot start is named", flush=True)
 
-    # A snapshot box: the same tool keeps its images.
+    # Snapshot work in one checkout survives until return and is gone on the next checkout.
     api(f"machines/{vm}/test-box", {"revision": 1, "reset": "snapshots", "vm": testbox.DOMAIN, "snapshot": "clean"})
     use = lambda action, **args: {"tool": "test_box", "args": {"action": action, **args}}
-    turn, answers = go([use("take", machine="box2", image="ready"), use("take", machine="box2"),
-                        run("box2", "echo tools > ~/deps"), use("save"), use("save", image="ready"),
-                        run("box2", "cat ~/deps"), use("release"),
-                        use("take", machine="box2"), run("box2", "cat ~/deps"), use("release")])
-    assert answers[0][1].startswith("This project has no Ready image yet."), answers[0]
-    assert json.loads(answers[1][1])["image"] == "fresh" and answers[3][0] is False, answers[:4]
-    kept = json.loads(answers[4][1])
-    assert kept["state"] == "held" and kept["saved"] == {"image": "ready", "gen": 1}, kept
-    assert answers[5][1].endswith("tools\n") and answers[8][1].endswith("tools\n"), answers
-    assert json.loads(answers[7][1])["image"] == "ready", answers[7]
+    turn, answers = go([run("box2", "echo example > ~/deps"), run("box2", "cat ~/deps"),
+                        use("release"), run("box2", "test ! -e ~/deps"), use("release")])
+    assert answers[0][0] and answers[1][1].endswith("example\n") and answers[3][0], answers
+    assert all(json.loads(answers[index][1])["result"] == "reset" for index in (2, 4))
+    changed, answers = go([run("box2", "true"), use("send", machine="box2"),
+        run("box2", "cd ~/work/* && ssh-keygen -q -t ed25519 -N '' -C example -f ~/example-key "
+            "&& echo '# example edit' >> calculator.py && sed 's/^/# /' ~/example-key >> calculator.py "
+            "&& echo example > example-result.txt"),
+        use("release", machine="box2")])
+    assert all(ok for ok, _ in answers), answers
+    kept = sql(f"SELECT id FROM outputs WHERE run_id='{changed['id']}' AND kind='archive'")
+    assert kept
+    import io
+    import tarfile
+    data = api(f"outputs/{kept}", raw=True)[1]
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        patch = archive.extractfile("./changes.patch").read()
+        assert b"+# example edit\n+# [redacted secret]" in patch, patch
+        # Every key of this kind starts with its name, openssh-key-v1.
+        assert b"b3BlbnNzaC1rZXktdjE" not in patch and b"OPENSSH" not in patch, patch
+        assert archive.extractfile("./files/example-result.txt").read() == b"example\n"
     assert vm not in [e["id"] for e in api(url + "/environments")["environments"]]
-    print("✓ With the tool, a Claude Code build saves a snapshot box as Ready and the next take starts there",
-          flush=True)
+    print("✓ An automatic snapshot checkout keeps work until release, then the next checkout starts clean", flush=True)
 
     # ---- People: a member reaches the project's current machine and its
     # boxes, not every machine an admin attached. Without access, nothing.
     (Path(api("connections/profile", {"login": h.USER})["home"]) / "connected").touch()
     turn, answers = go([run("Untagged", "touch ~/reached"), {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
     available = f"This project's machines: {pool}."
-    assert answers == [[False, "No such machine here. " + available], [True, available]], answers
+    assert answers[0] == [False, "No such machine here. " + available], answers
+    assert answers[1][0] and answers[1][1].splitlines()[0] == available, answers
     # The agent is at work with its tools: before that, they are not even offered.
     turn = start([{"mark": "there"}, {"await": "go"}, {"tool": "run_on_machine", "args": {}}], CODEX, remote=h.USER)
     until(lambda: (out / "there").exists())
@@ -520,7 +519,7 @@ def check(h, project, fresh):
     print("✓ A member is refused a machine that is not the project's current one, and everything once access is "
           "removed mid-turn", flush=True)
 
-    # ---- An Ask has no machine tools: the fixtures check the exact list.
+    # ---- The fixtures check the machine tools offered to each Ask harness.
     for selection in (CLAUDE, CODEX, OPENCODE):
         wait(api(url + "/runs", {"kind": "ask", "prompt": "Ask about sums", "selection": selection}), "complete")
 

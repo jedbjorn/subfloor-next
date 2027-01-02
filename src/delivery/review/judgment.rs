@@ -22,17 +22,51 @@ pub(in crate::delivery) struct Judgment {
     live: bool,
     /// REV speaks for the Roadmap card.
     card: bool,
+    /// The round's check or Live drive cannot pass, even with --unrelated.
+    approval_blocked: bool,
+}
+
+/// Whether a round's check and Live drive let an approval advance. A failed
+/// check REV judges (`judges`) still passes once approved with --unrelated.
+fn approval_checks_ok(
+    check: &str,
+    maintenance: bool,
+    judges: bool,
+    live_drive: bool,
+    drive_passed: Option<bool>,
+) -> bool {
+    let check = match check {
+        "unavailable" => !maintenance,
+        "failed" if judges => true,
+        _ => check == "passed",
+    };
+    check
+        && match (live_drive, drive_passed) {
+            (false, None) => true,
+            (true, Some(passed)) => passed,
+            _ => false,
+        }
 }
 
 impl Judgment {
     pub(super) fn new(plan: &Plan, failed: bool, card: bool) -> Self {
         let earlier = plan.rounds.iter().flat_map(|r| &r.assessment);
         let last = earlier.flat_map(|a| &a.findings).map(|f| f.id).max();
+        let approval_blocked = plan.rounds.last().is_some_and(|round| {
+            !approval_checks_ok(
+                &round.check,
+                plan.maintenance_base.is_some(),
+                failed,
+                plan.live_drive.is_some(),
+                round.drive.as_ref().map(|d| d.passed),
+            )
+        });
         Self {
             next: last.unwrap_or_default() + 1,
             failed,
             live: plan.may_try(plan.rounds.len() - 1) && !plan.wants_live(),
             card,
+            approval_blocked,
             ..Self::default()
         }
     }
@@ -84,6 +118,9 @@ impl Judgment {
     }
 
     fn approve(&mut self, args: &mut Args) -> Result<String, String> {
+        if self.approval_blocked {
+            return Err("A required check or Live drive did not pass, so approval would stop this work as blocked. To have DEV fix it, give high or medium findings with sc review finding and mark sc review changes. To stop without repair, mark sc review inconclusive, sc review stalled or sc review failed with WHY.".into());
+        }
         let live = args.flag("live-check");
         let built = args.flag("built");
         let left = args.option("left")?.map(card::kept).transpose()?;
@@ -114,9 +151,9 @@ impl Judgment {
             }
             (None, None) if !self.failed => None,
             _ if self.failed => {
-                return Err("The dev check failed. If this change did not do it, say which test fails with --unrelated and how you know with --why. Else ask for changes.".into());
+                return Err("The saved check failed. If this change did not do it, say which test fails with --unrelated and how you know with --why. Else ask for changes.".into());
             }
-            _ => return Err("The dev check did not fail. Leave out --unrelated and --why.".into()),
+            _ => return Err("The saved check did not fail. Leave out --unrelated and --why.".into()),
         };
         self.decide(Verdict::Approved, String::new());
         self.unrelated = unrelated;
@@ -174,7 +211,7 @@ impl Mark for Judgment {
     const HELP: &'static str = r#"sc review approve
   --live-check                 the person asked to see it live before it is merged, and you tried it
   --built | --left "TEXT"      the card's whole spec is built now, or what is not
-  --unrelated "TEST" --why "TEXT"   the dev check failed, but not from this change
+  --unrelated "TEST" --why "TEXT"   the saved check failed, but not from this change
 sc review finding high|medium|low|note "TITLE" "WHAT YOU SAW"
   --again NUMBER               the same point as an earlier finding, or a new text for one
   --path FILE                  a file it is about; repeatable
@@ -306,6 +343,50 @@ mod tests {
         assert_eq!(done.verdict, Verdict::Approved);
         assert_eq!(done.evidence, "I read it.");
         assert_eq!(done.flags(), [("Old failure".into(), "On base.".into())]);
+    }
+
+    #[test]
+    fn a_failed_drive_or_unpassable_check_refuses_approval_at_once() {
+        assert!(approval_checks_ok("passed", false, false, true, Some(true)));
+        assert!(approval_checks_ok("passed", false, false, false, None));
+        assert!(approval_checks_ok("unavailable", false, false, false, None));
+        assert!(approval_checks_ok("failed", false, true, true, Some(true)));
+        assert!(!approval_checks_ok("unavailable", true, false, false, None));
+        assert!(!approval_checks_ok("failed", false, false, true, Some(true)));
+        assert!(!approval_checks_ok("passed", false, false, true, Some(false)));
+        assert!(!approval_checks_ok("passed", false, false, true, None));
+
+        let mut review = Judgment {
+            next: 1,
+            approval_blocked: true,
+            ..Judgment::default()
+        };
+        let err = mark(&mut review, &["approve"]).unwrap_err();
+        assert!(review.verdict.is_none());
+        for name in [
+            "Live drive",
+            "sc review changes",
+            "sc review inconclusive",
+            "sc review stalled",
+            "sc review failed",
+        ] {
+            assert!(err.contains(name), "{name} missing in {err}");
+        }
+        mark(
+            &mut review,
+            &["finding", "high", "Drive step failed", "Expected 5, saw exit 5."],
+        )
+        .unwrap();
+        mark(&mut review, &["changes"]).unwrap();
+        assert_eq!(review.verdict, Some(Verdict::ChangesRequested));
+
+        let mut stopped = Judgment {
+            next: 1,
+            approval_blocked: true,
+            ..Judgment::default()
+        };
+        mark(&mut stopped, &["inconclusive", "Live drive command missing"]).unwrap();
+        assert_eq!(stopped.verdict, Some(Verdict::Inconclusive));
     }
 
     #[test]

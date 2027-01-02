@@ -43,6 +43,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Read, Write},
     os::{
@@ -338,20 +339,82 @@ pub(crate) struct Reach {
     hidden: confine::Hidden,
     state: PathBuf,
     own: Vec<PathBuf>,
+    projects: ProjectRoots,
+}
+
+/// Read the project boundary from current memberships for each human request.
+/// A nested registered project takes precedence over its containing folder.
+#[derive(Default)]
+pub(crate) struct ProjectRoots(HashMap<PathBuf, bool>);
+
+impl ProjectRoots {
+    pub(crate) async fn of(app: &App, login: &str) -> sqlx::Result<Self> {
+        if login == crate::auth::LOCAL {
+            return Ok(Self::default());
+        }
+        let rows: Vec<(PathBuf, bool)> = sqlx::query_as::<_, (String, bool)>(
+            "SELECT p.path,m.login IS NOT NULL FROM projects p
+             LEFT JOIN members m ON m.project_id=p.id AND m.login=$1",
+        )
+        .bind(login)
+        .fetch_all(&app.db)
+        .await?
+        .into_iter()
+        .map(|(path, member)| (path.into(), member))
+        .collect();
+        tokio::task::spawn_blocking(move || {
+            let mut roots = HashMap::new();
+            for (path, member) in rows {
+                let path = path.canonicalize().unwrap_or(path);
+                // A moved checkout may now resolve to another registered root.
+                roots
+                    .entry(path)
+                    .and_modify(|allowed| *allowed &= member)
+                    .or_insert(member);
+            }
+            Self(roots)
+        })
+        .await
+        .map_err(|e| sqlx::Error::Io(io::Error::other(e)))
+    }
+
+    pub(crate) fn allows(&self, real: &FsPath) -> bool {
+        real.ancestors()
+            .find_map(|root| self.0.get(root))
+            .copied()
+            .unwrap_or(true)
+    }
 }
 
 impl Reach {
+    /// An agent can still bring files it found into its project test files.
     pub(crate) async fn of(app: &App, login: &str) -> Api<Self> {
+        Self::read(app, login, false).await
+    }
+
+    async fn for_person(app: &App, login: &str) -> Api<Self> {
+        Self::read(app, login, true).await
+    }
+
+    async fn read(app: &App, login: &str, person: bool) -> Api<Self> {
         let profile = crate::connections::profile(app, login)
             .await
             .map_err(|_| missing())?;
         let chats: Vec<Uuid> = sqlx::query_scalar(
             "SELECT DISTINCT c.id FROM conversations c JOIN runs r ON r.conversation_id=c.id
-             WHERE c.owner_login=$1 AND r.worktree<>''",
+             WHERE r.worktree<>'' AND c.owner_login=$1 AND (
+                 NOT $2 OR $1='local' OR EXISTS(
+                     SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=$1))",
         )
         .bind(login)
+        .bind(person)
         .fetch_all(&app.db)
         .await?;
+        let projects = if person {
+            ProjectRoots::of(app, login).await?
+        } else {
+            ProjectRoots::default()
+        };
         let trees = app.cfg.state.join("worktrees");
         let hidden = tokio::task::spawn_blocking(move || confine::hidden(profile.as_deref()))
             .await
@@ -360,6 +423,7 @@ impl Reach {
             hidden,
             state: app.cfg.state.clone(),
             own: chats.iter().map(|c| trees.join(c.to_string())).collect(),
+            projects,
         })
     }
 
@@ -370,7 +434,7 @@ impl Reach {
             .iter()
             .any(|d| real.starts_with(d));
         let state = real.starts_with(&self.state) && !self.own.iter().any(|t| real.starts_with(t));
-        !system && !state && !self.hidden.covers(real)
+        !system && !state && !self.hidden.covers(real) && self.projects.allows(real)
     }
 
     /// The regular file at `path`, already open: what is checked is what is
@@ -470,7 +534,7 @@ async fn by_path(
     let Some(path) = typed(&q.path, &folder) else {
         return Ok(Json(json!({"missing":true})));
     };
-    let reach = Reach::of(&app, &login).await?;
+    let reach = Reach::for_person(&app, &login).await?;
     let mut incoming = Incoming::new(&app, MOST)?;
     let raw = q.path.clone();
     let copied = tokio::task::spawn_blocking(move || {
@@ -525,7 +589,7 @@ async fn suggest(
     let Some(path) = typed(parent, &folder) else {
         return Ok(Json(json!([])));
     };
-    let reach = Reach::of(&app, &login).await?;
+    let reach = Reach::for_person(&app, &login).await?;
     let found = tokio::task::spawn_blocking(move || {
         let mut found: Vec<_> = reach
             .names(&path)
@@ -1311,6 +1375,7 @@ mod tests {
             hidden: confine::Hidden::of(vec![root.join("secret")]),
             state: "/nowhere".into(),
             own: vec![],
+            projects: ProjectRoots::default(),
         };
         let near = |name: &str| nearest(&reach, &root.join(name));
         assert_eq!(

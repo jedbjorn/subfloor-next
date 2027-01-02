@@ -6,9 +6,9 @@ from pathlib import Path
 from vault_password import reboot, unlock
 from waiting import until
 
-FIRST = "sk-test-redact-1a2b3c4d5e6f"
-SECOND = "sk-test-redact-9z8y7x6w5v4u"
-THIRD = "sk-test-redact-third-0p9o8i7u"
+FIRST = "examplepassword4"
+SECOND = "examplepassword5"
+THIRD = "examplepassword6"
 FIXED = "[redacted secret]"
 BLOCKED = "A vault value appears in the candidate. Rotate it."
 VALUES = [FIRST, SECOND, THIRD]

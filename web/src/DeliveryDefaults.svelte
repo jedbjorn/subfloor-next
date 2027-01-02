@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { untrack } from 'svelte'
   import DevSetup from './DevSetup.svelte'
   import SourceLine from './SourceLine.svelte'
@@ -70,9 +71,9 @@
 <Dialog title="Delivery defaults" close={() => { if (!busy) close() }}>
   <div class="fields" inert={busy}>
     {#if scope}
-      <p>Your defaults for every project without its own. Direct runs saved checks. Quality requires a check and REV.</p>
+      <p>Projects without their own defaults use these settings. <HelpLink page="delivery" section="delivery-defaults" label="How delivery modes work"/></p>
     {:else}
-      <p>Your defaults for <strong>{ws.project!.name}</strong>. Direct runs saved checks. Quality requires a check and REV.</p>
+      <p>Defaults for <strong>{ws.project!.name}</strong>. <HelpLink page="delivery" section="delivery-defaults" label="How delivery modes work"/></p>
     {/if}
     <button class="link both" onclick={() => { style('quick', true); style('medium', true) }}>Use Quality for quick and medium</button>
     {#each slots as slot}

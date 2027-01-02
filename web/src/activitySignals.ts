@@ -21,6 +21,7 @@ export type ProjectActivity = Partial<Record<State, ActivityPage>>
 const types: Record<string, string> = { ask: 'Ask', build: 'Quick fix', sprint: 'Sprint', mini: 'Mini-sprint',
   job: 'Background job', check: 'Acceptance check' }
 const actions: Record<string, string> = {
+  machine_wait: 'Waiting for a busy box',
   question: 'Waiting for your answer', command: 'Allow a command?', merge: mergeWords({wait:'yours'}),
   merge_approval: mergeWords({wait:'approval'}), merge_blocked: mergeWords({wait:'blocked'}),
   merge_overlaps: mergeWords({wait:'yours',why:'overlaps'}), merge_answered: mergeWords({wait:'yours',why:'answered'}),

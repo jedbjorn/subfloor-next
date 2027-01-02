@@ -103,7 +103,7 @@
   let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
     !ops.draft?.retry && !ops.model || (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
-  let example = $derived(owner ? 'Which dev machines are available and what do I need to do next?'
+  let example = $derived(owner ? 'Which dev boxes are available and what do I need to do next?'
     : 'Which of this project’s machines can be used now, and is one missing?')
   // Name the guide so the host supplies it to either provider.
   const walkthrough = 'Walk me through setup. $subfloor-docs first run'
@@ -302,7 +302,7 @@
         <Empty>
           <div class="art"><Stack/></div>
           <h2>{owner ? 'What does this server need?' : 'What do this project’s machines need?'}</h2>
-          <p>{owner ? 'Ask DevOps to set up this server, add projects or add dev machines.'
+          <p>{owner ? 'Ask DevOps to set up this server, add projects or add dev boxes.'
             : 'Ask DevOps to check a machine, reset a test box or get another one.'}</p>
           {#if owner && !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
@@ -367,7 +367,7 @@
             }
           }}></textarea>
         <div class="row">
-          <span class="small dim grow">{owner ? 'Server owner · Can change dev machines' : 'Project admin · This project’s machines only'}</span>
+          <span class="small dim grow">{owner ? 'Server owner · Can change dev boxes' : 'Project admin · This project’s machines only'}</span>
           <Button variant="primary" round aria-label="Send message" title="Send message (Enter)"
             disabled={disabled || !!retry} onclick={() => ops.send()}><Send size={20}/></Button>
         </div>

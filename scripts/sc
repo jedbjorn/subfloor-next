@@ -18,7 +18,7 @@ AGENT = HERE.name == ".subfloor-jobs"
 QUEUE = (HERE / "queue").resolve()
 BOX_WAIT = 7 * 24 * 3600
 # Requests that only read. Of the others the app keeps the answer until it is told.
-READS = ("list", "status", "tail", "programs", "box_list", "box_saved", "box_take", "box_cancel",
+READS = ("list", "status", "tail", "programs", "box_list", "box_take", "box_cancel",
          "release_list", "release_status", "release_log", "test_files_list")
 
 
@@ -58,20 +58,8 @@ def clean(text):
     return "".join(c for c in text if c.isprintable() or c in "\n\t")
 
 
-def lease_minutes(text):
-    text = text.strip().lower()
-    scale = 60 if text.endswith("h") else 1
-    try:
-        value = int(text.rstrip("hm")) * scale
-    except ValueError:
-        raise argparse.ArgumentTypeError("use minutes such as 45, 45m or 2h")
-    if not 5 <= value <= 1440:
-        raise argparse.ArgumentTypeError("use 5–1440 minutes, or up to 24h")
-    return value
-
-
 def box(args):
-    """Test boxes: the host takes, runs, copies and releases for this turn."""
+    """Test boxes: the host handles checkout, file copies and return."""
     if not AGENT:
         raise SystemExit("sc box works inside an agent turn only.")
     def ask(action, body, wait=40):
@@ -84,7 +72,7 @@ def box(args):
     if action == "list":
         result = ask("box_list", {})
     elif action == "take":
-        body = {"minutes":args.minutes, "why":args.why, "request_key":str(uuid.uuid4())}
+        body = {"why":args.why, "request_key":str(uuid.uuid4())}
         if args.platform:
             body["platform"] = args.platform
         if args.capability:
@@ -119,31 +107,11 @@ def box(args):
                 else:
                     print(f'Checking {result["box"]} before handing it over', file=sys.stderr, flush=True)
             time.sleep(2)
-    elif action in ("run", "check"):
-        argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
-        if not argv:
-            raise SystemExit("supply -- COMMAND [ARG ...]")
-        # The host ends the command at its own limit or the lease's. Before it, a
-        # first send of the project's test files can take longer than --timeout,
-        # and a command this gave up on would still run.
-        body = {"argv":argv, "timeout":args.timeout}
-        if action == "check":
-            body["requires"] = args.requires
-        result = ask("box_" + action, body, BOX_WAIT)
-        code = {"exited":result.get("exit_code", 1), "timed_out":124}.get(result["state"], 125)
     elif action == "put":
-        result = ask("box_put", {}, 900)
-    elif action == "save":
-        result = ask("box_save", {"image":args.image}, 400)
-        while result["state"] == "saving":
-            time.sleep(2)
-            result = ask("box_saved", {})
-        code = 0 if (result.get("saved") or {}).get("gen") else 1
+        result = ask("box_put", {"box":args.box} if args.box else {}, 900)
     elif action == "release":
-        result = ask("box_release", {"note":args.note} if args.note else {}, 900)
-        code = 3 if result["state"] == "cleanup" else 4 if result.get("result") == "needs_look" else 0
-    else:
-        result = ask("box_extend", {"minutes":args.minutes})
+        result = ask("box_release", {"box":args.box} if args.box else {}, 900)
+        code = 4 if result.get("result") == "needs_look" else 0
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
         return code
@@ -152,13 +120,13 @@ def box(args):
             holder = b.get("holder") or {}
             who = "yours" if b["mine"] else ("another project" if holder.get("other") else " · ".join(
                 x for x in (holder.get("role"), holder.get("title")) if x))
-            left = f' · {holder["minutes_left"]} min left' if holder else ""
+            since = f' · in use for {max(0, int((time.time() - holder["since"]) / 60))} min' if holder else ""
             waiting = f' · {b["waiting"]} waiting' if b["waiting"] else ""
             tools = ", ".join(b.get("capabilities", []))
-            print(f'{b["name"]}  {b["platform"]}  {tools}  {b["mode"]}  {b["state"]}{" · " + who if who else ""}{left}{waiting}')
+            print(f'{b["name"]}  {b["platform"]}  {tools}  {b["mode"]}  {b["state"]}{" · " + who if who else ""}{since}{waiting}')
     elif action == "take":
         if result["state"] == "held":
-            print(f'{result["box"]} is yours for {result["minutes_left"]} min.')
+            print(f'{result["box"]} is checked out for this turn.')
             for note in result.get("notes", []):
                 print(note)
             if result.get("changes"):
@@ -166,41 +134,21 @@ def box(args):
                 print("\n".join(clean(c) for c in result["changes"]))
         else:
             print("The wait for a test box timed out.", file=sys.stderr)
-    elif action in ("run", "check"):
-        if result.get("retried"):
-            print("The host verified the repair and repeated this check once.", file=sys.stderr)
-        out = result.get("output", {})
-        sys.stdout.write(clean(out.get("stdout", "")))
-        sys.stderr.write(clean(out.get("stderr", "")))
-        if out.get("truncated"):
-            print("[output truncated]", file=sys.stderr)
-        if result["state"] != "exited":
-            print(result["message"], file=sys.stderr)
     elif action == "put":
         if result.get("path"):
             extra = " with uncommitted changes" if result.get("uncommitted") else ""
             print(f'{result["path"]} · commit {result.get("commit", "")}{extra}')
         else:
             print(result.get("message"))
-    elif action == "save":
-        saved = result.get("saved") or {}
-        if saved.get("gen"):
-            print(f'Saved as {saved["image"].capitalize()} {saved["gen"]}. The box restarted and is still yours.')
-        else:
-            print(saved.get("message") or result["message"])
-            print("\n".join(clean(c) for c in result.get("credentials", [])))
     elif action == "release":
-        if result["state"] == "cleanup":
-            print(result["guidance"])
-            print("\n".join(clean(c) for c in result["changes"]))
+        if result["state"] == "withdrawn":
+            print(result["message"])
         elif result["result"] == "clean":
-            print("Released. The box is as you found it.")
+            print("Released. The rolling box is available again.")
         elif result["result"] == "reset":
             print("Released. The box was reset to its image.")
         else:
             print(result["message"])
-    else:
-        print(f'{result["minutes_left"]} min left.')
     return code
 
 
@@ -218,13 +166,14 @@ commit, so commit and merge it first:
 
 - build: shell commands, in order, in one fresh copy of the commit without .git. They run in a
   sandbox on the server with network: no project secrets, an empty home folder, /tmp of 256 MB.
+  Omit build if the files are already in the commit.
 - files: what gets published. * stands for part of a name.
 - test: the same sandbox with the built files in $RELEASE_FILES, or "on": "test box" for tests that
   need a whole machine. There the commit is a Git checkout.
-- Optional test_box requirements apply to all guest tests together. For example,
+- Optional test_box requirements apply to all tests on the box together. For example,
   "test_box": {"platform": "linux", "arch": "build", "tools": ["git"], "user_namespaces": true}
   waits for Linux with the build server's CPU architecture, Git and working Bubblewrap namespaces.
-  Use linux, macos or windows. Omit arch or give a machine name from uname -m for a specific target.
+  Use linux or macos. Omit arch or give the architecture from uname -m.
 - Every step has RELEASE_VERSION, RELEASE_TAG, RELEASE_COMMIT and SOURCE_DATE_EPOCH.
 - A test step can leave text files in $RELEASE_RESULTS, 1 MB in all. They stay with the release when
   the step fails too. The next try of the version gets them in $RELEASE_EARLIER, with two more files:
@@ -434,7 +383,7 @@ def programs(args):
 
 
 def owner():
-    """The owner's token, for the operator's own terminal. Agents cannot read it."""
+    """The server owner's token for the local terminal. Agents cannot read it."""
     state = os.getenv("SF_STATE") or os.path.join(
         os.getenv("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "subfloor-next")
     try:
@@ -512,36 +461,21 @@ def main():
     boxes = tools.add_parser("box", help="use a shared test box, when test_box is not among your tools (agent turns only)")
     verbs = boxes.add_subparsers(required=True, dest="action")
     for action, help_text in (("list", "show the shared test boxes and their tools"),
-                              ("take", "wait for a test box and hold it"),
-                              ("run", "run one command on the held box"),
-                              ("check", "test this checkout on the held box, repeating once after verified repair"),
-                              ("put", "send this checkout to ~/work on the box as a git repository"),
-                              ("save", "keep the box as an image: fresh for the updated system alone, "
-                                       "ready for this project's dependencies too"),
-                              ("release", "hand the box back: snapshot boxes are reset, rolling boxes checked"),
-                              ("extend", "add time to the lease")):
+                              ("take", "check out a test box for this turn"),
+                              ("put", "send this working copy to ~/work on the box as a Git repository"),
+                              ("release", "return a box early or withdraw a request")):
         p = verbs.add_parser(action, help=help_text, description=help_text)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         if action == "take":
             p.add_argument("image", nargs="?", choices=("fresh", "ready"),
-                           help="the image a snapshot box starts from (default ready when there is one)")
+                           help="Omit to use the pool snapshot. Fresh and ready are for older snapshots.")
             p.add_argument("--why", required=True, help="one line: what you are testing")
             p.add_argument("--box", help="an exact box name from sc box list")
             p.add_argument("--platform", choices=("linux", "macos", "windows"))
             p.add_argument("--capability", action="append", help="required executable; repeatable")
-            p.add_argument("--for", dest="minutes", type=lease_minutes, default=60, help="lease length, e.g. 45m")
             p.add_argument("--wait", type=int, default=BOX_WAIT, help="seconds to wait in the queue")
-        if action == "check":
-            p.add_argument("--requires", required=True, help="one executable needed by this repeatable check")
-        if action in ("run", "check"):
-            p.add_argument("--timeout", type=int, help="seconds; without it the command may run until the lease ends")
-            p.add_argument("argv", nargs=argparse.REMAINDER)
-        if action == "save":
-            p.add_argument("image", choices=("fresh", "ready"))
-        if action == "release":
-            p.add_argument("--note", help="one line for the owner about changes you left on purpose")
-        if action == "extend":
-            p.add_argument("minutes", type=lease_minutes)
+        if action in ("put", "release"):
+            p.add_argument("--box", help="a held box; defaults to your most recent checkout")
     inputs = tools.add_parser("test-files", help="files this project's tests need, kept outside Git (agent turns only)")
     verbs = inputs.add_subparsers(required=True, dest="action")
     for action, help_text in (("list", "show them, their notes and the folder that holds them"),
@@ -628,10 +562,10 @@ def main():
         body = {"label":args.label,"argv":args.argv,"timeout":args.timeout,"request_key":str(uuid.uuid4())}
     else:
         body = {} if action=="list" else {"id":args.id}
-    if action=="wait" and not 1<=args.seconds<=3600:
-        parser.error("--for must be 1–3600 seconds")
-    if action=="tail" and not 1<=args.lines<=1000:
-        parser.error("--lines must be 1–1000")
+    if action=="wait" and args.seconds < 1:
+        parser.error("--for must be at least 1 second")
+    if action=="tail" and args.lines < 1:
+        parser.error("--lines must be at least 1")
     until = time.monotonic() + getattr(args,"seconds",0)
     while True:
         verb = "status" if action=="wait" else action

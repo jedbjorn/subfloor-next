@@ -357,8 +357,8 @@ Stream snapshot with short summary excerpts
 Current operator request:
 {request}
 
-Write a short recommendation for the operator. Cite specific features by number and title and explain how they fit. Keep a coherent stream together regardless of size. If there is no clear split, that is all.
-Only when there are independent capabilities, propose the split first with sc, one command for each new stream: stream split "NAME" "PURPOSE" 12 15. Propose 2 to 8 distinct streams, each with a concise name and one short sentence defining what belongs there, and every listed feature in exactly one. The operator gets it as a draft to edit."#,
+Write a short recommendation for the person. Cite specific features by number and title and explain how they fit. Keep a coherent stream together regardless of size. If there is no clear split, that is all.
+Only when there are independent capabilities, propose the split first with sc, one command for each new stream: stream split "NAME" "PURPOSE" 12 15. Propose 2 to 8 distinct streams, each with a concise name and one short sentence defining what belongs there, and every listed feature in exactly one. The person gets it as a draft to edit."#,
             communication = crate::roles::COMMUNICATION,
             snapshot = self.cards()
         )

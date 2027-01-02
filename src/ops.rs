@@ -18,7 +18,6 @@ use crate::{
     models::{self, Fallback, Lead, Policy},
     research,
     runner::{Job, opencode},
-    skills,
 };
 use anyhow::Result;
 use axum::{
@@ -370,8 +369,17 @@ async fn submit(
     let prompt = api::text(&turn.prompt, 32768)?;
     let payload = serde_json::to_vec(&turn).expect("serializable DevOps assignment");
     // Read before the owner row is locked: reading a model list writes there.
-    let row = if app.cfg.role_defaults() {
-        models::defaults::choice(&app, &place.login, "OPS").await
+    let needs_default = turn.standard
+        || turn.expected_default.is_some()
+        || turn.conversation_id.is_none() && (turn.choice.is_none() || turn.expected_choice.is_some());
+    let row = if app.cfg.role_defaults() && needs_default {
+        let saved = !turn.standard
+            && !models::defaults::was_read(&place.login)
+            && sqlx::query_scalar::<_, bool>("SELECT ops_choice IS NOT NULL FROM operators WHERE login=$1")
+                .bind(&place.login)
+                .fetch_one(&app.db)
+                .await?;
+        models::defaults::for_launch(&app, &place.login, "OPS", saved).await
     } else {
         None
     };
@@ -641,9 +649,11 @@ struct Assignment {
     settled: bool,
 }
 
+const FLEET_INDEX: &str = "manage-fleet covers machines, test boxes, add-ons, updates, audits and server setup. Do every step your operations cover. Hand the server owner a step only when it needs a person. Read the full skill and operation details with sc ops help before acting on the fleet. Questions stay read-only. Verify live identity and the access that applies to the target. Use only a disposable box for test box procedures. Cancel only the server owner’s own work when asked. Never deploy, manage billing or ask for credentials.";
+
 /// What a project's DevOps is for. The host decides what it reads and does.
-const PROJECT: &str = "You look after the machines this project tests and builds on. You see only this project's dev machines and the shared test boxes; you know nothing about other projects, other members, other machines or how the server is set up, so say so plainly when asked. Do every step your operations cover, then say what you did. A question stays read-only.
-For test work use the shared pool, even when the project uses Local. The host waits for capacity, prepares the guest and checks cleanup. Shared tests need no message to another role, dev assignment, snapshot confirmation or polling. Only request a separate dev machine when the person asks for one. The project's ADM manages its saved checks and active dev selection.
+const PROJECT: &str = "You look after the machines this project tests and builds on. You see this project's dev boxes and the shared test boxes. Do every step your operations cover, then say what you did. A question stays read-only.
+For test work use the shared pool, even when the project uses Local. The host waits for capacity, prepares the box and checks cleanup. Shared tests need no message to another role, dev assignment, snapshot confirmation or polling. Only request a separate dev box when the person asks for one. The project's ADM manages its saved checks and active dev selection.
 Never deploy, manage billing or ask for credentials.";
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
@@ -758,20 +768,15 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         )
     };
     let prompt = format!(
-        "Subfloor. Role OPS. {who} The host carries out the operations you run.\n\n{fleet}\n{depth}{guide}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
+        "Subfloor. Role OPS. {who} The host carries out the operations you run.\n\n{fleet}\n{setup}\n{machine_work}\n{depth}{guide}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{note}{label}\n{request}",
         who = if server {
             "You are the server owner's DevOps agent."
         } else {
             "You are DevOps for one project, in a chat with one of its admins."
         },
-        fleet = if server {
-            format!(
-                "manage-fleet\n{}",
-                skills::body(include_str!("../skills/manage-fleet/SKILL.md"))
-            )
-        } else {
-            PROJECT.to_owned()
-        },
+        fleet = if server { FLEET_INDEX } else { PROJECT },
+        setup = crate::roles::OPS_SETUP,
+        machine_work = crate::roles::MACHINE_WORK,
         depth = crate::roles::DEPTH,
         guide = jobs::communication(),
         research = research::GUIDANCE,
@@ -803,6 +808,16 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         opencode,
         lead_research,
         questions: Some(questions.clone()),
+        machines: crate::environments::broker::Grant::new(
+            app,
+            login,
+            a.project,
+            a.conversation_id,
+            id,
+            "OPS",
+            "ask",
+        )
+        .await?,
         ..Job::bare(
             (&app.cfg.codex, &app.cfg.claude),
             "ops",

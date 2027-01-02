@@ -7,6 +7,7 @@ mod cards;
 mod cleanup;
 pub(crate) mod drive;
 mod github;
+mod log;
 mod news;
 mod plan;
 pub(crate) mod results;
@@ -32,18 +33,18 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::{Read, Seek, SeekFrom};
 use uuid::Uuid;
 
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{project}/releases", get(list).post(settings))
         .route("/api/releases/{release}", get(read))
+        .route("/api/releases/{release}/log", get(read_log))
         .route("/api/releases/{release}/stop", post(stop))
         .route("/api/releases/{release}/continue", post(go_on))
         .route("/api/releases/{release}/publish", post(publish))
@@ -56,9 +57,6 @@ pub fn routes() -> Router<App> {
 const WAITS: &str = "v.deploys OR (SELECT coalesce(p.release_deploys,p.merge_deploys,false) FROM projects p
         WHERE p.id=v.project_id)
     OR NOT EXISTS(SELECT FROM members a WHERE a.project_id=v.project_id AND a.login=v.login AND a.role='admin')";
-
-/// How much of a log is shown.
-const LOG: u64 = 64 * 1024;
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -167,7 +165,10 @@ impl Row {
     }
 }
 
-const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,v.status,v.step,v.detail,v.problem,
+const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,v.status,v.step,
+        CASE WHEN box_wait.id IS NOT NULL THEN concat_ws(' · ',
+            CASE WHEN v.step='test' THEN v.detail ELSE 'REV is waiting for a test box' END,
+            box_wait.problem) ELSE v.detail END AS detail,v.problem,
         v.findings,v.url,coalesce(v.files,'[]') AS files,v.after_sprint IS NOT NULL AS after_sprint,
         v.deploys OR (SELECT coalesce(p.release_deploys,p.merge_deploys,false) FROM projects p WHERE p.id=v.project_id) AS deploys,
         m.role='admin' AS admin,v.cancel_requested,v.retry_at IS NOT NULL AS retrying,run_ms(coalesce(v.finished_at,v.created_at)) AS at,
@@ -175,7 +176,15 @@ const ROW: &str = "SELECT v.id,v.login,v.version,v.tag,v.commit_id,v.prerelease,
             AND (a.test_batch=v.test_batch OR a.test_batch IS NULL)
             AND a.state IN ('started','timed_out','uncertain')) AS test_interrupted,
         coalesce(v.drive->>'answer'='fixes',false) AS sent_back
-    FROM releases v JOIN members m ON m.project_id=v.project_id AND m.login=$1";
+    FROM releases v JOIN members m ON m.project_id=v.project_id AND m.login=$1
+    LEFT JOIN LATERAL (
+        SELECT q.id,q.problem FROM box_queue q
+        WHERE q.finished_at IS NULL AND q.status IN ('waiting','blocked','preparing')
+            AND v.status='running' AND v.step IN ('test','drive')
+            AND (q.release_id=v.id OR q.run_id IN (SELECT id FROM runs
+                WHERE v.step='drive' AND live_drive=v.test_batch AND status='running'))
+        ORDER BY q.created_at DESC LIMIT 1
+    ) box_wait ON true";
 
 /// The project's latest releases, newest first.
 async fn rows(app: &App, project: Uuid, login: &str, limit: i64) -> sqlx::Result<Vec<Row>> {
@@ -208,26 +217,52 @@ pub(crate) async fn current(app: &App, project: Uuid, login: &str) -> sqlx::Resu
         .map(|r| r.view(login)))
 }
 
+pub(crate) async fn waiting_on(db: &sqlx::PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, Row>(&format!(
+        "{ROW} WHERE (v.login=$1 OR m.role='admin') AND NOT v.cancel_requested
+           AND ((v.status='running' AND ((v.step='test' AND v.detail LIKE 'Waiting for%test box%')
+                                      OR (v.step='drive' AND box_wait.id IS NOT NULL)))
+                OR (v.status='waiting' AND v.step='check' AND v.after_sprint IS NOT NULL)
+                OR (v.status='failed' AND v.finished_at>now()-interval '24 hours'
+                    AND v.step IN ('check','test') AND v.findings IS NULL))
+         ORDER BY v.created_at DESC LIMIT 100",
+    ))
+    .bind(login)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.iter().map(|row| row.view(login)).collect())
+}
+
 /// The end of a release's log, without the vault's values.
 fn log(app: &App, id: Uuid) -> String {
-    let read = || -> std::io::Result<String> {
-        let mut file = std::fs::File::open(worker::folder(app, id).join("log"))?;
-        let size = file.metadata()?.len();
-        file.seek(SeekFrom::Start(size.saturating_sub(LOG)))?;
-        let mut bytes = Vec::new();
-        file.take(LOG).read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    };
-    vault::scrub::scrub_owned(read().unwrap_or_default())
+    log::read(&worker::folder(app, id).join("log"), None)
+        .ok()
+        .and_then(|(_, tail)| tail)
+        .unwrap_or_default()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Part {
+    #[default]
+    All,
+    List,
+    Settings,
+}
+
+#[derive(Default, Deserialize)]
+struct ReleaseView {
+    #[serde(default)]
+    part: Part,
 }
 
 async fn list(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
+    Query(view): Query<ReleaseView>,
 ) -> Api {
     access(&app, project, &login, false).await?;
-    let rows = rows(&app, project, &login, 20).await?;
     let (deploys, admin, path, github) = sqlx::query_as::<_, (Option<bool>, bool, String, bool)>(
         "SELECT coalesce(p.release_deploys,p.merge_deploys),m.role='admin',p.path,
             EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>'')
@@ -237,6 +272,20 @@ async fn list(
     .bind(&login)
     .fetch_one(&app.db)
     .await?;
+    let mut result = json!({"github": github, "can_edit": admin});
+    if !matches!(view.part, Part::Settings) {
+        result["releases"] = json!(
+            rows(&app, project, &login, 20)
+                .await?
+                .iter()
+                .map(|r| r.view(&login))
+                .collect::<Vec<_>>()
+        );
+        result["audits"] = crate::audit::beside(&app, project, &login).await?;
+    }
+    if matches!(view.part, Part::List) {
+        return Ok(Json(result));
+    }
     // As the default branch has it, as last read from GitHub, or else the
     // checkout. A release reads it from its own commit.
     let branch: Option<String> = sqlx::query_scalar(
@@ -264,12 +313,11 @@ async fn list(
         Some(vault) => vault.signing_public(project).await?,
         None => None,
     };
-    Ok(Json(json!({
-        "releases": rows.iter().map(|r| r.view(&login)).collect::<Vec<_>>(),
-        "github": github, "file": plan::FILE, "steps": steps, "deploys": deploys == Some(true),
-        "can_edit": admin, "audits": crate::audit::beside(&app, project, &login).await?,
-        "key": key.map(|k| json!({"line": k.line(), "fingerprint": k.fingerprint()})),
-    })))
+    result["file"] = json!(plan::FILE);
+    result["steps"] = steps;
+    result["deploys"] = json!(deploys == Some(true));
+    result["key"] = json!(key.map(|k| json!({"line": k.line(), "fingerprint": k.fingerprint()})));
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]
@@ -282,6 +330,7 @@ async fn settings(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
+    Query(view): Query<ReleaseView>,
     Json(input): Json<Settings>,
 ) -> Api {
     access(&app, project, &login, true).await?;
@@ -290,8 +339,14 @@ async fn settings(
         .bind(input.deploys)
         .execute(&app.db)
         .await?;
-    app.changed_in(What::project(project));
-    list(State(app), Extension(Operator(login)), Path(project)).await
+    app.changed_in(What::project(project).on(About::Releases));
+    list(
+        State(app),
+        Extension(Operator(login)),
+        Path(project),
+        Query(view),
+    )
+    .await
 }
 
 async fn read(
@@ -303,6 +358,43 @@ async fn read(
     let mut view = row.view(&login);
     view["log"] = json!(log(&app, id));
     Ok(Json(view))
+}
+
+#[derive(Deserialize)]
+struct LogView {
+    tag: Option<String>,
+    status: Option<String>,
+}
+
+async fn read_log(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Query(view): Query<LogView>,
+) -> Api {
+    let status: String = sqlx::query_scalar(
+        "SELECT v.status FROM releases v JOIN members m ON m.project_id=v.project_id
+         WHERE v.id=$1 AND m.login=$2",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
+    let path = worker::folder(&app, id).join("log");
+    let previous = view
+        .tag
+        .as_deref()
+        .filter(|_| view.status.as_ref() == Some(&status));
+    let (tag, tail) = log::read(&path, previous).map_err(|e| {
+        eprintln!("Could not read a release's log: {e}");
+        crate::bad("Could not read this log.")
+    })?;
+    let mut result = json!({"status": status, "tag": tag});
+    if let Some(tail) = tail {
+        result["log"] = json!(tail);
+    }
+    Ok(Json(result))
 }
 
 async fn stop(
@@ -331,7 +423,7 @@ async fn halt(app: &App, row: &Row, login: &str) -> Api<Value> {
             "Too late to stop this release: it is public or over.",
         ));
     }
-    app.changed();
+    app.changed_in(What::about(About::Releases));
     worker::poke();
     Ok(one(app, row.id, login).await?.view(login))
 }
@@ -361,7 +453,7 @@ async fn again(app: &App, row: &Row, login: &str) -> Api<Value> {
         ));
     }
     let going = sqlx::query(
-        "UPDATE releases v SET status='waiting',problem=NULL,findings=NULL,finished_at=NULL,crashes=0
+        "UPDATE releases v SET status='waiting',problem=NULL,findings=NULL,finished_at=NULL,crashes=0,started_at=now()
          WHERE id=$1 AND status='failed' AND NOT cancel_requested AND NOT EXISTS(SELECT FROM releases o
             WHERE o.project_id=v.project_id AND o.id<>v.id AND o.status IN ('waiting','running','held'))",
     )
@@ -373,7 +465,7 @@ async fn again(app: &App, row: &Row, login: &str) -> Api<Value> {
             "This release can't go on now: it did not fail, or another one is under way.",
         ));
     }
-    app.changed();
+    app.changed_in(What::about(About::Releases));
     worker::poke();
     Ok(one(app, row.id, login).await?.view(login))
 }
@@ -404,7 +496,7 @@ async fn publish(
     if going.rows_affected() == 0 {
         return Err(conflict("This release does not wait any more."));
     }
-    app.changed();
+    app.changed_in(What::about(About::Releases));
     worker::poke();
     Ok(Json(one(&app, id, &login).await?.view(&login)))
 }
@@ -457,7 +549,7 @@ async fn allow(
         .bind(boundary::refused(&left))
         .execute(&app.db)
         .await?;
-    app.changed();
+    app.changed_in(What::about(About::Releases));
     Ok(Json(one(&app, id, &login).await?.view(&login)))
 }
 

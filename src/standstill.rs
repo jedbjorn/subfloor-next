@@ -18,16 +18,12 @@ use uuid::Uuid;
 // Use secs(limit) when comparing elapsed seconds, just like the PR watcher.
 // The only clock override is on a scratch server.
 pub(crate) const HOST_FAILURES: usize = 10;
-pub(crate) const DELIVERY_FAILURES: usize = 10;
 pub(crate) const MERGE_WAIT: f64 = 3600.;
-pub(crate) const MERGE_PRIORITY: f64 = 3600.;
 pub(crate) const CHAT_STALL: f64 = 1800.;
 pub(crate) const STEP_STALL: f64 = 3600.;
 pub(crate) const UPDATE_HOLD: f64 = 1800.;
 pub(crate) const RELEASE_BOX: f64 = 900.;
 pub(crate) const RELEASE_SPRINT: f64 = 86400.;
-pub(crate) const DEV_MACHINE: f64 = 900.;
-pub(crate) const AGENT_BOX: f64 = 1800.;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -52,6 +48,11 @@ pub(crate) const HOST_FAILURE: Kind = Kind {
     buttons: [Some("Try again"), None, Some("Stop")],
     wait: None,
 };
+pub(crate) const MERGING: Kind = Kind {
+    name: "merging_wait",
+    buttons: [Some("Try again"), None, Some("Stop waiting")],
+    wait: None,
+};
 pub(crate) const CHAT: Kind = Kind {
     name: "chat_stall",
     buttons: [Some("Keep waiting"), None, Some("Stop")],
@@ -73,6 +74,7 @@ pub(crate) struct Card<'a> {
     buttons: [Option<String>; 3],
     since_ms: Option<i64>,
     passes_after: Option<f64>,
+    step: Option<Uuid>,
 }
 
 impl Kind {
@@ -85,11 +87,17 @@ impl Kind {
             buttons: self.buttons.map(|b| b.map(str::to_owned)),
             since_ms: None,
             passes_after: None,
+            step: None,
         }
     }
 }
 
 impl Card<'_> {
+    pub(crate) fn at_step(mut self, step: Option<Uuid>) -> Self {
+        self.step = step;
+        self
+    }
+
     pub(crate) fn unit(mut self, number: i32, leave_out: bool, ended_ms: Option<i64>) -> Self {
         self.since_ms = ended_ms;
         self.buttons[0] = self.buttons[0]
@@ -147,9 +155,9 @@ pub(crate) async fn raise(tx: &mut Tx<'_>, run: Uuid, card: Card<'_>) -> Result<
     let raised = sqlx::query_as::<_, (Uuid,String)>(
         "INSERT INTO standstills AS s
             (subject,kind,run_id,project_id,owner_login,audience,href,previous_progress,
-             what,why,meanwhile,go_label,skip_label,stop_label,wait_seconds,passes_at,since)
+             what,why,meanwhile,go_label,skip_label,stop_label,wait_seconds,passes_at,since,step_id)
          SELECT $1,$2,$1,$3,$4,'personal',$5,$6,$7,$8,$9,$10,$11,$12,$13,
-             now()+$14::float8*interval '1 second',coalesce(to_timestamp($15::bigint/1000.0),clock_timestamp())
+             now()+$14::float8*interval '1 second',coalesce(to_timestamp($15::bigint/1000.0),clock_timestamp()),$16
          WHERE NOT coalesce((SELECT applied_at IS NULL OR
                      (answer='go' AND answered_at+wait_seconds*interval '1 second'>now())
              FROM standstills WHERE subject=$1 AND kind=$2 AND state='answered'
@@ -163,15 +171,20 @@ pub(crate) async fn raise(tx: &mut Tx<'_>, run: Uuid, card: Card<'_>) -> Result<
         .bind(run).bind(card.kind.name).bind(project).bind(login).bind(href).bind(progress)
         .bind(card.what).bind(card.why).bind(card.meanwhile).bind(go).bind(skip).bind(stop)
         .bind(card.kind.wait.filter(|_|card.passes_after.is_none()).map(secs))
-        .bind(card.passes_after.map(secs)).bind(card.since_ms).fetch_optional(&mut **tx).await?;
+        .bind(card.passes_after.map(secs)).bind(card.since_ms).bind(card.step).fetch_optional(&mut **tx).await?;
     let Some((id, line)) = raised else {
         return Ok(None);
     };
-    sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1 AND progress<>$2")
-        .bind(run)
-        .bind(line)
-        .execute(&mut **tx)
-        .await?;
+    // Keep a stopped step's reason and a quiet turn's elapsed time in the chat.
+    sqlx::query(
+        "UPDATE runs SET progress=$2 WHERE id=$1 AND progress<>$2
+                    AND $3<>'chat_stall' AND (status<>'blocked' OR $3<>'host_failure')",
+    )
+    .bind(run)
+    .bind(line)
+    .bind(card.kind.name)
+    .execute(&mut **tx)
+    .await?;
     Ok(Some(id))
 }
 
@@ -254,14 +267,23 @@ pub(crate) async fn answer(
     Path(id): Path<Uuid>,
     Json(answer): Json<Answer>,
 ) -> Api {
-    settle(&app.db, id, &login, &answer.choice).await?;
-    app.changed();
+    match settle(&app.db, id, &login, &answer.choice).await? {
+        Some(QuietStop::Step(step)) => crate::scheduler::interrupt(step),
+        Some(QuietStop::Turn(run)) => crate::api::cancel_run(&app, &login, run).await?,
+        None => {}
+    }
+    app.changed_in(crate::changes::What::about(crate::changes::About::Work));
     crate::conductor::parallel::wake();
     crate::scheduler::wake();
     Ok(Json(json!({"ok":true})))
 }
 
-async fn settle(db: &PgPool, id: Uuid, login: &str, choice: &str) -> Api<()> {
+enum QuietStop {
+    Step(Uuid),
+    Turn(Uuid),
+}
+
+async fn settle(db: &PgPool, id: Uuid, login: &str, choice: &str) -> Api<Option<QuietStop>> {
     let mut tx = db.begin().await?;
     // Same lock order as the worker: envelope, then decision.
     sqlx::query(
@@ -278,7 +300,8 @@ async fn settle(db: &PgPool, id: Uuid, login: &str, choice: &str) -> Api<()> {
             WHERE s.id=$1 AND a.login=$2 FOR UPDATE OF s
          ), saved AS (
             UPDATE standstills s SET state='answered',answer=$3,answered_by=$2,
-                answered_at=clock_timestamp(),applied_at=CASE WHEN $3='go' AND wait_seconds IS NOT NULL
+                answered_at=clock_timestamp(),applied_at=CASE WHEN ($3='go' AND wait_seconds IS NOT NULL)
+                    OR ($3='stop' AND s.kind='chat_stall')
                     THEN clock_timestamp() END
             FROM card WHERE s.id=card.id AND card.open AND card.offered
          )
@@ -296,8 +319,35 @@ async fn settle(db: &PgPool, id: Uuid, login: &str, choice: &str) -> Api<()> {
         return Err(bad("Choose one of the actions shown."));
     }
     restore(&mut tx, id).await?;
+    let stop = if choice == "stop" {
+        let step = sqlx::query_scalar(
+            "UPDATE runs r SET cancel_requested=true
+             FROM standstills s JOIN runs e ON e.id=s.run_id
+             WHERE s.id=$1 AND s.kind='chat_stall' AND e.conducted AND NOT e.cancel_requested
+               AND r.id=s.step_id AND r.parent_run=e.id AND r.status='running' AND r.started_at<=s.since
+             RETURNING r.id",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(step) = step {
+            Some(QuietStop::Step(step))
+        } else {
+            sqlx::query_scalar(
+                "SELECT r.id FROM standstills s JOIN runs r ON r.id=s.run_id
+                 WHERE s.id=$1 AND s.kind='chat_stall' AND NOT r.conducted
+                    AND r.status='running' AND r.started_at<=s.since",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(QuietStop::Turn)
+        }
+    } else {
+        None
+    };
     tx.commit().await?;
-    Ok(())
+    Ok(stop)
 }
 
 #[cfg(test)]
@@ -438,6 +488,7 @@ mod tests {
         let mut tx = db.begin().await?;
         assert!(take(&mut tx, run, &HOST_FAILURE).await?.is_none());
         let short = Kind {
+            buttons: [Some("Keep waiting"), None, Some("Stop")],
             wait: Some(10.),
             ..CHAT
         };

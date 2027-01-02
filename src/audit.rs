@@ -36,7 +36,9 @@ use axum::{
     extract::{Extension, Path, State},
     routing::{get, post},
 };
+use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use material::{Folder, Index, Portion};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -54,6 +56,9 @@ use tokio::{
 use uuid::Uuid;
 
 static WAKE: Notify = Notify::const_new();
+
+/// Sessions in flight for one audit.
+const PARALLEL: usize = 4;
 
 /// What one portion may take.
 const WALL: Duration = Duration::from_secs(45 * 60);
@@ -83,11 +88,20 @@ struct Audit {
     step: String,
     portion: i32,
     given: Vec<u8>,
+    read: Value,
+    skipped: Value,
+    read_attempts: sqlx::types::Json<HashMap<usize, Attempt>>,
     revision: i64,
     /// The repository the project is connected to now.
     bound: String,
     /// Whoever it counts for is still in the project.
     member: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct Attempt {
+    tries: i32,
+    at: i64,
 }
 
 impl Audit {
@@ -102,6 +116,7 @@ impl Audit {
 }
 
 /// Why an audit does not go on now.
+#[derive(Debug)]
 enum Halt {
     /// The repository is not public: there is nothing to audit.
     Private,
@@ -111,6 +126,8 @@ enum Halt {
     Limit(Option<i64>),
     /// Something failed: again after a pause, a few times.
     Later(String, Option<i64>),
+    /// Unfinished portions already have their own durable retry times.
+    Portions(String, i64),
     Problem(String),
     Cancelled,
     /// The server stops: the next start goes on.
@@ -278,7 +295,7 @@ async fn next(app: &App, active: &Active) -> sqlx::Result<Option<Uuid>> {
 
 async fn load(app: &App, id: Uuid) -> sqlx::Result<Option<Audit>> {
     sqlx::query_as(
-        "SELECT a.id,a.project_id,a.repository,a.login,a.status,a.step,a.portion,a.given,
+        "SELECT a.id,a.project_id,a.repository,a.login,a.status,a.step,a.portion,a.given,a.read,a.skipped,a.read_attempts,
             coalesce(g.revision,0) AS revision,coalesce(g.repository,'') AS bound,
             EXISTS(SELECT FROM members m WHERE m.project_id=a.project_id AND m.login=a.login) AS member
          FROM leak_audits a LEFT JOIN github_projects g ON g.project_id=a.project_id WHERE a.id=$1",
@@ -299,13 +316,14 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
     };
     let (_running, cancel) = watch::channel(false);
     let halt = tokio::select! {
-        done = go(app, &audit, cancel) => done,
+        biased;
         _ = stopping.wait_for(|s| *s) => Err(Halt::Stopping),
         _ = asked_to_stop(app, id) => Err(Halt::Cancelled),
+        done = go(app, &audit, cancel) => done,
     };
     let halt = match halt {
         // A session the server cut off by going down.
-        Err(Halt::Later(..)) if resume::stopping() => Err(Halt::Stopping),
+        Err(Halt::Later(..) | Halt::Portions(..)) if resume::stopping() => Err(Halt::Stopping),
         halt => halt,
     };
     let pause = async |text: &str, at: Option<i64>, seconds: i32| {
@@ -338,6 +356,9 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
             let wait = i32::try_from(resume::gap(0)).unwrap_or(PATIENCE);
             pause("Every model is at its usage limit.", at, wait).await?;
         }
+        Err(Halt::Portions(text, at)) => {
+            pause(&text, Some(at), 0).await?;
+        }
         Err(Halt::Later(text, at)) => {
             if resume::later(&app.db, "leak_audits", id, Some(resume::TRIES), at).await? {
                 sqlx::query("UPDATE leak_audits SET problem=$2 WHERE id=$1")
@@ -354,24 +375,36 @@ async fn drive(app: &App, id: Uuid, mut stopping: watch::Receiver<bool>) -> sqlx
     Ok(())
 }
 
-/// Its folder goes first, so that nothing outlives the audit.
+/// Keep the outcome and the collection boundary in the same write.
 async fn end(app: &App, audit: &Audit, status: &str, problem: Option<&str>) -> sqlx::Result<()> {
     let folder = folder(app, audit.id);
-    let index = (status == "done").then(|| folder.index()).flatten();
-    tidy(&folder);
+    let index = if status == "done" {
+        Some(
+            folder
+                .index()
+                .ok_or_else(|| sqlx::Error::Protocol("Audit index is missing".into()))?,
+        )
+    } else {
+        None
+    };
     // Only a finished audit says where the next one begins.
+    let mut tx = app.db.begin().await?;
     sqlx::query(
-        "UPDATE leak_audits SET status=$2,problem=$3,refs=$4,since=$5::timestamptz,retry_at=NULL,
-            cancel_requested=false,finished_at=now() WHERE id=$1",
+        "UPDATE leak_audits SET status=CASE WHEN cancel_requested THEN 'stopped' ELSE $2 END,
+            problem=CASE WHEN cancel_requested THEN NULL ELSE $3 END,
+            refs=CASE WHEN cancel_requested THEN NULL ELSE $4 END,
+            since=CASE WHEN cancel_requested THEN NULL ELSE $5::timestamptz END,
+            retry_at=NULL,cancel_requested=false,finished_at=now() WHERE id=$1",
     )
     .bind(audit.id)
     .bind(status)
     .bind(problem)
     .bind(index.as_ref().map(|i| json!(i.refs)))
     .bind(index.as_ref().map(|i| &i.began))
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tidy(&folder);
+    tx.commit().await
 }
 
 async fn asked_to_stop(app: &App, id: Uuid) {
@@ -426,87 +459,212 @@ async fn go(app: &App, audit: &Audit, cancel: watch::Receiver<bool>) -> Result<(
     .execute(&app.db)
     .await?;
     told(app, audit.project_id);
+    let collected_attempts = collected.is_some();
     let index = match collected {
         Some(index) => index,
         None => {
             let index = material::collect(app, audit, checker, &folder).await?;
+            let models = if audit.portion > 0 {
+                let mut models = shown_models(app, audit.id).await?;
+                let mut next = 1;
+                // Recollection packs the unread blocks into a new index.
+                for span in &mut models {
+                    let len = span.to - span.from + 1;
+                    span.from = next;
+                    span.to = next + len - 1;
+                    next += len;
+                }
+                models
+            } else {
+                Vec::new()
+            };
             sqlx::query(
-                "UPDATE leak_audits SET step='read',portions=$2,read=$3,skipped=$4,tries=0 WHERE id=$1",
+                "UPDATE leak_audits SET step='read',portions=$2,read=$3,skipped=$4,
+                    models=$5,read_attempts='{}',tries=0 WHERE id=$1",
             )
             .bind(audit.id)
             .bind(i32::try_from(index.first + index.portions.len()).unwrap_or(i32::MAX))
             .bind(json!(index.read))
             .bind(json!(index.skipped))
+            .bind(sqlx::types::Json(models))
             .execute(&app.db)
             .await?;
             told(app, audit.project_id);
             index
         }
     };
-    read(app, audit, &folder, index, cancel).await
+    read(
+        app,
+        audit,
+        &folder,
+        Arc::new(index),
+        cancel,
+        collected_attempts,
+    )
+    .await
 }
 
-/// Every portion that is not read yet, one fresh session each.
+/// Every unfinished portion gets its own session. The driver commits progress
+/// as each session ends, and dropping it cancels all in-flight sessions.
 async fn read(
     app: &App,
     audit: &Audit,
     folder: &Folder,
-    mut index: Index,
+    index: Arc<Index>,
     cancel: watch::Receiver<bool>,
+    collected: bool,
 ) -> Result<(), Halt> {
-    let from = usize::try_from(audit.portion).unwrap_or_default();
     let of = index.first + index.portions.len();
-    // Which allowance met its limit, and until when.
-    let mut resting: HashMap<String, Option<i64>> = HashMap::new();
-    for number in from..of {
-        let portion = index.portions[number.saturating_sub(index.first)].clone();
-        loop {
-            let Some(lead) = choose(app, audit, &resting, portion.pictures).await? else {
-                unseen(app, audit, &portion).await?;
-                finished(app, audit, number, &index, &portion, None).await?;
+    let mut pending = index.pending(&audit.given);
+    let mut attempts = if collected {
+        audit.read_attempts.0.clone()
+    } else {
+        HashMap::new()
+    };
+    let mut resting = HashMap::new();
+    let mut running = FuturesUnordered::new();
+    let mut limited = false;
+    let mut halt = None;
+    let mut problem = "The model could not finish this part.";
+    loop {
+        // Process a ready limit or completion before opening another session.
+        let ready = running.next().now_or_never().flatten();
+        while ready.is_none() && halt.is_none() && !limited && running.len() < PARALLEL {
+            let now = crate::attention::now();
+            let Some(pos) = pending
+                .iter()
+                .position(|n| attempts.get(n).is_none_or(|a| a.at <= now))
+            else {
                 break;
             };
-            let desk = tools::Reading::new(app, audit, folder, index, portion.pictures);
-            let prompt = desk.prompt(&portion, number + 1, of).await;
-            let desk = Arc::new(desk);
-            let result = match prompt {
-                Ok(prompt) => session(app, audit, &lead, desk.clone(), prompt, &cancel).await,
-                Err(e) => Err(e),
-            };
-            index = folder
-                .index()
-                .ok_or_else(|| Halt::Later("The audit's folder is gone.".into(), None))?;
-            match result {
-                Ok(name) if !desk.failed() => {
-                    finished(app, audit, number, &index, &portion, Some(&name)).await?;
-                    break;
-                }
-                // A tool failed on the server: the portion is not read yet.
-                // It runs again within the tries a portion already has.
-                Ok(_) => {
-                    return Err(Halt::Later(
-                        "The server could not finish this part.".into(),
-                        None,
-                    ));
-                }
-                Err(e) => match e.downcast_ref::<Limited>() {
-                    Some(limit) => {
-                        let back = resume::reset(app, &audit.login, limit).await;
-                        resting.insert(lead.meter(), back);
-                    }
-                    None => {
-                        return Err(match Halt::from(e) {
-                            Halt::Later(..) => {
-                                Halt::Later("The model could not finish this part.".into(), None)
+            if let Err(reason) = vault::scrub::complete().await {
+                halt = Some(Halt::Wait(format!(
+                    "{reason} The audit goes on after that."
+                )));
+                break;
+            }
+            let number = pending.remove(pos);
+            let portion = &index.portions[number - index.first];
+            match choose(app, audit, &resting, portion.pictures).await {
+                Ok(Some(lead)) => {
+                    let cancel = cancel.clone();
+                    let index = Arc::clone(&index);
+                    running.push(async move {
+                        let pictures = if portion.pictures {
+                            portion.blocks.as_slice()
+                        } else {
+                            &[]
+                        };
+                        let desk =
+                            Arc::new(tools::Reading::new(app, audit, folder, index, pictures));
+                        let result = match desk.prompt(portion, number + 1, of).await {
+                            Ok(prompt) => {
+                                session(app, audit, &lead, desk.clone(), prompt, &cancel).await
                             }
-                            halt => halt,
-                        });
-                    }
-                },
+                            Err(e) => Err(e),
+                        };
+                        (number, lead, desk, result)
+                    });
+                }
+                Ok(None) => {
+                    let unseen = unopened(folder, &index, portion, &HashSet::new())?;
+                    finished(app, audit, number, &index, portion, None, &unseen).await?;
+                    attempts.remove(&number);
+                }
+                Err(reason) => {
+                    halt = Some(reason);
+                }
             }
         }
+
+        let result = match ready {
+            Some(result) => Some(result),
+            None => running.next().await,
+        };
+        let Some((number, lead, desk, result)) = result else {
+            if let Some(reason) = halt {
+                return Err(reason);
+            }
+            if limited {
+                limited = false;
+                continue;
+            }
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let at = pending
+                .iter()
+                .filter_map(|n| attempts.get(n).map(|a| a.at))
+                .min();
+            // The retry time can pass while a sibling is finishing.
+            if let Some(at) = at.filter(|at| *at > crate::attention::now()) {
+                return Err(Halt::Portions(problem.into(), at));
+            }
+            continue;
+        };
+        let portion = &index.portions[number - index.first];
+        match result {
+            Ok(name) if !desk.failed() => {
+                let unseen = unopened(folder, &index, portion, &desk.opened())?;
+                finished(app, audit, number, &index, portion, Some(&name), &unseen).await?;
+                attempts.remove(&number);
+                continue;
+            }
+            Err(ref error) if error.is::<Limited>() => {
+                let limit = error.downcast_ref::<Limited>().expect("usage limit");
+                let back = resume::reset(app, &audit.login, limit).await;
+                resting.insert(lead.meter(), back);
+                pending.push(number);
+                pending.sort_unstable();
+                // Wait for sessions already started before selecting a fallback.
+                limited = true;
+                continue;
+            }
+            Ok(_) => problem = "The server could not finish this part.",
+            Err(_) => problem = "The model could not finish this part.",
+        }
+        if let Err(reason) = vault::scrub::complete().await {
+            halt.get_or_insert_with(|| {
+                Halt::Wait(format!("{reason} The audit goes on after that."))
+            });
+        } else if let Some(attempt) =
+            retry_part(app, audit.id, number, attempts.get(&number)).await?
+        {
+            attempts.insert(number, attempt);
+            pending.push(number);
+            pending.sort_unstable();
+        } else {
+            halt = Some(Halt::Problem(problem.into()));
+        }
     }
-    Ok(())
+}
+
+async fn retry_part(
+    app: &App,
+    id: Uuid,
+    number: usize,
+    previous: Option<&Attempt>,
+) -> sqlx::Result<Option<Attempt>> {
+    let tries = previous.map_or(1, |a| a.tries + 1);
+    let secs = crate::github::watch::secs;
+    let Some(wait) = loops::backoff(tries, secs(15.0), secs(3840.0), Some(resume::TRIES)) else {
+        return Ok(None);
+    };
+    let attempt = Attempt {
+        tries,
+        at: crate::attention::now() + (wait.ceil() as i64).max(1),
+    };
+    sqlx::query(
+        "UPDATE leak_audits SET read_attempts=jsonb_set(read_attempts,ARRAY[$2],$3),
+            tries=greatest(tries,$4) WHERE id=$1",
+    )
+    .bind(id)
+    .bind(number.to_string())
+    .bind(sqlx::types::Json(attempt))
+    .bind(tries)
+    .execute(&app.db)
+    .await?;
+    Ok(Some(attempt))
 }
 
 /// The first model of the row that can take this portion. None: it is made of
@@ -590,7 +748,41 @@ async fn session(
     Ok(defaults::name(lead))
 }
 
-/// Note a portion as read, and by whom.
+#[derive(Deserialize, Serialize)]
+struct ModelSpan {
+    name: String,
+    from: usize,
+    to: usize,
+}
+
+async fn shown_models(app: &App, id: Uuid) -> sqlx::Result<Vec<ModelSpan>> {
+    let models: sqlx::types::Json<Vec<ModelSpan>> =
+        sqlx::query_scalar("SELECT models FROM leak_audits WHERE id=$1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+    Ok(models.0)
+}
+
+fn note_model(models: &mut Vec<ModelSpan>, name: &str, number: usize) {
+    models.push(ModelSpan {
+        name: name.into(),
+        from: number,
+        to: number,
+    });
+    models.sort_by_key(|span| span.from);
+    let mut spans: Vec<ModelSpan> = Vec::new();
+    for span in models.drain(..) {
+        match spans.last_mut() {
+            Some(last) if last.name == span.name && last.to + 1 == span.from => last.to = span.to,
+            _ => spans.push(span),
+        }
+    }
+    *models = spans;
+}
+
+/// Note one completed session and its output, or pictures left unopened.
+/// The counter is a count: there may be earlier portions still running.
 async fn finished(
     app: &App,
     audit: &Audit,
@@ -598,46 +790,66 @@ async fn finished(
     index: &Index,
     portion: &Portion,
     model: Option<&str>,
-) -> sqlx::Result<()> {
-    let mut models: Vec<Value> = sqlx::query_scalar::<_, sqlx::types::Json<Vec<Value>>>(
-        "SELECT models FROM leak_audits WHERE id=$1",
-    )
-    .bind(audit.id)
-    .fetch_one(&app.db)
-    .await?
-    .0;
+    unseen: &[String],
+) -> Result<(), Halt> {
+    let mut tx = app.db.begin().await?;
+    let Some((sqlx::types::Json(mut models), sqlx::types::Json(mut skipped))) = sqlx::query_as::<_, (
+        sqlx::types::Json<Vec<ModelSpan>>,
+        sqlx::types::Json<std::collections::BTreeMap<String, material::Skipped>>,
+    )>("SELECT models,skipped FROM leak_audits WHERE id=$1 AND status='running' AND NOT cancel_requested FOR UPDATE")
+        .bind(audit.id)
+        .fetch_optional(&mut *tx)
+        .await? else {
+            return Err(Halt::Cancelled);
+        };
     if let Some(name) = model {
-        match models.last_mut() {
-            Some(last) if last["name"] == name && last["to"] == number => {
-                last["to"] = json!(number + 1);
-            }
-            _ => models.push(json!({"name": name, "from": number + 1, "to": number + 1})),
-        }
+        note_model(&mut models, name, number + 1);
+    }
+    if !unseen.is_empty() {
+        let skipped = skipped.entry("unseen pictures".into()).or_default();
+        skipped.count += unseen.len();
+        skipped.names.extend_from_slice(unseen);
     }
     sqlx::query(
-        "UPDATE leak_audits SET portion=$2,given=given||$3,models=$4,tries=0,problem=NULL WHERE id=$1",
+        "UPDATE leak_audits SET portion=portion+1,given=given||$2,models=$3,skipped=$4,problem=NULL,
+           read=read||jsonb_build_object(
+             'full_parts',coalesce((read->>'full_parts')::int,0)+$5::int,
+             'images_read',coalesce((read->>'images_read')::int,0)+$6::int,
+             'values_read',coalesce((read->>'values_read')::int,0)+$7::int),
+           read_attempts=read_attempts-$8::text,
+           tries=coalesce((SELECT max((value->>'tries')::int) FROM jsonb_each(read_attempts-$8::text)),0)
+         WHERE id=$1",
     )
     .bind(audit.id)
-    .bind(i32::try_from(number + 1).unwrap_or(i32::MAX))
     .bind(index.given(portion))
-    .bind(json!(models))
-    .execute(&app.db)
+    .bind(sqlx::types::Json(models))
+    .bind(sqlx::types::Json(skipped))
+    .bind(i32::from(model.is_some() && !portion.pictures && !portion.values))
+    .bind(if portion.pictures { (portion.blocks.len() - unseen.len()) as i32 } else { 0 })
+    .bind(i32::from(model.is_some() && portion.values))
+    .bind(number.to_string())
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     app.changed_in(What::project(audit.project_id).on(About::Releases));
     Ok(())
 }
 
-/// Pictures that no model in the row can look at.
-async fn unseen(app: &App, audit: &Audit, portion: &Portion) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE leak_audits SET skipped=jsonb_set(skipped,'{unseen pictures}',jsonb_build_object(
-            'count',coalesce((skipped#>>'{unseen pictures,count}')::int,0)+$2,'names','[]'::jsonb)) WHERE id=$1",
-    )
-    .bind(audit.id)
-    .bind(i32::try_from(portion.blocks.len()).unwrap_or(i32::MAX))
-    .execute(&app.db)
-    .await?;
-    Ok(())
+fn unopened(
+    folder: &Folder,
+    index: &Index,
+    portion: &Portion,
+    opened: &HashSet<usize>,
+) -> anyhow::Result<Vec<String>> {
+    if !portion.pictures {
+        return Ok(Vec::new());
+    }
+    portion
+        .blocks
+        .iter()
+        .filter(|id| !opened.contains(id))
+        .map(|&id| Ok(folder.block(index, id)?.at(None).place))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -817,7 +1029,7 @@ async fn again(
     let project = project(&app, id).await?;
     access(&app, project, &login, true).await?;
     let gone = sqlx::query(
-        "UPDATE leak_audits a SET status='waiting',step='collect',tries=0,crashes=0,problem=NULL,retry_at=NULL,finished_at=NULL,
+        "UPDATE leak_audits a SET status='waiting',step='collect',tries=0,read_attempts='{}',crashes=0,problem=NULL,retry_at=NULL,finished_at=NULL,
             login=CASE WHEN EXISTS(SELECT FROM members m WHERE m.project_id=a.project_id AND m.login=a.login)
                 THEN a.login ELSE $2 END
          WHERE id=$1 AND status='failed' AND NOT EXISTS(

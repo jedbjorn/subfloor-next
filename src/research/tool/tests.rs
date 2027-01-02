@@ -63,6 +63,21 @@ fn every_role_researches_in_chats_and_reviewed_work() {
     assert!(eligible("OPS", "ops") && !eligible("OPS", "ask"));
 }
 
+#[test]
+fn exact_research_models_use_their_family_pick() {
+    use super::super::lead::Pick;
+    for (provider, model, pick) in [
+        ("codex", "gpt-6.2-luna", Pick::Luna),
+        ("codex", "gpt-6.2-sol", Pick::Sol),
+        ("claude", "claude-haiku-example", Pick::Haiku),
+        ("claude", "sonnet", Pick::Sonnet),
+        ("opencode", "deepseek/deepseek-flash", Pick::Flash),
+        ("opencode", "ollama-cloud/example-kimi:cloud", Pick::OpenCode),
+    ] {
+        assert_eq!(model_pick(provider, model), Some(pick));
+    }
+}
+
 #[tokio::test]
 async fn offered_with_a_grant_in_a_tool_loop() {
     for kind in ["ask", "build", "sprint", "review", "ops"] {

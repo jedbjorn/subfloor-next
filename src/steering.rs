@@ -225,7 +225,7 @@ pub struct Inbox {
     pub(crate) place: Arc<Mutex<Option<(crate::full::Stage, bool)>>>,
 }
 
-const CLOSE: &str = "UPDATE runs SET input_open=false WHERE id=$1 AND input_open";
+const CLOSE: &str = "UPDATE runs SET input_open=false,commands_open=false WHERE id=$1 AND (input_open OR commands_open)";
 
 #[derive(sqlx::FromRow)]
 pub struct Input {
@@ -241,9 +241,9 @@ pub struct Input {
 }
 
 impl Inbox {
-    pub async fn open(&self) -> Result<()> {
-        sqlx::query("UPDATE runs SET input_open=true,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
-            .bind(self.run).fetch_one(&self.app.db).await?;
+    pub async fn open(&self, commands_only: bool) -> Result<()> {
+        sqlx::query("UPDATE runs SET input_open=NOT $2,commands_open=$2,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
+            .bind(self.run).bind(commands_only).fetch_one(&self.app.db).await?;
         self.app.private_changed_in(&self.login, What::of(self.run));
         // Check for updates that were queued before a pause or restart.
         // Every settlement wakes the same inbox to drain the next item.

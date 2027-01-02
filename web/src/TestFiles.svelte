@@ -50,7 +50,7 @@
   const files = (count: number) => count + (count === 1 ? ' file' : ' files')
 
   async function load(signal?: AbortSignal) {
-    data = await api<Listing>(base, undefined, signal)
+    data = await api<Listing>(base + '?without_digest=true', undefined, signal)
   }
   $effect(() => {
     ws.here()

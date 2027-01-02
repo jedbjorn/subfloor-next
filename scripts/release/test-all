@@ -55,6 +55,7 @@ def unit_tests(home):
                          "desktop/Cargo.toml", "--features", "custom-protocol"],
         "web-unit": [*private, "npm", "--prefix", "web", "test"],
         "runner-unit": [*private, sys.executable, "-B", "scripts/release/test_run_side_by_side.py"],
+        "mac-bench-unit": [*private, sys.executable, "-B", "tests/mac_bench.py"],
     }
 
 

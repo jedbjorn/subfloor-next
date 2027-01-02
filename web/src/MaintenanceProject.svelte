@@ -19,7 +19,7 @@
   let open = $derived(p.items.filter(i => i.state !== 'closed'))
   let closed = $derived(p.items.filter(i => i.state === 'closed'))
   let needsSetup = $derived(!p.verify.trim() || (p.mode === 'drive' && !p.live_drive.trim()))
-  let hold = $derived(p.paused ? 'Dev target paused.' : needsSetup ? 'Save the required dev checks.'
+  let hold = $derived(p.paused ? 'Dev target paused.' : needsSetup ? 'Set up the required saved checks.'
     : open.some(active) ? 'One fix at a time per project.' : '')
   let fixes = $derived(!p.run_by && preparing(p.mode))
   let pulls = $derived(hasPR(p))

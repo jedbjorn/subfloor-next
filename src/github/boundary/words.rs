@@ -173,6 +173,6 @@ pub(crate) async fn save(
         }
     }
     tx.commit().await?;
-    app.changed_in(What::project(project));
+    app.changed_in(What::project(project).on(crate::changes::About::Github));
     Ok(Json(json!({"words": list(&app.db, project).await?})))
 }

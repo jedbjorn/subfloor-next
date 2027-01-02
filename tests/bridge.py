@@ -29,7 +29,7 @@ def exercise(h, project, fresh):
     call(alt, remote=h.USER, status=404)
     call(alt + "/request", request, remote=h.USER, status=404)
     for invalid in ({"kind": "local"}, {"platform": "unknown"}, {"kind": "production"},
-                    {"packs": ["macos"]}, {"platform": "windows", "packs": ["revit"]},
+                    {"packs": ["macos"]},
                     {"note": "x"*301}, {"note": "multi\nline"}, {"packs": ["invented"]}):
         call(edit, {**request, **invalid}, remote=h.USER, status=400)
     call(edit, {**request, "activate": True}, remote=h.USER, status=422, raw=True)

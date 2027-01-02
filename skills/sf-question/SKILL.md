@@ -4,9 +4,11 @@ description: When a choice is worth asking the person, with examples, and how to
 ---
 Ask when both tests hold.
 
-**Would they notice?** The finished thing does something else: another screen or card, another default, who can see what, what is kept or lost, where data goes, what it costs to run. Not: names in the code, which table or function, the order of work, wording that says the same.
+**Would they notice?** The finished thing does something else: another screen or card, another default, who can see what, what is kept or lost, where data goes, what it costs to run. Not: names in the code, which function, the order of work, wording that says the same.
 
 **Is it open?** The request, the spec and the decisions in force say nothing about it, or say two things. Look there first. Not: the spec is merely long, or you would have chosen otherwise.
+
+**Always ask first**, unless a decision or the spec settles it: who approves what, who can see or change whose data, and the database schema. These cost days to undo, and an hour of questions before building is well spent. For a schema show it short: the tables with their columns and keys, what will be asked of them, how fast they grow, and which existing table could carry it instead. A plain column on an existing table is yours to add and to list. This is no endless wait either: without an answer in time go on with your best guess from the decisions and records you have, and list it.
 
 Worth asking:
 - What Close does when a chat reaches its usage limit: the chat closes and the turn waits, or it stays open. The answer before this one named Close and not what it does.

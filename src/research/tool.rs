@@ -108,7 +108,7 @@ pub(crate) fn specs() -> [Spec; 2] {
     [
         Spec {
             name: START,
-            description: "Start a web research subagent on a public question. Only at the person’s direction. Quick for a fact, deep for many sources. Returns an id and, if ready, an untrusted report. At most 10 per turn.",
+            description: "Start a web research subagent on a public question. Only at the person’s direction, or when the app tells you that a question went unanswered. Quick for a fact, deep for many sources. Returns an id and, if ready, an untrusted report. At most 10 per turn.",
             schema: json!({"type":"object","properties":{
                 "question":{"type":"string","description":"Self-contained question, with what the answer is for."},
                 "size":{"type":"string","enum":["quick","deep"],"description":"How much to spend on it."},
@@ -260,6 +260,21 @@ fn refusal(e: &ApiError) -> &str {
     }
 }
 
+fn model_pick(provider: &str, model: &str) -> Option<super::lead::Pick> {
+    use super::lead::{Pick, flash_rank};
+    Some(match provider {
+        "codex" if crate::models::release_family(model) == Some("luna") => Pick::Luna,
+        "codex" => Pick::Sol,
+        "claude" if model.contains("haiku") => Pick::Haiku,
+        "claude" => Pick::Sonnet,
+        "opencode" if model.split_once('/').is_some_and(|(_, id)| flash_rank(id).is_some()) => {
+            Pick::Flash
+        }
+        "opencode" => Pick::OpenCode,
+        _ => return None,
+    })
+}
+
 async fn begin(grant: &Grant, state: &Mutex<State>, call: &str, args: Value) -> Reply {
     let Ok(req) = serde_json::from_value::<StartArgs>(args) else {
         return Reply::no(START_FIELDS);
@@ -284,10 +299,7 @@ async fn begin(grant: &Grant, state: &Mutex<State>, call: &str, args: Value) -> 
             if crate::models::validate_lead(provider, Some(model), effort.as_deref()).is_err() {
                 return Reply::no("Choose a permitted research model and effort.");
             }
-            let Some(lead) = super::lead::Pick::ORDER
-                .into_iter()
-                .find(|p| p.provider() == provider)
-            else {
+            let Some(lead) = model_pick(provider, model) else {
                 return Reply::no(START_FIELDS);
             };
             Some(super::lead::Choice {
@@ -371,13 +383,18 @@ fn seconds(raw: Option<&Value>) -> Option<u64> {
 
 /// "Sol · gpt-6.2-sol · medium" for a recorded lead.
 fn lead_label(lead: &Value) -> Option<String> {
-    let label = match lead["id"].as_str()? {
-        "flash" => "DeepSeek Flash",
-        "sol" => "Sol",
-        "sonnet" => "Sonnet",
-        _ => return None,
-    };
+    let pick: super::lead::Pick = serde_json::from_value(lead["id"].clone()).ok()?;
     let model = lead["resolved"].as_str().or(lead["model"].as_str());
+    let open_model = model
+        .and_then(|id| id.split_once('/'))
+        .map(|(_, name)| name);
+    let (label, model) = match (pick, open_model) {
+        (super::lead::Pick::OpenCode, Some(name)) => (name, None),
+        (super::lead::Pick::Flash, Some(name)) if super::lead::flash_rank(name).is_none() => {
+            (name, None)
+        }
+        _ => (pick.label(), model),
+    };
     let parts: Vec<&str> = [Some(label), model, lead["effort"].as_str()]
         .into_iter()
         .flatten()

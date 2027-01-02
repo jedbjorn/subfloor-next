@@ -22,7 +22,7 @@
     usage: { count: number; bytes: number; kept_count: number; kept_bytes: number
       day_count: number; day_bytes: number; next_expiry: string | null }
   }
-  const icons = { image: Image, video: Video, markdown: FileText, deck: Presentation }
+  const icons = { image: Image, video: Video, markdown: FileText, deck: Presentation, archive: FileText }
   const limit = 40
   const path = '/projects/' + ws.project!.id + '/outputs?'
   // Preserve the list behind a viewer even when a file comes from a different conversation.

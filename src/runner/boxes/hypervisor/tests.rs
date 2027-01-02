@@ -124,7 +124,7 @@ fn every_argument_is_fixed_or_a_validated_name() {
         Op::Info(&d, &s),
         Op::Create(&d, &o),
         Op::Revert(&d, &s),
-        Op::Delete(&d, &o),
+        Op::Delete(&d, o.snapshot()),
     ];
     let fixed = [
         "list",

@@ -225,9 +225,9 @@ export function examples(machines: ServerMachine[], rows: MachineRow[]): Example
   }
   const tagged = rows.find(r => !r.added && r.codes[0] === 'Tagged')
   list.push(
-    { label: 'Check the machines', text: 'Which dev machines are available and what do I need to do next?' },
-    tagged ? { label: 'Add ' + short(tagged.name), text: 'Add ' + tagged.name + ' as a dev machine and check it.' }
-      : { label: 'Add a dev machine', text: 'Help me connect a dev machine.' },
+    { label: 'Check the machines', text: 'Which dev boxes are available and what do I need to do next?' },
+    tagged ? { label: 'Add ' + short(tagged.name), text: 'Add ' + tagged.name + ' as a dev box and check it.' }
+      : { label: 'Add a dev box', text: 'Help me connect a dev box.' },
     { label: 'Make a test box', text: 'Help me set up a test box.' },
     { label: 'What is waiting on me?', text: 'What is blocked, and what is waiting on me?' },
     { label: 'Audit the server', text: 'Audit the server.' },

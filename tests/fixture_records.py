@@ -86,9 +86,9 @@ def lead(session, turn, request, prompt):
     assert "RUNBOOK_BODY" in text and f"Doc #{doc} · Runbook · revision " in text, text
     # Another project's records never match.
     assert "Nothing in this project matches." in lookup(query="OTHER_PROJECT_BODY")
-    # A frozen spec cannot change.
+    # A frozen spec cannot change, and the advice names a spec draft.
     text = change(False, action="save_document", number=int(spec), revision=1, body="changed")
-    assert "frozen" in text, text
+    assert "frozen" in text and "document_kind spec" in text, text
     if "RECORDS_MEMBER" in request:
         change(False, action="record_decision", body="Member records rule")
         return " Member records done."
@@ -117,4 +117,6 @@ def lead(session, turn, request, prompt):
     # A replayed call id gets its first answer and writes nothing.
     assert change(action="save_document", number=int(doc), revision=2, body="Wrong", call_id="once") == text
     change(False, action="record_decision", body="Admin records rule")
+    # The frozen refusal's advice, followed, makes a spec and not an ordinary doc.
+    change(action="save_document", title="Draft after frozen spec", body="Next version.", document_kind="spec")
     return " Records done."

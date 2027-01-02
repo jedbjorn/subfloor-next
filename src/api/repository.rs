@@ -29,7 +29,12 @@ pub async fn show(
     {
         Some(format!("https://github.com/{repo}"))
     } else {
-        let url = crate::runner::origin(std::path::Path::new(&path))
+        let roots = crate::files::ProjectRoots::of(&app, &login).await?;
+        let path = tokio::fs::canonicalize(path).await.ok();
+        let Some(path) = path.filter(|path| roots.allows(path)) else {
+            return Ok(Json(json!({"url":null})));
+        };
+        let url = crate::runner::origin(&path)
             .await
             .as_deref()
             .and_then(browser_url);

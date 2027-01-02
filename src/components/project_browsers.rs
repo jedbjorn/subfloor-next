@@ -200,6 +200,9 @@ pub async fn remote(
         header["project"] = json!(true);
     }
     match tokio::time::timeout(INSTALL, machine.install_component(state, header, &files)).await {
+        Ok(Ok(v)) if v["busy"] == true || v["component"]["outcome"] == "busy" => {
+            Err(crate::runner::dev::MachineBusy("The paired runner is busy.").into())
+        }
         Ok(Ok(v)) if installed(&v, version) => {
             tidy(&files).await;
             Ok(listed.map(|_| version))

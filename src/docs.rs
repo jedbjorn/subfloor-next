@@ -559,7 +559,7 @@ mod tests {
                 "private dev machine",
                 "tailscale#let-devops-enroll-a-trusted-dev-machine",
             ),
-            ("pair a dev machine", "tailscale#4-pair-the-dev-runner"),
+            ("pair a dev box", "tailscale#4-pair-the-dev-runner"),
             ("Tailscale", "tailscale#1-set-up-access-in-tailscale"),
             (
                 "check my login",

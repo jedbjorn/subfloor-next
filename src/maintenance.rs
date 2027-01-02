@@ -261,7 +261,7 @@ impl Project {
             || (mode == "drive" && self.live_drive.trim().is_empty())
         {
             return Err(bad(
-                "Choose a maintenance lead, enable fixes and save a dev check. Live drive also needs a saved scenario.",
+                "Choose a maintenance lead, enable fixes and set up a saved check. Live drive also needs a saved scenario.",
             ));
         }
         Ok(())
@@ -354,7 +354,7 @@ async fn change(
     }
     if !p.mine() {
         return Err(conflict(
-            "Another admin runs this project's maintenance. Choose the mode yourself to take it over.",
+            "Another project admin runs this project's maintenance. Choose the mode yourself to take it over.",
         ));
     }
     let paid = !matches!(r.action, Action::Sync);

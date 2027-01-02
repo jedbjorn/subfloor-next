@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { api, message } from './api'
   import type { Inventory } from './environments'
@@ -29,12 +30,10 @@
   }
 </script>
 
-<section class="machines" aria-label="VM pool">
+<section class="machines" aria-label="Box pool">
   <header>
-    <h2>VM pool</h2>
-    <p class="dim">All projects share compatible test boxes. Each project chooses its own dev target and checks.</p>
-    <p>{owner ? 'As server owner, you can manage machines and pause new work across projects.' :
-      'As a project admin, you can check availability and request a dev machine from Environments. Only the server owner can change a shared machine.'}</p>
+    <h2>Box pool</h2>
+    <p class="dim">All projects share test boxes. Each project keeps its own dev target and saved checks. <HelpLink page="admin" section="use-test-boxes" label="How the box pool works"/></p>
   </header>
   {#if projects.length}
     <Card as="details" pad class="targets" open={!owner}>
@@ -43,7 +42,7 @@
         <div class="row wrap target">
           <div class="grow">
             <h3>{p.name}</h3>
-            <p class="dim">{p.dev} · {p.verify.trim() ? 'Dev check saved' : 'No dev check'}{p.dev_paused ? ' · New work paused' : ''}</p>
+            <p class="dim">{p.dev} · {p.verify.trim() ? 'Saved check configured' : 'No saved check'}{p.dev_paused ? ' · New work paused' : ''}</p>
           </div>
           <Button size="sm" aria-label={'Environments for ' + p.name} onclick={() => open(p.id)}>Environments</Button>
         </div>
@@ -66,7 +65,7 @@
           <TestBox {machine} now={Date.now()} changed={() => refresh++}/>
         </Card>
       {:else}
-        <p class="dim">No shared test boxes available. The server owner can connect a tagged test guest.</p>
+        <p class="dim">No shared test boxes available. The server owner can connect a tagged test box.</p>
       {/each}
     {:else}
       <p role="status">Reading shared test boxes…</p>

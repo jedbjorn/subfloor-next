@@ -12,10 +12,12 @@ from waiting import ended, until
 CLAUDE = r'''
 if prompt.startswith("Subfloor. Role OPS."):
     # DevOps has the manual and research as daemon tools, and turns to use them.
-    # tests/docs.py runs this after the shared fixture took sf_question off the list.
+    # The docs suite runs this after the shared fixture separates out machine tools.
     guide = ["subfloor_docs", "research", "research_result"]
-    asks = [t for t in daemon_tools if t not in ("sc", "sf_question")]
-    assert asks == guide and globals().get("every_tool", daemon_tools)[-1] == "sc", daemon_tools
+    machine = ["run_on_machine", "machine_output", "test_box", "windows_desktop"]
+    offered = globals().get("every_tool", daemon_tools)
+    asks = [t for t in offered if t not in ("sc", "sf_question")]
+    assert asks == guide + machine and offered[-1] == "sc", offered
     assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "200"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
     session = str(uuid.uuid4())

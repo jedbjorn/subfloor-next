@@ -81,7 +81,7 @@ export async function helpShot(help, name) {
 }
 
 export async function settingsHelp(page) {
-  const command = page.getByLabel('Verification command', { exact: true })
+  const command = page.getByLabel('Saved check', { exact: true })
   const original = await command.inputValue()
   await command.fill('Keep this edit open')
   const help = await openHelp(page, page.getByRole('link', { name: 'Subfloor help', exact: true }), 'workspace.html')

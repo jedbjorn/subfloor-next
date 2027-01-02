@@ -76,7 +76,7 @@
       {#if mergeSettings.github && (run.kind === 'sprint' || run.delivery.agreed) && (active(run.status) || pullRequests.byRun[run.id]?.state === 'open')}
         {#key run.id}<SprintMerges run={run.id} merging={run.delivery.stage === 'merging'}/>{/key}
       {/if}
-      {#if active(run.status) && !run.cancel_requested && !run.work_ref?.unit}
+      {#if !run.work_ref?.unit && !run.cancel_requested && (active(run.status) || pullRequests.canResume(run))}
         {#if run.on_hold}<span class="dim">Work paused</span>{/if}
         {#key run.id}<Hold {run}/>{/key}
       {/if}
@@ -156,7 +156,7 @@
       {#if changedDev(run, ws.project!) && !run.check_advice}
         <p class="warn">The dev target changed. Recheck on the current target.</p>
       {/if}
-      {#if run.verify}<code>$ {run.verify}</code>{:else}<span class="warn">No verification command was configured at launch.</span>{/if}
+      {#if run.verify}<code>$ {run.verify}</code>{:else}<span class="warn">No saved check was configured at launch.</span>{/if}
       <CheckReceipts checks={run.checks}/>
       {#if run.checks?.length}
         <p>Candidate tree · <code>{run.checks[0].tree}</code> · Environment {run.environment_revision}</p>

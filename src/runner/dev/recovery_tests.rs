@@ -1,6 +1,6 @@
 //! Run the packaged installer, paired protocol, Linux setup check and saved
 //! verification on the controlled guest from the host handoff fixture.
-use super::{Machine, Remote, Verification, boxes, catalog, enroll};
+use super::{Machine, Remote, Verification, Work, boxes, catalog, enroll};
 use crate::{
     App,
     runner::{Keep, git},
@@ -26,17 +26,30 @@ pub(crate) async fn exercise(
     assert!(machine.runner.is_empty() && machine.target(state)?.is_none());
     let check = machine.checking(&app.db).await.unwrap().unwrap();
     let target = boxes::exclusion::reserved(id).unwrap().1;
-    assert!(crate::runner::boxes::fingerprint(&target).await.is_ok());
+    assert!(crate::runner::boxes::probe(&target, "basic").await.is_ok());
     assert_eq!(machine.inspect(state).await["runner"], false);
     let _guest = machine
-        .prepare_tagged_probe(app, Some(&check), Some(project))
+        .prepare_tagged_probe(app, Some(&check), Some(project), Work::Request)
         .await?;
     let observed = machine.inspect(state).await;
     assert_eq!(observed["runner"], true, "{observed}");
+    let command = "shellcheck input";
+    let (remote, checkout, tree) = saved(app, machine.clone(), project, run, command).await?;
+    let lock = fs::File::open(root.join("home/sf-test/.config/subfloor-next/runner.lock"))?;
+    lock.try_lock()?;
+    let busy = machine.free_runner(state, true).await.expect_err("the runner slot was held");
+    assert!(busy.is::<super::MachineBusy>(), "{busy}");
+    let target = machine.preflight(state).await?;
+    let reply = machine.call(state, target.as_ref(), serde_json::json!({
+        "protocol": 1, "operation": "verify", "machine": id, "packs": ["linux"],
+    }), &[]).await?;
+    assert!(super::MachineBusy::check(&reply).unwrap_err().is::<super::MachineBusy>());
+    drop(lock);
     let linux = catalog().iter().find(|pack| pack.id == "linux").unwrap();
     let version = machine
         .test_setup(state, linux, "", &observed["runner_version"])
         .await?
+        .0
         .unwrap();
     assert!(version.starts_with("git version "));
     assert_eq!(
@@ -78,7 +91,7 @@ pub(crate) async fn exercise(
     let running = fs::File::open(root.join("home/sf-test/.config/subfloor-next/runner.lock"))?;
     running.try_lock()?;
     let blocked = machine
-        .prepare_tagged_probe(app, Some(&check), Some(project))
+        .prepare_tagged_probe(app, Some(&check), Some(project), Work::Request)
         .await
         .err()
         .expect("replaced a busy runner");
@@ -87,7 +100,7 @@ pub(crate) async fn exercise(
     drop(running);
     fs::write(&binary, b"private changes")?;
     let blocked = machine
-        .prepare_tagged_probe(app, Some(&check), Some(project))
+        .prepare_tagged_probe(app, Some(&check), Some(project), Work::Request)
         .await
         .err()
         .expect("replaced a changed runner");
@@ -103,8 +116,6 @@ pub(crate) async fn exercise(
         .args(["-B","-c","from pathlib import Path; import sys, testbox_repair; testbox_repair.prepare(Path(sys.argv[1]))"])
         .arg(root).status()?.success());
     fs::write(root.join("fake-state/auto"), "")?;
-    let command = "shellcheck input";
-    let (remote, checkout, tree) = saved(app, machine, project, run).await?;
     let result = remote
         .verify(
             &checkout,
@@ -132,6 +143,31 @@ pub(crate) async fn exercise(
         "installed\n"
     );
     assert_eq!(checkout.snapshot().await?, tree);
+
+    // A direct Build retains its candidate while the paired account has a
+    // running check. The same verification goes on after the slot is free.
+    {
+        use tokio::time::{Duration, timeout};
+        let direct = Remote { step: None, ..remote.clone() };
+        let lock = fs::File::open(root.join("home/sf-test/.config/subfloor-next/runner.lock"))?;
+        lock.try_lock()?;
+        let packs = ["linux".to_owned()];
+        let keep = Keep::loose(false);
+        let work = direct.verify(&checkout, &tree, "true", &packs, Verification::Direct, &keep);
+        tokio::pin!(work);
+        assert!(timeout(Duration::from_secs(3), &mut work).await.is_err());
+        let waiting = sqlx::query_scalar::<_, bool>("SELECT machine_wait_since IS NOT NULL FROM runs WHERE id=$1")
+            .bind(run).fetch_one(&app.db).await?;
+        assert!(waiting);
+        drop(lock);
+        app.changed();
+        let checked = timeout(Duration::from_secs(12), work).await??;
+        assert!(checked.passed);
+        assert_eq!(checkout.snapshot().await?, tree);
+        let waiting = sqlx::query_scalar::<_, bool>("SELECT machine_wait_since IS NOT NULL FROM runs WHERE id=$1")
+            .bind(run).fetch_one(&app.db).await?;
+        assert!(!waiting);
+    }
 
     // Invalidate a real check during its maintenance window. The machine
     // repair may finish, but no second project operation can be dispatched.
@@ -211,6 +247,7 @@ async fn saved(
     machine: Machine,
     project: Uuid,
     run: Uuid,
+    command: &str,
 ) -> Result<(Remote, git::Checkout, String)> {
     let id = machine.id;
     let (path, name): (String, String) = sqlx::query_as(
@@ -220,7 +257,6 @@ async fn saved(
     .bind(id)
     .fetch_one(&app.db)
     .await?;
-    let command = "shellcheck input";
     sqlx::query(
         "INSERT INTO project_environments(project_id,machine_id,verify,packs)
         VALUES($1,$2,$3,ARRAY['linux']) ON CONFLICT(project_id,machine_id) DO NOTHING",
@@ -261,27 +297,109 @@ async fn saved(
         project,
         run,
         acceptance: false,
+        step: Some(run),
         revit_year: String::new(),
     };
     Ok((remote, checkout, tree))
 }
 
-pub(crate) async fn verify_saved(app: &App, id: Uuid, project: Uuid, run: Uuid) -> Result<()> {
+pub(crate) async fn failed_repair(
+    app: &App,
+    id: Uuid,
+    project: Uuid,
+    run: Uuid,
+    root: &Path,
+) -> Result<()> {
+    use crate::runner::checks::Stop;
+
     let machine = sqlx::query_as::<_, Machine>("SELECT * FROM dev_machines WHERE id=$1")
         .bind(id)
         .fetch_one(&app.db)
         .await?;
-    let (remote, checkout, tree) = saved(app, machine, project, run).await?;
+    let command = "shellcheck input";
+    let (remote, checkout, tree) = saved(app, machine, project, run, command).await?;
+    let state = root.join("fake-state");
+    let executions = fs::read_to_string(state.join("executions"))?;
+    let installs = fs::read_to_string(state.join("installs"))?;
+    fs::remove_file(root.join("fakebin/shellcheck"))?;
+    fs::write(state.join("auto"), "")?;
+    // The newly installed tool runs, but it produces the same failure.
+    fs::write(state.join("fail"), "")?;
+    let error = remote
+        .verify(
+            &checkout,
+            &tree,
+            command,
+            &["linux".into()],
+            Verification::Reviewed,
+            &Keep::loose(false),
+        )
+        .await
+        .err()
+        .expect("the check should still fail after repair");
+    assert!(matches!(Stop::reason(&error), Some(Stop::Unavailable(127))));
+    assert!(Stop::output(&error).contains("shellcheck: not found"));
+    assert_eq!(
+        fs::read_to_string(state.join("installs"))?,
+        installs + "installed\n"
+    );
+    assert_eq!(
+        fs::read_to_string(state.join("executions"))?,
+        executions + "executed\n"
+    );
+    Ok(())
+}
+
+pub(crate) async fn verify_saved(
+    app: &App,
+    id: Uuid,
+    project: Uuid,
+    run: Uuid,
+    command: &str,
+) -> Result<()> {
+    let machine = sqlx::query_as::<_, Machine>("SELECT * FROM dev_machines WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    let (remote, checkout, tree) = saved(app, machine, project, run, command).await?;
     let result = remote
         .verify(
             &checkout,
             &tree,
-            "shellcheck input",
+            command,
             &["linux".into()],
             Verification::Reviewed,
             &Keep::loose(false),
         )
         .await?;
     assert!(result.passed && result.code == Some(0));
+    Ok(())
+}
+
+pub(crate) async fn verify_base(app: &App, id: Uuid, project: Uuid, run: Uuid) -> Result<()> {
+    use crate::runner::{Job, Outcome, before};
+
+    let machine = sqlx::query_as::<_, Machine>("SELECT * FROM dev_machines WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    let command = "shellcheck input";
+    let (remote, checkout, tree) = saved(app, machine, project, run, command).await?;
+    let job = Job {
+        remote: Some(remote),
+        packs: vec!["linux".into()],
+        ..Job::bare(
+            (Path::new(""), Path::new("")),
+            "sprint",
+            &Default::default(),
+            String::new(),
+        )
+    };
+    let candidate = Outcome {
+        base: checkout.base.clone(),
+        tree,
+        ..Outcome::default()
+    };
+    before(&job, &checkout, &candidate, command, 1, crate::full::WHOLE / 3).await?;
     Ok(())
 }

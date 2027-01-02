@@ -38,10 +38,28 @@ pub(crate) fn text(s: &str, limit: usize) -> Result<&str, ApiError> {
             ),
         ))
     } else if s.is_empty() || s.contains('\0') {
-        Err(bad("Value is empty or invalid."))
+        Err(bad("Fill in the text before saving."))
     } else {
         Ok(s)
     }
+}
+
+/// Match the browser's Unicode lowercasing even on a cluster initialized
+/// with the C locale. Older PostgreSQL installations may use ICU or libc.
+pub(crate) async fn search_collation(db: &sqlx::PgPool, searching: bool) -> sqlx::Result<String> {
+    if !searching {
+        return Ok("pg_catalog.\"default\"".into());
+    }
+    sqlx::query_scalar(
+        "SELECT CASE
+           WHEN to_regcollation('pg_catalog.pg_unicode_fast') IS NOT NULL THEN 'pg_catalog.pg_unicode_fast'
+           WHEN to_regcollation('pg_catalog.\"und-x-icu\"') IS NOT NULL THEN 'pg_catalog.\"und-x-icu\"'
+           WHEN to_regcollation('pg_catalog.\"C.utf8\"') IS NOT NULL THEN 'pg_catalog.\"C.utf8\"'
+           WHEN to_regcollation('pg_catalog.\"C.UTF-8\"') IS NOT NULL THEN 'pg_catalog.\"C.UTF-8\"'
+           ELSE 'pg_catalog.\"default\"' END",
+    )
+    .fetch_one(db)
+    .await
 }
 pub(crate) async fn access(app: &App, id: Uuid, login: &str, admin: bool) -> Api<()> {
     let role = sqlx::query_scalar::<_, String>(
@@ -119,6 +137,10 @@ pub struct Selection {
     conversation: Option<Uuid>,
     review: Option<Uuid>,
     output: Option<Uuid>,
+    request_id: Option<Uuid>,
+    /// Parts of the active view. Without this selector, keep the full API.
+    parts: Option<String>,
+    plan: Option<String>,
     /// What the events said (`changes`), to read only that: subjects, chats
     /// and projects, each separated by commas. Left out: everything.
     about: Option<String>,
@@ -131,21 +153,63 @@ pub struct Selection {
 struct Parts {
     settings: bool,
     decisions: bool,
+    entry_activity: bool,
+    list_receipts: bool,
     release: bool,
     work: bool,
+    turns: bool,
+    board: bool,
+    team: bool,
+    dispatch: bool,
+    counts: bool,
     /// Only these chats, and the rows of these projects.
     chats: Option<Vec<Uuid>>,
     projects: Option<Vec<Uuid>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StatePart {
+    Settings,
+    Decisions,
+    EntryActivity,
+    Release,
+    Work,
+    Turns,
+    Board,
+    Team,
+    Dispatch,
+}
+
 impl Parts {
     fn of(sel: &Selection) -> Api<Self> {
+        use StatePart::*;
+        let scope = sel
+            .parts
+            .as_ref()
+            .map(|parts| {
+                parts
+                    .split(',')
+                    .filter(|part| !part.is_empty())
+                    .map(|part| serde_json::from_value::<StatePart>(json!(part)))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| bad("Unknown state part."))
+            })
+            .transpose()?;
+        let has = |part| scope.as_ref().is_none_or(|parts| parts.contains(&part));
         let Some(about) = &sel.about else {
             return Ok(Self {
-                settings: true,
-                decisions: true,
-                release: true,
-                work: true,
+                settings: has(Settings),
+                decisions: has(Decisions),
+                entry_activity: has(EntryActivity),
+                list_receipts: has(Decisions),
+                release: has(Release),
+                work: has(Work),
+                turns: has(Turns),
+                board: has(Board),
+                team: has(Team) || has(Board) || has(Work),
+                dispatch: scope.is_some() && has(Dispatch),
+                counts: sel.parts.is_some(),
                 chats: None,
                 projects: None,
             });
@@ -165,11 +229,20 @@ impl Parts {
                 .map_err(|_| bad("Unknown chat or project."))
         };
         let any = |of: &[About]| about.iter().any(|a| of.contains(a));
+        let work = any(&[About::Work, About::Queue, About::Github, About::Research]);
         Ok(Self {
-            settings: any(&[About::Settings, About::Server, About::Machines]),
-            decisions: any(&[About::Decisions]),
-            release: any(&[About::Releases, About::Github]),
-            work: any(&[About::Work, About::Queue, About::Github, About::Research]),
+            settings: has(Settings) && any(&[About::Settings, About::Server, About::Machines]),
+            decisions: has(Decisions) && any(&[About::Decisions]),
+            entry_activity: has(EntryActivity)
+                && (any(&[About::Decisions]) || sel.parts.is_some() && work),
+            list_receipts: has(Decisions),
+            release: has(Release) && any(&[About::Releases, About::Github]),
+            work: has(Work) && work,
+            turns: has(Turns) && work,
+            board: has(Board) && work,
+            team: (has(Team) || has(Board) || has(Work)) && work,
+            dispatch: scope.is_some() && has(Dispatch) && work,
+            counts: sel.parts.is_some() && work,
             // Only with the open chat does a list of chats say enough.
             chats: ids(&sel.chats)?.filter(|_| sel.conversation.is_some()),
             projects: ids(&sel.projects)?,
@@ -249,7 +322,25 @@ pub async fn state(
                 .project
                 .filter(|id| rows.iter().any(|r| r.0 == *id))
                 .or_else(|| rows.first().map(|r| r.0));
-            (pid, None, None)
+            // A pending submission can name its chat before the POST
+            // response reaches the browser, including from another view.
+            let accepted = if let Some(request) = sel.request_id {
+                sqlx::query_scalar(
+                    "SELECT r.conversation_id FROM run_requests q
+                     JOIN runs r ON r.id=q.run_id JOIN conversations c ON c.id=r.conversation_id
+                     JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+                     WHERE q.project_id=$1 AND q.login=$2 AND q.request_id=$3
+                       AND c.project_id=$1 AND c.owner_login=$2",
+                )
+                .bind(pid)
+                .bind(&login)
+                .bind(request)
+                .fetch_optional(db)
+                .await?
+            } else {
+                None
+            };
+            (pid, accepted, None)
         };
     let shared = rows
         .iter()
@@ -262,18 +353,61 @@ pub async fn state(
         })
         .collect();
     let mut state = serde_json::Map::new();
-    let mut cid = selected;
-    if parts.work {
-        cid = add_work(&app, &login, pid, selected, target, shared, parts.chats, &mut state).await?;
+    let mut cid = add_work(
+        &app, &login, pid, selected, target, shared, &parts, &mut state,
+    )
+    .await?;
+    if parts.dispatch
+        && parts.chats.as_ref().is_none_or(|ids| cid.is_some_and(|id| ids.contains(&id)))
+    {
+        let last = sqlx::query_as::<_, (Uuid, Value)>(
+            "SELECT c.id,jsonb_build_object('title',c.title,'context_stats',r.context_stats,
+                 'cached_input_tokens',u.cached_input_tokens,'has_units',CASE
+                     WHEN jsonb_typeof(r.delivery->'units')='array' THEN jsonb_array_length(r.delivery->'units')>0
+                     ELSE false END)
+             FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+             JOIN LATERAL (SELECT id,context_stats,delivery FROM runs
+                 WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true
+             LEFT JOIN model_usage u ON u.run_id=r.id AND u.step='lead'
+             WHERE c.project_id=$1 AND c.owner_login=$2 AND c.role<>'OPS'
+                 AND (c.id=$3 OR $3 IS NULL AND agent_history_chat(c))
+             ORDER BY c.updated_at DESC,c.id DESC LIMIT 1",
+        )
+        .bind(pid)
+        .bind(&login)
+        .bind(cid)
+        .fetch_optional(db)
+        .await?;
+        if let Some((id, summary)) = last {
+            cid = Some(id);
+            add(&mut state, json!({"chat_dispatch": summary}));
+        } else {
+            add(&mut state, json!({"chat_dispatch": null}));
+        }
     }
     if parts.decisions {
-        // Entries by the read rule: the reader's own, and teammates' decisions.
-        add(
-            &mut state,
+        let entries = if sel.parts.is_some() {
+            crate::decisions::store::summaries(&app, &login, pid, &Default::default()).await?
+        } else {
             json!({
                 "personal_preferences": crate::decisions::store::preferences(db, &login, pid).await?,
                 "decisions": crate::decisions::store::decisions(&app, &login, pid).await?,
-                "entry_receipts": crate::decisions::store::receipts(db, &login, pid).await?,
+            })
+        };
+        add(&mut state, entries);
+    }
+    if parts.entry_activity {
+        let entries = if sel.parts.is_none() || parts.list_receipts {
+            crate::decisions::store::receipts(db, &login, pid).await?
+        } else if let Some(chat) = cid {
+            crate::decisions::store::receipts_in_chat(db, &login, pid, Some(chat)).await?
+        } else {
+            Vec::new()
+        };
+        add(
+            &mut state,
+            json!({
+                "entry_receipts": entries,
                 "decision_clean_up": crate::decisions::store::fullest(db, &login, pid).await?,
             }),
         );
@@ -288,6 +422,10 @@ pub async fn state(
     if parts.settings {
         add(&mut state, settings(&app, &login, pid).await?);
     }
+    if let Some(plan) = &sel.plan {
+        let marks = crate::planning::marks(db, pid, &login, plan).await?;
+        add(&mut state, json!({"plan_marks": marks}));
+    }
     let (now, questions, mark, retained) = sqlx::query_as::<_, (i64, i64, String, Vec<Uuid>)>(
         "SELECT run_ms(clock_timestamp()),(SELECT count(*) FROM waiting_you WHERE login=$1),
              -- Changes with any of their questions, so a client reads those only then.
@@ -298,7 +436,7 @@ pub async fn state(
                    WHERE f.conversation_id=$2 AND f.owner_login=$1 AND f.deleted_at IS NULL)",
     )
     .bind(&login)
-    .bind(cid)
+    .bind(if sel.parts.is_none() || parts.turns || target.is_some() { cid } else { None })
     .fetch_one(db)
     .await?;
     add(
@@ -310,7 +448,31 @@ pub async fn state(
     );
     // Without them nobody asked for a chat.
     if parts.work || cid.is_some() {
-        add(&mut state, json!({"conversation_id": cid, "retained_files": retained}));
+        add(&mut state, json!({"conversation_id": cid}));
+        if sel.parts.is_none() || parts.turns || target.is_some() {
+            add(&mut state, json!({"retained_files": retained}));
+        }
+    }
+    if parts.counts {
+        let live_board: i64 = sqlx::query_scalar(
+            "WITH live AS (
+                SELECT coalesce(work_of(job_parent),id) AS id FROM runs
+                WHERE (status IN ('queued','running') OR job_wake='pending' OR input_open)
+                  AND (status IN ('queued','running') OR job_wake='pending')
+                UNION
+                SELECT source_run FROM background_jobs
+                WHERE project_id=$1 AND owner_login=$2 AND state IN ('queued','running')
+             )
+             SELECT count(*) FROM live JOIN runs r USING(id) JOIN conversations c ON c.id=r.conversation_id
+             JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+             WHERE c.project_id=$1 AND c.owner_login=$2 AND r.sprint_run IS NULL
+               AND r.kind IN ('sprint','build') AND r.job_parent IS NULL",
+        )
+        .bind(pid)
+        .bind(&login)
+        .fetch_one(db)
+        .await?;
+        add(&mut state, json!({"live_board": live_board}));
     }
     Ok(Json(Value::Object(state)))
 }
@@ -332,23 +494,43 @@ async fn add_work(
     selected: Option<Uuid>,
     target: Option<Uuid>,
     shared: bool,
-    chats: Option<Vec<Uuid>>,
+    parts: &Parts,
     state: &mut serde_json::Map<String, Value>,
 ) -> Api<Option<Uuid>> {
     let db = &app.db;
-    let only = chats.as_deref();
-    let team_work = match pid {
-        Some(id) if shared => crate::teammates::work(app, id, login).await?,
-        _ => Vec::new(),
-    };
-    add(state, json!({"team_work": team_work}));
+    let only = parts.chats.as_deref();
+    if parts.team {
+        let team_work = match pid {
+            Some(id) if shared => crate::teammates::work(app, id, login).await?,
+            _ => Vec::new(),
+        };
+        add(state, json!({"team_work": team_work}));
+    }
     // Someone else's work.
     if only.is_some_and(|ids| ids.is_empty()) {
         return Ok(selected);
     }
-    let (cid, threads, agent_work) = chat_index(app, login, pid, selected, only, None).await?;
-    if only.is_none_or(|ids| cid.is_some_and(|cid| ids.contains(&cid))) {
-        let runs = turns(db, cid, pid, login, None, None, None, None).await?;
+    let mut cid = selected;
+    if parts.work {
+        let (open, threads, agent_work) = chat_index(app, login, pid, selected, only, None).await?;
+        cid = open;
+        add(
+            state,
+            json!({
+                "conversations": threads,
+                "agent_history": crate::team::histories(db, pid, login).await?,
+                "agent_work": agent_work,
+            }),
+        );
+    }
+    if (parts.turns || target.is_some())
+        && only.is_none_or(|ids| cid.is_some_and(|cid| ids.contains(&cid)))
+    {
+        let runs = if parts.turns {
+            turns(db, cid, pid, login, None, None, None, None).await?
+        } else {
+            Vec::new()
+        };
         // Keep an isolated historical turn out of the contiguous paging window.
         let linked_run = if let Some(id) = target
             && !runs.iter().any(|r| r["id"] == id.to_string())
@@ -364,16 +546,15 @@ async fn add_work(
         };
         add(state, json!({"runs": runs, "linked_run": linked_run}));
     }
-    add(
-        state,
-        json!({
-            "conversations": threads,
-            "agent_history": crate::team::histories(db, pid, login).await?,
-            "agent_work": agent_work,
-            "sprints": turns(db, cid, pid, login, Some("sprint"), None, None, only).await?,
-            "mini_sprints": turns(db, cid, pid, login, Some("build"), None, None, only).await?,
-        }),
-    );
+    if parts.board {
+        add(
+            state,
+            json!({
+                "sprints": turns(db, cid, pid, login, Some("sprint"), None, None, only).await?,
+                "mini_sprints": turns(db, cid, pid, login, Some("build"), None, None, only).await?,
+            }),
+        );
+    }
     Ok(cid)
 }
 
@@ -625,7 +806,7 @@ impl Project {
         }
         .into();
         if self.verify.contains('\0') || self.verify.len() > 8192 {
-            return Err(bad("Verification command is too long or invalid."));
+            return Err(bad("Saved check is too long or invalid."));
         }
         self.verify = self.verify.trim().into();
         Ok(())
@@ -1013,8 +1194,21 @@ pub async fn submit(
     {
         return Err(denied());
     }
-    // Read any model list now: it can start a CLI.
-    crate::models::defaults::warm(&app, &login).await;
+    crate::models::prepare_default(
+        &app,
+        id,
+        &login,
+        t.conversation_id,
+        t.role.as_deref(),
+        t.selection.as_ref(),
+    )
+    .await?;
+    for (role, selection) in [("REV", &t.reviewer), ("PLN", &t.planner)] {
+        if let Some(selection) = selection {
+            crate::models::prepare_default(&app, id, &login, None, Some(role), Some(selection))
+                .await?;
+        }
+    }
     let mut tx = app.db.begin().await?;
     let sent = with_criteria(&t.prompt, &t.criteria);
     let before = t.continues;
@@ -1050,7 +1244,7 @@ pub async fn submit(
             }),
         &sent,
     );
-    // Queue membership affects the visible position of other operators' turns.
+    // A new turn can change the positions of this operator's queued work.
     app.changed_in(What::project(id).on(About::Queue));
     Ok(receipt)
 }
@@ -1321,7 +1515,7 @@ pub(crate) async fn enqueue(
         .await?
     {
         return Err(conflict(
-            "New Builds and Sprints are paused for maintenance or a setup test on this dev machine. Use Ask or contact your project admin.",
+            "New Builds and Sprints are paused for maintenance or a setup test on this dev box. Use Ask or contact your project admin.",
         ));
     }
     if t.expected_environment_revision
@@ -1493,7 +1687,7 @@ pub(crate) async fn enqueue(
             return Err(bad("Choose Build or Sprint for independent review."));
         }
         if verify.trim().is_empty() {
-            return Err(bad("Save a dev check before launching independent review."));
+            return Err(bad("Set up a saved check before launching independent review."));
         }
         let options = crate::delivery::Options {
             reviewer,
@@ -1639,7 +1833,7 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
         FROM conversations c
         WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2
           AND (status IN ('queued','running') OR (status='blocked'
-               AND (resume_at IS NOT NULL OR runs.delivery->>'stage'='escalated')))
+               AND (resume_at IS NOT NULL OR runs.conducted)))
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
                OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
         RETURNING runs.conversation_id")
@@ -1647,6 +1841,15 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     let Some(conversation) = changed else {
         return Err(conflict("No active run to cancel."));
     };
+    let mut tx = app.db.begin().await?;
+    for kind in [
+        &crate::standstill::HOST_FAILURE,
+        &crate::standstill::MERGING,
+        &crate::standstill::CHAT,
+    ] {
+        crate::standstill::close(&mut tx, id, kind).await?;
+    }
+    tx.commit().await?;
     crate::scheduler::interrupt(id);
     crate::conductor::parallel::stop_units(app, id).await?;
     // Research the conversation started keeps running after a turn ends,
@@ -1655,6 +1858,30 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     // Other work on its feature, in any chat, may have waited for it.
     app.changed_in(What::around(id).on(About::Queue));
     Ok(())
+}
+
+/// The operator's machine command receipts for one project turn.
+pub async fn machine_commands(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let records = sqlx::query_scalar::<_, Value>(
+        "SELECT coalesce((SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM (
+             SELECT k.id,k.machine,k.command,k.state,k.exit_code,k.started_at,k.finished_at
+             FROM machine_commands k WHERE k.run_id=r.id AND k.login=c.owner_login
+             ORDER BY k.id DESC LIMIT 200
+         ) k),'[]'::jsonb)
+         FROM runs r JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND c.owner_login=$2",
+    )
+    .bind(id)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(crate::missing)?;
+    Ok(Json(json!({"commands": records})))
 }
 
 #[derive(Deserialize)]
@@ -1998,6 +2225,27 @@ mod state_tests {
         for key in ["user", "project_id", "conversation_id", "projects"] {
             assert_eq!(head[key], whole[key]);
         }
+        let settings = read(json!({"parts": "settings"})).await.unwrap();
+        assert_eq!(settings["preferences"], whole["preferences"]);
+        assert!(settings["live_board"].is_number());
+        for key in [
+            "runs",
+            "conversations",
+            "decisions",
+            "release",
+            "sprints",
+            "retained_files",
+        ] {
+            assert!(settings.get(key).is_none(), "{key}");
+        }
+        let dispatch = read(json!({"parts": "dispatch"})).await.unwrap();
+        assert!(dispatch["chat_dispatch"]["title"].is_string());
+        assert!(dispatch.get("runs").is_none());
+        let chat_state = read(json!({"parts": "settings,work,turns,board,entry_activity,release"}))
+            .await
+            .unwrap();
+        assert_eq!(chat_state["runs"], whole["runs"]);
+        assert!(chat_state.get("decisions").is_none());
         // One chat's rows are the ones in the whole list, and the open chat's
         // turns come only when it is that one.
         let of = |list: &Value, key: &str, chat: Uuid| -> Vec<Value> {

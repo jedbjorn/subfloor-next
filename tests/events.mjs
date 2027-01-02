@@ -20,12 +20,13 @@ async function api(url, path, body, status = 200) {
 const browser = await launch()
 const clients = []
 const issues = []
-async function open(name, href, phone = false) {
+async function open(name, href, phone = false, hidden = false) {
   // Listed before the first wait: they open together, and later checks go by this order.
-  const client = { name, sockets: 0, frames: [], reads: [] }
+  const client = { name, sockets: 0, frames: [], reads: [], plan: [] }
   clients.push(client)
   const page = await browser.newPage({ viewport: phone ? {width:390,height:844} : {width:1366,height:850} })
   page.setDefaultTimeout(7500)
+  if (hidden) await page.addInitScript(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }))
   client.pushes = await pushes(page)
   page.on('pageerror', e => issues.push(e.message))
   page.on('websocket', socket => {
@@ -35,12 +36,19 @@ async function open(name, href, phone = false) {
   page.on('response', res => {
     const path = new URL(res.url()).pathname
     if (path === '/api/state') client.reads.push({ at: Date.now(), about: new URL(res.url()).searchParams.get('about') })
+    if (path.endsWith('/plan')) client.plan.push(new URL(res.url()).searchParams.get('parts'))
   })
+  const socket = hidden ? page.waitForEvent('websocket') : undefined
   await page.goto(href)
-  await page.getByRole('navigation').waitFor()
+  if (socket) await socket
+  else await page.getByRole('navigation').waitFor()
   return page
 }
 
+const visibility = (page, hidden) => page.evaluate(hidden => {
+  Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+  document.dispatchEvent(new Event('visibilitychange'))
+}, hidden)
 const live = frame => 'live' in JSON.parse(frame)
 const changes = client => client.frames.filter(frame => !live(frame)).map(frame => JSON.parse(frame))
 
@@ -75,6 +83,42 @@ try {
     const invitation = (await api(address, 'state')).invitations[0]
     await api(address, 'invitations/' + invitation.id, { action: 'join' })
   }
+  const quiet = await open('quiet', local + '/?project=' + project + '&tab=settings')
+  const cold = clients.pop()
+  await cold.pushes.settled()
+  assert.equal(cold.sockets, 1)
+  assert.equal(cold.reads.length, 1)
+  await quiet.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await cold.pushes.settled()
+  assert.equal(cold.sockets, 1)
+  assert.equal(cold.reads.length, 1)
+  await visibility(quiet, true)
+  await api(local, 'preferences', {theme:'System'})
+  await api(local, 'preferences', {theme:'Light'})
+  await cold.pushes.settled()
+  assert.equal(cold.reads.length, 1)
+  await visibility(quiet, false)
+  await quiet.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
+  await cold.pushes.settled()
+  assert.equal(cold.reads.length, 2)
+  assert.equal(cold.sockets, 1)
+  await cold.pushes.disconnect()
+  await api(local, 'preferences', {theme:'Dark'})
+  await quiet.waitForFunction(() => document.documentElement.dataset.theme === 'Dark')
+  await cold.pushes.settled()
+  assert.equal(cold.reads.length, 3)
+  assert.equal(cold.sockets, 2)
+  await quiet.close()
+  const background = await open('initially hidden', local + '/?project=' + project + '&tab=settings', false, true)
+  const backgroundClient = clients.pop()
+  await backgroundClient.pushes.settled()
+  assert.equal(backgroundClient.sockets, 1)
+  assert.equal(backgroundClient.reads.length, 0)
+  await visibility(background, false)
+  await background.getByRole('navigation').waitFor()
+  await backgroundClient.pushes.settled()
+  assert.equal(backgroundClient.reads.length, 1)
+  await background.close()
   const run = await api(local, base + '/runs', { kind: 'build', prompt: 'Long running private calculation' })
   const endpoint = 'runs/' + run.id
   await api(local, endpoint + '/activity', undefined, 404)
@@ -122,7 +166,7 @@ try {
   await activity.filter({hasText:/Private sample 9\b/}).waitFor()
   await phone.getByLabel('Accepted by Codex', { exact: true }).nth(1).waitFor()
   for (const c of clients.slice(2)) assert.deepEqual(c.frames, [])
-  for (const c of clients) { await c.pushes.settled(); c.reads = []; c.frames = [] }
+  for (const c of clients) { await c.pushes.settled(); c.reads = []; c.frames = []; c.plan = [] }
   await api(local, base + '/docs', {title:'Published calculation',kind:'doc',body:'Shared notes'})
   await shared.getByText(/^Doc #\d+ · Published calculation$/).first().waitFor()
   assert.doesNotMatch(await shared.locator('body').innerText(), /Private sample|Include tax/)
@@ -130,19 +174,31 @@ try {
   // A Doc is read as the project's row and its records, without a chat or a card.
   assert.deepEqual(changes(clients[2]), [{project, about:'records'}])
   assert.deepEqual(clients[2].reads.map(r => r.about), ['records'])
+  assert.deepEqual(clients[2].plan, ['docs'])
+  assert.deepEqual(cold.plan, [])
   assert.deepEqual(clients[3].frames, [])
   console.log('✓ Private activity on both devices, drafts, steering and shared Docs')
 
+  const legacy = new WebSocket(unrelated.replace(/^http/, 'ws') + '/api/events')
+  const legacyFrames = []
+  legacy.addEventListener('message', ({data}) => legacyFrames.push(data))
+  await new Promise((resolve, reject) => {
+    legacy.addEventListener('open', resolve, {once:true})
+    legacy.addEventListener('error', reject, {once:true})
+  })
   const first = await api(local, base + '/runs', {kind:'build',prompt:'In front of teammate'})
   const second = await api(teammate, base + '/runs', {kind:'build',prompt:'Long running teammate task'})
   await shared.getByRole('button',{name:'Sprints',exact:true}).click()
   const card = shared.locator('.board article').filter({hasText:'Long running teammate task'})
-  // Solo: both wait for the running Ask. Ahead counts the earlier waiting Build only.
-  await card.getByText(/1 ahead/).waitFor()
+  // Both wait for the running turn. The earlier build belongs to someone else.
+  await card.getByText(/^Queued · /).waitFor()
   await card.getByText("Waiting for DEV's current turn").waitFor()
-  // Another person hears that the queue moved. Not where, and a teammate not whose chat it was.
-  for (const frame of changes(clients[3])) assert.deepEqual(frame, {about:'queue', chats:[]})
-  assert(clients[3].frames.length > 0)
+  const queued = (await api(teammate, 'state?review=' + second.id)).runs.find(r => r.id === second.id)
+  assert.equal(queued.timing.ahead, 0)
+  await clients[3].pushes.settled()
+  assert.deepEqual(clients[3].frames, [])
+  assert.deepEqual(legacyFrames, [])
+  legacy.close()
   for (const c of clients) for (const frame of c.frames) {
     const theirs = c === clients[2] ? run.conversation_id : second.conversation_id
     assert(!frame.includes(theirs) && !(c === clients[2] && frame.includes(first.conversation_id)), c.name + ' · ' + frame)
@@ -167,7 +223,7 @@ try {
   assert.doesNotMatch(await shared.locator('body').innerText(), /I’m checking|Long running teammate task|Published calculation/)
   await api(local, another + '/members', {login:member,role:'remove'})
   await shared.getByRole('heading', {name:'Project access needed'}).waitFor({timeout:4000})
-  console.log('✓ Queue across logins, completion, revoked active chat and last membership removal')
+  console.log('✓ Scoped queue and counts, completion, revoked active chat and last membership removal')
 
   await phone.getByRole('button',{name:'Back to chats'}).click()
   const ask = await api(local, base + '/runs', {kind:'ask',prompt:'Long running unselected chat'})
@@ -188,6 +244,24 @@ try {
   await phone.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await phone.locator('.threads .item').filter({hasText:'Long running private calculation'}).click()
   assert.equal(await draft.inputValue(), 'Keep this draft')
+  const environments = base + '/environments'
+  const active = (await api(local, environments)).environments.find(item => item.active)
+  clients[0].frames = []
+  const machines = desktop.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/state' && url.searchParams.get('about')?.split(',').includes('machines')
+  })
+  await api(local, environments, {
+    action: 'configure', id: active.id, revision: active.settings_revision, verify: 'echo example', packs: active.packs, activate: true,
+  })
+  await machines
+  assert(clients[0].frames.some(frame => {
+    if (!String(frame).startsWith('{')) return false
+    const change = JSON.parse(frame)
+    return change.project === project && change.about === 'machines'
+  }))
+  console.log('✓ An environment edit sends the event the box queue and jobs hear')
+
   assert.deepEqual(issues, [])
   console.log('✓ Inbox preview of another active chat and preserved draft after reconnect')
 } finally {

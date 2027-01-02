@@ -124,6 +124,19 @@ def check(h, project, fresh):
         answer(turn, batch, allow)
         row = wait(turn, "verified", timeout=60)
         assert row["answer"].endswith(" Edited after approval." if allow else " Edit refused."), row["answer"]
+    # A second command while one waits for approval says so instead of claiming
+    # nobody answered, and is refused before the person answers the first.
+    turn = launch("Correct addition PERM_TWO", CLAUDE)
+    worktree = Path(h.state) / 'worktrees' / turn['conversation_id']
+    batch = question(turn, f"Claude Code wants to run: edit {worktree / 'held.txt'}")
+    answered = worktree / "second-answered.txt"
+    until(answered.exists, lambda: f"second command was not answered while the first waited: {answered}")
+    assert answered.read_text() == ("Another command is still waiting for the person's answer in this chat. "
+                                    "Ask again after that answer arrives."), answered.read_text()
+    assert len([q for q in api("held") if q["run_id"] == turn["id"]]) == 1
+    answer(turn, batch, True)
+    row = wait(turn, "verified", timeout=60)
+    assert row["answer"].endswith(" First edit ran after second was refused."), row["answer"]
     print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in", flush=True)
 
     # ---- Always allow: asked once, then never again for this person's agents
@@ -168,6 +181,51 @@ def check(h, project, fresh):
         api(f"runs/{turn['id']}/command", {"allow": True}, status=409)
     print("✓ Away overnight: the agent finished without the command, the turn waits in Check in with no "
           "expiry, Allow resumed the same session to run it, Deny closed it", flush=True)
+
+    # The exact request comes back through the provider after a late Allow.
+    for reviewed in (False, True):
+        options = {"reviewer": CLAUDE} if reviewed else {}
+        turn = launch("Correct addition EXAMPLE_COMMAND", CODEX, **options)
+        command = "Codex wants to run: printf example >> example-command.txt (Writes outside the sandbox)"
+        question(turn, command)
+        blocked = wait(turn, "blocked", timeout=90)
+        saved = Path(blocked["worktree"], "example-command.txt")
+        assert not saved.exists()
+        assert next(row for row in api("check-in")["questions"] if row["id"] == turn["id"])["command"]
+        fail_once = Path(h.env["CODEX_HOME"]) / "example-fail-before-command"
+        if reviewed:
+            fail_once.touch()
+        follow = api(f"runs/{turn['id']}/command", {"allow": True})
+        assert (follow["id"] == turn["id"]) == reviewed
+        if reviewed:
+            wait(follow, "blocked", timeout=60)
+            assert not saved.exists()
+            assert h.sql(f"SELECT late_run=run_id FROM run_questions WHERE run_id='{turn['id']}'") == "t"
+            fail_once.unlink()
+            h.cli("resume", turn["id"])
+        done = wait(follow, "verified", timeout=60)
+        assert saved.read_text() == "example" and not api("held")
+        api(f"runs/{turn['id']}/command", {"allow": True}, status=409)
+        if reviewed:
+            assert done["delivery"]["rounds"][0]["verdict"] == "approved"
+    print("✓ Late Allow runs the exact command once in chat and in the original reviewed work", flush=True)
+
+    # REV can ask about one test in its own writable copy.
+    turn = launch("Correct addition EXAMPLE_REV_COMMAND", CLAUDE, reviewer=CODEX)
+    batch = question(turn, "Codex wants to run: python3 -m py_compile calculator.py (Writes outside the sandbox)")
+    assert batch["stage"] == "review"
+    answer(turn, batch, True)
+    done = wait(turn, "verified", timeout=60)
+    assert not list(Path(done["worktree"]).glob("__pycache__"))
+    assert done["delivery"]["rounds"][0]["verdict"] == "approved"
+
+    turn = launch("Correct addition EXAMPLE_REV_COMMAND", CLAUDE, reviewer=CODEX)
+    question(turn, "Codex wants to run: python3 -m py_compile calculator.py (Writes outside the sandbox)")
+    done = wait(turn, "verified", timeout=90)
+    assert done["delivery"]["rounds"][0]["verdict"] == "approved"
+    assert h.sql(f"SELECT status FROM run_questions WHERE run_id='{turn['id']}'") == "skipped"
+    assert not any(row["id"] == turn["id"] for row in api("check-in")["questions"])
+    print("✓ REV finishes the review when its command permission expires", flush=True)
 
     # ---- Approve for me on Codex: workspace-write, approvals on request
     # through the auto reviewer; a request that reaches the host is asked.

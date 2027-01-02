@@ -1,19 +1,12 @@
 //! DevOps on the machines in the pool: wait for a busy one, share one with a
 //! project that asked, and clean a test box a run left something on.
 use super::*;
-use crate::environments::boxes::manage::{self, Command};
+use crate::environments::boxes::manage;
 use std::time::Duration;
 
-/// How much of a command's output a receipt keeps, from each stream's end.
-const OUTPUT: usize = 6 * 1024;
-
-fn tail(text: &str) -> &str {
-    &text[text.ceil_char_boundary(text.len().saturating_sub(OUTPUT))..]
-}
-
 impl Session<'_> {
-    /// Why sharing this machine with the project that asked needs the owner:
-    /// another admin's project needs the owner's word.
+    /// Why sharing this machine with the project that asked needs the server owner:
+    /// another admin's project needs the server owner's word.
     pub(super) async fn not_mine(&self, choice: &Choice) -> Api<Option<&'static str>> {
         let (Some(q), Ok(_)) = (&self.request, choice.registration()) else {
             return Ok(Some(
@@ -28,7 +21,7 @@ impl Session<'_> {
         .fetch_one(&self.app.db)
         .await?;
         Ok((!fine).then_some(
-            "Not done: another member asked. Ask the owner whether that project may use it.",
+            "Not done: another member asked. Ask the server owner whether that project may use it.",
         ))
     }
 
@@ -46,7 +39,7 @@ impl Session<'_> {
             // recovery on an unpaused, withheld guest waits for actual use
             // instead of the entire sprint. Ordinary drains stay unchanged.
             let (machine, paused, look, busy) = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
-                "SELECT coalesce(b.machine_id,$1),coalesce(b.paused,s.paused),coalesce(b.state='needs_look',false),
+                "SELECT coalesce(b.machine_id,$1),coalesce(b.paused,s.paused),coalesce(b.reset='snapshots' AND b.state='needs_look',false),
                     EXISTS(SELECT FROM test_boxes t WHERE t.machine_id=b.machine_id AND t.operation IS NOT NULL)
                     OR CASE WHEN $2 AND b.state='needs_look' AND NOT b.paused THEN
                         EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
@@ -68,7 +61,7 @@ impl Session<'_> {
                 let state = if paused {
                     "is paused, and nothing uses it"
                 } else if look {
-                    "needs a look before its next use. No check or lease is active"
+                    "needs a look before its next use. No check or checkout is active"
                 } else if waited {
                     "is free now"
                 } else {
@@ -90,56 +83,11 @@ impl Session<'_> {
         }
     }
 
-    pub(super) async fn box_command(
-        &mut self,
-        choice: &Choice,
-        command: &str,
-        handles: &Handles,
-    ) -> Api<()> {
-        let (id, revision) = self.test_box_of(choice, handles)?;
-        let command = command.trim();
-        if command.is_empty() || command.len() > 8192 || command.contains('\0') {
-            return Err(bad("Use a command of up to 8 KiB."));
-        }
-        let name = choice.registration()?.name.clone();
-        drop(self.begin(Some(choice)).await?);
-        self.progress(&format!("Running a command on {}", json!(name)))
-            .await;
-        let ran = self
-            .guarded(choice, async {
-                Ok(manage::command(self.app, id, revision, self.run, &name, command).await)
-            })
-            .await?;
-        // Whatever came of it, the role reads it and goes on.
-        let said = match ran {
-            Ok(Command {
-                how,
-                stdout,
-                stderr,
-            }) => {
-                let mut said = how;
-                for text in [&stdout, &stderr] {
-                    let text = tail(text.trim());
-                    if !text.is_empty() {
-                        said += &format!("\n{text}");
-                    }
-                }
-                said
-            }
-            Err(e) if e.1 == manage::REFUSED => return Err(e),
-            Err(e) => e.1.to_string(),
-        };
-        let shown: String = command.chars().take(400).collect();
-        let receipt = crate::vault::detect::scrub_owned(
-            crate::vault::detect::At::new("devops", crate::vault::detect::Direction::Host),
-            format!("On {}: {shown}\n{said}", json!(name)),
-        );
-        self.note(&receipt).await
-    }
+
 }
 
 impl Session<'_> {
-    /// Propose a listed device's connection. The owner's tap is what makes
+    /// Propose a listed device's connection. The server owner's tap is what makes
     /// it trusted (src/environments/trust.rs).
     pub(super) async fn trust_device(
         &mut self,

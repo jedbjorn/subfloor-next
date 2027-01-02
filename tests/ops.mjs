@@ -106,7 +106,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await welcome.locator('.intro .btn.primary').click()
   await page.getByRole('main', { name: 'DevOps' }).waitFor()
   await ops.waitFor()
-  await page.getByText('Ask DevOps to set up this server, add projects or add dev machines.', { exact: true }).waitFor()
+  await page.getByText('Ask DevOps to set up this server, add projects or add dev boxes.', { exact: true }).waitFor()
   await size(320, 'devops-empty-phone-320')
   await size(1366)
   // An empty server: one chat being drafted, this server alone, and where to start.
@@ -114,14 +114,14 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert.equal(await selectedChat(), '')
   assert(await button('New chat', history).isDisabled())
   await panel.getByText('Nothing waiting.', { exact: true }).waitFor()
-  await machines.getByText('No dev machines yet.').waitFor()
+  await machines.getByText('No dev boxes yet.').waitFor()
   assert.match(await machines.locator('[data-machine=Local]').innerText(), /Local\s*server\s*This server/i)
   await panel.getByRole('region', { name: 'Projects' }).getByText('No projects yet.').waitFor()
   assert.equal(await panel.locator('a').count(), 0)
   await size(1366, 'devops-empty-dark')
   // An example or a name goes into the message and stays unsent.
   await button('Add one with DevOps', panel).click()
-  assert.equal(await ops.inputValue(), 'Help me connect a dev machine.')
+  assert.equal(await ops.inputValue(), 'Help me connect a dev box.')
   assert(await ops.evaluate(el => el === document.activeElement))
   await ops.fill('')
   // The host discovers a tagged guest without an owner assigning it to a project.
@@ -137,7 +137,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await button('Audit the server', panel).click()
   await machines.locator('[data-machine=guest] button').click()
   assert.equal(await ops.inputValue(),
-    'Which dev machines are available and what do I need to do next?\nAudit the server. guest')
+    'Which dev boxes are available and what do I need to do next?\nAudit the server. guest')
   assert.equal(opsCalls.length, 0)
   await ops.fill('')
   await theme('Light')
@@ -240,7 +240,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert(builder.box.live && !builder.projects.length)
   assert.equal(await machines.locator('[data-machine=Builder] [data-status]').getAttribute('data-status'), 'connected')
   assert.equal(await machines.locator('[data-machine=guest]').count(), 0)
-  assert.equal(await machines.getByText('No dev machines yet.').count(), 0)
+  assert.equal(await machines.getByText('No dev boxes yet.').count(), 0)
   // The chat it happened in is the one row, raised, with its finished mark.
   assert.equal(await history.locator('.conversation').count(), 1)
   await history.locator('[aria-current=true] [data-status=done]').waitFor({ timeout: 15000 })
@@ -392,7 +392,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await send()
   await projectLog.getByText(/Builder is active/).waitFor({ timeout: 15000 })
   assert.equal((await api('state')).projects[0].dev, 'Builder')
-  assert((await projectLog.innerText()).includes('Prepared Builder for project dev checks.'))
+  assert((await projectLog.innerText()).includes('Prepared Builder for project saved checks.'))
   assert((await api('machines')).machines.find(m => m.id === pooled.id).box.live)
   assert.equal(goals.length, 2)
   await theme('Dark')

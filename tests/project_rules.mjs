@@ -3,6 +3,7 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { settled, until } from './page.mjs'
+import { pushes } from './pushes.mjs'
 
 export async function projectRules(page, browser, url, data, shot) {
   const at = '/?project=' + data.project
@@ -30,7 +31,18 @@ export async function projectRules(page, browser, url, data, shot) {
     await page.setViewportSize({ width: 1366, height: 850 })
   }
 
+  const changes = await pushes(page)
+  let reads = 0
+  page.on('request', req => {
+    if (req.method() === 'GET' && req.url().endsWith('/rules')) reads++
+  })
   await decisions(page)
+  await changes.hold()
+  const before = reads
+  changes.send({ about: 'machines', project: data.project })
+  await changes.settled()
+  assert.equal(reads, before)
+  changes.release()
   assert.equal(await rows().count(), 2)
   assert.equal(await rows().first().locator('.body').innerText(), data.mail, 'plain text, as written')
   assert(await rows().first().locator('time').getAttribute('title'))

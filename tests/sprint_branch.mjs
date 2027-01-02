@@ -226,7 +226,7 @@ async function board() {
     await page.getByRole('link', { name: 'Download patch' }).waitFor()
     await page.locator('.review').getByText(/saved change/).waitFor()
     await page.locator('.review').getByText('Original check receipt').waitFor()
-    await page.locator('.review').getByText(/A dev check is saved now/).waitFor()
+    await page.locator('.review').getByText(/A saved check is configured now/).waitFor()
     assert.doesNotMatch(await page.locator('.review').innerText(), /Configure a dev check and retry/)
     await page.getByText('Original message at completion').click()
     assert.match(await page.locator('.review').innerText(), /Configure a dev check and retry/)

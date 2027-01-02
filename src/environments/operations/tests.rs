@@ -109,11 +109,12 @@ fn adm_can_run_a_command_and_recheck_a_guest_without_server_box_controls() {
         Who::Server,
     ] {
         assert!(recheck.allowed(who));
-        assert!(action("box-command m1 ls").allowed(who));
+        assert!(parse("box-command m1 ls").is_err());
+        assert!(parse("test-box m1 accept").is_err());
     }
     for op in SERVER_ONLY
         .iter()
-        .chain(&["test-box m1 accept", "test-box m1 release"])
+        .chain(&["test-box m1 release"])
     {
         let op = action(op);
         assert!(!op.allowed(Who::Adm { owner: true }));
@@ -133,10 +134,8 @@ fn project_devops_has_a_closed_list() {
     assert!(message().allowed(Who::Project));
     for op in SERVER_ONLY.iter().chain(&[
         "setup local",
-        "box-command m1 ls",
         "attach m1",
         "merging yes",
-        "test-box m1 accept",
         "test-box m1 recheck",
         "test-box m1 release",
         "test-box m1 retire",
@@ -175,12 +174,10 @@ fn only_the_owner_reaches_what_cannot_be_undone() {
         "pause m1",
         "offer r1 m1",
         "test-box m1 reset",
-        "test-box m1 accept --reason \"Planned update\"",
         "test-box m1 prepare",
         "test-box m1 update",
         "test-box m1 reboot",
         "test-box m1 recheck",
-        "box-command m1 ls",
         "trust-device d1 sfdev",
         "server-update check",
     ] {
@@ -220,7 +217,9 @@ fn additive_changes_keep_saved_checks_scenario_and_versions() {
     assert_eq!(next.pack_versions, json!({"linux":1,"postgres":1}));
     let mut outdated = old.clone();
     outdated.pack_versions["linux"] = json!(0);
-    assert!(edit.propose("linux", Some(&outdated), &old).is_err());
+    let refreshed = edit.propose("linux", Some(&outdated), &old)
+        .unwrap_or_else(|e| panic!("{}", e.1));
+    assert_eq!(refreshed.pack_versions, json!({"linux":1,"postgres":1}));
     let foreign =
         proposal("--pack windows --pack revit --revit-year 2025 --verify ./check.ps1 --inactive");
     let windows = foreign
@@ -260,6 +259,9 @@ fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
         "forget-machine m2",
         "register-box m2",
         "list-vms",
+        "link-vm m2 example-vm",
+        "snapshot m2 replace",
+        "snapshot m2 list",
         "adopt-box m2 testbox1 clean",
         "test-box m2 reset",
         "test-box m2 restart",

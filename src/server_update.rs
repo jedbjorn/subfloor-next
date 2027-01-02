@@ -222,7 +222,10 @@ async fn ingest(app: &App) -> Option<&'static str> {
     .await;
     if recorded.is_ok() {
         let _ = std::fs::remove_file(&path);
-        app.private_changed(LOCAL);
+        app.private_changed_in(
+            LOCAL,
+            crate::changes::What::about(crate::changes::About::Server),
+        );
     }
     None
 }
@@ -233,6 +236,11 @@ async fn ingest(app: &App) -> Option<&'static str> {
 pub(crate) fn waiting(app: &App) -> bool {
     read_progress(&folder(app).join("status.json"))
         .is_some_and(|p| matches!(p.state.as_str(), "waiting" | "preparing") && alive(p.pid))
+}
+
+pub(crate) fn waiting_for_work(app: &App) -> bool {
+    read_progress(&folder(app).join("status.json"))
+        .is_some_and(|p| p.state == "waiting" && alive(p.pid))
 }
 
 /// An update runs, from its first step to its last: it may still put the
@@ -352,7 +360,10 @@ async fn check(app: &App) -> sqlx::Result<()> {
         .bind(commits)
         .execute(&app.db)
         .await?;
-    app.private_changed(LOCAL);
+    app.private_changed_in(
+        LOCAL,
+        crate::changes::What::about(crate::changes::About::Server),
+    );
     Ok(())
 }
 
@@ -412,7 +423,8 @@ pub async fn idle(app: &App) -> sqlx::Result<bool> {
         "SELECT NOT ((SELECT busy FROM harness_work)
             OR EXISTS(SELECT FROM research_runs WHERE status IN ('queued','running'))
             OR EXISTS(SELECT FROM box_leases)
-            OR EXISTS(SELECT FROM releases WHERE status='running')
+            OR EXISTS(SELECT FROM releases WHERE status='running'
+                AND NOT coalesce(step='test' AND detail LIKE 'Waiting for%test box%',false))
             OR EXISTS(SELECT FROM harness_updates WHERE state IN ('requested','running')))",
     )
     .fetch_one(&app.db)
@@ -570,7 +582,10 @@ pub(crate) async fn perform(app: &App, action: &str) -> Api {
         sqlx::query("UPDATE server_update SET outcome_shown=true")
             .execute(&app.db)
             .await?;
-        app.private_changed(LOCAL);
+        app.private_changed_in(
+            LOCAL,
+            crate::changes::What::about(crate::changes::About::Server),
+        );
         return snapshot(&app).await;
     }
     let in_flight = ingest(&app).await;
@@ -586,7 +601,10 @@ pub(crate) async fn perform(app: &App, action: &str) -> Api {
             sqlx::query("UPDATE server_update SET seen=available")
                 .execute(&app.db)
                 .await?;
-            app.private_changed(LOCAL);
+            app.private_changed_in(
+                LOCAL,
+                crate::changes::What::about(crate::changes::About::Server),
+            );
         }
         "cancel" => {
             if in_flight != Some("waiting") {
@@ -616,7 +634,10 @@ pub(crate) async fn perform(app: &App, action: &str) -> Api {
                 eprintln!("Update not started: {}", e.kind());
                 return Err(conflict(NOT_STARTED));
             }
-            app.private_changed(LOCAL);
+            app.private_changed_in(
+                LOCAL,
+                crate::changes::What::about(crate::changes::About::Server),
+            );
         }
         _ => {
             return Err(bad(

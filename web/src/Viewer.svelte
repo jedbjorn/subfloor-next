@@ -117,6 +117,8 @@
       <video src={output.url} preload="metadata" controls playsinline onerror={failed}></video>
     {:else if output.kind === 'deck'}
       <iframe src={output.url} title={output.name} sandbox="allow-scripts" allowfullscreen></iframe>
+    {:else if output.kind === 'archive'}
+      <a class="link instructions" href={output.url} download={output.name}>Download {output.name}</a>
     {:else if instructions}
       <div class="instructions"><InstructionText {text}/></div>
     {:else}

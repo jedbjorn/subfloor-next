@@ -3,8 +3,8 @@
 # from $kept, up to $most kilobytes. If that does not work, start over.
 sf_dir "$dir"
 sf_dir "$kept"
-bundle=$(mktemp)
-trap 'rm -f "$bundle"' EXIT
+bundle=$(mktemp "${TMPDIR:-/tmp}/subfloor-bundle.XXXXXXXX") || exit 1
+trap 'rm -f "$bundle"' 0
 cat > "$bundle"
 [ -d "$HOME/work" ] || mkdir -p "$sf_work/new-work"
 if [ -d "$kept" ] && [ ! -e "$dir" ]; then

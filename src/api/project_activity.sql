@@ -3,8 +3,12 @@
 WITH facts AS MATERIALIZED (
     SELECT * FROM visible_activity WHERE owner_login=$1 AND ($2::uuid IS NULL OR project_id=$2)
 ), signals AS (
-    SELECT project_id,state,role,lane,detail,stage,created_at,source_id::text AS source
-    FROM facts
+    SELECT f.project_id,f.state,f.role,f.lane,
+           CASE WHEN f.state IN ('queued','running') AND EXISTS(
+               SELECT FROM machine_waits w WHERE w.login=$1 AND w.run_id=f.run_id AND w.check_id IS NULL
+           ) THEN 'machine_wait' ELSE f.detail END AS detail,
+           f.stage,f.created_at,f.source_id::text AS source
+    FROM facts f
     UNION ALL
     -- What waits beside the person's own chats, or stopped (`waiting`). A
     -- pause or a question of the same turn is in the facts already.
@@ -20,7 +24,8 @@ WITH facts AS MATERIALIZED (
     FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
     WHERE j.owner_login=$1 AND j.state IN ('queued','running')
     UNION ALL
-    SELECT a.project_id,a.status,NULL,NULL,'check',NULL,a.created_at,'check-'||a.id
+    SELECT a.project_id,a.status,NULL,NULL,
+           CASE WHEN a.machine_wait_since IS NULL THEN 'check' ELSE 'machine_wait' END,NULL,a.created_at,'check-'||a.id
     FROM acceptance_checks a JOIN members m ON m.project_id=a.project_id AND m.login=a.login
     WHERE a.login=$1 AND a.status IN ('queued','running')
       AND NOT EXISTS (SELECT FROM acceptance_checks newer WHERE newer.run_id=a.run_id

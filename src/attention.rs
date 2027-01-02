@@ -1,6 +1,6 @@
 //! Settings-level notifications for the navigation drawer. Each source hands
 //! over plain facts (status words, expiry times); every threshold lives here.
-//! Polled by the web app, so sources must answer from cheap reads or caches.
+//! The browser reads these facts on changes and at their next time boundary.
 use crate::{
     Api, App,
     audit::Sign,
@@ -342,8 +342,39 @@ async fn list(
     // Already read in one batch for all projects. The switcher uses the
     // same authorized facts as Chats, independently of the header roll-up.
     let activity = activity(&app, &login, None, None, 0).await?;
+    let (items, mut deadlines) = items_and_deadlines(&app, &login, local).await;
+    let activity_expiry: Option<i64> = sqlx::query_scalar(
+        "SELECT run_ms(min(at)) FROM (
+            SELECT finished_at+interval '24 hours' AS at FROM background_jobs
+            WHERE owner_login=$1 AND finished_at>now()-interval '24 hours'
+                AND state IN ('succeeded','failed','timed_out','lost')
+            UNION ALL
+            SELECT finished_at+interval '24 hours' FROM acceptance_checks
+            WHERE login=$1 AND finished_at>now()-interval '24 hours'
+                AND status IN ('passed','failed','blocked')
+            UNION ALL
+            SELECT updated_at+interval '24 hours' FROM check_in
+            WHERE owner_login=$1 AND NOT reserve AND question IS NULL AND status IN ('failed','blocked')
+            UNION ALL
+            SELECT expires_at FROM pending_questions WHERE owner_login=$1
+            UNION ALL
+            SELECT due FROM machine_waits WHERE login=$1 AND due>now()
+        ) deadlines",
+    )
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    deadlines.extend(activity_expiry.map(|ms| (ms + 999) / 1000));
+    if let Ok(Some(at)) = evidence::next_warning(&app.db, &login).await {
+        deadlines.push(at);
+    }
+    let now = now();
+    let refresh_in = deadlines
+        .into_iter()
+        .min()
+        .map(|at| (at - now).max(0) * 1000);
     Ok(Json(
-        json!({ "items": items(&app, &login, local).await, "activity": activity }),
+        json!({ "items": items, "activity": activity, "refresh_in": refresh_in }),
     ))
 }
 
@@ -391,10 +422,26 @@ async fn activity(
 
 /// What needs attention for this caller, as the bell shows it.
 pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
+    items_and_deadlines(app, login, local).await.0
+}
+
+async fn items_and_deadlines(app: &App, login: &str, local: bool) -> (Vec<Item>, Vec<i64>) {
     let owner = login == LOCAL;
+    let now = now();
     let mut items = Vec::new();
+    let mut deadlines = Vec::new();
+    let mut countdown_due = |until: i64, warn| {
+        deadlines.extend(
+            [until - warn, until - DAY, until]
+                .into_iter()
+                .filter(|at| *at > now),
+        );
+    };
     if let Some(accounts) = crate::connections::accounts(app, login, local).await {
-        items.extend(connection_items(&accounts, now(), owner));
+        if let Some(until) = accounts.claude_expires {
+            countdown_due(until, SIGN_IN_WARN);
+        }
+        items.extend(connection_items(&accounts, now, owner));
     }
     // Each person's own keys. Only the owner can do something about the vault
     // as a whole.
@@ -404,7 +451,12 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
         None => crate::vault::closed().await,
     };
     if let Some((standing, entries)) = vault {
-        let own = vault_items(standing, &entries, now()).into_iter();
+        for entry in &entries {
+            if let Some(at) = entry.expires_at {
+                countdown_due(at, VAULT_WARN);
+            }
+        }
+        let own = vault_items(standing, &entries, now).into_iter();
         let whole = ["vault-locked", "vault-closed", UNPROTECTED];
         items.extend(own.filter(|i| owner || !whole.contains(&i.source)));
     }
@@ -451,14 +503,19 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     }
     // Screenshots and videos of finished work, before they are deleted.
     match evidence::due(&app.db, login).await {
-        Ok(rows) => items.extend(evidence_items(rows, now())),
+        Ok(rows) => {
+            for row in &rows {
+                countdown_due(row.until, EVIDENCE_WARN);
+            }
+            items.extend(evidence_items(rows, now));
+        }
         Err(e) => eprintln!("Could not check evidence dates: {e}"),
     }
     // A newer version of this server, once per version, for the owner only.
     if owner && let Some(source) = crate::server_update::attention(app).await {
         items.extend(component_items(&[source]));
     }
-    items
+    (items, deadlines)
 }
 
 #[cfg(test)]

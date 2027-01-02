@@ -3,7 +3,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { Stop } from './lib/ui'
 
-  let { run }: { run: Pick<Run, 'id' | 'progress'> } = $props()
+  let { run, check }: { run: Pick<Run, 'id' | 'progress'>; check?: string } = $props()
   let busy = $state(false)
   let error = $state('')
   async function stop() {
@@ -11,7 +11,8 @@
     busy = true
     error = ''
     try {
-      await api('/runs/' + run.id + '/cancel', {}, AbortSignal.timeout(15_000))
+      const path = '/runs/' + run.id
+      await api(check ? path + '/acceptance/cancel' : path + '/cancel', check ? { id: check } : {}, AbortSignal.timeout(15_000))
     } catch (e) {
       error = message(e)
     } finally {

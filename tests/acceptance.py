@@ -6,7 +6,7 @@ import os
 import subprocess
 import time
 
-from git_handoff import git, snapshot
+from git_handoff import assert_unchanged, git, snapshot
 import test_files
 import testbox
 from waiting import ended, until
@@ -21,10 +21,14 @@ def approve(h, project):
     return h.wait_for(turn, "verified", project["id"])
 
 
-def integrate(h, project, run):
+def integrate(h, project, run, *, detached=False):
     assert h.repo == h.state.parent / "calculator" and (h.repo / ".test-repository").is_file()
     receipt = run["delivery"]["rounds"][-1]
     assert git(h.repo, "rev-parse", "HEAD").decode() == receipt["base"]
+    # Keep the reviewed chat's worktree while checking that acceptance leaves
+    # both checkouts alone. The worktree cleaner follows the default branch.
+    if detached:
+        git(h.repo, "switch", "-q", "--detach")
     _, patch = h.request(f"runs/{run['id']}/patch", raw=True)
     git(h.repo, "apply", "--index", "-", data=patch)
     git(h.repo, "commit", "-qm", "Integrated reviewed calculator fix")
@@ -72,7 +76,7 @@ def reaches(h, url, fn, remote=None):
 
 
 def command(h, run):
-    return reaches(h, endpoint(run), lambda c: "Running the saved dev check" in c["detail"])
+    return reaches(h, endpoint(run), lambda c: "Running the saved check" in c["detail"])
 
 
 def check_git(h, project, run):
@@ -81,7 +85,7 @@ def check_git(h, project, run):
     assert ask(url) == {"checks": []}
     ask(url, remote=h.USER, status=404)
     ask(url, {}, status=405, raw=True)
-    commit = integrate(h, project, run)
+    commit = integrate(h, project, run, detached=True)
 
     def wrong(tree, *parents):
         other = git(repo, "commit-tree", tree, "-m", "Unapproved", *parents).decode()
@@ -113,9 +117,11 @@ def check_git(h, project, run):
     start(h, run)
     result = wait(h, run)
     assert result["current"] and result["passed"] and not result["number"] and not result["merge"]
-    assert result["log"].startswith("Local dev check") and result["target"]["verify"] == h.CHECK
+    assert result["log"].startswith("Local saved check") and result["target"]["verify"] == h.CHECK
     assert h.cli("acceptance", run["id"])["checks"][0] == result
-    assert (snapshot(repo), snapshot(work)) == snapshot_before and not marker.exists()
+    assert_unchanged(repo, snapshot_before[0])
+    assert_unchanged(work, snapshot_before[1])
+    assert not marker.exists()
     assert h.sql("SELECT (SELECT count(*) FROM model_usage),(SELECT count(*) FROM runs),"
                  "(SELECT count(*) FROM background_jobs)") == before
     cfg.write_bytes(cfg_original)
@@ -350,7 +356,7 @@ def check_drive(h, project, run):
                    env={"PATH": os.environ["PATH"], "HOME": str(home)}, check=True)
     start(h, run)
     receipt = wait(h, run)
-    assert receipt["current"] and receipt["log"].count("Remote dev check") == 3
+    assert receipt["current"] and receipt["log"].count("Remote saved check") == 3
     assert all(c["tree"] == receipt["tree"] and c["status"] == "passed" for c in receipt["checks"])
     assert receipt["drive"]["passed"] and receipt["target"]["id"] == target
     assert receipt["drive"]["proofs"][0]["id"] != proof["id"]
@@ -383,15 +389,26 @@ def check_tagged(h, project, run):
         INSERT INTO box_repairs(machine_id,revision,reason,tools,observed_at,next_probe)
         SELECT machine_id,revision,'access','{{}}',now(),'infinity' FROM gap""")
     queued = start(h, run)
-    time.sleep(.5)
+    until(lambda: sql(f"SELECT status='queued' AND tries=0 AND retry_at IS NOT NULL "
+                      f"FROM acceptance_checks WHERE id='{queued['id']}'") == "t",
+          "the borrowed machine waits without spending a retry")
     assert ask(url)["checks"][0]["status"] == "queued" and not marker.exists()
+    before_wait = ask("check-in")
+    assert 0 < before_wait["refresh_in"] <= 900000
+    assert all(row.get("waiting_check") != queued["id"] for row in before_wait["questions"])
+    sql(f"UPDATE acceptance_checks SET machine_wait_since=now()-interval '16 minutes' WHERE id='{queued['id']}'")
+    waiting = until(lambda: next((row for row in ask("check-in")["questions"]
+                                  if row.get("waiting_check") == queued["id"]), None),
+                    "the check waiting for a box")
+    assert waiting["id"] == run["id"] and "Will try again." in waiting["progress"], waiting
     ask(url + "/cancel", {"id": queued["id"]})
     wait(h, run, "cancelled")
+    assert all(row.get("waiting_check") != queued["id"] for row in ask("check-in")["questions"])
     check = start(h, run)
     sql(f"UPDATE box_repairs SET next_probe=now() WHERE machine_id='{machine}'")
     receipt = wait(h, run)
     assert receipt["id"] == check["id"] and receipt["current"] and receipt["passed"]
-    assert receipt["target"]["id"] == machine and "Remote dev check" in receipt["log"]
+    assert receipt["target"]["id"] == machine and "Remote saved check" in receipt["log"]
     assert marker.read_text().strip() == machine
 
     # Also inject a fault at the exact transition to running. A repair can
@@ -403,7 +420,7 @@ def check_tagged(h, project, run):
             RETURN NEW;
         END $$;
         CREATE TRIGGER acceptance_fault AFTER UPDATE OF status ON acceptance_checks
-        FOR EACH ROW WHEN (NEW.status='running' AND NEW.machine_id='{machine}')
+        FOR EACH ROW WHEN (NEW.status='running' AND NEW.machine_id='{machine}' AND OLD.machine_wait_since IS NULL)
         EXECUTE FUNCTION acceptance_fault()""")
     check = start(h, run)
     receipt = wait(h, run)
@@ -488,7 +505,7 @@ def check_sprint_and_member(h, project, run):
     guest_url = endpoint(guest)
     ask(guest_url, status=404)
     start(h, guest, remote=h.USER)
-    reaches(h, guest_url, lambda c: "Running the saved dev check" in c["detail"], h.USER)
+    reaches(h, guest_url, lambda c: "Running the saved check" in c["detail"], h.USER)
     ask(url + "/members", {"role": "remove", "login": h.USER})
     ask(guest_url, remote=h.USER, status=403)
     ask(url + "/members", {"role": "user", "login": h.USER})
@@ -502,6 +519,10 @@ def check_sprint_and_member(h, project, run):
 
 
 def exercise(h, project, other):
+    # Shorten retry delays here without shortening cleanup in the browser checks.
+    h.stop()
+    h.env["SF_PR_WATCH_SCALE"] = "0.05"
+    h.launch()
     run = approve(h, project)
     check_git(h, project, run)
     check_queue(h, project, run)

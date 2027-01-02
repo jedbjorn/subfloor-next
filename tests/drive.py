@@ -69,9 +69,17 @@ if sys.argv[1:2] == ["-G"]:
     os.execv(fixture, [fixture, *sys.argv[1:]])
 request = sys.stdin.buffer.read()
 header = json.loads(request.split(b"\n", 1)[0])
+mode = (state / "runner-mode").read_text()
+if header["operation"] in ("verify", "drive"):
+    with (state / "runner-operations").open("a") as calls:
+        calls.write(header["operation"] + "\n")
+if (header["operation"], mode) in (("drive", "busy-example"),
+                                  ("verify", "busy-direct-example"),
+                                  ("status", "busy-opening-example")):
+    print(json.dumps(dict(protocol=1, machine=header["machine"], platform="linux", busy=True, ready=False)))
+    sys.exit(0)
 payload = subprocess.check_output([sys.argv[0] + ".fixture", *sys.argv[1:]], input=request)
 reply = json.loads(payload)
-mode = (state / "runner-mode").read_text()
 if mode == "old":
     reply.pop("live_drive")
 elif header["operation"] == "drive":
@@ -339,7 +347,7 @@ def exercise(h, project):
     print("✓ Silent drive exits stand. Restart during media storage did not rerun a passing drive", flush=True)
 
     for script, reason in [("missing-drive-command", "unavailable"),
-                           (HTTP + "echo mutation >> calculator.py\n", "changed project files")]:
+                           (HTTP + "echo mutation >> calculator.py\n", 'Project files changed: "calculator.py"')]:
         configure(script)
         failed = wait(launch(), "blocked")
         assert reason.lower() in failed["progress"].lower(), failed["progress"]
@@ -348,11 +356,14 @@ def exercise(h, project):
     print("✓ Unavailable command and mutating scenario blocked with original work preserved", flush=True)
 
     configure(HTTP + "exit 5\n")
-    red = wait(launch(), "blocked")
+    red = wait(launch(prompt="DRIVE_APPROVE_REFUSED Exercise the calculator"), "blocked")
     attempt, = red["delivery"]["rounds"]
     assert not attempt["drive"]["passed"] and "Live result: 5" in attempt["drive"]["log"]
-    assert attempt["check"] == "passed" and attempt["verdict"] == "approved" and not red["git_handoff"]
-    print("✓ A failed interaction reaches REV and prevents delivery despite approval", flush=True)
+    assert attempt["check"] == "passed" and attempt["verdict"] == "inconclusive" and not red["git_handoff"]
+    assert red["delivery"]["stage"] == "blocked", red["delivery"]["stage"]
+    reviews = sql(f"SELECT count(*) FROM model_usage WHERE run_id='{red['id']}' AND step IN ('review','recheck','recheck2')")
+    assert reviews == "1", reviews
+    print("✓ A failed interaction reaches REV: approve is refused at once and another mark stops delivery", flush=True)
 
     # Cancel or change the environment during a real exercise, then restart
     # with a leftover partial candidate. None of these should replay work.
@@ -476,13 +487,61 @@ def exercise(h, project):
     mode.write_text("old")
     h.launch()
     old = wait(launch(), "blocked")
-    assert not old["diff"] and "Live drive" in old["progress"], old["progress"]
+    assert old["diff"] and "Live drive" in old["progress"], old["progress"]
+    candidate, = old["delivery"]["rounds"]
+    assert candidate["check"] == "passed" and not candidate["drive"] and not old["git_handoff"]
     wait(launch(live_drive=False, reviewer=None), "verified")
     for case in ("missing", "mismatch"):
         mode.write_text(case)
         stopped = wait(launch(), "blocked")
         assert "Live drive" in stopped["progress"]
         assert not stopped["delivery"]["rounds"][0]["drive"]
+    # Report busy only when the drive dispatches, after the preceding
+    # status probe and verification have succeeded. Resume only the drive.
+    calls = h.state / "runner-operations"
+    calls.write_text("")
+    mode.write_text("busy-example")
+    turn = launch()
+    key = turn["id"]
+    step = (f"FROM runs WHERE parent_run='{key}' AND step='check'")
+    until(lambda: sql(f"SELECT count(*) {step} AND status='queued' AND machine_wait_since IS NOT NULL") == "1",
+          "the busy live drive to queue its step")
+    assert sql(f"SELECT tries {step}") == "0"
+    assert sql(f"SELECT delivery#>>'{{rounds,0,check}}' FROM runs WHERE id='{key}'") == "passed"
+    sql(f"UPDATE runs SET machine_wait_since=now()-interval '16 minutes' WHERE parent_run='{key}' AND step='check'")
+    assert any(item["id"] == key and item.get("machine_wait") for item in request("check-in")["questions"])
+    mode.write_text("example-ready")
+    saved = wait(turn, "verified", timeout=60)
+    assert saved["delivery"]["rounds"][0]["drive"]["passed"]
+    assert calls.read_text().splitlines().count("verify") == 1
+    assert sql(f"SELECT count(*) {step} AND machine_wait_since IS NULL AND tries=0") == "1"
+    mode.write_text("busy-direct-example")
+    plain = launch(live_drive=False, reviewer=None)
+    key = plain["id"]
+    pending = f"FROM runs WHERE id='{key}' AND machine_wait_since IS NOT NULL AND direct_candidate IS NOT NULL"
+    checkpoint = until(lambda: sql(f"SELECT direct_candidate::text {pending}"),
+                       "the direct Build to save its answer and patch before waiting")
+    checkpoint = json.loads(checkpoint)
+    assert checkpoint["answer"] and checkpoint["diff"]
+    stamp = sql(f"SELECT machine_wait_since::text {pending}")
+    h.crash()
+    h.launch()
+    assert sql(f"SELECT machine_wait_since::text {pending}") == stamp
+    mode.write_text("example-ready")
+    saved = wait(plain, "verified", timeout=60)
+    assert checkpoint["answer"].strip() in saved["answer"] and checkpoint["diff"] == saved["diff"]
+    assert sql(f"SELECT direct_candidate IS NULL AND machine_wait_since IS NULL FROM runs WHERE id='{key}'") == "t"
+
+    mode.write_text("busy-opening-example")
+    planned = launch(kind="sprint", planner=body["reviewer"], prompt="PLN_BUSY_BOX Exercise the calculator")
+    key = planned["id"]
+    steps = f"FROM runs WHERE parent_run='{key}'"
+    until(lambda: sql(f"SELECT count(*) {steps} AND step='develop'") != "0",
+          "development to start while the readiness probe reports a busy box")
+    assert sql(f"SELECT count(*) {steps} AND step='plan' AND machine_wait_since IS NOT NULL") == "0"
+    mode.write_text("example-ready")
+    assert wait(planned, "verified", timeout=90)["delivery"]["conclusion"]
+    print("✓ Busy verification preserves the Build across restart. Planning starts on a busy box and the saved live drive resumes without spending a try.", flush=True)
     print("✓ Older runner still verifies ordinary builds. Missing and mismatched observations cannot pass", flush=True)
 
 

@@ -325,6 +325,7 @@ if (( idle )); then
     "$when_idle" || finish busy 3 "Work is running: run again with --when-idle, or wait until it finishes."
     progress waiting
     say "Waiting for running work to finish (cancel in the app, or stop this command)…"
+    until=$(( SECONDS + 1800 ))
     # A cancel wins over work that has just finished.
     while :; do
         if [[ -e $upd/cancel ]]; then
@@ -332,6 +333,7 @@ if (( idle )); then
             finish cancelled 0 "Update cancelled. Nothing changed."
         fi
         idle_now && break
+        (( SECONDS < until )) || finish busy 3 "The update stopped waiting for running work."
         sleep 2
     done
     progress preparing

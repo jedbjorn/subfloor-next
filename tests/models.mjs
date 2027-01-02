@@ -68,9 +68,11 @@ export async function models(page, shot) {
     await navigation.getByRole('button', { name: 'Global settings', exact: true }).click()
     await navigation.waitFor({ state: 'hidden' })
     assert.equal(await page.getByRole('navigation', { name: 'Workspace' }).count(), 0)
-    // The history budget is fixed: Settings states it, with nothing to choose.
+    // The history budget is fixed: Settings links to it, with nothing to choose.
     const history = page.locator('.history-settings')
-    await history.getByText(/up to 256 KB/).waitFor()
+    const help = history.getByRole('link', { name: 'What a new session receives' })
+    await help.waitFor()
+    assert.match(await help.getAttribute('href'), /models\.html#history-and-provider-changes$/)
     assert.equal(await page.getByLabel('History budget', { exact: true }).count(), 0)
     await button('Back to project').click()
     await message.waitFor()

@@ -160,7 +160,16 @@ async fn held(app: &App, id: Uuid) -> Result<bool> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    standstill::take(&mut tx, id, &HOST_FAILURE).await?;
+    if standstill::take(&mut tx, id, &HOST_FAILURE).await?.as_deref() == Some("go")
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT status='blocked' AND question IS NULL AND NOT cancel_requested FROM runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        crate::delivery::manage::go_on(&mut tx, id).await?;
+    }
     tx.commit().await?;
     Ok(false)
 }
@@ -236,11 +245,14 @@ pub(crate) async fn advance(app: &App) -> Result<()> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         // A sprint whose units run side by side waits for them: `parallel`
         // says when it goes on. So does `merging` for approved work.
-        "SELECT e.id FROM runs e WHERE e.conducted AND e.status IN ('queued','running')
-           AND (e.status='queued' OR e.cancel_requested
-                OR (e.delivery->>'parallel' IS NULL AND e.delivery->>'stage'<>'merging'))
-           AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id AND s.status IN ('queued','running'))
-         ORDER BY e.created_at,e.id",
+        "WITH due AS (
+            SELECT e.id FROM runs e WHERE e.conducted AND e.status IN ('queued','running')
+              AND (e.status='queued' OR e.cancel_requested
+                   OR (e.delivery->>'parallel' IS NULL AND e.delivery->>'stage'<>'merging'))
+              AND NOT EXISTS (SELECT FROM runs s WHERE s.parent_run=e.id AND s.status IN ('queued','running'))
+            UNION SELECT subject FROM standstills WHERE kind='host_failure'
+                AND state='answered' AND applied_at IS NULL
+         ) SELECT e.id FROM due JOIN runs e USING(id) ORDER BY e.created_at,e.id",
     )
     .fetch_all(&app.db)
     .await?;
@@ -252,6 +264,68 @@ pub(crate) async fn advance(app: &App) -> Result<()> {
     Ok(())
 }
 
+async fn stopped_card(tx: &mut Transaction<'_, Postgres>, run: Uuid) -> Result<()> {
+    let why: Option<String> = sqlx::query_scalar(
+        "SELECT left(r.progress,240) FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 AND r.status='blocked' AND NOT r.cancel_requested
+           AND r.question IS NULL AND r.resume_at IS NULL AND r.sprint_run IS NULL
+           AND c.project_id IS NOT NULL",
+    )
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(why) = why {
+        let card = HOST_FAILURE.card("Work stopped", &why, "Other work continues.");
+        standstill::raise(tx, run, card).await?;
+    }
+    Ok(())
+}
+
+/// Park the same step without a seat until the engine's next retry.
+pub(crate) async fn retry_step(
+    app: &App,
+    run: Uuid,
+    step: Uuid,
+    why: &str,
+    borrowed: bool,
+) -> Result<bool> {
+    let mut tx = app.db.begin().await?;
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT status='running' AND NOT cancel_requested FROM runs WHERE id=$1 FOR UPDATE",
+    )
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Ok(false);
+    }
+    let retry = if borrowed {
+        crate::resume::borrowed(&mut tx, "runs", step).await?
+    } else {
+        crate::resume::later(&mut *tx, "runs", step, Some(3), None).await?
+    };
+    if !retry {
+        return Ok(false);
+    }
+    sqlx::query(
+        "UPDATE runs SET status='queued',opening=opening AND $3,progress=$2,held=NULL,
+            machine_wait_since=CASE WHEN $3 THEN machine_wait_since END
+         WHERE id=$1 AND status='running' AND NOT cancel_requested",
+    )
+    .bind(step)
+    .bind(why)
+    .bind(borrowed)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE runs SET progress=$2 WHERE id=$1")
+        .bind(run)
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// How a step's turn ended, recorded with what comes next.
 pub(crate) struct Ended<'a> {
     pub step: Uuid,
@@ -260,6 +334,8 @@ pub(crate) struct Ended<'a> {
     /// The host was stopping.
     pub stopping: bool,
 }
+
+const STEP_STOPPED: &str = "You stopped this step. Try again to continue.";
 
 /// Queue the next step of one envelope, if it needs one now.
 pub(crate) async fn advance_one(app: &App, id: Uuid) -> Result<bool> {
@@ -301,20 +377,25 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
     else {
         return Ok(false);
     };
+    let mut error = ended.as_ref().and_then(|end| end.error);
     if let Some(ended) = &ended {
-        sqlx::query(
+        let stopped = sqlx::query_scalar::<_, bool>(
             "UPDATE runs s SET finished_at=now(),
                 status=CASE WHEN s.cancel_requested THEN 'cancelled' WHEN $2::text IS NULL THEN 'complete' ELSE 'failed' END,
                 progress=CASE WHEN s.cancel_requested THEN 'Cancelled' ELSE coalesce($2,'Done') END
-             WHERE s.id=$1 AND s.parent_run=$3 AND s.status='running'",
+             WHERE s.id=$1 AND s.parent_run=$3 AND s.status='running' RETURNING s.cancel_requested",
         )
         .bind(ended.step)
         .bind(ended.error)
         .bind(id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if let Some(error) = ended.error {
-            let report = !cancel && plan.as_ref().is_some_and(|p| p.side_by_side());
+        let stopped = stopped == Some(true) && !cancel;
+        if stopped {
+            error = Some(STEP_STOPPED);
+        }
+        if let Some(error) = error {
+            let report = !cancel && !stopped && plan.as_ref().is_some_and(|p| p.side_by_side());
             if !(report && parallel::no_report(&mut tx, id, ended.step, error).await?) {
                 crate::jobs::fail(&mut *tx, id, error, ended.stopping).await?;
             }
@@ -335,7 +416,7 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         }
         anyhow::Ok(changed)
     };
-    let status = if ended.as_ref().is_some_and(|e| e.error.is_some()) {
+    let status = if error.is_some() {
         sqlx::query_scalar::<_, String>("SELECT status FROM runs WHERE id=$1")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -344,6 +425,9 @@ pub(crate) async fn advance_after(app: &App, id: Uuid, ended: Option<Ended<'_>>)
         status
     };
     let open = conducted && matches!(status.as_str(), "queued" | "running");
+    if conducted && status == "blocked" && error.is_some() {
+        stopped_card(&mut tx, id).await?;
+    }
     let Some(plan) = plan.filter(|_| open) else {
         return finish(tx, ended.is_some()).await;
     };
@@ -449,6 +533,7 @@ async fn queue(
         .bind(id)
         .execute(&mut **tx)
         .await?;
+        stopped_card(tx, id).await?;
         return Ok(true);
     };
     enqueue(tx, id, plan, &next, opening).await?;

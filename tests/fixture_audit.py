@@ -35,10 +35,14 @@ def portion(home, who, prompt, call):
     number, of = map(int, re.search(r"This is portion (\d+) of (\d+)", prompt).groups())
     plan = steer(home)
     keep(portion=number, of=of, text=prompt)
-    while steer(home).get("hold") == number:
+    def applies(value):
+        return number in value if isinstance(value, list) else number == value
+
+    while applies(steer(home).get("hold")):
         (home / "audit-held").touch()
+        (home / f"audit-held-{number}").touch()
         time.sleep(.05)
-    if plan.get("fail"):
+    if plan.get("fail") is True or applies(plan.get("fail")):
         return None
 
     def use(tool, **args):

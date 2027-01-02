@@ -101,6 +101,7 @@ export function readySpecs(plan: Plan, busy: (status: Plan['runs'][number]['stat
   const written = new Set(plan.docs.filter(d => d.kind === 'spec' && activeDocument(d)).map(d => d.feature_id))
   const building = new Set(plan.runs.filter(r => r.kind === 'sprint' && busy(r.status)).map(r => r.feature_id))
   return plan.features
-    .filter(f => f.status in order && !f.delivered && written.has(f.id) && f.criteria.trim() && !building.has(f.id) && f.blockers.every(b => shipped.has(b)))
+    .filter(f => f.status in order && !f.delivered && written.has(f.id) &&
+      (f.has_criteria ?? !!f.criteria?.trim()) && !building.has(f.id) && f.blockers.every(b => shipped.has(b)))
     .sort((a, b) => order[a.status] - order[b.status] || a.number - b.number)
 }

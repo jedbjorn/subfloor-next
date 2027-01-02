@@ -183,6 +183,7 @@ fn example_written_into_a_real_key_hides_nothing() {
             "-example",
             "_Example_",
             "example0000",
+            "examplepassword",
         ] {
             let mut texts = vec![
                 [word, "\n", value].concat(),

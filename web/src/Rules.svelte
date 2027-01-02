@@ -8,6 +8,7 @@
 
   // The project's few absolute rules, above its decisions. Admins write them; everyone reads them.
   let project = $derived(ws.project!)
+  let projectId = $derived(project.id)
   let admin = $derived(project.role === 'admin')
   let all = $state.raw<ProjectRule[]>()
   let rules = $derived(all?.filter(rule => !rule.proposed) ?? [])
@@ -20,9 +21,10 @@
   /** The rule just saved: it says nothing about code that is already there. */
   let saved = $state('')
 
-  const load = (signal?: AbortSignal) => loadRules(project.id, signal).then(found => all = found.rules)
+  const load = (signal?: AbortSignal) => loadRules(projectId, signal).then(found => { if (!signal?.aborted) all = found.rules })
   $effect(() => {
-    ws.here()
+    ws.here('settings')
+    if (ws.stale) return
     const controller = new AbortController()
     load(controller.signal).catch(e => { if (!controller.signal.aborted) error = message(e) })
     return () => controller.abort()

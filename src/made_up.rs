@@ -12,20 +12,49 @@
 use std::net::IpAddr;
 
 const EXAMPLE: &str = "example";
+const PASSWORD: &str = "password";
 /// What may stand beside the word in a made-up secret, and how much of it is
 /// taken out with the word.
 const MOST: usize = 16;
 const FILLER: &[char] = &['0', '-', '_', '.', '/'];
 
 /// Whether the whole value, without its issuer's prefix, is made up: the word
-/// in any case, zeros and separators.
+/// in any case, optionally `password`, zeros and separators, and at most one
+/// number of up to four digits at the very end.
 pub(crate) fn secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
-    lower.contains(EXAMPLE)
-        && lower
-            .replace(EXAMPLE, "")
-            .chars()
-            .all(|c| FILLER.contains(&c))
+    let bytes = lower.as_bytes();
+    let mut digits_from = bytes.len();
+    while digits_from > 0 && bytes[digits_from - 1].is_ascii_digit() {
+        digits_from -= 1;
+    }
+    let digits = &bytes[digits_from..];
+    let mut body_end = bytes.len();
+    if let Some(first) = digits.iter().position(|b| *b != b'0') {
+        let last = digits.iter().rposition(|b| *b != b'0').unwrap_or(first);
+        if last - first + 1 > 4 {
+            return false;
+        }
+        body_end = digits_from + first;
+    }
+    let mut at = 0;
+    let mut found = false;
+    let mut password = false;
+    while at < body_end {
+        let rest = &bytes[at..body_end];
+        if FILLER.contains(&char::from(rest[0])) {
+            at += 1;
+        } else if rest.starts_with(EXAMPLE.as_bytes()) {
+            at += EXAMPLE.len();
+            found = true;
+        } else if !password && rest.starts_with(PASSWORD.as_bytes()) {
+            at += PASSWORD.len();
+            password = true;
+        } else {
+            return false;
+        }
+    }
+    found
 }
 
 /// Whether nothing but the word stands between the first and the last line of
@@ -54,8 +83,9 @@ pub(crate) fn key_line(line: &str) -> &str {
     line.trim_matches(|c: char| c.is_whitespace() || "\"'`,+\\".contains(c))
 }
 
-/// `text` without the word, for a real secret it was written into. Zeros and
-/// separators beside the word can be of either: once with each number of them.
+/// `text` without the word (and `password` directly joined to it), for a real
+/// secret it was written into. Zeros and separators beside the word can be of
+/// either: once with each number of them.
 pub(crate) fn without(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let mut parts = Vec::new();
@@ -63,6 +93,9 @@ pub(crate) fn without(text: &str) -> Vec<String> {
     for (at, _) in lower.match_indices(EXAMPLE) {
         parts.push(&text[done..at]);
         done = at + EXAMPLE.len();
+        if lower[done..].starts_with(PASSWORD) {
+            done += PASSWORD.len();
+        }
     }
     if parts.is_empty() {
         return Vec::new();
@@ -316,12 +349,13 @@ pub(crate) fn mail(mail: &str) -> bool {
 pub(crate) fn address(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, _, d] = v4.octets();
+            let [a, b, c, d] = v4.octets();
             v4.is_loopback()
                 || v4.is_unspecified()
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_documentation()
+                || (a, b, c) == (10, 0, 0)
                 // A computer's own bridges, the same everywhere.
                 || (v4.is_private() && d == 1)
                 || (a, b) == (172, 17)
@@ -334,6 +368,12 @@ pub(crate) fn address(ip: IpAddr) -> bool {
                 || s[..7] == [0xfe80, 0, 0, 0, 0, 0, 0]
         }
     }
+}
+
+/// The IANA range reserved for MAC addresses in documentation.
+pub(crate) fn mac_address(mac: &str) -> bool {
+    let hex = mac.to_ascii_lowercase().replace([':', '-', '.'], "");
+    hex.len() == 12 && hex.starts_with("00005e0053") && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// One of the tailnet addresses everyone uses for an example. `o` is in
@@ -357,6 +397,11 @@ mod tests {
             "EXAMPLE0000",
             "example-example",
             "0000_example.example/00",
+            "examplepassword1",
+            "ExamplePassword12",
+            "example-password-2",
+            "example1",
+            "example0002",
         ] {
             assert!(secret(value), "{value}");
         }
@@ -364,11 +409,17 @@ mod tests {
             "",
             "0000",
             "exampl",
-            "example1",
+            "password",
+            "password1",
             "my-example",
             "exexampleample",
             "example\n",
             "ехample",
+            "examplepassword12345",
+            "example1a",
+            "1example2",
+            "example1example2",
+            "examplepasswordhunter2",
         ] {
             assert!(!secret(value), "{value:?}");
         }
@@ -378,6 +429,11 @@ mod tests {
     fn the_word_comes_out_with_what_joins_it() {
         assert!(without("nothing").is_empty());
         let ways = without("ab-Example00cdexample");
+        assert_eq!(
+            ways,
+            ["ab-00cd", "ab00cd", "ab-0cd", "ab0cd", "ab-cd", "abcd"]
+        );
+        let ways = without("ab-ExamplePassword00cd");
         assert_eq!(
             ways,
             ["ab-00cd", "ab00cd", "ab-0cd", "ab0cd", "ab-cd", "abcd"]
@@ -392,9 +448,19 @@ mod tests {
         for at in ["example.com", "example.org", "example.net", "shop.example"] {
             assert!(mail(&format!("casey@{at}")), "{at}");
         }
-        for ip in ["192.0.2.7", "198.51.100.7", "203.0.113.7", "2001:db8::7"] {
+        for ip in [
+            "192.0.2.7",
+            "198.51.100.7",
+            "203.0.113.7",
+            "2001:db8::7",
+            "10.0.0.7",
+        ] {
             assert!(address(ip.parse().unwrap()), "{ip}");
         }
+        for mac in ["00:00:5E:00:53:0A", "00-00-5e-00-53-0a", "0000.5e00.530a"] {
+            assert!(mac_address(mac), "{mac}");
+        }
+        assert!(!mac_address("00:00:5E:00:54:0A"));
         assert!(tailnet_address([100, 64, 0, 200]) && !tailnet_address([100, 72, 31, 9]));
     }
 }

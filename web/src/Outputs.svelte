@@ -3,6 +3,7 @@
   import { Status } from './lib/ui'
   import Image from '@lucide/svelte/icons/image'
   import Video from '@lucide/svelte/icons/video'
+  import Archive from '@lucide/svelte/icons/archive'
   import FileText from '@lucide/svelte/icons/file-text'
   import Presentation from '@lucide/svelte/icons/presentation'
   import { timestamp, type Output } from './api'
@@ -10,7 +11,7 @@
   import { workspace as ws } from './workspace.svelte'
 
   let { items }: { items: Output[] } = $props()
-  const icons = { image: Image, video: Video, markdown: FileText, deck: Presentation }
+  const icons = { image: Image, video: Video, markdown: FileText, deck: Presentation, archive: Archive }
 </script>
 
 <div class="row wrap">

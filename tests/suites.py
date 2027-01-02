@@ -66,9 +66,17 @@ def note_files():
                 # "." is nearly always for git -C.
                 if word not in ("", ".") and len(word) < 4096 and os.path.exists(os.path.join(cwd, word)):
                     note(word, cwd)
-            # Also inside a script, and what only the environment names, such as a stand-in.
-            for word in words + [os.fsdecode(value) for value in (args[-1] or os.environ).values()]:
-                for path in re.findall(r"(?<![\w.-])(?:tests|docs|scripts)/[\w./-]+", word):
+            # Take an absolute path whole so note() can check which checkout it names.
+            # Also keep references inside scripts and environment values.
+            relative = r"(?<![\w.-])(?:tests|docs|scripts)/[\w./-]+"
+            pattern = r"(?<![\w./-])/[\w./-]+|" + relative
+            for value in (args[-1] or os.environ).values():
+                value = os.fsdecode(value)
+                if os.path.isabs(value) and value.startswith(root + "/"):
+                    note(value, root)
+                words.append(value)
+            for word in words:
+                for path in re.findall(pattern, word):
                     note(path, root)
 
     note(sys.argv[0])

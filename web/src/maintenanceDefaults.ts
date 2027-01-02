@@ -22,7 +22,7 @@ export function issue(p: Entry, mode: Mode, lead: Lead | null) {
   if (!p.repository) return 'Connect this repository in GitHub settings.'
   if (mode === 'off' || mode === 'track') return ''
   if (!lead && !p.managed) return 'Set your maintenance lead before allowing fixes.'
-  if (!p.checked) return 'Save a dev check on ' + p.dev + '.'
+  if (!p.checked) return 'Set up a saved check on ' + p.dev + '.'
   if (mode === 'drive' && !p.drive) return 'Save a Live drive scenario on ' + p.dev + '.'
   return ''
 }

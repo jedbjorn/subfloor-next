@@ -152,7 +152,7 @@ export async function launchForm(page, url, data, shot) {
   await control('Pause merges').waitFor()
   await control('Pause work').press('Enter')
   await control('Resume work').waitFor()
-  assert.match(await active.innerText(), /A running step finishes first. Allowed merges can still go through./)
+  assert.match(await active.innerText(), /A running step finishes first. Merges you allowed wait until you resume./)
   assert.equal(await permission(), true)
   await control('Pause merges').click()
   await control('Allow merges').waitFor()
@@ -248,7 +248,8 @@ export async function launchForm(page, url, data, shot) {
   await page.keyboard.press('Escape')
   await page.reload()
   await proposed.getByRole('button', { name: 'Open' }).click()
-  const refresh = page.waitForResponse(async response => response.url() === project + '/plan' &&
+  const refresh = page.waitForResponse(async response => response.url().startsWith(project + '/plan?') &&
+    new URL(response.url()).searchParams.get('parts') === 'flag_refs' &&
     (await response.json()).flags.some(f => f.title === 'Unrelated issue'))
   const flag = await page.request.post(project + '/flags', { data: { title: 'Unrelated issue', body: '' } })
   assert(flag.ok(), await flag.text())

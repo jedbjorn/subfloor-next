@@ -86,7 +86,7 @@ def exercise(h, project, fresh):
 
     # ---- Each role is given its task once, before anything that changes.
     facts = {
-        "mini-sprint": ["The dev check: ", "Flags, open:", "Totals drift by a cent"],
+        "mini-sprint": ["The saved check: ", "Flags, open:", "Totals drift by a cent"],
         "start-spec": ["Features, brainstorm:", "Tax by region", "Features, long term:", "Offline mode",
                        "Delivery reports:", "Line totals spec", summary],
         "start-sprint": ["Features, next:", "Discounts"],

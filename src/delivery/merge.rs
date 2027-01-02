@@ -113,7 +113,9 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        runner::confirm_delivery(job, candidate).await?;
+        if self.plan.maintenance_base.is_some() {
+            runner::confirm_delivery(job, candidate).await?;
+        }
         self.plan.stage = MERGING.into();
         let mut tx = self.app.db.begin().await?;
         lock_current(self.app, &mut *tx, self.id).await?;

@@ -31,7 +31,7 @@ mod walk;
 
 pub(crate) use agent::{Caller, Request};
 pub(crate) use api::routes;
-pub(crate) use send::{clear_windows, to_box, to_runner};
+pub(crate) use send::{clear_native, to_box, to_runner};
 
 /// Below the server's state. `runner::confine` hides it from every harness,
 /// which gets back only its own project's `view`.
@@ -628,12 +628,13 @@ pub(crate) async fn note(project: &Project, path: &str, note: &str) -> Api<()> {
 }
 
 /// The files with who added them, and the notes by name.
-pub(crate) async fn listing(app: &App, project: Uuid) -> Api<Value> {
-    let files: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('path',path,'size',size,'sha256',sha256,'added_at',added_at,
-           'by',coalesce(credit(added_by,added_via,(SELECT sole_member($1)),$2),added_via))
-         FROM test_files WHERE project_id=$1 ORDER BY path",
-    )
+pub(crate) async fn listing(app: &App, project: Uuid, with_digest: bool) -> Api<Value> {
+    let digest = if with_digest { ",'sha256',sha256" } else { "" };
+    let files: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT jsonb_build_object('path',path,'size',size,'added_at',added_at,
+           'by',coalesce(credit(added_by,added_via,(SELECT sole_member($1)),$2),added_via){digest})
+         FROM test_files WHERE project_id=$1 ORDER BY path"
+    ))
     .bind(project)
     .bind(crate::teammates::owner(app))
     .fetch_all(&app.db)

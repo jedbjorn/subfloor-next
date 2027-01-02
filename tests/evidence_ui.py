@@ -29,7 +29,7 @@ def check(h, project, fresh):
 
     # Six and a half days for one card, four and a half for the other.
     w.status("Export", "shipped")
-    w.later(days=1, hours=12)
+    w.later(days=2)
     w.status("Totals", "shipped")
     w.later(days=4, hours=12)
     assert [(i["evidence"]["title"], i["level"]) for i in w.due()] == [("Export", "red"), ("Totals", "amber")], w.due()

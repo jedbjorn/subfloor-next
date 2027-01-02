@@ -2,7 +2,7 @@
 name: plan-feature
 description: Turn a discussion into a testable spec and a place on the roadmap.
 ---
-Keep what the operator agreed separate from alternatives and open questions, and challenge what contradicts the project. Search the web when a choice turns on something outside it.
+Keep what the person agreed separate from alternatives and open questions, and challenge what contradicts the project. Search the web when a choice turns on something outside it.
 
 Give each stream one lasting capability, named so a teammate can guess where a feature lives. Keep a core stream for the foundation only, never as the default. When one stream outgrows the rest or mixes unrelated work, propose a split. Work that crosses streams keeps one primary feature. A quick fix can stay in chat.
 

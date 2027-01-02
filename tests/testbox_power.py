@@ -67,7 +67,7 @@ def exercise(box):
     time.sleep(12)
     assert state() == "running" and box.view()["power"] == "running"
     (box.signals / "go").touch()
-    assert box.record("hold-2", timeout=90)["second"]["result"] == "clean"
+    assert box.record("hold-2", timeout=90)["release"]["result"] == "clean"
     box.finished(run)
     until(off, "the VM to shut down after its loan")
     print("✓ A checkout starts the VM and keeps it up", flush=True)
@@ -93,15 +93,14 @@ def exercise(box):
     assert not notices()
     until(lambda: not box.lease() and off(), "return and shutdown", 90)
 
-    # The second refusal withholds it with one notice, and the request waits.
+    # The second refusal tells the waiting request why the VM is offline.
     (libvirt / "inject.json").write_text(json.dumps({"start": ["refuse", "refuse"]}))
     run = box.start("insist")
-    look = box.handed()
-    assert (look["look"]["reason"], look["look"]["operation"]) == ("reset_failed", "start"), look
-    assert len(notices()) == 1
     waiting = lambda: h.sql(f"SELECT status||':'||problem FROM box_queue WHERE run_id='{run['id']}'")
     until(lambda: waiting() == "waiting:The machine did not start.", "the request to wait and say why")
-    api(url + "/recheck", {"revision": look["revision"]}, timeout=90)
+    assert not box.lease() and off()
+    assert box.view()["look"] is None and not notices()
+    api(url + "/recheck", {"revision": box.owner()["box"]["revision"]}, timeout=90)
     assert box.record("insist", timeout=60)["release"]["result"] == "clean"
     box.finished(run)
     assert not notices()

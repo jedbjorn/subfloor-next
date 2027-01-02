@@ -294,10 +294,11 @@ pub(super) async fn boxes(
             CASE WHEN NOT b.live THEN 'unverified'
                  WHEN NOT b.online AND b.power IS DISTINCT FROM 'off' AND b.reset='rolling' AND b.state='idle' THEN 'offline'
                  ELSE b.state END,b.power,b.revision,s.paused,l.phase,l.project_id,l.role,
-            coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint,
+            coalesce(extract(epoch FROM l.taken_at),0)::bigint,
             (SELECT count(*) FROM box_matches q WHERE q.machine_id=b.machine_id),b.look->>'reason',
             (SELECT (extract(epoch FROM now()-f.os_checked_at)/3600)::bigint FROM box_images f
-             WHERE f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current' AND f.project_id IS NULL)
+             WHERE f.machine_id=b.machine_id AND f.kind IN ('fresh','recovery') AND f.state='current'
+                 AND f.project_id IS NULL ORDER BY (f.kind='fresh') DESC LIMIT 1)
          FROM test_boxes b JOIN machine_maintenance s ON s.machine_id=b.machine_id
          LEFT JOIN box_leases l ON l.machine_id=b.machine_id ORDER BY b.machine_id LIMIT 24",
     )
@@ -332,7 +333,7 @@ pub(super) async fn boxes(
                     .find(|(_, p)| p.id == id)
                     .map(|(h, _)| h.clone())
             });
-            data["holder"] = json!({"project":project,"role":r.8,"minutes_left":r.9});
+            data["holder"] = json!({"project":project,"role":r.8,"since":r.9});
         }
         if r.10 > 0 {
             data["waiting"] = json!(r.10);

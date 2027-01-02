@@ -15,8 +15,8 @@ import re
 import time
 
 TOOL = "sf_question"
-CHAT = "Ask with sf_question: it returns at once"
-STEP = "Ask with sf_question. Do not wait for the answer"
+CHAT = "it returns at once"
+STEP = "Do not wait for the answer"
 SIGN_IN = "then run sc work stop"
 
 

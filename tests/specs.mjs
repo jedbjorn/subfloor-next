@@ -152,9 +152,12 @@ try {
   assert.equal((await document()).revision, 7)
   console.log('✓ Second login restores a retired document, the last save wins with the other in the history, and stale reviews cannot start')
 
-  // Occupy the single fixture harness to keep the launch queued while
+  // Occupy the REV seat to keep the launch queued while
   // another member edits. Drop both responses after the server commits.
-  const holder = await (await page.request.post(endpoint + '/runs', { data: {kind:'ask',prompt:'Long running'} })).json()
+  const holder = await (await page.request.post(endpoint + '/runs', {
+    data: { kind: 'ask', role: 'REV', prompt: 'Long running' },
+  })).json()
+  assert(holder.id)
   await page.goto(origin + link(spec) + '&conversation=' + holder.conversation_id)
   const posts = []
   await page.route(endpoint + '/runs', async route => {
@@ -192,12 +195,40 @@ try {
   await click(page, 'View ' + reviewed)
   await modal(page).getByText('Total after credits', { exact:true }).waitFor()
   await click(page, 'REV reply')
-  // REV can be done before the view opens.
-  await modal(page).getByText(/^(Waiting for REV…|Investigated in read-only mode\.)$/).waitFor()
+  await page.goto(origin + link(spec))
+  await click(page, 'History')
+  await click(page, 'My reviews')
+  const pending = page.locator('dialog[open]').first().getByRole('button', {
+    name: /v7 Historical (Queued|Running)/, includeHidden: true,
+  })
+  await pending.click()
+  await modal(page).getByText('Waiting for REV…', { exact: true }).waitFor()
+  const state = await (await page.request.get(origin + '/api/state?project=' + pid + '&parts=settings')).json()
+  assert.equal(state.conversations, undefined)
+  const refresh = Promise.withResolvers()
+  const reportRead = Promise.withResolvers()
+  const reviewsRead = Promise.withResolvers()
+  await page.route(endpoint + '/spec-reviews/*', async route => {
+    reportRead.resolve()
+    await refresh.promise
+    await route.continue().catch(() => {})
+  })
+  await page.route(endpoint + '/docs/' + spec + '/reviews', async route => {
+    reviewsRead.resolve()
+    await refresh.promise
+    await route.continue().catch(() => {})
+  })
   assert((await page.request.post(origin + '/api/runs/' + holder.id + '/cancel', { data:{} })).ok())
+  await Promise.all([reportRead.promise, reviewsRead.promise])
+  assert.equal(await modal(page).getByText('Waiting for REV…', { exact: true }).count(), 1)
+  assert.equal(await pending.count(), 1)
+  assert.equal(await page.getByText('Loading reviews…', { exact: true }).count(), 0)
+  refresh.resolve()
   const answer = 'Investigated in read-only mode.'
   await modal(page).getByText(answer, {exact:true}).waitFor()
   await page.keyboard.press('Escape')
+  await modal(page).getByRole('button', { name: /v7 Historical Reply received/ }).waitFor()
+  await page.goto(chat)
   await shot(page, 'spec-chat')
   await click(phone, 'History')
   await click(phone, 'My reviews')

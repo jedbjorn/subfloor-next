@@ -8,37 +8,80 @@
   import ReleaseAudit from './ReleaseAudit.svelte'
   import { Button, Card, Checkbox, Status } from './lib/ui'
 
-  let data = $state<Releases>()
+  let data = $state<Pick<Releases, 'releases' | 'github' | 'can_edit' | 'audits'>>()
+  let settings = $state<Pick<Releases, 'steps' | 'file' | 'deploys' | 'key' | 'can_edit'>>()
+  let showSettings = $state(false)
+  let settingsError = $state('')
   let error = $state('')
   let busy = $state(false)
   let open = $state<string>()
   let log = $state<string>()
   const path = '/projects/' + ws.project!.id + '/releases'
-  let steps = $derived(data?.steps?.plan)
+  let steps = $derived(settings?.steps?.plan)
 
   $effect(() => {
-    ws.here()
+    ws.here('releases', 'github', 'settings')
+    if (ws.stale) return
     const controller = new AbortController()
-    api<Releases>(path, undefined, controller.signal).then(found => { data = found; error = '' })
+    api<Releases>(path + '?part=list', undefined, controller.signal).then(found => {
+      if (!controller.signal.aborted) { data = found; error = '' }
+    })
       .catch(e => { if (!controller.signal.aborted) error = message(e) })
     return () => controller.abort()
   })
 
+  $effect(() => {
+    ws.here('releases', 'github', 'settings', 'attention')
+    if (!showSettings || ws.stale) { settings = undefined; return }
+    settingsError = ''
+    const controller = new AbortController()
+    api<Releases>(path + '?part=settings', undefined, controller.signal).then(found => {
+      if (!controller.signal.aborted) settings = found
+    }).catch(e => { if (!controller.signal.aborted) settingsError = message(e) })
+    return () => controller.abort()
+  })
+
   // The log of the release that is open, again while it runs.
+  const active = (status?: Release['status']) => status === 'running' || status === 'waiting'
   $effect(() => {
     const id = open
-    if (!id) return
+    if (!id || ws.stale) { log = undefined; return }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
+    let previous: { tag: string; status: Release['status'] } | undefined
+    let reading = false
+    let changed = false
+    let completed = false
     async function read() {
+      reading = true
+      changed = false
       try {
-        const found = await api<Release>('/releases/' + id, undefined, controller.signal)
-        log = found.log
-        if (found.status === 'running' || found.status === 'waiting') timer = setTimeout(read, 2000)
+        const query = previous ? '?' + new URLSearchParams(previous) : ''
+        const found = await api<{ status: Release['status']; tag: string; log?: string }>(
+          '/releases/' + id + '/log' + query, undefined, controller.signal)
+        if (controller.signal.aborted) return
+        previous = { tag: found.tag, status: found.status }
+        if (found.log !== undefined) log = found.log
+        completed = !active(found.status)
+        if (!completed || changed) timer = setTimeout(read, completed ? 0 : 2000)
       } catch (e) { if (!controller.signal.aborted) error = message(e) }
+      finally { reading = false }
+    }
+    // A held release can start again. A published one can log its cleanup.
+    releaseChanged = () => {
+      if (controller.signal.aborted) return
+      if (reading) changed = true
+      else if (completed) {
+        clearTimeout(timer)
+        void read()
+      }
     }
     void read()
     return () => { controller.abort(); clearTimeout(timer) }
+  })
+  let releaseChanged: (() => void) | undefined
+  $effect(() => {
+    if (ws.here('releases')) releaseChanged?.()
   })
 
   async function run(work: () => Promise<unknown>) {
@@ -49,7 +92,7 @@
     catch (e) { error = message(e) }
     finally { busy = false }
   }
-  const deploys = (on: boolean) => run(async () => { data = await api<Releases>(path, { deploys: on }) })
+  const deploys = (on: boolean) => run(async () => { settings = await api<Releases>(path + '?part=settings', { deploys: on }) })
   const audit = () => run(async () => {
     const audits = await api<Releases['audits']>('/projects/' + ws.project!.id + '/audits', {})
     data = { ...data!, audits }
@@ -104,27 +147,33 @@
   </Card>
   {#if data}
     <Card as="section" pad aria-label="How a release is made">
-      <h3>How it is made</h3>
-      {#if steps}
-        <ol class="small">
-          {#each steps.build as step}<li>{step.name}</li>{/each}
-          {#each steps.test as step}<li>{step.name}{step.on === 'test box' ? ' · on a test box' : ''}</li>{/each}
-          <li>Live drive: REV installs and uses it</li>
-          <li>Check for secrets, sign and publish</li>
-        </ol>
-        <p class="dim small">From <code>{data.file}</code>.</p>
-      {:else}
-        <p class="dim small">{data.steps?.problem ?? 'Not set up. DEV writes it with the first release.'}</p>
-      {/if}
-      <Checkbox checked={data.deploys} disabled={busy || ws.stale || !data.can_edit}
-        onchange={e => deploys(e.currentTarget.checked)}>Publishing deploys to a server</Checkbox>
-      <p class="dim small">{data.deploys ? 'A finished release waits for an admin to publish it.' : 'A finished release is published by itself after REV’s go.'}</p>
-      {#if data.key}
-        <h3>Signing key</h3>
-        <p class="small"><code>{data.key.fingerprint}</code></p>
-        <p class="dim small">This server keeps the key and never shows it. The public half is in every release:</p>
-        <pre class="key">{data.key.line}</pre>
-      {/if}
+      <details ontoggle={e => showSettings = e.currentTarget.open}>
+        <summary>How it is made</summary>
+        {#if settingsError}<p class="alert" role="alert">{settingsError}</p>
+        {:else if showSettings && !settings}<p class="dim small" role="status">Reading release settings…</p>
+        {:else if settings}
+        {#if steps}
+          <ol class="small">
+            {#each steps.build as step}<li>{step.name}</li>{/each}
+            {#each steps.test as step}<li>{step.name}{step.on === 'test box' ? ' · on a test box' : ''}</li>{/each}
+            <li>Live drive: REV installs and uses it</li>
+            <li>Check for secrets, sign and publish</li>
+          </ol>
+          <p class="dim small">From <code>{settings.file}</code>.</p>
+        {:else}
+          <p class="dim small">{settings.steps?.problem ?? 'Not set up. DEV writes it with the first release.'}</p>
+        {/if}
+        <Checkbox checked={settings.deploys} disabled={busy || ws.stale || !settings.can_edit}
+          onchange={e => deploys(e.currentTarget.checked)}>Publishing deploys to a server</Checkbox>
+        <p class="dim small">{settings.deploys ? 'A finished release waits for a project admin to publish it.' : 'A finished release is published by itself after REV’s go.'}</p>
+        {#if settings.key}
+          <h3>Signing key</h3>
+          <p class="small"><code>{settings.key.fingerprint}</code></p>
+          <p class="dim small">This server keeps the key and never shows it. The public half is in every release:</p>
+          <pre class="key">{settings.key.line}</pre>
+        {/if}
+        {/if}
+      </details>
     </Card>
   {/if}
 </div>

@@ -78,6 +78,8 @@ def deliver(prompt, item, readonly, resumed):
             time.sleep(120)
         if "UNITS_DELAY_REPORT" in prompt:
             time.sleep(1.5)
+        if "EXAMPLE_EMPTY_REPORT" in prompt:
+            return ""
         if "UNITS_REPORT_QUESTION" in prompt:
             return REPORT+"\nQuestion for you: Which amounts should the calculator support?"
         if "UNITS_TRAILING" in prompt or "UNITS_BETWEEN" in prompt:
@@ -97,7 +99,8 @@ def deliver(prompt, item, readonly, resumed):
         return "Left the implementation unchanged."
     if item["title"]=="Restore accurate totals":
         if item["order"]>1:
-            assert REPORT in prompt
+            expected = "No report." if "EXAMPLE_EMPTY_REPORT" in prompt else REPORT
+            assert expected in prompt
         source.write_text(source.read_text().replace("a - b","a + b"))
         if "UNITS_QUESTION" in prompt:
             padding="水"*9000 if "UNITS_LONG" in prompt else ""

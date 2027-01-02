@@ -100,7 +100,7 @@ try {
   assert(!paths.some(path => path.endsWith('/check')))
   console.log('✓ Owner sees totals and project counts across operators, including detached work. Reading counts leaves runners alone.')
 
-  await button('Open VM pool').press('Enter')
+  await button('Open Box pool').press('Enter')
   await page.waitForURL(/global=machines/)
   await counts('Calculator', [1, 1, 1])
   await counts('Invoices', [0, 1, 0])
@@ -177,7 +177,7 @@ try {
   await shot('phone-fleet-member', member)
   await member.goto(guestURL + '&global=machines')
   await member.getByText(/Only project admins and the server owner/).waitFor()
-  assert.equal(await button('VM pool', member).count(), 0)
+  assert.equal(await button('Box pool', member).count(), 0)
   assert.equal(await button('Dependabot', member).count(), 0)
   assert.equal(await machine(member).count(), 0)
   await post('projects/' + project + '/members', { login: guest, role: 'admin' })

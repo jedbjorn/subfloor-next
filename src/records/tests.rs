@@ -1729,3 +1729,20 @@ async fn a_streams_context_comes_once_per_thread(c: Case) {
         0
     );
 }
+
+#[test]
+fn only_planner_chats_describe_decision_clean_up() {
+    for planner in [false, true] {
+        let tools = specs(true, planner);
+        let kinds = tools[0].schema["properties"]["kind"]["enum"]
+            .as_array()
+            .unwrap();
+        let write = &tools[1];
+        let fields = write.schema["properties"].as_object().unwrap();
+        let actions = fields["action"]["enum"].as_array().unwrap();
+        assert_eq!(kinds.contains(&json!("clean_up")), planner);
+        assert_eq!(actions.contains(&json!("clean_up_decisions")), planner);
+        assert_eq!(fields.contains_key("changes"), planner);
+        assert_eq!(write.description.contains("decisions-maintenance"), planner);
+    }
+}

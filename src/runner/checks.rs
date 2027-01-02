@@ -16,13 +16,50 @@ pub(super) struct Check {
 }
 
 // Keep trusted process facts separate from untrusted command output.
-// Normal review retains the log. Setup uses a short excerpt on failure.
+// Normal review retains the log. Setup can show the end of a failed check.
+pub(super) const SETUP_LOG: usize = 2048;
+
+pub(super) fn setup_tail(text: &str) -> String {
+    let tail = &text[text.ceil_char_boundary(text.len().saturating_sub(SETUP_LOG))..];
+    let from = tail
+        .rsplitn(9, '\n')
+        .nth(8)
+        .map_or(0, |rest| rest.len() + 1);
+    tail[from..].trim().to_owned()
+}
+
+pub(super) fn changed_paths(paths: impl IntoIterator<Item = String>) -> String {
+    let names = display_paths(paths);
+    if names.is_empty() {
+        "Project files changed.".into()
+    } else {
+        format!("Project files changed: {names}.")
+    }
+}
+
+pub(super) fn new_paths(paths: impl IntoIterator<Item = String>) -> String {
+    let names = display_paths(paths);
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("The check left new files in its temporary copy: {names}.")
+    }
+}
+
+fn display_paths(paths: impl IntoIterator<Item = String>) -> String {
+    paths.into_iter().take(5).map(|path| {
+        let path: String = crate::vault::detect::box_output(&path).chars().take(240).collect();
+        serde_json::Value::String(path).to_string()
+    }).collect::<Vec<_>>().join(", ")
+}
+
 pub(super) struct Execution {
     pub passed: bool,
     pub code: Option<i64>,
     /// What the host says about the run, before the command's output.
     pub head: String,
     pub log: crate::full::Kept,
+    pub note: String,
 }
 
 impl Execution {
@@ -36,7 +73,7 @@ impl Execution {
             "a check that failed"
         };
         let log = self.log.show(files, what, limit).await;
-        (self.passed, self.head + &log)
+        (self.passed, self.head + &log + if self.note.is_empty() { "" } else { "\n" } + &self.note)
     }
 }
 
@@ -52,30 +89,15 @@ impl Stop {
         anyhow::Error::new(Stopped(self, detail.into(), String::new()))
     }
 
-    pub fn changed<'a>(detail: &str, paths: impl IntoIterator<Item = &'a str>) -> anyhow::Error {
-        let paths: Vec<_> = paths
-            .into_iter()
-            .filter(|path| !path.is_empty())
-            .take(5)
-            .map(|path| {
-                let clean = crate::vault::scrub::scrub(path);
-                let end = clean.floor_char_boundary(clean.len().min(512));
-                format!("\"{}\"", clean[..end].escape_debug())
-            })
-            .collect();
-        let paths = if paths.is_empty() {
-            String::new()
-        } else {
-            format!(" Changed paths include {}.", paths.join(", "))
-        };
-        anyhow::Error::new(Stopped(Self::ChangedFiles, detail.to_owned(), paths))
+    pub fn with_output(self, detail: impl Into<String>, log: &str) -> anyhow::Error {
+        anyhow::Error::new(Stopped(self, detail.into(), setup_tail(log)))
     }
 
     pub fn reason(error: &anyhow::Error) -> Option<Self> {
         error.downcast_ref::<Stopped>().map(|e| e.0)
     }
 
-    pub fn changed_paths(error: &anyhow::Error) -> &str {
+    pub fn output(error: &anyhow::Error) -> &str {
         error.downcast_ref::<Stopped>().map_or("", |e| e.2.as_str())
     }
 }
@@ -85,8 +107,7 @@ struct Stopped(Stop, String, String);
 
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)?;
-        f.write_str(&self.2)
+        f.write_str(&self.1)
     }
 }
 impl std::error::Error for Stopped {}
@@ -99,7 +120,7 @@ fn parse(verify: &str, value: &Value) -> Result<Vec<Check>, &'static str> {
     if !list.is_empty()
         && (verify.trim().is_empty() || verify.len() > 8192 || verify.contains('\0'))
     {
-        return Err("Save the verification command or remove the additional checks first.");
+        return Err("Enter the saved check or remove the additional checks first.");
     }
     let mut names = vec![PRIMARY.to_lowercase(), "live drive".into()];
     let mut checks = vec![];
@@ -164,7 +185,7 @@ pub(crate) struct Binding {
 pub(crate) struct Receipt {
     pub(super) label: String,
     tree: String,
-    pub(super) status: String,
+    pub(crate) status: String,
     checked_ms: u64,
     duration_ms: Option<u64>,
 }
@@ -239,6 +260,7 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
                     ok = good;
                     output
                 }
+                Err(error) if error.is::<super::dev::MachineBusy>() => return Err(error),
                 Err(error) => {
                     blocked = true;
                     error.to_string()

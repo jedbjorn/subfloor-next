@@ -1,7 +1,23 @@
+import { until } from './page.mjs'
+
 // What a page reads by itself, apart from what a change on the server makes it read. A page groups
 // those changes for up to a second, and on a busy computer they come late: a turn that ends, a chat
 // that closes. Call this before the page opens.
-const STATE = /\/api\/(state\?|state$|projects\/[^/]+\/plan$)/
+const STATE = /\/api\/(state\?|state$|projects\/[^/]+\/plan(?:\?|$))/
+
+export async function detailedPushes(page, forward) {
+  let listening = false
+  await page.routeWebSocket(/\/api\/events(?:\?|$)/, socket => {
+    const host = socket.connectToServer()
+    const detailed = new URL(socket.url()).searchParams.get('details') === 'true'
+    host.onMessage(frame => {
+      if (frame === 'pong' && detailed) listening = true
+      if (String(frame).startsWith('{') && forward(JSON.parse(String(frame)))) socket.send(frame)
+    })
+    host.send('ping')
+  })
+  return () => until(() => listening, 'the detailed /api/events connection to answer ping', 5000)
+}
 
 export async function pushes(page) {
   const reading = new Set()
@@ -11,7 +27,7 @@ export async function pushes(page) {
   page.on('request', req => { if (STATE.test(req.url())) reading.add(req) })
   page.on('requestfinished', ended)
   page.on('requestfailed', ended)
-  await page.routeWebSocket('**/api/events', opened => {
+  await page.routeWebSocket(/\/api\/events(?:\?|$)/, opened => {
     socket = opened
     const host = opened.connectToServer()
     host.onMessage(frame => {
@@ -34,6 +50,11 @@ export async function pushes(page) {
   }
   return {
     settled,
+    send(change) {
+      now()
+      socket.send(JSON.stringify(change))
+    },
+    disconnect: () => socket.close(),
     /** From here on every read is the page's own. */
     async hold() {
       held = true

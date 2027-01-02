@@ -104,7 +104,7 @@ async fn perform(job: Job) -> Result<Outcome> {
                     Activity::Stage(message) | Activity::Message(message) => {
                         assert!(!message.contains("private tool arguments"));
                     }
-                    Activity::Check(ack) => {
+                    Activity::Check(_, ack) => {
                         let _ = ack.send(());
                     }
                     Activity::Quiet { .. } | Activity::Moving => {}
@@ -254,7 +254,7 @@ async fn saved_check_is_private_and_bound_to_the_tree() {
         fs::read_to_string(path.join("app.txt")).unwrap(),
         "extended\n"
     );
-    assert!(result.verification.contains("changed project files"));
+    assert!(result.verification.contains("Project files changed: \"app.txt\"."), "{}", result.verification);
     let result = perform(f.job("build", "more", Some("echo failed >&2; false; echo stale")))
         .await
         .unwrap();
@@ -526,7 +526,7 @@ async fn both_providers_resume_exact_ids_and_report_only_native_compaction() {
 // On the runtime's own clock, which stands still while the processes are read:
 // a busy computer changes nothing.
 #[tokio::test(start_paused = true)]
-async fn a_silent_step_is_reported_and_only_a_clock_of_its_own_ends_it() {
+async fn a_silent_step_is_reported_and_keeps_running() {
     let (channel, mut shown) = mpsc::channel(16);
     let progress = Progress::new(channel, Default::default());
     let every = Duration::from_millis(100);

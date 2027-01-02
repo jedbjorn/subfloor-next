@@ -6,8 +6,8 @@ import vault_password
 from vault_upstream import PROVIDER_TEXT, Upstream, route
 
 # Obviously fake values, typed into the browser by tests/vault.mjs.
-SECRETS = dict(stash="sk-test-ui-stash-4b6d8f", stash_new="sk-test-ui-stash-rot-1a3c",
-               openai="sk-test-ui-openai-x9e7c", openai_new="sk-test-ui-openai-rot-2d4f")
+SECRETS = dict(stash="examplepassword-0025", stash_new="examplepassword-0026",
+               openai="examplepassword-0027", openai_new="examplepassword-0028")
 
 
 def check(h, project, fresh):

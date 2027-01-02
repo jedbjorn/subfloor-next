@@ -3,9 +3,10 @@
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
   import KeyLink from './KeyLink.svelte'
-  import LeadFields from './LeadFields.svelte'
+  import LeadFields, { type GroupedModel } from './LeadFields.svelte'
+  import { automaticLeads, leadLabel, researchModelKey, researchModelName, type ResearchChoice, type ResearchLead, type ResearchPick } from './research'
   import { api, message, type KeyPage } from './api'
-  import type { ListedModel, Provider } from './models.svelte'
+  import { providers, type Provider } from './models.svelte'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
 
@@ -46,22 +47,56 @@
       choice = data.backend
     } finally { busy = false }
   }
-  type LeadId = 'flash' | 'sol' | 'sonnet'
-  type Lead = {
-    id: LeadId; label: string; provider: Provider; available: boolean; reason: string | null
-    model: string | null; resolved: string | null; effort: string | null
-    models: ListedModel[]
+  type Lead = ResearchLead & {
+    label: string; provider: Provider; available: boolean; reason: string | null
+    default_reason: string | null; default_efforts: string[]; efforts: string[]
+    models: { id: string; efforts: string[]; reason?: string }[]
   }
-  type Choice = { lead: LeadId; model?: string; effort?: string }
-  type Leads = { choice: Choice | null; selected: LeadId | null; automatic: LeadId | null; message?: string; leads: Lead[] }
+  type Leads = { choice: ResearchChoice | null; selected: ResearchPick | null; automatic: ResearchPick | null; message?: string; leads: Lead[] }
+  type Model = GroupedModel & { choice: ResearchChoice }
   let leads = $state.raw<Leads>()
-  let pick = $state<{ lead: LeadId | ''; model: string; effort: string }>({ lead: '', model: '', effort: '' })
+  let model = $state('')
+  let effort = $state('')
   let leadBusy = $state(false)
   let leadError = $state('')
-  let chosenLead = $derived(leads?.leads.find(l => l.id === pick.lead))
+  let shown = $derived(leads?.leads.filter(l => leads?.choice
+    ? l.id === leads.choice.lead : automaticLeads.some(id => id === l.id)) ?? [])
+  let groups = $derived.by(() => {
+    const choices: Record<Provider, Model[]> = { claude: [], codex: [], opencode: [] }
+    const saved = leads?.choice
+    const savedKey = researchModelKey(saved)
+    const add = (lead: Lead, choice: ResearchChoice, label: string, efforts: string[], reason?: string | null) => {
+      const id = researchModelKey(choice)
+      const current = id === savedKey
+      const status = shown[0]
+      choices[lead.provider].push({
+        id, choice: current ? saved! : choice, label,
+        efforts: current && status?.model ? status.efforts : efforts,
+        reason: current ? status?.reason : reason,
+      })
+    }
+    for (const lead of leads?.leads ?? []) {
+      if (lead.id !== 'opencode') {
+        add(lead, { lead: lead.id }, lead.label, lead.default_efforts, lead.default_reason)
+      }
+      if (lead.id === 'flash') continue
+      for (const row of lead.models) {
+        if (row.id === lead.id) continue
+        const label = lead.id === 'opencode'
+          ? researchModelName(row.id) + (row.id.startsWith('ollama-cloud/') ? ' · Ollama Cloud' : ' · DeepSeek')
+          : lead.label + ' · ' + row.id
+        add(lead, { lead: lead.id, model: row.id }, label, row.efforts, row.reason)
+      }
+    }
+    if (saved?.model && shown[0] && !Object.values(choices).flat().some(m => m.id === savedKey)) {
+      add(shown[0], saved, saved.model, [], shown[0].reason)
+    }
+    return (['claude', 'codex', 'opencode'] as const).map(provider => ({ label: providers[provider], options: choices[provider] }))
+  })
   function showLeads(next: Leads) {
     leads = next
-    pick = { lead: next.choice?.lead ?? '', model: next.choice?.model ?? '', effort: next.choice?.effort ?? '' }
+    model = researchModelKey(next.choice)
+    effort = next.choice?.effort ?? ''
   }
   async function loadLeads() {
     try {
@@ -69,10 +104,10 @@
       leadError = ''
     } catch (e) { leadError = message(e) }
   }
-  async function saveLead(reset: boolean) {
+  async function saveLead() {
     if (!leads) return
-    if (reset) { pick.model = ''; pick.effort = '' }
-    const choice = pick.lead ? { lead: pick.lead, model: pick.model || undefined, effort: pick.effort || undefined } : null
+    const option = groups.flatMap(g => g.options).find(o => o.id === model)
+    const choice = option ? { ...option.choice, effort: effort || undefined } : null
     leadBusy = true
     leadError = ''
     try {
@@ -129,33 +164,19 @@
 {#if leadError}<p role="alert" class="alert">{leadError}</p>{/if}
 {#if leads}
   <Card as="section" pad class="research" aria-label="Research lead">
-    <div class="row wrap pick">
-      <Field label="Lead" class="grow">
-        <Picker bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
-          <option value="">Automatic</option>
-          {#each leads.leads as lead (lead.id)}
-            <option value={lead.id} disabled={!lead.available && leads.choice?.lead !== lead.id}>{lead.label}</option>
-          {/each}
-        </Picker>
-      </Field>
-      {#if chosenLead && chosenLead.models.length}
-        <fieldset disabled={leadBusy}>
-          <LeadFields only={chosenLead.models} provider={chosenLead.provider} bind:model={pick.model} bind:effort={pick.effort}
-            inherited={{ model: 'Latest', effort: 'default' }} changed={() => saveLead(false)}/>
-        </fieldset>
-      {/if}
-    </div>
-    <p class="small dim">{pick.lead ? 'Research uses only this lead.' : 'Automatic uses the first lead that can run now.'} It also reads code for planners.</p>
+    <fieldset disabled={leadBusy}>
+      <LeadFields {groups} bind:model bind:effort changed={saveLead}/>
+    </fieldset>
     <ul class="leads" aria-label="Research leads">
-      {#each leads.leads as lead (lead.id)}
+      {#each shown as lead (lead.id)}
         <li class="row">
-          <span class="grow">{lead.label}{#if lead.available && (lead.resolved ?? lead.model)}<span class="dim">{' · ' + (lead.resolved ?? lead.model) + (lead.effort ? ' · ' + lead.effort : '')}</span>{/if}</span>
+          <span class="grow">{lead.available ? leadLabel(lead) : leadLabel({ ...lead, model: leads.choice?.model }) || lead.label}</span>
           <span class="state">{#if leads.selected === lead.id || !lead.available}<Status state={lead.available ? 'done' : 'warning'}
             label={leadState(lead)} size="dense" written/>{:else}<span class="dim">{leadState(lead)}</span>{/if}</span>
         </li>
       {/each}
     </ul>
-    {#if leads.message}<p class="warn small">{leads.message}</p>{/if}
+    {#if !leads.choice && leads.message}<p class="warn small">{leads.message}</p>{/if}
   </Card>
 {/if}
 
@@ -164,7 +185,7 @@
   :global(.record.research) { margin-bottom: var(--section-gap) }
   .pick { align-items: flex-end; gap: 12px }
   .pick > :global(.field) { min-width: 220px }
-  fieldset { flex: 2 1 320px; min-width: 0; margin: 0; padding: 0; border: 0 }
+  fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
   .state { white-space: nowrap; margin-bottom: 4px; font-size: 12px }
   .small { font-size: 13px }
   .keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px }

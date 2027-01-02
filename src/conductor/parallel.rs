@@ -779,7 +779,10 @@ pub(super) async fn no_report(
     let noted = sqlx::query(
         "UPDATE work_items w SET state='done',summary='No report. '||left($3,2000),
             ended_ms=run_ms(clock_timestamp())
-         FROM runs s WHERE s.id=$2 AND s.step='unit' AND w.id=s.item_id AND w.run_id=$1 AND w.kind='report'",
+         FROM runs s,runs r WHERE s.id=$2 AND s.step='unit' AND w.id=s.item_id AND w.run_id=$1
+            AND w.kind='report' AND r.id=$1 AND NOT EXISTS(
+                SELECT FROM run_questions q WHERE q.run_id=r.id AND q.invocation=r.input_invocation
+                    AND q.status='expired' AND q.submitted_at IS NULL AND q.fields#>>'{0,header}'='Command')",
     )
     .bind(id)
     .bind(step)

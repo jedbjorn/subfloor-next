@@ -250,7 +250,9 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         tools = {t.get("name") or t["type"] for t in initial["tools"]}
         if provider=="claude":
             # REV has the shell, the web, sub-agents and research; no questions or writes.
-            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","WebSearch","WebFetch",
+            # A host with boxes offers them to every role.
+            boxes={"mcp__subfloor__"+t for t in ("run_on_machine","machine_output","test_box")}
+            assert tools-{"DeferredToolPlaceholder"}-boxes=={"Read","Glob","Grep","Bash","WebSearch","WebFetch",
                 *("mcp__subfloor__"+t for t in ("subfloor_docs","delegate_subagent","research","research_result","project_records","sf_question"))},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])

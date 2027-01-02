@@ -47,7 +47,7 @@ fn filing_asks_for_no_quote() {
     for gone in ["exact words", "words (", "approv", "Approv"] {
         assert!(!guidance.contains(gone), "{gone}");
     }
-    let write = crate::records::specs(true).into_iter().find(|s| s.name == crate::records::WRITE).unwrap();
+    let write = crate::records::specs(true, false).into_iter().find(|s| s.name == crate::records::WRITE).unwrap();
     let fields = write.schema["properties"].as_object().unwrap();
     assert!(!fields.contains_key("words") && fields.contains_key("project") && fields.contains_key("global"));
     assert!(!write.description.contains("words") && !write.description.contains("feature number only"));
@@ -170,10 +170,6 @@ async fn upgrade_gives_every_entry_to_its_person() {
     assert_eq!(
         text(&db, "SELECT string_agg(right(decision_id::text,2),',' ORDER BY decision_id) FROM feature_decisions").await,
         "d3"
-    );
-    assert_eq!(
-        text(&db, "SELECT count(*)::text FROM decisions WHERE memory_feature IS NOT NULL").await,
-        "0"
     );
     // Both chat proposals are queued like new filings, the oldest first, and
     // retire nothing by themselves. The one without a stream is asked for it.
@@ -910,7 +906,6 @@ async fn the_store_holds_the_shape_and_every_action_has_its_undo() {
     assert_eq!(how["long_waiting"]["count"], 0);
     // No line is ever on a card: saving a card would refuse it.
     assert_eq!(c.text("SELECT count(*)::text FROM feature_decisions f JOIN decisions d ON d.id=f.decision_id WHERE d.memory").await, "0");
-    assert_eq!(c.text("SELECT count(*)::text FROM decisions WHERE memory_feature IS NOT NULL").await, "0");
 
     // Where a receipt shows: under the newest reply of its chat when the
     // pass ran, or held until the reply of the person's next turn.

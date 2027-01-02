@@ -222,7 +222,7 @@
         {:else if serve.binding === 'missing'}
           <div class="setup">
             <h3>Finish connecting this server</h3>
-            <p>Run on the server. Keep the local operator port private.</p>
+            <p>Run on the server. Keep the local port private.</p>
             <code>{serve.command}</code>
           </div>
         {:else if serve.binding === 'in_use'}
@@ -235,7 +235,7 @@
   {:else}
     <Card as="section" pad class="connection">
       <h3>Tailscale · {ws.data!.user}</h3>
-      <p>Sign in to Tailscale on this device. Ask the owner for a server profile.</p>
+      <p>Sign in to Tailscale on this device. Ask the server owner for a server profile.</p>
     </Card>
   {/if}
   <p class="small dim">Enter credentials only in the official tools.</p>

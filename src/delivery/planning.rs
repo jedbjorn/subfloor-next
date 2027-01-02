@@ -116,7 +116,7 @@ impl Plan {
     ) -> String {
         let lean = |value| crate::full::lean(files, value);
         format!(
-            "Host verification command: {}\nLive drive scenario: {}\nPLN spec: {}\n{}",
+            "Host saved check: {}\nLive drive scenario: {}\nPLN spec: {}\n{}",
             json!(verify),
             json!(self.live_drive),
             lean(json!({"spec":self.spec()}))["spec"],
@@ -229,6 +229,7 @@ impl Sprint<'_> {
 Inspect candidate/ at base {base} and the dev readiness below. Promise no proof it cannot give. The spec is shared with the project and frozen on success: start it with a concise descriptive Markdown heading and write only project-safe behavior, requirements and test guidance. Omit private requests, secrets, paths to operator files, chat and raw logs. Private considerations and next steps go with sc plan ready.
 {linked}Agreed requirements: {scope}
 Dev readiness: {setup}
+If inspection says the box is busy, plan the saved check as usual. The check will wait for the box.
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
 {units}{criteria}Mark the plan with sc: sc plan spec --file PATH, then sc plan ready, or sc plan blocked "THE BLOCKER AND A USEFUL NEXT STEP". When you have the evidence, add sc plan estimate LOW HIGH: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment. sc plan help has the rest. Then end your turn with a few plain sentences for people."#,
@@ -257,7 +258,9 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         let Some((_, mut draft, planner)) = self.marked(job, &turn, draft, stop).await? else {
             return Ok(());
         };
-        runner::confirm_delivery(job, &initial).await?;
+        if self.plan.maintenance_base.is_some() {
+            runner::confirm_delivery(job, &initial).await?;
+        }
         if draft.feasible.is_none() {
             // The person took the spec as it is: one DEV turn.
             draft.feasible = Some(true);
@@ -389,7 +392,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 {yolo}{communication}
 {bounds}
 {source}
-Write the operator narrative as plain text, and a standalone Markdown guide that begins with a concise descriptive heading and covers behavior changed by accepted steering. Mark them with sc conclude summary "TEXT" and sc conclude guide --file PATH. The host freezes the governing spec alongside the guide.
+Write the summary for the person as plain text, and a standalone Markdown guide that begins with a concise descriptive heading and covers behavior changed by accepted steering. Mark them with sc conclude summary "TEXT" and sc conclude guide --file PATH. The host freezes the governing spec alongside the guide.
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
 {card}{flags}sc conclude help lists the commands. Then end your turn with a sentence for people."#,

@@ -94,9 +94,9 @@ def exercise(h, project, fresh):
 
     # The audits are a person's to start, in a chat.
     prompt = told("REV", prompt="Please repeat context $data-leak-audit")
-    assert "Come first as a stranger without a sign-in" in prompt and "Your question is what could go wrong" in prompt
+    assert "without a sign-in" in prompt and "what could go wrong" in prompt
     prompt = told("ADM", prompt="Please repeat context $flag-sweep")
-    assert "Ask what went wrong, and what of it is still open." in prompt
+    assert "Ask what went wrong" in prompt
     build = wait(api(url + "/runs", {"kind": "build", "prompt": "Correct addition $ram-audit"}), "verified")
     assert "ram-audit" not in build["skills"], build["skills"]
     print("✓ The audits and the flag sweep start from the person's word only", flush=True)

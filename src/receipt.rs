@@ -217,7 +217,7 @@ pub(crate) fn plain(request: &Value, reply: &Value) -> Option<(String, String)> 
         "question" => "sc question".into(),
         "start" | "kill" => format!("sc job {action}"),
         "test_files_add" | "test_files_remove" => action.replace("test_files_", "sc test-files "),
-        "box_put" | "box_save" | "box_release" | "box_extend" => action.replace("box_", "sc box "),
+        "box_put" | "box_release" => action.replace("box_", "sc box "),
         "release_start" | "release_continue" | "release_stop" => {
             action.replace("release_", "sc release ")
         }

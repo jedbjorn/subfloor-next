@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { Button, Field, GitIcon, Picker, Segmented, Status } from './lib/ui'
   import { ADOPTED, reasons } from './gitWork'
   import ExternalLink from '@lucide/svelte/icons/external-link'
@@ -32,7 +33,6 @@
   let fleet = $state.raw<ServerMachine[]>([])
   let machine = $state(registration())
   let registering = $derived(target === 'tailscale')
-  let remote = $derived(project ? dev !== 'Local' : !!target)
   // Keep the onboarding draft while DevOps enrolls a machine, then
   // refresh the available targets when the operator comes back.
   let choosing = $derived(!initial && ws.data?.is_owner && !ws.route.ops)
@@ -212,10 +212,10 @@
       <MachineFields bind:machine/>
     {/if}
   {/if}
-  {#snippet verifyLabel()}Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
+  {#snippet verifyLabel()}Saved check {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
   <Field label={verifyLabel}>
-    <textarea disabled={readonly} aria-label="Verification command" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
-    <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server. Let it use a free port, not a fixed one.'}</small>
+    <textarea disabled={readonly} aria-label="Saved check" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
+    <small>Runs in a temporary working copy. {#if project}<HelpLink page="admin" section="choose-a-dev-environment" label="Where the saved check runs"/>{/if}</small>
     <CheckSequence labels={project?.check_labels}/>
   </Field>
   {#if needsCommand}<p class="small warn">Remove additional checks in Admin → Environments first.</p>{/if}

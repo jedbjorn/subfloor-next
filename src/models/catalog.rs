@@ -24,7 +24,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -152,8 +152,21 @@ struct Entry {
 
 static CACHE: LazyLock<Mutex<HashMap<(String, &'static str), Entry>>> =
     LazyLock::new(Mutex::default);
-static CLAUDE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static CODEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+type Probe = tokio::sync::Mutex<()>;
+type Probes = HashMap<(String, &'static str), Weak<Probe>>;
+static PROBES: LazyLock<Mutex<Probes>> = LazyLock::new(Mutex::default);
+
+/// Coalesce reads of one sign-in without making another profile wait.
+pub(crate) fn probe_slot(login: &str, provider: &'static str) -> Arc<Probe> {
+    let mut probes = PROBES.lock().unwrap();
+    probes.retain(|_, slot| slot.strong_count() > 0);
+    let entry = probes.entry((login.to_owned(), provider)).or_default();
+    entry.upgrade().unwrap_or_else(|| {
+        let slot = Arc::new(Probe::new(()));
+        *entry = Arc::downgrade(&slot);
+        slot
+    })
+}
 
 pub(super) fn now() -> i64 {
     SystemTime::now()
@@ -584,11 +597,7 @@ pub(super) async fn listing(
     if !force && let Some(listing) = cached(&stamp) {
         return listing;
     }
-    let _single = if provider == "claude" {
-        CLAUDE.lock().await
-    } else {
-        CODEX.lock().await
-    };
+    let _single = probe_slot(login, provider).lock_owned().await;
     // Another request may have read the CLI while this one waited.
     if !force && let Some(listing) = cached(&stamp) {
         return listing;

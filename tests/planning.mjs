@@ -54,8 +54,18 @@ export async function planning(page, shot) {
   await add('Check arithmetic', 'shipped', 1)
   await add('Add calculator UI', 'next', 2, true)
   await add('Run tests in CI', 'near_term', 3)
+  const readsWhileMoving = []
+  const trackMove = request => {
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/plan')) readsWhileMoving.push('plan')
+    if (path.endsWith('/features') && request.method() === 'POST') readsWhileMoving.push(request.postDataJSON())
+  }
+  page.on('request', trackMove)
   await button('Feature #2 · Add calculator UI').dragTo(column('in_progress'))
   await column('in_progress').getByText('Add calculator UI').waitFor()
+  page.off('request', trackMove)
+  assert.equal(readsWhileMoving.length, 1)
+  assert.deepEqual(readsWhileMoving[0], { id: readsWhileMoving[0].id, status: 'in_progress' })
   await button('Feature #2 · Add calculator UI').click()
   assert.equal(await dialog.getByText(/free of third-party/).count(), 0)
   const oldLink = page.url()
@@ -131,6 +141,12 @@ export async function planning(page, shot) {
   await column('next').getByText('Add calculator UI').waitFor()
   const now = named(await plan(), 'Add calculator UI')
   assert.deepEqual([now.status, now.summary, now.blockers.toSorted()], ['next', 'Written elsewhere', [...was.blockers, ci.id].toSorted()])
+  const moved = await page.request.post(api + '/features', { data: { id: now.id, status: 'near_term' } })
+  assert(moved.ok(), await moved.text())
+  const saved = await moved.json()
+  assert.deepEqual([saved.status, saved.summary, saved.blockers.toSorted(), saved.stream_id],
+    ['near_term', now.summary, now.blockers.toSorted(), now.stream_id])
+  assert.equal(named(await plan(), 'Add calculator UI').criteria, was.criteria)
   await post('/features', { ...now, summary: was.summary, blockers: was.blockers })
   await button('Stream #3 · Interface').click()
   await button('Feature #2 · Add calculator UI').click()

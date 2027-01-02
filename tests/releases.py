@@ -204,6 +204,25 @@ def exercise(h, project, fresh):
     assert {f["name"] for f in row["files"]} == {p.name for p in folder.iterdir()}
     assert api("state?project=" + project["id"])["release"] is None
     assert not (h.state / "releases" / row["id"] / "files").exists(), "the built files are gone from the server"
+    detail = f"releases/{row['id']}"
+    original = log.read_bytes()
+    try:
+        log.write_bytes(b"example line\n" * 5500)
+        full = api(detail)
+        tail = api(detail + "/log")
+        assert tail["status"] == "published" and tail["log"] == full["log"]
+        assert len(tail["log"].encode()) == 64 * 1024
+        query = detail + "/log?tag=" + tail["tag"] + "&status="
+        assert api(query + "published") == {"status": "published", "tag": tail["tag"]}
+        assert api(query + "running") == tail
+        with log.open("ab") as out:
+            out.write("final example €\n".encode())
+        end = api(query + "published")
+        assert end["tag"] != tail["tag"]
+        assert end["log"] == api(detail)["log"] and end["log"].endswith("final example €\n")
+    finally:
+        log.write_bytes(original)
+
     print("✓ An agent's request became a published release: its commit tagged, its files whole, checksums and signature valid.", flush=True)
 
     # The key stays here: it is in no list of the vault, and nothing shows it.
@@ -310,7 +329,7 @@ def exercise(h, project, fresh):
     assert draft["draft"] and "v1.3.0-beta.1" not in git("tag").split()
     assert held["can"]["publish"]
     look("held", "1.3.0-beta.1", "deploys to a server", ["Publish", "Stop"],
-         ["Publishing deploys to a server", "waits for an admin to publish it", "Unpack", first["fingerprint"]], press="Publish")
+         ["Publishing deploys to a server", "waits for a project admin to publish it", "Unpack", first["fingerprint"]], press="Publish")
     reaches("published")
     assert published("1.3.0-beta.1")[0]["prerelease"] is True
     api(path + "/releases", {"deploys": False})
@@ -404,7 +423,12 @@ def exercise(h, project, fresh):
     until(lambda: sql("SELECT count(*) FROM box_leases") == "0", "the box to be handed back")
     box = next(m for m in api("machines")["machines"] if m["id"] == machine)["box"]
     assert box["state"] == "idle", box
-    assert not (root / "testbox/boxes" / testbox.BOX / "home/sf-test/work").exists()
+    work = root / "testbox/boxes" / testbox.BOX / "home/sf-test/work"
+    assert not work.exists(), (list(p.name for p in work.iterdir()),
+        sql(f"""SELECT string_agg(concat_ws('|', r.kind, r.status, r.question_set_aside,
+                     r.live_drive IS NOT NULL, r.cancel_requested), ',')
+                FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                WHERE c.project_id='{project["id"]}' AND r.status IN ('queued','running','blocked')"""))
     print("✓ Tests that need a machine ran on a test box with the commit and the files, and gave it back clean.", flush=True)
 
     earlier_results(h, project, agent, last, until, reaches, commit, api)
@@ -430,7 +454,10 @@ def exercise(h, project, fresh):
 
     def reveal(name, system, tools):
         host = name + ".example.ts.net"
-        testbox.make_box(pool / "boxes" / host)
+        guest = pool / "boxes" / host
+        testbox.make_box(guest)
+        if system in ("darwin", "macos"):
+            testbox.make_mac(guest)
         for tool, body in tools.items():
             stub(host, tool, body)
         inventory["Peer"][name] = {"ID": "node-" + name, "HostName": name, "DNSName": host + ".",
@@ -461,6 +488,17 @@ def exercise(h, project, fresh):
         assert "Waiting for a compatible" in last()["line"]
         assert sql(f"SELECT steps->'test_box'->>'arch' FROM releases WHERE id='{rid}'") == arch
         return rid, queued
+
+    wait_override = root / "example-box-wait"
+    wait_override.write_text("6")
+    rid, queued = waiting("1.6.1")
+    assert next(row for row in api("check-in")["releases"] if row["id"] == rid)["can"]["stop"]
+    unavailable = reaches("failed")
+    assert unavailable["id"] == rid and unavailable["can"]["continue"], unavailable
+    assert "test box" in unavailable["line"].lower(), unavailable
+    api(f"releases/{rid}/stop", {})
+    reaches("cancelled")
+    wait_override.unlink()
 
     # No right guest yet. Reject the wrong CPU before it gets any project
     # files. A restart retains the same queue position and requirements.
@@ -669,9 +707,15 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
     # Fixes: nothing is published, every point is a flag, and Try again is no way round it.
     point = {"title": "Adding prints nothing", "seen": "calculator.py 2 2 printed nothing. I expected 4."}
     note = {"title": "The help is one line", "seen": "--help shows one line."}
-    drives({"reply": {"answer": "fixes", "fixes": [point], "flags": [note]}})
-    waited, why = start("1.4.1")
-    assert waited == 1 and "1 point to fix. Nothing is published" in why and point["title"] in why, why
+    drives({"hold": "example-verdict", "reply": {"answer": "fixes", "fixes": [point], "flags": [note]}})
+    agent(["start", "1.4.1", "--notes", "What is new in 1.4.1"])
+    until(lambda: (home / "example-verdict.started").exists(), "the live drive")
+    subprocess.run(["node", "tests/releases.mjs", str(h.port), json.dumps({
+        "project": project["id"], "version": "1.4.1", "conversation": turns("1.4.1")[-1]["conversation_id"],
+        "finishDrive": str(home / "example-verdict"),
+    })], check=True)
+    failed = reaches("failed")
+    assert "1 point to fix. Nothing is published" in failed["line"] and point["title"] in failed["line"], failed
     assert hidden("1.4.1") and last()["step"] == "drive" and not last()["can"]["continue"], last()
     api(f"releases/{last()['id']}/continue", {}, status=409)
     assert sql("SELECT string_agg(title||'/'||priority,', ' ORDER BY title) FROM flags WHERE body LIKE '%release 1.4.1.'") \
@@ -728,6 +772,23 @@ def live_drives(h, project, agent, last, until, reaches, commit, github, api, lo
         until(lambda: (home / f"drive-{end}.started").exists(), "the live drive")
         assert last()["line"] == "Live drive · REV uses what was built", last()
         if end == "stop":
+            release = last()["id"]
+            queued = sql(f"""WITH request AS (
+                INSERT INTO box_queue(lane,holder_kind,run_id,project_id,login,role,
+                        minutes,request_key,seen_until,grant_id,capabilities,problem)
+                SELECT 2,'run',r.id,c.project_id,c.owner_login,c.role,60,gen_random_uuid(),
+                       now(),m.grant_id,ARRAY['example-tool'],'The example tool is unavailable.'
+                FROM releases v JOIN runs r ON r.live_drive=v.test_batch
+                JOIN conversations c ON c.id=r.conversation_id
+                JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+                WHERE v.id='{release}' AND r.status='running' RETURNING box_queue.id)
+                SELECT id FROM request""")
+            waiting = next(r for r in api("check-in")["releases"] if r["id"] == release)
+            assert "REV is waiting for a test box" in waiting["line"]
+            assert "The example tool is unavailable." in waiting["line"] and waiting["can"]["stop"]
+            sql(f"UPDATE box_queue SET seen_until=now()-interval '1 day' WHERE id='{queued}'")
+            until(lambda: sql(f"SELECT problem FROM box_queue WHERE id='{queued}' AND status='finished'")
+                  .startswith("No test box became available in time."), "the drive's box wait to end")
             api(f"releases/{last()['id']}/stop", {})
             reaches("cancelled")
             until(lambda: turns(version)[-1]["status"] == "cancelled", "REV's turn to end")

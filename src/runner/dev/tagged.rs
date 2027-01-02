@@ -1,14 +1,42 @@
 //! Live guest identity, account and check reservation authorize the packaged
 //! runner. Explicitly bound private SSH connections keep their own checks.
-use super::{Machine, enroll};
+use super::{Machine, MachineBusy, enroll};
 use crate::{
     App,
-    environments::boxes::{exclusion, lease, power, repair},
+    environments::boxes::{exclusion::{self, Work}, lease, power, repair},
     runner::boxes::{self as transport, Outcome, Target},
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
+
+pub(crate) struct Ready {
+    pub(crate) probe: Value,
+    pub(super) guest: Option<lease::Claim>,
+    pub(super) check: Option<exclusion::Check>,
+    _slot: Option<super::Lease>,
+}
+
+impl Ready {
+    pub(super) fn shared(&self) -> bool {
+        self.check.as_ref().is_some_and(exclusion::Check::shared)
+    }
+
+    pub(super) fn own_checkout(&self) -> bool {
+        self.check.as_ref().is_some_and(exclusion::Check::own_checkout)
+    }
+
+    pub(crate) async fn finish(mut self, app: &App) -> Result<Value> {
+        lease::finish_probe(app, self.guest.take()).await?;
+        Ok(std::mem::take(&mut self.probe))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CheckoutFor {
+    Probe { prepare: bool, inventory: bool },
+    Check,
+}
 
 impl Machine {
     // A configured SSH target or alias stays pinned to its saved address.
@@ -66,33 +94,77 @@ impl Machine {
         exclusion::reserved(self.id).map(|(_, target)| target)
     }
 
-    /// A saved job waits on host events without holding a check slot. Each
-    /// wake confirms the original job still owns its settings and access.
-    /// Interactive read-only probes keep the immediate checking() result.
-    pub(crate) async fn wait_for_check<F: Future<Output = Result<()>> + Send>(
+    pub(crate) async fn ready<F: Future<Output = Result<()>> + Send>(
         &self,
         app: &App,
+        work: Work,
         run: Option<uuid::Uuid>,
-        current: impl Fn() -> F + Send,
-    ) -> Result<Option<exclusion::Check>> {
-        let mut events = app.events.subscribe();
-        loop {
+        project: Option<uuid::Uuid>,
+        prepare: bool,
+        inventory: bool,
+        current: impl Fn() -> F + Send + Sync,
+    ) -> Result<Ready> {
+        let probe = || async {
             current().await?;
-            if self.kind == "local" {
-                return Ok(None);
-            }
-            match exclusion::reserve(&app.db, self.id, run).await {
-                Ok(check) => return Ok(Some(check)),
-                Err(message) if !exclusion::waiting(&app.db, self.id, run).await? => {
-                    anyhow::bail!(message);
-                }
-                Err(_) => {
-                    // A short fallback also sees a local guard dropped
-                    // without an associated database event.
-                    let _ = tokio::time::timeout(Duration::from_secs(2), events.recv()).await;
-                }
-            }
+            self.checkout(app, work, run, project, CheckoutFor::Probe { prepare, inventory }).await
+        };
+        if matches!(work, Work::Step(_)) {
+            exclusion::acquire(app, work, probe).await
+        } else {
+            exclusion::brief(probe).await
         }
+    }
+
+    pub(super) async fn checkout(
+        &self,
+        app: &App,
+        work: Work,
+        run: Option<uuid::Uuid>,
+        project: Option<uuid::Uuid>,
+        purpose: CheckoutFor,
+    ) -> Result<Ready> {
+        let (prepare, inventory, paired) = match purpose {
+            CheckoutFor::Check => (true, true, true),
+            CheckoutFor::Probe { prepare, inventory } => (prepare, inventory, false),
+        };
+        // Unix inspections use the shared box reservation or the private runner's status.
+        let slot = if self.kind != "local"
+            && (paired || self.platform == "windows" || matches!(work, Work::Setup { .. }))
+        {
+            Some(super::try_lease(self.id, paired).await?)
+        } else {
+            None
+        };
+        let check = if self.kind == "local" {
+            None
+        } else {
+            Some(work.reserve(&app.db, self.id, run).await.map_err(|denial| match denial {
+                exclusion::Denial::Unavailable(reason) if paired =>
+                    super::checks::Stop::Unavailable(1).error(reason),
+                denial => denial.into(),
+            })?)
+        };
+        let _probe = if !paired && inventory && matches!(work, Work::Request) {
+            Some(crate::environments::PROBES.acquire().await.expect("probe slots stay open"))
+        } else {
+            None
+        };
+        let mut guest = None;
+        let windows = self.platform == "windows" && check.as_ref().is_some_and(exclusion::Check::shared);
+        if prepare && windows {
+            self.windows_runner(app, check.as_ref().expect("shared Windows check")).await?;
+        } else if prepare {
+            guest = self.prepare_tagged_probe(app, check.as_ref(), project, work).await?;
+        } else if let Some((guest, target)) = check.as_ref().and_then(|c| c.guest()) {
+            let _ = power::wake(app, guest, &target).await?;
+        }
+        if prepare && (paired || windows) && guest.is_none()
+            && let Some(check) = &check
+        {
+            guest = check.paired(app, project).await?;
+        }
+        let probe = runner_slot(app, work, || self.free_runner(&app.cfg.state, inventory)).await?;
+        Ok(Ready { probe, guest, check, _slot: slot })
     }
 
     /// The caller holds its check until inspection finishes. A managed VM
@@ -103,12 +175,9 @@ impl Machine {
         app: &App,
         check: Option<&exclusion::Check>,
         project: Option<uuid::Uuid>,
+        work: Work,
     ) -> Result<Option<lease::Claim>> {
         let Some(check) = check else { return Ok(None) };
-        if self.platform == "windows" && check.shared() {
-            self.windows_runner(app, check).await?;
-            return Ok(None);
-        }
         let managed = check.managed(app).await?;
         let mut loan = if managed {
             check.paired(app, project).await?
@@ -126,19 +195,18 @@ impl Machine {
             return Ok(loan);
         };
         let (machine, _) =
-            exclusion::reserved(self.id).ok_or_else(|| anyhow::anyhow!(exclusion::IN_USE))?;
+            exclusion::reserved(self.id).ok_or(MachineBusy(exclusion::IN_USE))?;
         let claim = match loan.take() {
             Some(claim) => claim,
             None => {
-                lease::Claim::take(machine).ok_or_else(|| anyhow::anyhow!(exclusion::IN_USE))?
+                lease::Claim::take(machine).ok_or(MachineBusy(exclusion::IN_USE))?
             }
         };
         ensure!(
             self.tagged(&app.db, state).await,
             "The tagged dev target changed."
         );
-        let probe = self.inspect(state).await;
-        ensure!(probe["busy"] != true, "The paired runner is busy.");
+        let probe = runner_slot(app, work, || self.free_runner(state, true)).await?;
         if probe["runner"] == true && (self.platform != "linux" || probe["setup_test"] == true) {
             return Ok(managed.then_some(claim));
         }
@@ -163,7 +231,7 @@ impl Machine {
             if managed {
                 ensure!(
                     matches!(
-                        lease::release(app, &claim, false).await?,
+                        lease::release(app, &claim).await?,
                         lease::Released::Reset
                     ),
                     "The managed dev target could not reset before setup."
@@ -182,31 +250,18 @@ impl Machine {
         } else {
             loan = Some(claim);
         }
-        let probe = self.inspect(state).await;
-        ensure!(probe["busy"] != true, "The paired runner is busy.");
+        let probe = runner_slot(app, work, || self.free_runner(state, true)).await?;
         if probe["runner"] != true {
-            self.install_runner(app, machine, &target).await?;
+            runner_slot(app, work, || self.install_runner(app, machine, &target)).await?;
         }
         Ok(if managed { loan } else { None })
     }
 
     async fn install_runner(&self, app: &App, machine: uuid::Uuid, target: &Target) -> Result<()> {
         let state = &app.cfg.state;
-        let latest = sqlx::query_scalar::<_, String>(
-            "SELECT detail->>'state' FROM box_events WHERE machine_id=$1 AND kind='runner_setup'
-             AND detail->>'machine'=$2 ORDER BY id DESC LIMIT 1",
-        )
-        .bind(machine)
-        .bind(self.id.to_string())
-        .fetch_optional(&app.db)
-        .await?;
-        ensure!(
-            !matches!(
-                latest.as_deref(),
-                Some("started" | "uncertain" | "timed_out")
-            ),
-            "The previous runner installation did not report back. Check its result on the tagged guest."
-        );
+        // A live probe found no runner. The installer publishes a complete file
+        // exclusively and checks the existing pairing before writing anything.
+        // Re-running after a lost reply therefore settles an incomplete install.
         // Prerequisite repair can outlive a reservation or a device grant.
         // The transport also checks the live peer and tag at dispatch.
         ensure!(
@@ -263,7 +318,7 @@ impl Machine {
             .await?;
         if code == Some(1) {
             match receipt["blocked"].as_str() {
-                Some("busy") => anyhow::bail!("The paired runner is busy."),
+                Some("busy") => return Err(MachineBusy("The paired runner is busy.").into()),
                 Some("binary") => anyhow::bail!(super::STALE_INSTALL),
                 _ => {}
             }
@@ -273,5 +328,16 @@ impl Machine {
             "The guest answered, but the paired runner did not pass its status check. Check the dedicated account's runner files and pairing."
         );
         enroll::write_pin(state, self.id)
+    }
+}
+
+/// Only a setup that already holds the box waits for the runner itself.
+async fn runner_slot<T, F: Future<Output = Result<T>> + Send>(
+    app: &App, work: Work, attempt: impl Fn() -> F + Send,
+) -> Result<T> {
+    if matches!(work, Work::Setup { .. }) {
+        exclusion::acquire(app, work, attempt).await
+    } else {
+        attempt().await
     }
 }

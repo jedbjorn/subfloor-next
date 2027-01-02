@@ -2,15 +2,18 @@ import { models, type Selection } from './models.svelte'
 import { quality, sprintPin } from './deliveryDefaults'
 import { sprintScope, type SprintCommand } from './sprintGo'
 import { workspace as ws, type Assignment } from './workspace.svelte'
+import type { Feature } from './planning'
 
 // Gather the same checked lead requests as Start sprint. The server builds
 // the prompt from the saved feature, never from chat text or chat history.
-export function sprintPreview(command: SprintCommand, choice: Selection) {
+export function sprintPreview(command: SprintCommand, choice: Selection, detail?: Feature) {
   const project = ws.project!
   const expected = ws.data!.delivery_defaults!.sprint
   const policy = expected ?? quality
   const drive = command.explicitDrive ? command.drive : policy.live_drive
-  const scope = sprintScope({ ...command, drive }, ws.plan, project)
+  const plan = detail ? { ...ws.plan, features: ws.plan.features.map(f =>
+    f.id === detail.id && f.revision === detail.revision ? detail : f) } : ws.plan
+  const scope = sprintScope({ ...command, drive }, plan, project)
   const { feature } = scope
   const pin = sprintPin(ws.role, choice, models.resolve(ws.role, choice).expected)
   const seat = (role: 'DEV' | 'PLN' | 'REV') => pin[role] ?? { workload: models.seat(role, 'big') }
@@ -35,5 +38,6 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
     expected_plan_revision: project.plan_revision,
   } : undefined
   const snapshot = JSON.stringify([project.id, feature?.revision, request, issue])
-  return { ...scope, pin, issue, presetIssue, request, snapshot }
+  const loading = !!feature && feature.criteria === undefined && !issue
+  return { ...scope, pin, issue, presetIssue, request, snapshot, loading }
 }

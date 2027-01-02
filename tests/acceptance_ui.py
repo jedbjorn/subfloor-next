@@ -5,7 +5,7 @@ import subprocess
 import acceptance
 import acceptance_pr
 import github_pr
-from git_handoff import snapshot
+from git_handoff import assert_unchanged, snapshot
 
 
 def exercise(h, project, other):
@@ -13,14 +13,14 @@ def exercise(h, project, other):
     h.request(path + "/merge-settings", {"draft_prs": False})
     run = acceptance.approve(h, project)
     approved = run["delivery"]["rounds"][-1]
-    commit = acceptance.integrate(h, project, run)
+    commit = acceptance.integrate(h, project, run, detached=True)
 
     def browser(phase, **options):
         args = {"project": project["id"], "run": run["id"], "commit": commit, "owner": h.OWNER, "member": h.USER,
                 "repo": str(h.repo), "tree": approved["tree"], "base": approved["base"], **options}
         before = snapshot(h.repo)
         subprocess.run(["node", "tests/acceptance.mjs", str(h.port), phase, json.dumps(args)], check=True)
-        assert snapshot(h.repo) == before
+        assert_unchanged(h.repo, before)
 
     browser("none")
     acceptance.settings(h, project, "sleep 60")

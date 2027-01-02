@@ -26,7 +26,7 @@
   import LaunchForm from './LaunchForm.svelte'
   import { launchKinds } from './launchOptions'
   import SprintPreview from './SprintPreview.svelte'
-  import { sprintCommand } from './sprintGo'
+  import { matchFeatures, sprintCommand } from './sprintGo'
   import { mergeCommand } from './merge'
   import { allowCommand } from './roleMessages'
   import { sprintPreview } from './sprintPreview'
@@ -117,7 +117,22 @@
     }
   })
   let retarget = $derived((!!draft.prompt.trim() || !!files.ready.length) && draft.target !== undefined && draft.target !== target)
-  let preview = $derived(draft.sprint && !running && !pending && !retarget ? sprintPreview(draft.sprint.command, draft.selection) : undefined)
+  let sprintDetail = $state.raw<Feature>()
+  let sendAfterCriteria = $state<string>()
+  $effect(() => {
+    if (!draft.sprint || running || pending || retarget) return
+    const matches = matchFeatures(draft.sprint.command.selector, ws.plan.features)
+    if (matches.length !== 1) return
+    const { id, revision } = matches[0]
+    if (untrack(() => sprintDetail?.id === id && sprintDetail.revision === revision)) return
+    const controller = new AbortController()
+    ws.getFeature(id, controller.signal).then(feature => {
+      if (!controller.signal.aborted) sprintDetail = feature
+    }).catch(e => { if (!controller.signal.aborted) draft.error = message(e) })
+    return () => controller.abort()
+  })
+  let preview = $derived(draft.sprint && !running && !pending && !retarget ?
+    sprintPreview(draft.sprint.command, draft.selection, sprintDetail) : undefined)
   let changed = $derived(!!preview && draft.sprint?.snapshot !== preview.snapshot)
   let build = $derived(!running && !preview && draft.kind === 'build')
   let paused = $derived(build && !pending && ws.project!.dev_paused)
@@ -142,9 +157,19 @@
     : undefined)
   let needsChat = $derived(mixed?.some(c => registered && !registered.includes(c.workload)))
   let helpersChanged = $derived(needsChat || (mixed && assignment.helpersChanged))
-  let disabled = $derived((!running && !ws.available) || busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
+  let cannotSend = $derived((!running && !ws.available) || busy || ws.stale || paused || retarget || !filled || !!blocked || changedDraft ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
+  let disabled = $derived(cannotSend || !!preview?.loading)
+  $effect(() => {
+    if (!sendAfterCriteria) return
+    if (!preview || preview.snapshot !== sendAfterCriteria || cannotSend || ws.question || draft.error) {
+      sendAfterCriteria = undefined
+    } else if (!preview.loading) {
+      sendAfterCriteria = undefined
+      untrack(() => void send())
+    }
+  })
   let team = $derived(ws.project!.mode !== 'solo')
   function capture() {
     draft.snapshot = assignment.snapshot
@@ -201,6 +226,7 @@
   // Keep the intended turn attached to the draft, even if it ends on
   // another device before Enter. Never silently start a new assignment.
   function edit(value: string, authored = false) {
+    if (value !== draft.prompt) sendAfterCriteria = undefined
     if (!value.trim()) {
       if (draft.prompt.trim()) draft.helpers = undefined
       if (!files.ready.length) draft.target = undefined
@@ -351,7 +377,11 @@
     } finally { finish() }
   }
   async function send() {
-    if (disabled || ws.question || (running && !live)) return
+    if (cannotSend || ws.question || (running && !live)) return
+    if (preview?.loading) {
+      sendAfterCriteria = preview.snapshot
+      return
+    }
     if (draft.sprint && !pending && !preview?.request) return
     if (!draft.prompt.trim() && opening && !files.ready.length) edit(opening)
     if (files.busy || files.looking) {
@@ -651,7 +681,7 @@
             aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></Button>
         {:else if preview}
           {#if preview.request || (preview.presetIssue && preview.presetIssue === preview.issue && preview.feature)}
-            <button class="link small" disabled={busy || changed || ws.stale}
+            <button class="link small" disabled={busy || preview.loading || changed || ws.stale}
               onclick={() => sprint = { feature: preview!.feature, drive: preview!.drive, pin: preview!.pin }}>Customize</button>
             <span class="mode dim">New DEV chat</span>
           {/if}

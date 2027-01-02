@@ -21,7 +21,6 @@ type Key = (u64, u64, i64, Vec<String>);
 type Cache = HashMap<String, (Key, Instant, Levels)>;
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
-static SINGLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A reading stays current this long; one with a gap is tried again sooner.
 const TTL: Duration = Duration::from_secs(6 * 3600);
@@ -50,7 +49,9 @@ async fn read(cfg: &Config, login: &str) -> Result<Levels> {
     if let Some(levels) = cached() {
         return Ok(levels);
     }
-    let _single = SINGLE.lock().await;
+    let _single = crate::models::probe_slot(login, "opencode-levels")
+        .lock_owned()
+        .await;
     if let Some(levels) = cached() {
         return Ok(levels);
     }

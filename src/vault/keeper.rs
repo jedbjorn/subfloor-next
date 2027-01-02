@@ -380,6 +380,12 @@ mod tests {
         // Its socket is its life, whoever still holds on to it.
         std::fs::remove_file(&socket).unwrap();
         keeper.join().unwrap().unwrap();
-        assert!(hung_up(&next));
+        // A program that another test starts at this moment holds a copy of
+        // the connection until it runs. The real keeper starts none.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !hung_up(&next) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

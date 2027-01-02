@@ -59,10 +59,10 @@ if [ -n "${2:-}" ]; then
 fi
 remove .cache/subfloor/scratch
 # What programs in the graphical session printed is this project's own.
-if [ "$mode" = remove ]; then
+if [ "$mode" = remove ] && [ "$(uname -s)" = Linux ]; then
     for old in .xsession-errors .xsession-errors.old; do
         [ ! -L "$old" ] || rm -f -- "$old"
-        [ ! -s "$old" ] || truncate -s 0 -- "$old"
+        [ ! -s "$old" ] || : > "$old"
     done
 fi
 # Compiled code never costs the machine the space to clear up: over $5

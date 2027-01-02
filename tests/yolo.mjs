@@ -39,7 +39,7 @@ try {
       assert.equal(await toggle.isChecked(), false)
       await dialog.getByText('Deliver without stopping to ask. Runs with Full access.').waitFor()
       await toggle.check()
-      await dialog.getByText('sign-ins and round 8 still ask').waitFor()
+      await dialog.getByText('stops after three spec corrections').waitFor()
       await toggle.scrollIntoViewIfNeeded()
       await shot(page, 'yolo-launch-' + lower)
       await dialog.getByRole('button', { name: 'Cancel' }).click()

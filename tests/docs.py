@@ -72,6 +72,15 @@ def before(h):
         assert value not in cli(value, valid=False)
     print("✓ Bundled help and offline topic lookup from outside the installation", flush=True)
 
+    def sc_help(*args):
+        return subprocess.run([h.ROOT / "scripts/sc", *args], env=h.env, cwd=h.tmp,
+                              capture_output=True, text=True, check=True).stdout
+
+    assert "Omit to use the pool snapshot." in sc_help("box", "take", "--help")
+    release_help = sc_help("release", "help")
+    assert "Use linux or macos." in release_help and "windows" not in release_help
+    assert "Omit build if the files are already in the commit." in release_help
+
     # Decisions and preferences read as they are built: the person's, in force at once.
     told = cli("decisions")
     assert "in force at once" in told and "Nobody approves it" in told
@@ -131,9 +140,9 @@ def before(h):
     assert second["answer"].startswith("Local · ")
     for text in (initial, follow):
         assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
-        assert SHARED in text and "tag:sf-test" in text and "Prepare guest" in text
+        assert SHARED in text and "tag:sf-test" in text and "Prepare box" in text
         assert "Let the server connect to Builder?" not in text and VM not in text
-        assert "Current inventory" in text and "Run operations with sc ops" in text
+        assert "Current inventory" in text and "Run operations" in text
     assert first["answer"] in follow and not h.request("state")["projects"]
     assert not list((h.state / "worktrees").iterdir())
     print("✓ First DevOps request and Claude continuation use fresh public instructions", flush=True)
@@ -150,6 +159,35 @@ def exercise(h, project, fresh):
     api = h.request
     path = "projects/" + project["id"]
     api(path, {**project, "mode": "small"})
+
+    job = h.sql(f"""WITH completed AS (
+                    INSERT INTO background_jobs(project_id,owner_login,request_key,label,tree,
+                      timeout_seconds,state,exit_code,finished_at,log)
+                    SELECT project_id,login,gen_random_uuid(),'Example job','',60,'succeeded',0,now(),
+                      repeat('example output' || chr(10), 1001)
+                    FROM members WHERE project_id='{project["id"]}' AND login='local'
+                    RETURNING id) SELECT id FROM completed""")
+    waited = subprocess.run([h.ROOT / "scripts/sc", "job", "wait", str(job), "--for", "3601", "--json"],
+                            env=h.env, capture_output=True, check=True, text=True, timeout=10)
+    assert json.loads(waited.stdout)["state"] == "succeeded"
+    tailed = subprocess.run([h.ROOT / "scripts/sc", "job", "tail", str(job), "--lines", "1001", "--json"],
+                            env=h.env, capture_output=True, check=True, text=True, timeout=10)
+    assert len(json.loads(tailed.stdout)["log"].splitlines()) == 1001
+    h.sql(f"""INSERT INTO background_jobs(project_id,owner_login,request_key,label,tree,
+                timeout_seconds,state,started_at)
+              SELECT project_id,login,gen_random_uuid(),'Example queue','',60,'running',now()
+              FROM members CROSS JOIN generate_series(1,50)
+              WHERE project_id='{project["id"]}' AND login='local'""")
+    try:
+        started = api(path + "/jobs", {"request_key": str(uuid.uuid4()), "label": "Example arguments",
+                                       "timeout": 60, "argv": ["true"] + ["example"] * 256})
+        assert started["id"] > int(job)
+    finally:
+        h.sql(f"""DELETE FROM background_jobs WHERE project_id='{project["id"]}'
+                  AND label='Example queue'""")
+    done = subprocess.run([h.ROOT / "scripts/sc", "job", "wait", str(started["id"]), "--for", "20", "--json"],
+                          env=h.env, capture_output=True, check=True, text=True, timeout=25)
+    assert json.loads(done.stdout)["state"] == "succeeded"
 
     def turn(prompt, status="complete", kind="ask", **kw):
         return h.wait_for(api(path + "/runs", {"kind": kind, "prompt": prompt, **kw}), status)
@@ -242,8 +280,8 @@ def exercise(h, project, fresh):
     result = turn(goal, role="ADM", setup=True, request_id=str(uuid.uuid4()))
     check(result, "admin#give-adm-a-setup-goal")
     text = prompts(h)[-1]
-    assert "Current inventory" in text and "Use sc ops help to list operations." in text
-    assert "Only the person can authorize merging no." in text
+    assert "Current inventory" in text and "sc ops help" in text
+    assert "Only the person can say whether merging deploys" in text
     assert result["answer"] == "Check the test dependencies." and result["context_stats"].get("receipt", 0) == 0
     spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
                                 "body": "Help me enable mixed helpers in Subfloor."})["id"]

@@ -5,6 +5,7 @@ import type { AttentionItem } from '../src/attention.ts'
 
 test('merge waits explain the specific action required', () => {
   const reason = (detail: string) => describe('needs', { detail })
+  assert.equal(reason('machine_wait'), 'Waiting for a busy box')
   assert.equal(reason('merge'), 'Ready to merge')
   assert.equal(reason('merge_approval'), 'Needs your approval on GitHub')
   assert.equal(reason('merge_blocked'), 'Blocked on GitHub')

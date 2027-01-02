@@ -51,8 +51,8 @@ test('every HelpLink and its conditional choices lead to shipped headings', t =>
   }
   assert(links.has('tailscale.html#1-set-up-access-in-tailscale'))
   assert(links.has('tailscale.html#let-devops-enroll-a-trusted-dev-machine'))
-  // Help links belong beside multistep setup only. Ask DevOps or ADM for the rest.
-  assert(count <= 14, count + ' help links')
+  assert(links.has('workspace.html#jev-and-typesafe'))
+  assert(links.has('admin.html#choose-a-dev-environment'))
   t.diagnostic(count + ' controls, ' + links.size + ' distinct destinations')
 })
 

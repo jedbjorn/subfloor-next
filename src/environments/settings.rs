@@ -29,6 +29,27 @@ pub(super) struct Edit {
     pub revit_year: Option<String>,
 }
 
+pub(super) fn configure_packs(
+    packs: &mut Vec<String>,
+    saved: &[String],
+    platform: &str,
+) -> Api<()> {
+    for pack in dev::catalog() {
+        if let Some(required) = pack.requires
+            && packs.iter().any(|id| id == pack.id)
+            && !packs.iter().any(|id| id == required)
+        {
+            if saved.iter().any(|id| id == pack.id) && saved.iter().any(|id| id == required) {
+                return Err(bad(&format!("Remove {} before removing {required}.", pack.id)));
+            }
+            packs.push(required.into());
+        }
+    }
+    packs.sort();
+    packs.dedup();
+    dev::validate_packs(packs, platform)
+}
+
 pub(super) async fn load(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<Option<(Settings, String)>> {
     #[derive(sqlx::FromRow)]
     struct Row {
@@ -58,7 +79,7 @@ impl Settings {
             revit_year,
         } = edit;
         if verify.contains('\0') || verify.len() > 8192 {
-            return Err(bad("Invalid verification command."));
+            return Err(bad("Invalid saved check."));
         }
         if live_drive
             .as_ref()
@@ -77,9 +98,7 @@ impl Settings {
                 ));
             }
         };
-        packs.sort();
-        packs.dedup();
-        dev::validate_packs(&packs, platform)?;
+        configure_packs(&mut packs, &self.packs, platform)?;
         let mut versions = dev::versions(&packs);
         if update_pack
             .as_ref()
@@ -159,5 +178,40 @@ impl Settings {
             activate(tx, pid, id, changed).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configure_adds_prerequisites_and_respects_removal() {
+        let current = Settings {
+            assignment_id: Uuid::nil(),
+            revision: 1,
+            verify: String::new(),
+            named_checks: json!([]),
+            live_drive: String::new(),
+            packs: vec![],
+            pack_versions: json!({}),
+            revit_year: String::new(),
+        };
+        let edit = |packs: &[&str]| Edit {
+            verify: String::new(),
+            named_checks: None,
+            live_drive: None,
+            packs: packs.iter().map(|id| (*id).into()).collect(),
+            update_pack: None,
+            revit_year: None,
+        };
+        let configured = current.configure("windows", edit(&["revit"])).unwrap();
+        assert_eq!(configured.packs, ["revit", "windows"]);
+        assert_eq!(configured.pack_versions, dev::versions(&configured.packs));
+        let Err(error) = configured.configure("windows", edit(&["revit"])) else {
+            panic!("removing Windows should ask to remove Revit first");
+        };
+        assert_eq!(error.1, "Remove revit before removing windows.");
+        assert!(configured.configure("windows", edit(&[])).unwrap().packs.is_empty());
     }
 }

@@ -21,7 +21,7 @@ pub(crate) fn test_override(name: &str) -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
-pub(super) fn test_reading(name: &str) -> Option<String> {
+pub(crate) fn test_reading(name: &str) -> Option<String> {
     let value = test_override(name)?;
     if value.starts_with('/') {
         std::fs::read_to_string(value.trim()).ok()

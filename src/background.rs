@@ -16,7 +16,7 @@ use crate::{
     auth::{LocalConnection, Operator},
     bad,
     changes::What,
-    conflict, denied, missing, runner,
+    denied, missing, runner,
 };
 use axum::{
     Json, Router,
@@ -34,9 +34,6 @@ pub fn routes() -> Router<App> {
         .route("/api/jobs/{job}", get(read))
         .route("/api/jobs/{job}/kill", post(kill))
 }
-
-/// Jobs running or waiting on the whole server.
-const ACTIVE: i64 = 50;
 
 #[derive(Deserialize)]
 struct Start {
@@ -59,7 +56,6 @@ impl Start {
             .argv
             .first()
             .is_none_or(|program| program.trim().is_empty())
-            || self.argv.len() > 256
             || self.argv.iter().any(|arg| arg.contains('\0'))
             || self.argv.iter().map(String::len).sum::<usize>() > 32768
         {
@@ -145,8 +141,7 @@ impl<'a> Scope<'a> {
             .map_err(|_| bad("Could not snapshot the job checkout."))?;
 
         let mut tx = self.app.db.begin().await?;
-        // Serialize the short admission check only. Child processes never
-        // hold DB connections or locks while running.
+        // Serialize submissions with retries and local setup reservations.
         sqlx::query("SELECT pg_advisory_xact_lock(1820103371)")
             .execute(&mut *tx)
             .await?;
@@ -157,17 +152,6 @@ impl<'a> Scope<'a> {
         if let Some(id) = existing {
             tx.commit().await?;
             return self.get(id, false).await;
-        }
-        if sqlx::query_scalar::<_, bool>(
-            "SELECT count(*)>=$1 FROM background_jobs WHERE state IN ('queued','running')",
-        )
-        .bind(ACTIVE)
-        .fetch_one(&mut *tx)
-        .await?
-        {
-            return Err(conflict(
-                "50 jobs are already running or waiting. Wait for one to finish.",
-            ));
         }
         if let Some(parent) = source {
             sqlx::query(

@@ -13,7 +13,7 @@ const host = 'subfloor.example.ts.net'
 export async function collaborator(browser, path, login = invited) {
   const guest = await browser.newPage({ viewport: {width:390,height:844}, serviceWorkers:'block' })
   guest.setDefaultTimeout(7500)
-  await guest.routeWebSocket('**/api/events', () => {})
+  await guest.routeWebSocket(/\/api\/events(?:\?|$)/, () => {})
   await guest.route('**/*', async route => {
     const original = route.request()
     const url = new URL(original.url())
@@ -41,6 +41,16 @@ export async function collaborator(browser, path, login = invited) {
     await route.fulfill(response)
   })
   return guest
+}
+
+// Make the request as the collaborator even if revalidation already removed the form.
+export async function collaboratorStatus(page, path, body) {
+  return page.evaluate(async ({ path, body }) => {
+    const response = await fetch('/api/' + path, body === undefined ? undefined : {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    return response.status
+  }, { path, body })
 }
 
 export async function sharing(page, browser, path, shot) {

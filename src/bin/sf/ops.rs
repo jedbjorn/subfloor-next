@@ -16,7 +16,7 @@ pub(super) struct Command {
     #[arg(long, requires = "prompt")]
     request_id: Option<Uuid>,
     /// Change the lead for this chat
-    #[arg(long, requires = "prompt", value_parser = ["codex", "claude"])]
+    #[arg(long, requires = "prompt", value_parser = ["codex", "claude", "opencode"])]
     provider: Option<String>,
     #[arg(long, requires = "provider")]
     model: Option<String>,

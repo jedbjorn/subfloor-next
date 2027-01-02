@@ -8,8 +8,12 @@ use super::{
 };
 use crate::{
     App,
+    connections::rfc3339,
     github::{
-        boundary::{Checker, Finding, MARK, Mark, Marks, Piece, Scan, Taker},
+        boundary::{
+            BARE_HOST, Candidate, CandidatePlace, Checker, Finding, MARK, Mark, Marks, Piece,
+            Reported, Scan, Taker, URL_HOST,
+        },
         broker::{Read, Repository},
         sync,
     },
@@ -21,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{BufWriter, Read as _, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -29,6 +34,13 @@ use std::{
 
 /// The text of one portion, in bytes.
 pub(super) const PORTION: usize = 120_000;
+/// Older collections can be rebuilt using the row's completed block hashes.
+const INDEX_FORMAT: u8 = 2;
+/// Full-text portions and pictures the model may read.
+pub(super) const READ: usize = 12;
+const VALUE_PARTS: usize = 6;
+const IMAGE_LIMIT: usize = 40;
+
 /// The largest file the model gets.
 pub(super) const LARGE: usize = 1 << 20;
 /// A line this long is not written by a person.
@@ -59,14 +71,62 @@ pub(super) struct Block {
     pub first: usize,
     /// Number, whether the line is new, and the line.
     pub lines: Vec<(usize, bool, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Listed>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Listed {
+    pub kind: String,
+    pub text: String,
+    pub count: usize,
+    pub line: usize,
+    pub excerpt: String,
+    pub source: Option<usize>,
+}
+
+type TextPlace = (String, Option<String>, String);
+
+fn value_priority(kind: &str) -> u8 {
+    match kind {
+        "connection string" => 1,
+        "email address" => 2,
+        "network address" => 3,
+        "account" | "home folder" | "author name" => 4,
+        "MAC address" | "phone number" => 5,
+        URL_HOST | "machine name" => 6,
+        BARE_HOST => 7,
+        _ => 0, // Key shapes.
+    }
+}
+
+fn host_kind(kind: &str) -> bool {
+    matches!(kind, URL_HOST | BARE_HOST | "machine name")
 }
 
 impl Block {
+    fn source(&self) -> TextPlace {
+        (self.place.clone(), self.commit.clone(), self.stamp.clone())
+    }
+
     /// Its heading and text, as it stands in a prompt.
     pub(super) fn text(&self, id: usize) -> String {
         let mut out = format!("## Place {id}: {}", self.place);
         if let Some(commit) = &self.commit {
             out += &format!(", commit {}", &commit[..commit.len().min(12)]);
+        }
+        if let Some(value) = &self.value {
+            out += &format!(
+                ", line {}\n{} ({} occurrences): {}\nFirst line: {}\n",
+                value.line,
+                value.kind,
+                value.count,
+                &value.text[..value
+                    .text
+                    .floor_char_boundary(value.text.len().min(PORTION - 2_000))],
+                value.excerpt,
+            );
+            return out;
         }
         if let Some((number, ..)) = self.lines.first().filter(|_| self.file) {
             out += &format!(", from line {number}");
@@ -89,7 +149,7 @@ impl Block {
     }
 
     pub(super) fn is_picture(&self) -> bool {
-        self.lines.is_empty()
+        self.lines.is_empty() && self.value.is_none()
     }
 
     fn in_commit(&self) -> bool {
@@ -100,7 +160,7 @@ impl Block {
     pub(super) fn at(&self, line: Option<usize>) -> Place {
         Place {
             place: plain(&self.place),
-            line: line.filter(|_| self.in_commit() && !self.is_picture()),
+            line: line.filter(|_| self.file && !self.is_picture()),
             commit: self.commit.clone(),
             url: self.url.clone(),
             file: self.in_commit() && !self.place.contains(MARK),
@@ -121,11 +181,16 @@ fn plain(name: &str) -> String {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct Counts {
     pub commits: usize,
     pub texts: usize,
     pub files: usize,
     pub images: usize,
+    pub full_parts: usize,
+    pub images_read: usize,
+    pub value_parts: usize,
+    pub values_read: usize,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -138,11 +203,14 @@ pub(super) struct Skipped {
 pub(super) struct Portion {
     pub blocks: Vec<usize>,
     pub pictures: bool,
+    #[serde(default)]
+    pub values: bool,
 }
 
 /// Written last: with it the folder is complete.
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Index {
+    format: u8,
     /// The number of the first portion here: those before it were read by an
     /// earlier try.
     pub first: usize,
@@ -165,6 +233,26 @@ impl Index {
         ids.flat_map(|id| self.hashes[*id].to_be_bytes()).collect()
     }
 
+    pub(super) fn pending(&self, given: &[u8]) -> Vec<usize> {
+        let known: HashSet<_> = given
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| u64::from_be_bytes(*b))
+            .collect();
+        self.portions
+            .iter()
+            .enumerate()
+            .filter(|(_, portion)| {
+                !portion
+                    .blocks
+                    .iter()
+                    .all(|id| known.contains(&self.hashes[*id]))
+            })
+            .map(|(n, _)| self.first + n)
+            .collect()
+    }
+
     pub(super) fn blocks(&self) -> usize {
         self.at.len()
     }
@@ -181,7 +269,9 @@ impl Folder {
 
     /// What was collected, if that was finished.
     pub(super) fn index(&self) -> Option<Index> {
-        serde_json::from_slice(&fs::read(self.0.join("index.json")).ok()?).ok()
+        let index: Index =
+            serde_json::from_slice(&fs::read(self.0.join("index.json")).ok()?).ok()?;
+        (index.format == INDEX_FORMAT).then_some(index)
     }
 
     pub(super) fn block(&self, index: &Index, id: usize) -> Result<Block> {
@@ -215,17 +305,22 @@ impl Folder {
         cmd.args(["cat-file", "blob", id]);
         let (status, out, _) =
             process::execute(&mut cmd, &[], |p| process::capture(p, most)).await?;
-        Ok((status.success() && !out.truncated).then_some(out.bytes))
+        ensure!(status.success(), "Cannot read the file");
+        Ok((!out.truncated).then_some(out.bytes))
     }
 }
 
 fn hash(parts: &[&str]) -> u64 {
-    let mut sum = Sha256::new();
+    let mut sum = ring::digest::Context::new(&ring::digest::SHA256);
     for part in parts {
-        sum.update((part.len() as u64).to_be_bytes());
+        sum.update(&(part.len() as u64).to_be_bytes());
         sum.update(part.as_bytes());
     }
-    u64::from_be_bytes(sum.finalize()[..8].try_into().expect("eight bytes"))
+    u64::from_be_bytes(sum.finish().as_ref()[..8].try_into().expect("eight bytes"))
+}
+
+fn line_hash(line: &str) -> u64 {
+    hash(&[line.trim_end_matches('\r')])
 }
 
 /// Files that programs write, by their names.
@@ -252,7 +347,8 @@ fn pictured(name: &str) -> bool {
 }
 
 fn binary(text: &str) -> bool {
-    text.contains('\0') || text.matches('\u{fffd}').count() * 20 > text.chars().count()
+    text.contains('\0')
+        || text.contains('\u{fffd}') && text.matches('\u{fffd}').count() * 20 > text.chars().count()
 }
 
 /// How many bytes a blob in the folder's repository has.
@@ -266,6 +362,39 @@ fn blob_size(repository: &Path, blob: &str) -> Option<u64> {
     String::from_utf8(out.stdout).ok()?.trim().parse().ok()
 }
 
+struct SizedBlock {
+    len: usize,
+    marked: bool,
+    kind: u8,
+    place: String,
+    time: i64,
+    picture: bool,
+    blob: Option<String>,
+}
+
+fn priority(block: &Block) -> u8 {
+    if !block.file
+        && (block.place == "commit message"
+            || block.commit.is_none()
+                && !matches!(block.place.as_str(), "branch names" | "tag names"))
+    {
+        return 0;
+    }
+    let place = block.place.to_ascii_lowercase();
+    let build = place
+        .split('/')
+        .any(|dir| matches!(dir, "build" | "dist" | "target" | "node_modules" | "_site"));
+    if block.file
+        && !build
+        && [".md", ".txt", ".html"]
+            .iter()
+            .any(|ext| place.ends_with(ext))
+    {
+        return 1;
+    }
+    2
+}
+
 /// Takes what the checks read and find, and writes the blocks.
 struct Collector {
     out: BufWriter<fs::File>,
@@ -273,14 +402,20 @@ struct Collector {
     place: u64,
     at: Vec<(u64, usize)>,
     hashes: Vec<u64>,
-    /// Size in a prompt, whether it has marks, whether it is a picture.
-    sizes: Vec<(usize, bool, bool)>,
+    sizes: Vec<SizedBlock>,
+    time: i64,
     marks: Marks,
     found: Vec<Found>,
     /// Blocks that were given already, here or by an earlier try.
     given: HashSet<u64>,
     /// Those of an earlier try.
     earlier: HashSet<u64>,
+    /// Each value's first place, in collection order.
+    values: Vec<Block>,
+    listed: HashMap<String, usize>,
+    sources: HashMap<TextPlace, usize>,
+    /// Complete lines in the repository text of this audit.
+    repository_lines: HashSet<u64>,
     read: Counts,
     skipped: BTreeMap<String, Skipped>,
     /// The file the last piece belonged to, and how much of it there was.
@@ -305,10 +440,15 @@ impl Collector {
             at: Vec::new(),
             hashes: Vec::new(),
             sizes: Vec::new(),
+            time: 0,
             marks: Marks::default(),
             found: Vec::new(),
             given: HashSet::new(),
             earlier,
+            values: Vec::new(),
+            listed: HashMap::new(),
+            sources: HashMap::new(),
+            repository_lines: HashSet::new(),
             read: Counts::default(),
             skipped: BTreeMap::new(),
             file: Default::default(),
@@ -321,7 +461,11 @@ impl Collector {
         let skipped = self.skipped.entry(why.to_owned()).or_default();
         skipped.count += 1;
         let name = plain(name);
-        if skipped.names.len() < NAMED && !skipped.names.contains(&name) {
+        let all = matches!(
+            why,
+            "large picture" | "picture limit" | "older release files"
+        );
+        if (all || skipped.names.len() < NAMED) && !skipped.names.contains(&name) {
             skipped.names.push(name);
         }
     }
@@ -333,8 +477,15 @@ impl Collector {
         self.place += line.len() as u64;
         self.hashes.push(hash);
         let text = block.text(self.at.len());
-        self.sizes
-            .push((text.len(), text.contains(MARK), block.is_picture()));
+        self.sizes.push(SizedBlock {
+            len: text.len(),
+            marked: text.contains(MARK),
+            place: block.place.clone(),
+            kind: priority(block),
+            time: self.time,
+            picture: block.is_picture(),
+            blob: block.blob.as_ref().filter(|_| block.is_picture()).cloned(),
+        });
         // A full disk shows when the file is closed.
         let _ = self.out.write_all(&line);
     }
@@ -391,6 +542,9 @@ impl Collector {
                 continue;
             }
             block.first = *first.get_or_insert(self.at.len());
+            if block.first == self.at.len() {
+                self.sources.entry(block.source()).or_insert(block.first);
+            }
             block.lines = lines[from..to].to_vec();
             self.write(&block, key);
         }
@@ -408,7 +562,6 @@ impl Collector {
         if !self.given.insert(sum) {
             return;
         }
-        self.read.images += 1;
         if self.earlier.contains(&sum) {
             return;
         }
@@ -422,8 +575,152 @@ impl Collector {
             stamp: self.stamp.clone(),
             first: self.at.len(),
             lines: Vec::new(),
+            value: None,
         };
         self.write(&block, sum);
+    }
+
+    fn reading_plan(&mut self, previous: &Value) -> Vec<Portion> {
+        let count = |key: &str| previous[key].as_u64().unwrap_or(0) as usize;
+        self.read.full_parts = count("full_parts");
+        self.read.images_read = count("images_read");
+        self.read.values_read = count("values_read");
+        let text_limit = READ.saturating_sub(self.read.full_parts);
+        let mut texts: Vec<_> = (0..self.sizes.len())
+            .filter(|&id| !self.sizes[id].picture)
+            .collect();
+        let mut full = pack(texts.iter().copied(), &self.sizes);
+        if full.len() > text_limit {
+            texts.sort_by_key(|&id| (self.sizes[id].kind, Reverse(self.sizes[id].time)));
+            full = pack(texts.into_iter(), &self.sizes);
+            let kept = text_limit.min(full.len());
+            for (_, blocks) in full.drain(kept..) {
+                for id in blocks {
+                    let place = self.sizes[id].place.clone();
+                    self.skip("full reading limit", &place);
+                }
+            }
+        }
+        full.sort_by_key(|(marked, _)| !marked);
+        let mut images: Vec<_> = (0..self.sizes.len())
+            .filter(|&id| self.sizes[id].picture)
+            .collect();
+        images.sort_by_key(|&id| Reverse(self.sizes[id].time));
+        let mut shown = Vec::new();
+        let image_limit = IMAGE_LIMIT.saturating_sub(self.read.images_read);
+        for id in images {
+            let item = &self.sizes[id];
+            let why = if shown.len() == image_limit {
+                "picture limit"
+            } else if item.blob.as_ref().is_some_and(|blob| {
+                blob_size(&self.repository, blob).is_none_or(|size| size > PICTURE as u64)
+            }) {
+                "large picture"
+            } else {
+                shown.push(id);
+                continue;
+            };
+            let place = item.place.clone();
+            self.skip(why, &place);
+        }
+        self.read.images = shown.len() + self.read.images_read;
+        full.into_iter()
+            .map(|(_, blocks)| Portion {
+                blocks,
+                pictures: false,
+                values: false,
+            })
+            .chain(shown.chunks(PICTURES).map(|ids| Portion {
+                blocks: ids.to_vec(),
+                pictures: true,
+                values: false,
+            }))
+            .collect()
+    }
+
+    fn candidates_in(&mut self, checker: &Checker, place: CandidatePlace<'_>, text: &str) {
+        let lines = offsets(text, 1);
+        let values = checker.audit_values(
+            text,
+            place.place,
+            &lines,
+            0..text.len(),
+            &mut self.marks,
+            None,
+        );
+        self.candidates(place, values);
+    }
+
+    fn write_values(&mut self, checker: &Checker) -> Vec<Portion> {
+        let start = self.at.len();
+        let limit = VALUE_PARTS.saturating_sub(self.read.values_read);
+        let mut values = std::mem::take(&mut self.values);
+        values.sort_by_cached_key(|block| {
+            let value = block.value.as_ref().expect("listed value");
+            // Sorting by suffix keeps hosts of a domain together.
+            let suffix = host_kind(&value.kind).then(|| {
+                value
+                    .text
+                    .bytes()
+                    .rev()
+                    .map(|b| b.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+            });
+            (value_priority(&value.kind), suffix)
+        });
+        let mut portions: Vec<Portion> = Vec::new();
+        let mut room = 0;
+        for mut block in values {
+            let source = self.sources.get(&block.source()).copied();
+            let value = block.value.as_mut().expect("listed value");
+            value.source = source;
+            let mark = value
+                .text
+                .strip_prefix(MARK)
+                .and_then(|text| text.strip_suffix(']'))
+                .and_then(|text| text.parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| self.marks.list.get(i));
+            let sum = match mark {
+                Some(mark) => hash(&[
+                    "marked value",
+                    &mark
+                        .entry
+                        .map_or_else(String::new, |entry| entry.to_string()),
+                    mark.digest.as_deref().unwrap_or_default(),
+                ]),
+                None => hash(&["value", &checker.digest(&value.text)]),
+            };
+            if self.earlier.contains(&sum) {
+                continue;
+            }
+            let host = host_kind(&value.kind);
+            let size = block.text(self.at.len() + 1).len();
+            if size > room {
+                if portions.len() == limit {
+                    let why = if host {
+                        "unjudged hosts"
+                    } else {
+                        "unjudged values"
+                    };
+                    self.skipped.entry(why.into()).or_default().count += 1;
+                    continue;
+                }
+                portions.push(Portion {
+                    blocks: Vec::new(),
+                    pictures: false,
+                    values: true,
+                });
+                room = PORTION;
+            }
+            let id = self.at.len();
+            portions.last_mut().expect("value portion").blocks.push(id);
+            room = room.saturating_sub(size);
+            block.first = id;
+            self.write(&block, sum);
+        }
+        self.sizes.truncate(start);
+        portions
     }
 
     /// A text on GitHub that is no part of a commit.
@@ -439,6 +736,16 @@ impl Collector {
         for finding in checker.text(&plain(&place), &text) {
             self.finding(finding);
         }
+        self.candidates_in(
+            checker,
+            CandidatePlace {
+                place: &place,
+                commit: None,
+                blob: None,
+                file: false,
+            },
+            &text,
+        );
         let lines = shown.lines().zip(1..);
         self.push(Block {
             place,
@@ -450,12 +757,21 @@ impl Collector {
             stamp: self.stamp.clone(),
             first: 0,
             lines: lines.map(|(l, n)| (n, true, l.to_owned())).collect(),
+            value: None,
         });
         (self.url, self.stamp) = (None, String::new());
     }
 }
 
 /// A long line in pieces that overlap a little.
+fn offsets(text: &str, first: usize) -> Vec<(usize, usize, bool)> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .zip(first..)
+        .map(|(at, n)| (at, n, true))
+        .collect()
+}
+
 fn split(line: &str, room: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut from = 0;
@@ -502,14 +818,74 @@ impl Taker for Collector {
         &mut self.marks
     }
 
+    fn candidates(&mut self, place: CandidatePlace<'_>, values: Vec<Candidate>) {
+        for Candidate {
+            kind,
+            value,
+            line,
+            context,
+            excerpt,
+        } in values
+        {
+            let key = match kind {
+                URL_HOST | BARE_HOST | "machine name" | "email address" => {
+                    value.to_ascii_lowercase()
+                }
+                "network address" => value
+                    .parse::<std::net::IpAddr>()
+                    .map_or_else(|_| value.clone(), |ip| ip.to_string()),
+                "MAC address" => value.to_ascii_lowercase().replace([':', '-', '.'], ""),
+                "phone number" => value.replace([' ', '-', '(', ')', '.'], ""),
+                _ => value.clone(),
+            };
+            if let Some(&id) = self.listed.get(&key) {
+                let listed = self.values[id].value.as_mut().expect("listed value");
+                listed.count += 1;
+                if host_kind(kind)
+                    && host_kind(&listed.kind)
+                    && value_priority(kind) < value_priority(&listed.kind)
+                {
+                    listed.kind = kind.into();
+                }
+                continue;
+            }
+            self.listed.insert(key, self.values.len());
+            self.values.push(Block {
+                place: place.place.into(),
+                file: place.file,
+                commit: place.commit.map(Into::into),
+                blob: place.blob.map(Into::into),
+                url: self.url.clone(),
+                picture: None,
+                stamp: self.stamp.clone(),
+                first: 0,
+                lines: context,
+                value: Some(Listed {
+                    kind: kind.into(),
+                    text: value,
+                    count: 1,
+                    line,
+                    excerpt,
+                    source: None,
+                }),
+            });
+        }
+    }
+
+    fn repository_lines(&mut self, lines: &str) {
+        self.repository_lines.extend(lines.lines().map(line_hash));
+    }
+
     fn piece(&mut self, piece: Piece) {
         let Piece {
             commit,
+            time,
             place,
             file,
             blob,
             lines,
         } = piece;
+        self.time = time;
         if file {
             let new = self.file.0 != commit || self.file.1 != place;
             if new {
@@ -517,15 +893,9 @@ impl Taker for Collector {
                 self.file = (commit.clone(), place.clone(), 0, false);
             }
             if pictured(&place) {
-                // A merge names the file again without a picture of its own.
-                // `look` shows no picture over PICTURE bytes.
+                // A merge may name the file again without a picture of its own.
                 if let Some(blob) = blob.filter(|_| new) {
-                    if blob_size(&self.repository, &blob).is_some_and(|size| size <= PICTURE as u64)
-                    {
-                        self.picture(&place, Some(commit), Some(blob), None);
-                    } else {
-                        self.skip("large picture", &place);
-                    }
+                    self.picture(&place, Some(commit), Some(blob), None);
                 }
                 return;
             }
@@ -549,7 +919,7 @@ impl Taker for Collector {
                 }
                 return;
             }
-        } else if place == "commit message" {
+        } else if place == "commit author" {
             self.read.commits += 1;
         }
         let Some(lines) = lines else {
@@ -566,6 +936,7 @@ impl Taker for Collector {
             stamp: String::new(),
             first: 0,
             lines,
+            value: None,
         });
     }
 }
@@ -619,9 +990,9 @@ pub(super) async fn collect(
     };
     sync::mirror(audit.project_id, &audit.repository, &folder.repository()).await?;
     job.texts().await?;
-    job.releases().await?;
     job.names(&known).await?;
     job.history(&known).await?;
+    job.releases().await?;
     job.finish().await
 }
 
@@ -634,7 +1005,7 @@ pub(super) async fn collect_from(
     checker: Checker,
     folder: &Folder,
     texts: &[(&str, &str)],
-    files: Option<&Path>,
+    releases: &[(&str, &Path)],
 ) -> Result<Index> {
     let out = Collector::new(folder, &audit.given)?;
     let mut job = Collect {
@@ -650,13 +1021,18 @@ pub(super) async fn collect_from(
     for (place, text) in texts {
         job.out.text(&job.checker, place, text, Some(url));
     }
-    if let Some(files) = files {
-        let inside = folder.0.join("inside");
-        super::private_dir(&inside)?;
-        job.unpack("v1.0.0", Some(url), "1", files, &inside).await?;
-    }
     job.names(&[]).await?;
     job.history(&[]).await?;
+    if let Some(((tag, files), older)) = releases.split_first() {
+        let inside = folder.0.join("inside");
+        super::private_dir(&inside)?;
+        job.unpack(tag, Some(url), "1", files, &inside).await?;
+        fs::remove_dir_all(inside)?;
+        for (tag, _) in older {
+            job.unopened(tag);
+        }
+    }
+    job.store().await?;
     job.finish().await
 }
 
@@ -710,11 +1086,15 @@ impl Collect<'_> {
     }
 
     fn say(&mut self, place: &str, text: &str, row: &Value) {
+        self.out.time = ["updated_at", "published_at", "submitted_at", "created_at"]
+            .iter()
+            .find_map(|field| row[field].as_str().and_then(rfc3339))
+            .unwrap_or_default();
         self.out
             .text(&self.checker, place, text, row["html_url"].as_str());
     }
 
-    /// The notes and files of every release that changed.
+    /// Notes for changed releases, and files from the newest covered release.
     async fn releases(&mut self) -> Result<()> {
         let since = self.since.clone().unwrap_or_default();
         let new = |row: &Value| {
@@ -722,25 +1102,68 @@ impl Collect<'_> {
                 .iter()
                 .any(|at| row[at].as_str().is_some_and(|at| at >= since.as_str()))
         };
-        for release in self.rows(Read::Releases).await? {
-            if release["draft"] == true {
-                continue;
-            }
-            let tag = said(&release, "tag_name").to_owned();
-            if since.is_empty() || new(&release) {
+        let mut releases = self.rows(Read::Releases).await?;
+        releases.retain(|row| row["draft"] != true);
+        fn time(row: &Value) -> &str {
+            row["published_at"]
+                .as_str()
+                .or(row["created_at"].as_str())
+                .unwrap_or_default()
+        }
+        releases.sort_by(|a, b| {
+            time(b)
+                .cmp(time(a))
+                .then_with(|| b["id"].as_i64().cmp(&a["id"].as_i64()))
+        });
+        let mut newest = None;
+        for release in releases {
+            let tag = said(&release, "tag_name");
+            let notes = since.is_empty() || new(&release);
+            if notes {
                 let text = format!("{}\n\n{}", said(&release, "name"), said(&release, "body"));
                 self.say(&format!("release {tag}"), &text, &release);
             }
+            let embedded = release["assets"].as_array();
+            // The release list usually includes the asset timestamps. Ask
+            // separately if they are missing or the embedded list may be cut.
+            let files = if !notes && embedded.is_none_or(|assets| assets.len() >= 100) {
+                let id = release["id"].as_i64().unwrap_or_default();
+                Some(self.rows(Read::Assets(id)).await?)
+            } else {
+                None
+            };
+            let changed = files
+                .as_ref()
+                .or(embedded)
+                .is_some_and(|assets| assets.iter().any(new));
+            if notes || changed {
+                if newest.is_none() {
+                    newest = Some((release, files));
+                } else {
+                    self.unopened(tag);
+                }
+            }
+        }
+        if let Some((release, files)) = newest {
+            let tag = said(&release, "tag_name");
             let id = release["id"].as_i64().unwrap_or_default();
-            for asset in self.rows(Read::Assets(id)).await? {
-                // A list without times says nothing: read the file again.
+            let files = match files {
+                Some(files) => files,
+                None => self.rows(Read::Assets(id)).await?,
+            };
+            for asset in files {
                 let dated = asset["updated_at"].is_string() || asset["created_at"].is_string();
                 if since.is_empty() || !dated || new(&asset) {
-                    self.asset(&tag, &release, &asset).await?;
+                    self.asset(tag, &release, &asset).await?;
                 }
             }
         }
         self.store().await
+    }
+
+    fn unopened(&mut self, tag: &str) {
+        let tag = self.checker.hide(tag, "", &mut self.out.marks);
+        self.out.skip("older release files", &tag);
     }
 
     /// One file of a release, and what its archives hold. Gone again after.
@@ -758,6 +1181,10 @@ impl Collect<'_> {
         let (_, got) = self.repo().fetch_asset(id, size, Some(&path)).await?;
         ensure!(got == size, "a release file arrived cut");
         let url = release["html_url"].as_str();
+        self.out.time = release["published_at"]
+            .as_str()
+            .and_then(rfc3339)
+            .unwrap_or_default();
         self.unpack(tag, url, &id.to_string(), &files, &inside)
             .await?;
         for dir in [&files, &inside] {
@@ -782,73 +1209,200 @@ impl Collect<'_> {
         };
         let found =
             scan::unpacked(self.checker.clone(), &repository, &commit, files, inside).await?;
-        let url = url.filter(|u| u.starts_with("https://github.com/"));
+        let url =
+            url.filter(|u| u.starts_with("https://github.com/") && self.checker.mark(u).is_none());
         self.out.url = url.map(Into::into);
         // The same name can come back with another file.
         id.clone_into(&mut self.out.stamp);
         // `1.2.0: app.tar.gz/etc/settings`, with marks for what a name holds.
         let named = |place: &str| format!("release {tag}: {place}");
+        let mut reported: HashMap<String, Reported> = HashMap::new();
         for mut finding in found {
+            reported
+                .entry(finding.place.clone())
+                .or_default()
+                .insert((finding.entry, finding.digest.clone()));
             let mut marks = Marks::default();
             let place = self.checker.hide(&named(&finding.place), "", &mut marks);
             finding.place = plain(&place);
             self.out.finding(finding);
         }
         let all = scan::places(files, inside);
-        let ids = self.published(&all).await?;
         // An archive is read by what it holds.
         let archives: HashSet<&str> = (all.iter())
             .flat_map(|(_, place)| place.match_indices('/').map(|(at, _)| &place[..at]))
             .collect();
-        for ((path, place), known) in all.iter().zip(ids) {
+        let empty = Reported::new();
+        for (path, place) in &all {
             self.out.read.files += 1;
+            let heading = self.checker.hide(&named(place), "", &mut self.out.marks);
+            let mut names = Reported::new();
             for (finding, private) in self.checker.built("a release file name", place) {
                 if private.is_none() {
+                    names.insert((finding.entry, finding.digest.clone()));
                     self.out.finding(finding);
                 }
             }
-            if !known && !archives.contains(place.as_str()) {
-                self.contents(path, &named(place))?;
+            let values = self.checker.audit_values(
+                place,
+                &heading,
+                &[(0, 1, true)],
+                0..place.len(),
+                &mut self.out.marks,
+                Some(&names),
+            );
+            self.out.candidates(
+                CandidatePlace {
+                    place: &heading,
+                    commit: None,
+                    blob: None,
+                    file: true,
+                },
+                values,
+            );
+            if !archives.contains(place.as_str()) {
+                self.file_values(path, &heading, reported.get(place).unwrap_or(&empty))?;
+                self.contents(path, &heading)?;
             }
         }
         (self.out.url, self.out.stamp) = (None, String::new());
         Ok(())
     }
 
+    fn file_values(&mut self, path: &Path, place: &str, reported: &Reported) -> Result<()> {
+        const WINDOW: usize = 4 << 20;
+        const OVERLAP: usize = 128 << 10;
+        const WINDOWS: usize = 4;
+        let mut file = fs::File::open(path)?;
+        let mut data = Vec::new();
+        let (mut first, mut from) = (1, 0);
+        let mut done = false;
+        while !done {
+            let mut windows = Vec::new();
+            for _ in 0..WINDOWS {
+                let got = (&mut file).take(WINDOW as u64).read_to_end(&mut data)?;
+                done = got < WINDOW;
+                // Keep the overlap in the original bytes, even for lossy text.
+                let next = if done {
+                    data.len()
+                } else {
+                    data.len() - OVERLAP / 2
+                };
+                windows.push((std::mem::take(&mut data), first, from, next));
+                if done {
+                    break;
+                }
+                let bytes = &windows.last().expect("a window").0;
+                let keep = bytes.len() - OVERLAP;
+                first += bytes[..keep].iter().filter(|&&b| b == b'\n').count();
+                from = next - keep;
+                data.extend_from_slice(&bytes[keep..]);
+            }
+            let checker = &self.checker;
+            let prepare = |bytes: &[u8]| {
+                let text = String::from_utf8_lossy(bytes).into_owned();
+                let scan = checker.prepare_file_values(&text, place);
+                (text, scan)
+            };
+            let scanned = if let [(bytes, ..)] = windows.as_slice() {
+                vec![prepare(bytes)]
+            } else {
+                std::thread::scope(|scope| {
+                    let jobs: Vec<_> = windows
+                        .iter()
+                        .map(|(bytes, ..)| scope.spawn(|| prepare(bytes)))
+                        .collect();
+                    jobs.into_iter()
+                        .map(|job| job.join().expect("release value scan"))
+                        .collect()
+                })
+            };
+            // Assign marks and choose each value's first place in file order.
+            for ((bytes, first, from, next), (text, scan)) in windows.into_iter().zip(scanned) {
+                let from_text = String::from_utf8_lossy(&bytes[..from]).len();
+                let next_text = if bytes.get(next).is_none_or(|b| b & 0xc0 != 0x80) {
+                    text.len() - String::from_utf8_lossy(&bytes[next..]).len()
+                } else {
+                    String::from_utf8_lossy(&bytes[..next]).len()
+                };
+                let lines = offsets(&text, first);
+                let mut values = scan.candidates(
+                    &text,
+                    &lines,
+                    from_text..next_text,
+                    &mut self.out.marks,
+                    Some(reported),
+                );
+                let mut shared_lines = vec![None; lines.len()];
+                let mut shared = |n: usize| {
+                    let i = n - first;
+                    *shared_lines[i].get_or_insert_with(|| {
+                        let start = lines[i].0;
+                        let end = lines.get(i + 1).map_or(text.len(), |line| line.0);
+                        self.out
+                            .repository_lines
+                            .contains(&line_hash(text[start..end].trim_end_matches('\n')))
+                    })
+                };
+                for value in &mut values {
+                    value.context.retain(|(n, ..)| !shared(*n));
+                    if shared(value.line) {
+                        value.excerpt.clear();
+                    }
+                }
+                self.out.candidates(
+                    CandidatePlace {
+                        place,
+                        commit: None,
+                        blob: None,
+                        file: true,
+                    },
+                    values,
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Hand one file of a release to the model, if it is text or a picture.
     fn contents(&mut self, path: &Path, place: &str) -> Result<()> {
-        let place = self.checker.hide(place, "", &mut self.out.marks);
         let size = fs::metadata(path)?.len();
         if pictured(&place) {
             if size > PICTURE as u64 {
-                self.out.skip("large picture", &place);
+                self.out.skip("large picture", place);
                 return Ok(());
             }
             let data = fs::read(path)?;
             let name = format!("{:x}", Sha256::digest(&data));
             super::private_dir(&self.folder.0.join("pictures"))?;
             fs::write(self.folder.0.join("pictures").join(&name), data)?;
-            self.out.picture(&place, None, None, Some(name));
+            self.out.picture(place, None, None, Some(name));
             return Ok(());
         }
         let why = generated(&place).or((size > LARGE as u64).then_some("over 1 MB"));
         if let Some(why) = why {
-            self.out.skip(why, &place);
+            self.out.skip(why, place);
             return Ok(());
         }
         let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
         if binary(&text) {
-            self.out.skip("binary", &place);
+            self.out.skip("binary", place);
             return Ok(());
         }
-        let shown = self.checker.hide(&text, &place, &mut self.out.marks);
-        if shown.lines().any(|l| l.len() > LONG) {
-            self.out.skip("minified", &place);
+        let shown = self.checker.hide_lines(&text, place, &mut self.out.marks);
+        if shown.iter().any(|l| l.len() > LONG) {
+            self.out.skip("minified", place);
             return Ok(());
         }
-        let lines = shown.lines().zip(1..);
+        let lines = text
+            .lines()
+            .zip(shown)
+            .zip(1..)
+            .filter(|((raw, _), _)| !self.out.repository_lines.contains(&line_hash(raw)))
+            .map(|((_, line), n)| (n, true, line))
+            .collect();
         self.out.push(Block {
-            place,
+            place: place.into(),
             file: true,
             commit: None,
             url: self.out.url.clone(),
@@ -856,36 +1410,10 @@ impl Collect<'_> {
             picture: None,
             stamp: self.out.stamp.clone(),
             first: 0,
-            lines: lines.map(|(l, n)| (n, true, l.to_owned())).collect(),
+            lines,
+            value: None,
         });
         Ok(())
-    }
-
-    /// Which of these files the repository has, too: their text is read there.
-    async fn published(&self, files: &[(PathBuf, String)]) -> Result<Vec<bool>> {
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut input = Vec::new();
-        for (path, _) in files {
-            input.extend_from_slice(path.to_str().unwrap_or("/dev/null").as_bytes());
-            input.push(b'\n');
-        }
-        let mut cmd = git(&self.folder.repository());
-        cmd.args(["hash-object", "--no-filters", "--stdin-paths"]);
-        let room = files.len() * 66 + 1;
-        let (status, ids, _) =
-            process::execute(&mut cmd, &input, |p| process::capture(p, room)).await?;
-        if !status.success() {
-            // A name with a line break in it: read them all.
-            return Ok(vec![false; files.len()]);
-        }
-        let there = self.there(&ids.bytes).await?;
-        Ok(if there.len() == files.len() {
-            there
-        } else {
-            vec![false; files.len()]
-        })
     }
 
     /// Whether the repository has each of these objects, one per line.
@@ -946,6 +1474,16 @@ impl Collect<'_> {
             for finding in self.checker.text(place, name) {
                 self.out.finding(finding);
             }
+            self.out.candidates_in(
+                &self.checker,
+                CandidatePlace {
+                    place,
+                    commit: None,
+                    blob: None,
+                    file: false,
+                },
+                name,
+            );
             if known.contains(id.as_str()) {
                 continue;
             }
@@ -970,6 +1508,7 @@ impl Collect<'_> {
                 stamp: String::new(),
                 first: 0,
                 lines: lines.map(|(name, n)| (n, true, name)).collect(),
+                value: None,
             });
         }
         self.store().await
@@ -997,7 +1536,7 @@ impl Collect<'_> {
                 "--src-prefix=",
                 "--dst-prefix=",
             ])
-            .arg("--format=%x00%H%x00%an <%ae>%x00%cn <%ce>%x00%B%x00")
+            .arg("--format=%x00%H%x00%ct%x00%an <%ae>%x00%cn <%ce>%x00%B%x00")
             .args(["--all", "--stdin"]);
         let Self { checker, out, .. } = self;
         let mut scan = Scan::taking(checker, out);
@@ -1020,15 +1559,22 @@ impl Collect<'_> {
         refs.sort();
         refs.dedup();
         let Self {
-            out,
+            mut out,
             folder,
             audit,
             began,
+            checker,
             ..
         } = self;
+        let full = out.reading_plan(&audit.read);
+        let values = out.write_values(&checker);
+        if let Some(unseen) = audit.skipped.get("unseen pictures").cloned() {
+            out.skipped
+                .insert("unseen pictures".into(), serde_json::from_value(unseen)?);
+        }
+        out.read.value_parts = out.read.values_read + values.len();
         let Collector {
             out: file,
-            sizes,
             at,
             hashes,
             marks,
@@ -1038,8 +1584,9 @@ impl Collect<'_> {
         } = out;
         file.into_inner().context("blocks")?.sync_all()?;
         let index = Index {
+            format: INDEX_FORMAT,
             first: usize::try_from(audit.portion).unwrap_or_default(),
-            portions: portions(&sizes),
+            portions: values.into_iter().chain(full).collect(),
             at,
             hashes,
             marks: marks.list,
@@ -1067,36 +1614,22 @@ fn said<'a>(row: &'a Value, field: &str) -> &'a str {
     row[field].as_str().unwrap_or_default()
 }
 
-/// As much text in each as fits, in the order it came. Those with marks go
-/// first, pictures last.
-fn portions(sizes: &[(usize, bool, bool)]) -> Vec<Portion> {
+/// Pack text in the supplied order, with as much in each portion as fits.
+fn pack(ids: impl Iterator<Item = usize>, sizes: &[SizedBlock]) -> Vec<(bool, Vec<usize>)> {
     let mut texts: Vec<(bool, Vec<usize>)> = Vec::new();
     let mut size = PORTION;
-    let mut pictures = Vec::new();
-    for (id, (len, marked, picture)) in sizes.iter().enumerate() {
-        if *picture {
-            pictures.push(id);
-            continue;
-        }
-        if size + len > PORTION {
+    for id in ids {
+        let block = &sizes[id];
+        if size + block.len > PORTION {
             texts.push((false, Vec::new()));
             size = 0;
         }
         let last = texts.last_mut().expect("a portion");
-        last.0 |= marked;
+        last.0 |= block.marked;
         last.1.push(id);
-        size += len;
+        size += block.len;
     }
-    texts.sort_by_key(|(marked, _)| !marked);
-    let texts = texts.into_iter().map(|(_, blocks)| Portion {
-        blocks,
-        pictures: false,
-    });
-    let pictures = pictures.chunks(PICTURES).map(|ids| Portion {
-        blocks: ids.to_vec(),
-        pictures: true,
-    });
-    texts.chain(pictures).collect()
+    texts
 }
 
 #[cfg(test)]
@@ -1104,25 +1637,109 @@ mod tests {
     use super::*;
 
     #[test]
-    fn portions_with_marks_come_first_and_pictures_last() {
-        let text = |len| (len, false, false);
-        let mut sizes = vec![
-            text(PORTION - 10),
-            (0, false, true),
-            text(20),
-            (PORTION - 50, true, false),
-            text(PORTION + 1),
+    fn audit_value_parts_keep_priority_and_count_unjudged_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder(dir.path().into());
+        let mut out = Collector::new(&folder, &[]).unwrap();
+        let candidate = |kind, value| Candidate {
+            kind,
+            value,
+            line: 1,
+            context: Vec::new(),
+            excerpt: "Example text. ".repeat(14),
+        };
+        let place = CandidatePlace {
+            place: "example.md",
+            commit: None,
+            blob: None,
+            file: true,
+        };
+        let kinds = [
+            "API key",
+            "connection string",
+            "email address",
+            "network address",
+            "home folder",
+            "account",
+            "MAC address",
+            "phone number",
+            URL_HOST,
         ];
-        sizes.extend([(0, false, true); PICTURES]);
-        let cut = portions(&sizes);
-        let ids: Vec<_> = cut.iter().map(|p| (p.pictures, p.blocks.clone())).collect();
-        assert_eq!(ids[0], (false, vec![2, 3]));
-        assert_eq!(ids[1], (false, vec![0]));
-        assert_eq!(ids[2], (false, vec![4]));
-        assert_eq!((ids[3].0, ids[3].1.len()), (true, PICTURES));
-        assert_eq!((ids[4].0, ids[4].1.len()), (true, 1));
-        assert_eq!(ids.len(), 5);
-        assert!(portions(&[]).is_empty());
+        let mut values: Vec<_> = (0..4_000)
+            .map(|n| candidate(BARE_HOST, format!("host-{n}.example.xyz")))
+            .collect();
+        values.extend(
+            kinds
+                .iter()
+                .rev()
+                .map(|&kind| candidate(kind, format!("example {kind}"))),
+        );
+        values.push(candidate(URL_HOST, "host-0.example.xyz".into()));
+        values.push(candidate(BARE_HOST, "one.example.net".into()));
+        values.push(candidate(BARE_HOST, "one.example.com".into()));
+        values.push(candidate(BARE_HOST, "two.example.net".into()));
+        out.candidates(place, values);
+        let checker = Checker::sample(&[]);
+        let portions = out.write_values(&checker);
+        assert_eq!(portions.len(), VALUE_PARTS);
+        assert_eq!(
+            portions.iter().map(|p| p.blocks.len()).sum::<usize>()
+                + out.skipped["unjudged hosts"].count,
+            4_003 + kinds.len()
+        );
+        out.out.flush().unwrap();
+        let mut listed = Vec::new();
+        folder
+            .all(|_, block| {
+                listed.push(block.value.unwrap());
+                true
+            })
+            .unwrap();
+        assert!(
+            listed
+                .windows(2)
+                .all(|pair| value_priority(&pair[0].kind) <= value_priority(&pair[1].kind))
+        );
+        assert!(
+            kinds
+                .iter()
+                .all(|kind| listed.iter().any(|v| v.kind == *kind))
+        );
+        let promoted = listed
+            .iter()
+            .find(|v| v.text == "host-0.example.xyz")
+            .unwrap();
+        assert_eq!(promoted.count, 2);
+        assert_eq!(promoted.kind, URL_HOST);
+        let net = listed
+            .iter()
+            .position(|v| v.text == "one.example.net")
+            .unwrap();
+        assert_eq!(listed[net + 1].text, "two.example.net");
+    }
+
+    #[test]
+    fn text_portions_hold_as_much_as_fits() {
+        let sizes = [
+            (PORTION - 10, false),
+            (20, false),
+            (PORTION - 50, true),
+            (PORTION + 1, false),
+        ]
+        .map(|(len, marked)| SizedBlock {
+            len,
+            marked,
+            kind: 0,
+            place: String::new(),
+            time: 0,
+            picture: false,
+            blob: None,
+        });
+        assert_eq!(
+            pack(0..sizes.len(), &sizes),
+            [(false, vec![0]), (true, vec![1, 2]), (false, vec![3])]
+        );
+        assert!(pack(0..0, &[]).is_empty());
     }
 
     #[test]

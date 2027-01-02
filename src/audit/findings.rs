@@ -123,6 +123,17 @@ struct Kept {
     earlier: bool,
 }
 
+/// Serialize finding writes even when the row for a value does not exist yet.
+async fn lock(tx: &mut sqlx::PgTransaction<'_>, project: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('leak_findings:'||$1::uuid::text,0))",
+    )
+    .bind(project)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Add places and a judgement to the row of one value.
 pub(super) async fn put(
     app: &App,
@@ -136,6 +147,7 @@ pub(super) async fn put(
     let firm = mark.entry.is_some() || mark.detail;
     let judged = judged.filter(|j| j.real || !firm);
     let mut tx = app.db.begin().await?;
+    lock(&mut tx, audit.project_id).await?;
     let kept = sqlx::query_as::<_, Kept>(
         "SELECT id,places,seen,why,real,status,coalesce(settled_at<$5::timestamptz,false) AS earlier FROM leak_findings
          WHERE project_id=$1 AND repository=lower($2) AND digest IS NOT DISTINCT FROM $3
@@ -243,12 +255,14 @@ pub(super) async fn digests(app: &App, audit: &Audit) -> Result<HashSet<String>>
 /// Take a value the model just found out of everything kept so far: names of
 /// files, reasons, and the names of what was not read.
 pub(super) async fn forget(app: &App, audit: &Audit, value: &str) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    lock(&mut tx, audit.project_id).await?;
     let rows: Vec<(Uuid, Json<Vec<Place>>, Option<String>)> = sqlx::query_as(
         "SELECT id,places,why FROM leak_findings WHERE project_id=$1 AND repository=lower($2)",
     )
     .bind(audit.project_id)
     .bind(&audit.repository)
-    .fetch_all(&app.db)
+    .fetch_all(&mut *tx)
     .await?;
     for (id, Json(places), why) in rows {
         let clean: Vec<_> = places.iter().map(|p| cleaned(p, value)).collect();
@@ -258,14 +272,15 @@ pub(super) async fn forget(app: &App, audit: &Audit, value: &str) -> Result<()> 
                 .bind(id)
                 .bind(Json(clean))
                 .bind(reason)
-                .execute(&app.db)
+                .execute(&mut *tx)
                 .await?;
         }
     }
-    let skipped: Option<Value> = sqlx::query_scalar("SELECT skipped FROM leak_audits WHERE id=$1")
-        .bind(audit.id)
-        .fetch_optional(&app.db)
-        .await?;
+    let skipped: Option<Value> =
+        sqlx::query_scalar("SELECT skipped FROM leak_audits WHERE id=$1 FOR UPDATE")
+            .bind(audit.id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if let Some(mut skipped) = skipped {
         let before = skipped.clone();
         for why in skipped
@@ -281,10 +296,11 @@ pub(super) async fn forget(app: &App, audit: &Audit, value: &str) -> Result<()> 
             sqlx::query("UPDATE leak_audits SET skipped=$2 WHERE id=$1")
                 .bind(audit.id)
                 .bind(skipped)
-                .execute(&app.db)
+                .execute(&mut *tx)
                 .await?;
         }
     }
+    tx.commit().await?;
     Ok(())
 }
 

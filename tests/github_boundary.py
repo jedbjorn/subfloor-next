@@ -123,10 +123,15 @@ def exercise(h, project, fresh):
         clean()
     print("✓ A key and a vault value in a file: told file, line and kind in the same turn, repaired, reviewed, sent", flush=True)
 
-    run, log = work({"write": {"leak.txt": deploy}}, status="blocked")
-    assert len(log) == 2 and "A vault value appears in the candidate" in run["progress"], run
+    run, log = work({"write": {"leak.txt": deploy}},
+                    {"retry": {"write": {"leak.txt": None}, "answer": "Removed the local key."}})
+    assert len(log) == 3 and log[1]["told"], log
+    assert "Removed the local key." in run["answer"] and not Path(run["worktree"], "leak.txt").exists()
     assert deploy not in h.sql(f"SELECT row_to_json(r)::text FROM runs r WHERE id='{run['id']}'")
-    print("✓ A vault value the agent leaves in after being told ends the turn and is stored nowhere", flush=True)
+    assert h.sql(f"SELECT tries FROM runs WHERE parent_run='{run['id']}' AND step='develop'") == "1"
+    assert api(opening(run), {})["pull_request"]["number"]
+    clean()
+    print("✓ DEV removed a local vault value on retry and the same work was reviewed and sent", flush=True)
 
     # ---- A key the agent left: refused, waits in Check in, a person allows it
     key = secret(github_key)

@@ -8,27 +8,47 @@ network connection and never runs a downloaded file.
     python3 -I fixture_windows_runner.py RUNNER HOME LOG
 """
 import contextlib
+import ctypes
 import fcntl
 import io
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import stat
 import sys
 import time
+from types import SimpleNamespace
 
 RUNNER, HOME, LOG = sys.argv[1:4]
 home = Path(HOME)
 local = home / "AppData" / "Local"
+git = shutil.which("git") or "/usr/bin/git"
+commands = home / "example-bin"
+commands.mkdir(exist_ok=True)
+if not (commands / "git").exists():
+    (commands / "git").symlink_to(git)
 os.environ.clear()
-os.environ.update(HOME=str(home), LOCALAPPDATA=str(local), USERPROFILE=str(home), PATH="/usr/bin:/bin",
+os.environ.update(HOME=str(home), LOCALAPPDATA=str(local), USERPROFILE=str(home), PATH=str(commands),
                   SystemRoot="C:\\Windows", ProgramFiles=str(home / "Program Files"),
+                  ProgramW6432=str(home / "Program Files"),
                   SF_FIXTURE_DECOY="must-not-reach-children")
 G = runpy.run_path(RUNNER, run_name="windows_fixture")["main"].__globals__
 record = local / "dos-win-mcp" / "install.json"
 python = local / "Programs" / "dos-win-mcp" / "python" / "python.exe"
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MODE=quiet"]
+awake = False
+
+
+def execution_state(flags):
+    global awake
+    assert flags in (0x80000001, 0x80000000)
+    awake = flags == 0x80000001
+    return 1
+
+
+ctypes.windll = SimpleNamespace(kernel32=SimpleNamespace(SetThreadExecutionState=execution_state))
 
 
 def fault():
@@ -57,10 +77,21 @@ def private_directory(info):
 
 
 def execute(command, cwd, env, *, stdin=None, limit=32768, timeout=900, end=False):
-    if command[:6] == ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]:
-        assert end and "echo check" in Path(command[6]).read_text(encoding="utf-8-sig")
-        assert (Path(cwd) / "calculator.py").is_file()
-        assert Path(cwd).parent.parent == home / ".sf" and len(str(cwd)) <= len(str(home)) + 25
+    if "-File" in command:
+        assert awake
+        assert command[:7] == ["pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", command[-1]]
+        assert end and "echo check" in Path(command[-1]).read_text(encoding="utf-8-sig")
+        assert env["ProgramW6432"] == str(home / "Program Files")
+        assert env["LOCALAPPDATA"] == str(local) and env["USERPROFILE"] == str(home)
+        assert env["HOME"] == str(home) and env["GIT_TERMINAL_PROMPT"] == "0"
+        assert env["TMP"] == env["TEMP"] == env["TMPDIR"] == str(Path(command[-1]).parent)
+        candidate = Path(cwd)
+        assert candidate.name == "workspace" and candidate.parent.name.startswith("candidate-")
+        assert candidate.parent.parent == home / ".sf"
+        assert len(str(candidate / "calculator.py")) <= 260
+        assert (candidate / "calculator.py").is_file()
+        sample = candidate.joinpath(*(["example-" + "x" * 60] * 5), "example.txt")
+        assert len(str(sample)) > 260 and sample.read_text() == "example long path\n"
         assert (Path(env["SF_TEST_FILES"]) / "private.rfa").read_bytes() == b"private sample"
         (home / "checking").touch()
         for _ in range(300):
@@ -136,15 +167,34 @@ class Tee(io.RawIOBase):
 
 
 head = sys.stdin.buffer.readline(65537)
+if len(head) == 65 and all(c in b"0123456789abcdef" for c in head[:-1]):
+    assert head.endswith(b"\n")
+    head = sys.stdin.buffer.readline(65537)
 with contextlib.suppress(ValueError):
     request = json.loads(head)
     note(op=request.get("operation"), id=request.get("id"), version=request.get("version"),
          size=request.get("size"))
+    if request.get("operation") == "component" and fault() == "malformed":
+        print("example Windows runner returned a broken receipt")
+        print("ghp_" + "Q" * 36, file=sys.stderr)
+        sys.exit(0)
 sys.stdin = io.TextIOWrapper(io.BufferedReader(Tee(head, sys.stdin.buffer)))
 G.update(SYSTEM="windows", SHELL="pwsh", runner_slot=slot, execute=execute, private_directory=private_directory,
          windows_drive_job=lambda: None)
 sys.argv = [RUNNER]
+run = G["sp"].run
+
+def windows_git(argv, *args, **kwargs):
+    assert Path(argv[0]).name not in {"sh", "bash"}, argv
+    if Path(argv[0]).name == "git":
+        assert "core.longpaths=true" in argv, "Windows Git cannot open paths past 260 characters without core.longpaths"
+        assert kwargs["env"]["GIT_CONFIG_GLOBAL"] == os.devnull
+        assert "timeout" not in kwargs
+    return run(argv, *args, **kwargs)
+
+G["sp"].run = windows_git
 try:
     G["main"]()
-except Exception:
-    sys.exit("Dev runner failed. Check pairing, dependencies, storage and candidate size.")
+    assert not awake
+except Exception as error:
+    sys.exit(f"Dev runner failed: {error}")

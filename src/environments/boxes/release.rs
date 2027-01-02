@@ -106,6 +106,9 @@ pub(crate) async fn take(
     why: &str,
     needs: Option<&Requirements>,
 ) -> anyhow::Result<Result<TestBox, String>> {
+    if needs.is_some_and(|requirements| requirements.platform == "windows") {
+        return Ok(Err(lease::NOT_LENT.into()));
+    }
     // Keep an unstarted request through a restart. A previous grant
     // with an observed action, on the other hand, must be returned first.
     while let Some(machine) = sqlx::query_scalar(
@@ -177,16 +180,7 @@ pub(crate) async fn take(
             "SELECT EXISTS(SELECT FROM box_queue x WHERE release_id=$1 AND finished_at IS NULL AND {})",lease::LIVE
         )).bind(release).fetch_one(&app.db).await?;
         if !waits {
-            let windows = sqlx::query_scalar(
-                "SELECT problem FROM box_queue WHERE release_id=$1 AND problem=$2 LIMIT 1",
-            )
-            .bind(release)
-            .bind(lease::NOT_LENT)
-            .fetch_optional(&app.db)
-            .await?;
-            return Ok(Err(windows.unwrap_or_else(|| {
-                "The release no longer has a test box request.".into()
-            })));
+            return Ok(Err("The release no longer has a test box request.".into()));
         }
         let _ = tokio::time::timeout(Duration::from_secs(10), changes.recv()).await;
     }
@@ -237,7 +231,7 @@ impl TestBox {
         .bind(self.machine).bind(self.release).bind(action).bind(test_index).bind(self.lease)
         .fetch_optional(&self.app.db)
         .await?
-        .context("The release no longer holds the test box.")?;
+        .context("The release no longer has the test box checked out.")?;
         Ok(Duration::from_secs(remaining as u64))
     }
 
@@ -378,7 +372,7 @@ impl TestBox {
         )
         .await
         {
-            eprintln!("Could not hand back a release's test box: {e}");
+            eprintln!("Could not return a release's test box: {e}");
         }
     }
 }
@@ -525,7 +519,9 @@ async fn wait_for_prerequisites(app: &App, project: Uuid, release: Uuid) -> Test
             };
             assert_eq!(tool, missing);
             assert_eq!(*queued.get_or_insert(id), id);
-            assert_eq!(super::looks(app).await.unwrap(), ["capability"]);
+            // The release waits for its own prerequisites while the rolling
+            // box remains available without an owner attention item.
+            assert!(super::looks(app).await.unwrap().is_empty());
             stub(fix, 0);
             // Advance only this request's observation clock. The real
             // admission path must prove each prerequisite before transfer.

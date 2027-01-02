@@ -568,10 +568,16 @@ async fn an_old_sprint_left_open_ends_with_the_update() -> Result<()> {
     .bind(ended)
     .execute(db)
     .await?;
-    let mut tx = db.begin().await?;
-    let card = standstill::STOPPED_UNIT.card("Unit 2 stopped", "No space left.", "Nothing waits.");
-    standstill::raise(&mut tx, open, card.unit(2, false, None)).await?;
-    tx.commit().await?;
+    // This card was written by the old server, before cards recorded a step.
+    sqlx::query(
+        "INSERT INTO standstills(subject,run_id,project_id,owner_login,audience,href,kind,what,why,meanwhile,go_label,stop_label)
+         SELECT r.id,r.id,c.project_id,c.owner_login,'personal','?review='||r.id,'stopped_unit',
+                'Unit 2 stopped','No space left.','Nothing waits.','Go on with unit 2','Stop the sprint'
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
+    )
+    .bind(open)
+    .execute(db)
+    .await?;
     assert_eq!(standstill::list(db, "tester").await?.len(), 1);
 
     all.run(db).await?;
@@ -593,6 +599,13 @@ async fn an_old_sprint_left_open_ends_with_the_update() -> Result<()> {
     let (status, record) = state(single).await?;
     assert!(status == "blocked" && record["flow"] == 2);
     assert_eq!(state(waiting).await?.0, "cancelled");
+    let mut kept = kept;
+    kept["commands_open"] = json!(false);
+    kept["tries"] = json!(0);
+    kept["retry_at"] = Value::Null;
+    kept["machine_wait_since"] = Value::Null;
+    kept["direct_candidate"] = Value::Null;
+    kept["box_waits"] = json!([]);
     assert_eq!(ended_record, kept);
     // A turn in that unit's chat is work of its own, not a unit of a sprint that is over.
     let mut tx = db.begin().await?;
@@ -609,5 +622,236 @@ async fn an_old_sprint_left_open_ends_with_the_update() -> Result<()> {
         .fetch_one(db)
         .await?;
     assert_eq!((state(open).await?.0.as_str(), steps), ("cancelled", 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_machine_loan_preserves_the_runner_retries() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+         SELECT id,'sprint','Example','Local','true','running',$1 FROM conversations RETURNING id",
+    )
+    .bind(plan())
+    .fetch_one(&app.db)
+    .await?;
+    advance_one(&app, run).await?;
+    let step =
+        sqlx::query_scalar("UPDATE runs SET status='running' WHERE parent_run=$1 RETURNING id")
+            .bind(run)
+            .fetch_one(&app.db)
+            .await?;
+    let work = crate::environments::boxes::exclusion::Work::Step(step);
+    for _ in 0..4 {
+        let busy = crate::environments::boxes::exclusion::acquire(&app, work, || async {
+            Err::<(), _>(crate::runner::dev::MachineBusy("Waiting for the example box.").into())
+        }).await.unwrap_err();
+        assert!(busy.is::<crate::runner::dev::MachineBusy>());
+        assert!(retry_step(&app, run, step, "Waiting for the example box.", true).await?);
+        let (status, tries): (String, i32) =
+            sqlx::query_as("SELECT status,tries FROM runs WHERE id=$1")
+                .bind(step)
+                .fetch_one(&app.db)
+                .await?;
+        assert_eq!((status.as_str(), tries), ("queued", 0));
+        sqlx::query("UPDATE runs SET status='running' WHERE id=$1")
+            .bind(step)
+            .execute(&app.db)
+            .await?;
+    }
+    sqlx::query("UPDATE runs SET machine_wait_since=now()-interval '16 minutes' WHERE id=$1")
+        .bind(step)
+        .execute(&app.db)
+        .await?;
+    assert!(retry_step(&app, run, step, "Waiting for the example box.", true).await?);
+    let (status, tries, still_waiting): (String, i32, bool) = sqlx::query_as(
+        "SELECT status,tries,machine_wait_since<=now()-interval '16 minutes' AND retry_at>now()
+         FROM runs WHERE id=$1",
+    )
+    .bind(step)
+    .fetch_one(&app.db)
+    .await?;
+    assert_eq!((status.as_str(), tries, still_waiting), ("queued", 0, true));
+    let check_in = || async {
+        crate::checkin::list(State(app.clone()), Extension(Operator("tester".into())))
+            .await
+            .unwrap()
+            .0
+    };
+    let waiting = check_in().await;
+    assert_eq!(waiting["questions"][0]["id"], json!(run));
+    assert_eq!(waiting["questions"][0]["progress"], "Waiting for the example box.");
+    assert_eq!(waiting["questions"][0]["machine_wait"], true);
+    assert_eq!(waiting["waiting"], 1);
+    assert_eq!(waiting["active"], json!([]));
+    sqlx::query("UPDATE runs SET status='running' WHERE id=$1")
+        .bind(step)
+        .execute(&app.db)
+        .await?;
+    let working = check_in().await;
+    assert_eq!(working["questions"][0]["id"], json!(run));
+    assert_eq!(working["active"], json!([]));
+    let work = crate::environments::boxes::exclusion::Work::Step(step);
+    crate::environments::boxes::exclusion::acquire(&app, work, || async { Ok(()) }).await?;
+    let resumed = check_in().await;
+    assert_eq!(resumed["questions"], json!([]));
+    assert_eq!(resumed["active"][0]["id"], json!(run));
+    assert!(retry_step(&app, run, step, "The example runner failed.", false).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, i32>("SELECT tries FROM runs WHERE id=$1")
+            .bind(step)
+            .fetch_one(&app.db)
+            .await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_sprint_clears_its_box_wait() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,box_waits,machine_wait_since)
+         SELECT id,'sprint','Example','Local','true','running',$1,ARRAY[gen_random_uuid()],
+             now()-interval '16 minutes' FROM conversations RETURNING id",
+    ).bind(plan()).fetch_one(&app.db).await?;
+    advance_one(&app, run).await?;
+    let check_in = || async {
+        crate::checkin::list(State(app.clone()), Extension(Operator("tester".into())))
+            .await.unwrap().0
+    };
+    assert_eq!(check_in().await["questions"][0]["id"], json!(run));
+    recover::recover(&app).await?;
+    let state: (String, bool) = sqlx::query_as(
+        "SELECT status,cardinality(box_waits)=0 AND machine_wait_since IS NULL FROM runs WHERE id=$1",
+    ).bind(run).fetch_one(&app.db).await?;
+    assert_eq!(state, ("running".into(), true));
+    assert_eq!(check_in().await["questions"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_direct_candidate_survives_failure_cancellation_and_the_last_restart() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let db = &app.db;
+    for status in ["failed", "cancelled", "blocked"] {
+        let run: Uuid = sqlx::query_scalar(
+            "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,started_at,
+                 direct_candidate,machine_wait_since,cancel_requested,crashes)
+             SELECT id,'build','Example','Local','true','running',now(),$1,now(),
+                 $2='cancelled',CASE WHEN $2='blocked' THEN 2 ELSE 0 END
+             FROM conversations RETURNING id",
+        )
+        .bind(json!({"earlier":"Earlier example", "answer":"Example answer", "diff":"Example patch"}))
+        .bind(status)
+        .fetch_one(db)
+        .await?;
+        if status == "blocked" {
+            sqlx::query("UPDATE server_alive SET clean=false,at=now()")
+                .execute(db).await?;
+            crate::resume::recover(&app).await?;
+        } else {
+            crate::jobs::fail(db, run, "Example check failed", false).await?;
+        }
+        let (actual, answer, diff, cleared, crashes): (String, String, String, bool, i32) =
+            sqlx::query_as("SELECT status,answer,diff,direct_candidate IS NULL AND machine_wait_since IS NULL,crashes
+                            FROM runs WHERE id=$1")
+                .bind(run).fetch_one(db).await?;
+        assert_eq!(actual, status);
+        assert_eq!(answer, "Earlier example\n\nExample answer");
+        assert_eq!(diff, "Example patch");
+        assert!(cleared);
+        assert_eq!(crashes, if status == "blocked" { 3 } else { 0 });
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_runs_the_unavailable_check_before_a_live_drive() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        return Ok(());
+    };
+    let app = setup(cluster.pool("postgres").await).await?;
+    let mut delivery = plan();
+    delivery["stage"] = json!("blocked");
+    delivery["live_drive"] = json!("echo example");
+    delivery["rounds"] = json!([{
+        "developer":{"provider":"codex"},"base":"example-base","tree":"example-tree",
+        "has_patch":true,"binary_omitted":false,"check":"unavailable","verification":"Example missing runner",
+        "verdict":"approved","evidence":"Example review","gaps":"","findings":[]
+    }]);
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery)
+         SELECT id,'sprint','Example','Local','true','blocked',$1 FROM conversations RETURNING id",
+    )
+    .bind(delivery)
+    .fetch_one(&app.db)
+    .await?;
+    let mut tx = app.db.begin().await?;
+    crate::delivery::manage::go_on(&mut tx, run).await?;
+    tx.commit().await?;
+    advance_one(&app, run).await?;
+    let step: String =
+        sqlx::query_scalar("SELECT step FROM runs WHERE parent_run=$1 AND status='queued'")
+            .bind(run)
+            .fetch_one(&app.db)
+            .await?;
+    assert_eq!(step, "check");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_blocked_step_does_not_create_new_check_in_work() -> Result<()> {
+    let Some(cluster) = Cluster::start() else {
+        return Ok(());
+    };
+    let db = cluster.pool("postgres").await;
+    let mut before = sqlx::migrate!();
+    before.migrations.to_mut().retain(|m| m.version < 230);
+    before.run(&db).await?;
+    seed(&db).await?;
+    let app = app(db);
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,delivery,interrupted,finished_at)
+         SELECT id,'sprint','Example','Local','true','blocked',$1,true,now()-interval '30 days' FROM conversations RETURNING id",
+    ).bind(plan()).fetch_one(&app.db).await?;
+    let question: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status,created_at,question)
+         SELECT id,'ask','Example','Local','true','blocked',now()-interval '30 days','Run the example command?'
+         FROM conversations RETURNING id",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,status)
+         SELECT id,'ask','Example','Local','true','complete' FROM conversations",
+    )
+    .execute(&app.db)
+    .await?;
+    sqlx::migrate!().run(&app.db).await?;
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT question_set_aside FROM runs WHERE id=$1")
+            .bind(question)
+            .fetch_one(&app.db)
+            .await?
+    );
+    advance(&app).await?;
+    assert!(standstill::list(&app.db, "tester").await?.is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT status FROM runs WHERE id=$1")
+            .bind(run)
+            .fetch_one(&app.db)
+            .await?,
+        "blocked"
+    );
     Ok(())
 }

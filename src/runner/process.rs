@@ -455,6 +455,7 @@ impl Drop for ProcessGroup {
 pub(crate) struct Capture {
     pub bytes: Vec<u8>,
     pub truncated: bool,
+    tail: Vec<u8>,
 }
 
 impl Capture {
@@ -465,6 +466,14 @@ impl Capture {
         }
         text
     }
+
+    pub fn diagnostic(&self) -> String {
+        if self.truncated {
+            format!("[output truncated]\n{}", String::from_utf8_lossy(&self.tail))
+        } else {
+            self.display()
+        }
+    }
 }
 
 // Continue draining after the cap. A full pipe must never stall the child.
@@ -472,6 +481,7 @@ pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) ->
     let mut bytes = Vec::new();
     let mut buf = vec![0; 8192];
     let mut truncated = false;
+    let mut tail = Vec::new();
     loop {
         let n = reader.read(&mut buf).await?;
         if n == 0 {
@@ -480,8 +490,14 @@ pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) ->
         let keep = n.min(limit - bytes.len());
         bytes.extend_from_slice(&buf[..keep]);
         truncated |= keep < n;
+        if truncated {
+            tail.extend_from_slice(&buf[..n]);
+            if tail.len() > 4096 {
+                tail.drain(..tail.len() - 4096);
+            }
+        }
     }
-    Ok(Capture { bytes, truncated })
+    Ok(Capture { bytes, truncated, tail })
 }
 
 pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
@@ -567,6 +583,16 @@ pub(crate) async fn stream(
     files: &[(std::path::PathBuf, u64)],
     limit: usize,
 ) -> Result<(ExitStatus, Capture, bool)> {
+    let (status, output, _, sent) = stream_with_errors(cmd, header, files, limit).await?;
+    Ok((status, output, sent))
+}
+
+pub(crate) async fn stream_with_errors(
+    cmd: &mut Command,
+    header: Vec<u8>,
+    files: &[(std::path::PathBuf, u64)],
+    limit: usize,
+) -> Result<(ExitStatus, Capture, Capture, bool)> {
     let files = files.to_vec();
     let mut child = cmd
         .stdin(Stdio::piped())
@@ -600,13 +626,13 @@ pub(crate) async fn stream(
         drop(group);
         Ok::<_, anyhow::Error>(status)
     };
-    let (sent, out, _, status) = tokio::try_join!(
+    let (sent, out, errors, status) = tokio::try_join!(
         send,
         capture(stdout, limit),
         capture(stderr, 16 * 1024),
         wait
     )?;
-    Ok((status, out, sent))
+    Ok((status, out, errors, sent))
 }
 
 /// Short machine-readable replies and patches have to be complete and lossless.

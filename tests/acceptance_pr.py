@@ -122,7 +122,7 @@ def prepared(h, base, tree, commit):
 def exercise(h, project, other):
     from waiting import until  # Not above: a copy of this file is the stand-in for gh.
     import acceptance as dev
-    from git_handoff import git, snapshot
+    from git_handoff import assert_unchanged, git, snapshot
     from github_pr import REPO, TESTS, LINT
 
     root = h.state.parent
@@ -137,7 +137,7 @@ def exercise(h, project, other):
     # The PR here is the person's own; draft_pr.py has the server's.
     request(f"projects/{project['id']}/merge-settings", {"draft_prs": False})
     run = dev.approve(h, project)
-    commit = dev.integrate(h, project, run)
+    commit = dev.integrate(h, project, run, detached=True)
     api = dev.endpoint(run)
     base, tree = (run["delivery"]["rounds"][-1][k] for k in ("base", "tree"))
     data, scenario = prepared(h, base, tree, commit)
@@ -168,7 +168,7 @@ def exercise(h, project, other):
     assert check("advanced", True)["ci"] == "off"
     reads = ["pulls/42", f"commits/{head}", f"commits/{commit}"]
     assert log.read_text().splitlines() == (reads + ["pulls/42"]) * 2
-    assert snapshot(h.repo) == before
+    assert_unchanged(h.repo, before)
     print("✓ Merged PR, source and result trees and parents, changing head and interrupted reads.", flush=True)
 
     policy("advisory")

@@ -13,6 +13,13 @@ export async function tokenAnalytics(page, browser, url, { phase, project, other
   const panel = name => region.locator('.panel-card').filter({ hasText: name })
   const big = name => panel(name).locator('.big').innerText()
   const sessions = region.locator('.session')
+  const sessionDays = region.locator('.session-day')
+  const openSessionDays = async () => {
+    for (const day of await sessionDays.all()) {
+      if (await day.getAttribute('open') === null) await day.locator(':scope > summary').click()
+      await day.locator('.session').first().waitFor()
+    }
+  }
   const chartTitle = region.locator('.graph .title')
   const pick = async (name, value) => { await region.getByLabel(name, { exact: true }).selectOption(value); await settled() }
   const press = async name => { await button(name, region).click(); await settled() }
@@ -42,6 +49,8 @@ export async function tokenAnalytics(page, browser, url, { phase, project, other
   // ---- A week of everything.
   assert.deepEqual(await cards(), figures('7.2k', '5.2k', '14.1k', '900', '400', '0.9'))
   assert.equal(await region.getByText('2 projects', { exact: true }).count(), 1)
+  assert.equal(await sessions.count(), 0)
+  await openSessionDays()
   assert.equal(await sessions.count(), 7)
   assert.equal(await big('Peak day'), '17.3k')
   assert.equal(await big('Features shipped'), '1')
@@ -91,6 +100,7 @@ export async function tokenAnalytics(page, browser, url, { phase, project, other
   // ---- Each filter.
   await pick('Project', other)
   assert.deepEqual(await cards(), figures('2.1k', '1.4k', '1.2k', '300', null, '0.3'))
+  await openSessionDays()
   assert.equal(await sessions.count(), 2)
   assert.equal(await chartTitle.innerText(), 'Total tokens — last 7 days — fresh · all harnesses')
   await pick('Project', '')

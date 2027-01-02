@@ -55,7 +55,7 @@ def leave_news(h, chat):
             SELECT gen_random_uuid(),owner_login,project_id,role,run,id,'Example','{lines[0]}','[]','{{}}',now()+interval '1 day' FROM c),
         note AS (INSERT INTO agent_notes(conversation_id,role,note) SELECT id,role,'{lines[3]}' FROM c),
         release AS (INSERT INTO releases(project_id,login,conversation_id,version,notes,prerelease,repository,status,problem,finished_at)
-            SELECT project_id,owner_login,id,'0.0.1','Example',false,'example/example','failed','No room.',now() FROM c),
+            SELECT project_id,owner_login,id,'0.0.1','Example',false,'example/example','failed','No room.',now()-interval '2 days' FROM c),
         adm AS (INSERT INTO conversations(project_id,owner_login,title,role) SELECT project_id,owner_login,'Example','ADM' FROM c RETURNING *)
         INSERT INTO role_messages(thread_id,hops,kind,subject,body,wake,held,delivered_run,from_role,from_project,from_conversation,
                 owner_login,to_role,to_project,to_conversation)

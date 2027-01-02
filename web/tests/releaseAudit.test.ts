@@ -27,9 +27,9 @@ test('the report says who read what, and what nobody read', () => {
   assert.equal(auditModels({ models: [{ name: 'Claude Code sonnet', from: 1, to: 2 }, { name: 'Codex sol', from: 3, to: 3 }] }),
     'Claude Code sonnet (1–2), Codex sol (3)')
   assert.equal(auditModels({ models: [] }), '')
-  assert.equal(auditRead({ read: { commits: 1, texts: 2 } }), '1 commit, 2 texts, 0 files, 0 images')
+  assert.equal(auditRead({ read: { commits: 1, texts: 2 } }), 'Material collected: 1 commit, 2 texts, 0 files, 0 images')
   assert.deepEqual(auditSkipped({ skipped: { 'lock file': { count: 3, names: ['a.lock', 'b.lock'] }, 'unseen pictures': { count: 2, names: [] } } }), [
-    'Lock files · 3 · a.lock, b.lock and 1 more', 'Images no model here can open · 2'])
+    'Lock files · 3 · a.lock, b.lock and 1 more', 'Images left unopened · 2'])
 })
 
 test('a finding has a name, and what to do about it by its kind', () => {

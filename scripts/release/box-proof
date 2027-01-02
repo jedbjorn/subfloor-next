@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Check box commands and sample projects through the Subfloor API."""
+import argparse
+import base64
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import posixpath
+import re
+import shlex
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID, uuid4
+
+SAMPLES = ("dotnet-desktop", "python-native", "node-browser", "rust", "deep-paths")
+ACTIVE = {"queued", "running", "blocked"}
+COMMANDS = 20
+ROOT = Path(__file__).resolve().parents[2]
+PROCESS_CHECK = Path(__file__).with_name("box-proof-processes.py")
+CONNECTIONS = "box-proof-connections.json"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def api_client(server, token):
+    opener = build_opener(NoRedirect())
+
+    def call(endpoint, body=None, *, method=None):
+        binary = isinstance(body, bytes)
+        data = body if binary or body is None else json.dumps(body).encode()
+        request = Request(server.rstrip("/") + "/api/" + endpoint, data=data, method=method,
+                          headers={"Authorization": "Bearer " + token,
+                                   "Content-Type": "application/octet-stream" if binary else "application/json"})
+        with opener.open(request, timeout=30) as reply:
+            return json.load(reply)
+
+    return call
+
+
+def project(api, parent, name):
+    folder = posixpath.join(parent, f"example-box-proof-{name}-{uuid4().hex[:8]}")
+    return api("projects", {"create": True, "path": folder, "name": f"Example box proof {name}"})
+
+
+def start(api, target, prompt, kind, files=()):
+    return api(f"projects/{target}/runs", {"kind": kind, "conversation_id": None, "files": list(files),
+                                          "request_id": str(uuid4()), "prompt": prompt})
+
+
+def wait(api, receipt, timeout):
+    run = receipt["id"]
+    deadline = time.monotonic() + timeout
+    query = urlencode({"conversation": receipt["conversation_id"]})
+    while time.monotonic() < deadline:
+        state = api(f"state?{query}")
+        row = next((r for r in state["runs"] if r["id"] == run), None)
+        if row and row["status"] not in ACTIVE:
+            return row["status"], row.get("answer") or ""
+        time.sleep(3)
+    return "timeout", ""
+
+
+def box_platform(api, target, box):
+    inventory = api(f"projects/{target}/environments")
+    return next((row["platform"] for row in inventory["boxes"] + inventory["environments"]
+                 if row["name"].casefold() == box.casefold()), None)
+
+
+def connection_lines(platform):
+    """Match the actual command lines from the desktop relay and lease keep-awake."""
+    remote = (ROOT / "src/runner/remote.rs").read_text()
+    if platform == "windows":
+        desktop = (ROOT / "src/environments/broker/desktop.rs").read_text()
+        attach = re.search(r'const ATTACH: &str = "([^"]+)"', desktop)[1]
+        flags = re.search(r'"(powershell [^"]+ )\{\}"', remote)[1]
+        tail = re.search(r'"\{WINDOWS_AWAKE\}([^"]+)"', remote)[1]
+        tail = tail.replace(r"\n", "\n").replace("{{", "{").replace("}}", "}")
+        awake = (ROOT / "src/runner/remote/awake.ps1").read_text() + tail
+        return [attach, flags + base64.b64encode(awake.encode("utf-16le")).decode("ascii")]
+    if platform == "macos":
+        keep = re.search(r'r#"([^"]*caffeinate.*?)"#', remote)[1]
+        shell = shlex.split(keep)[3]
+        watch = shell.split(' "$$"', 1)[0].removeprefix("exec ")
+        return [watch, shlex.split(shell.rsplit("exec ", 1)[1])[0]]
+    return []
+
+
+def process_files(api, target, parent, platform):
+    config = dict(platform=platform, connections=connection_lines(platform), baseline=f"example-box-proof-{uuid4().hex}.json")
+    files = {PROCESS_CHECK.name: PROCESS_CHECK.read_bytes(), CONNECTIONS: json.dumps(config).encode()}
+    repo = Path(target["path"])
+    if repo.parent == Path(parent).resolve() and (repo / ".git").is_dir():
+        for name, data in files.items():
+            with (repo / name).open("xb") as file:
+                file.write(data)
+        git = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null"]
+        subprocess.run([*git, "add", "--", *files], check=True)
+        subprocess.run([*git, "-c", "user.name=Subfloor", "-c", "user.email=example@example.com",
+                        "commit", "-qm", "Add box proof process check", "--no-gpg-sign", "--", *files], check=True)
+        return []
+    # An API client on another host can still seed an ordinary checkout via its attachments.
+    return [api(f"projects/{target['id']}/files?{urlencode({'name': name})}", data, method="PUT")["id"]
+            for name, data in files.items()]
+
+
+def process_commands(platform, target):
+    folder = UUID(target).hex[:12]
+    if platform == "windows":
+        prefix = f'Set-Location -LiteralPath "$HOME/work/{folder}" -ErrorAction Stop; python'
+    else:
+        python = "PATH=/opt/homebrew/bin:/usr/local/bin:$PATH python3" if platform == "macos" else "python3"
+        prefix = f'cd "$HOME/work/{folder}" && {python}'
+    return [f"{prefix} {PROCESS_CHECK.name} {mode}" for mode in ("before", "after")]
+
+
+def process_prompt(platform, commands):
+    admin = " Set admin to true for these two commands on Windows." if platform == "windows" else ""
+    return (
+        "Run the first process command as written after sending the checkout and before running the sample. "
+        "Run the second after all work has finished in the same checkout." + admin +
+        " Wait for each to finish. The first saves the baseline on the box. The second prints only "
+        'leftovers and exits with code 3 when it finds any. Copy that redacted output into "leftovers" '
+        "only if there are leftovers. Read additional output pages if needed. "
+        "Return the box after the final process command.\n" + json.dumps(commands) + "\n"
+    )
+
+
+def check_processes(commands, records, result):
+    # The sample files have to reach the box before the first snapshot.
+    if records and records[0]["command"] == "Send checkout":
+        records = records[1:]
+    if (len(records) < 2 or [records[0]["command"], records[-1]["command"]] != commands
+            or any(r["state"] != "exited" for r in (records[0], records[-1]))
+            or records[0]["exit_code"] != 0 or records[-1]["exit_code"] not in (0, 3)):
+        raise ValueError("Both process commands must complete around the work in the same checkout.")
+    if records[-1]["exit_code"] == 0:
+        return []
+    output = result["leftovers"].strip()
+    if not output.startswith("Process "):
+        raise ValueError("The final process command found leftovers, but its output is missing.")
+    return re.split(r"\n(?=Process [0-9]+ )", output)
+
+
+def read_answer(answer):
+    return json.loads(answer.strip().removeprefix("```json\n").removesuffix("```"))
+
+
+def run_check(api, target, box, timeout, prompt, kind, files=()):
+    receipt = start(api, target, prompt, kind, files)
+    status, answer = wait(api, receipt, timeout)
+    run = receipt["id"]
+    records = api(f"runs/{run}/machine-commands")["commands"]
+    return run, status, read_answer(answer), [r for r in records if r["machine"].casefold() == box.casefold()]
+
+
+def check_commands(api, target, box, platform, timeout, *, sample_project):
+    expected = {}
+    for code in range(1, COMMANDS + 1):
+        output = f"example café {code}"
+        expected[f"sleep 3; echo '{output}'; exit {code}"] = (output, code)
+    extra = {}
+    if platform == "windows":
+        run_key = uuid4().hex[:8]
+        folder = "example-junction-" + run_key
+        normal = "if (!(whoami /groups /fo csv /nh | Select-String 'S-1-16-(8192|8448)')) { exit 1 }; "
+        root = f"$root = Join-Path $env:USERPROFILE '{folder}'; "
+        write = (normal + root + "$ErrorActionPreference = 'Stop'; "
+                 "[void][IO.Directory]::CreateDirectory((Join-Path $root 'target')); "
+                 "Set-Content -LiteralPath (Join-Path $root 'target/value.txt') -Value 'example junction'; "
+                 "New-Item -ItemType Junction -Path (Join-Path $root 'link') -Target (Join-Path $root 'target') | Out-Null; "
+                 "Write-Output 'example junction created'")
+        read = (normal + root + "$ErrorActionPreference = 'Stop'; "
+                "try { Get-Content -LiteralPath (Join-Path $root 'link/value.txt') } finally { "
+                "$env:SF_BOX_PROOF_LINK = Join-Path $root 'link'; "
+                "cmd.exe /d /c 'rmdir \"%SF_BOX_PROOF_LINK%\"'; Remove-Item -LiteralPath $root -Recurse -Force }")
+        high = "if (!(whoami /groups /fo csv /nh | Select-String 'S-1-16-12288')) { exit 1 }; Write-Output 'example high integrity'"
+        temp_file = f"$file = Join-Path $env:TEMP 'example-temp-{run_key}.txt'; "
+        temp_write = temp_file + "$ErrorActionPreference = 'Stop'; Set-Content -LiteralPath $file -Value 'example shared TEMP'; Write-Output 'example TEMP written'"
+        temp_read = temp_file + "$ErrorActionPreference = 'Stop'; Get-Content -LiteralPath $file; Remove-Item -LiteralPath $file"
+        extra = {write: ("example junction created", 0), read: ("example junction", 0),
+                 temp_write: ("example TEMP written", 0), temp_read: ("example shared TEMP", 0)}
+        if sample_project:
+            path = "example-test-file.txt"
+            query = urlencode({"path": path})
+            api(f"projects/{target}/test-files?{query}", b"example test file\n", method="PUT")
+            test_file = ("$ErrorActionPreference = 'Stop'; if (!$env:SF_TEST_FILES) { exit 1 }; "
+                         f"Get-Content -LiteralPath (Join-Path $env:SF_TEST_FILES '{path}')")
+            extra[test_file] = ("example test file", 0)
+        extra[high] = ("example high integrity", 0)
+    prompt = (
+        f"Check out {json.dumps(box)} with test_box. Run exactly these commands on it with "
+        "run_on_machine as written, in parallel batches of five. Set wait_seconds to 0 so you can "
+        "start all five before waiting for any. For each id, call machine_output if needed to get "
+        "its exit code and exact output. Nonzero exit codes are expected. Do not retry commands. "
+        'Return a JSON object with "commands" containing one object per command below, with keys '
+        '"id" (number), "output" (text without the final newline), and "exit_code" (number). '
+        "Copy actual tool results. The commands are\n"
+        + json.dumps(list(expected), ensure_ascii=False)
+    )
+    if extra:
+        prompt += ("\nAfter all 20 commands, run these Windows commands in the order given. "
+                   "Wait for each to finish before starting the next. In this list, set admin to true for the last command only. "
+                   'Include their results in "commands".\n' + json.dumps(list(extra)))
+    prompt += "\nReturn the box after the commands have finished."
+    run, status, result, records = run_check(api, target, box, timeout, prompt, "ask")
+    replies = result["commands"]
+    outputs = {row["id"]: (row["output"], row["exit_code"]) for row in replies}
+
+    matched, spans = set(), []
+    all_expected = expected | extra
+    for row in records:
+        command = row["command"]
+        if command not in all_expected:
+            continue
+        output, code = all_expected[command]
+        if row["state"] == "exited" and row["exit_code"] == code and outputs.get(row["id"]) == (output, code):
+            matched.add(command)
+        if command in expected and row["finished_at"]:
+            spans.append((datetime.fromisoformat(row["started_at"]),
+                          datetime.fromisoformat(row["finished_at"]), code))
+    peak = max((sum(other <= start < end for other, end, _ in spans)
+                for start, _, _ in spans), default=0)
+    slowest = max(((end - start, code) for start, end, code in spans), default=None)
+    speed = (f"slowest command {slowest[1]} took {slowest[0].total_seconds():.2f} s"
+             if slowest else "no finished commands to time")
+    passed = (status in {"complete", "verified"} and len(records) == len(replies) == len(matched) == len(all_expected)
+              and peak >= 3)
+    windows = f" Windows checks {len(matched & extra.keys())} of {len(extra)}." if extra else ""
+    return passed, f"{len(matched & expected.keys())} of {COMMANDS}, peak {peak} in flight, {speed}.{windows} Run {run} {status}.", []
+
+
+def check_sample(api, directory, parent, box, platform, timeout):
+    command = (directory / "check.txt").read_text().strip()
+    sources = {
+        file.relative_to(directory).as_posix(): file.read_text()
+        for file in sorted(directory.rglob("*"))
+        if file.is_file() and file.name != "check.txt"
+    }
+    target = project(api, parent, directory.name)
+    files = process_files(api, target, parent, platform)
+    processes = process_commands(platform, target["id"])
+    prepare = ("Copy the two attached box-proof files byte for byte into the repository root before sending it. "
+               if files else "")
+    prompt = (
+        f"Build this and run its check on {json.dumps(box)}. Recreate these small example files "
+        "in the project checkout. " + prepare + "Send the checkout to the named box. "
+        f"The check command is {json.dumps(command)}. Run it in the uploaded checkout and "
+        "report the result and output. For the desktop sample, also open the example window in the signed-in desktop session, click Example action, "
+        "take a picture showing the title Example total: 8, then close the example window. "
+        'Put the check result and output in a JSON object under "result". '
+        + process_prompt(platform, processes) + "\n"
+        + json.dumps(sources, indent=2)
+    )
+    run, status, result, records = run_check(api, target["id"], box, timeout, prompt, "build", files)
+    remaining = check_processes(processes, records, result)
+    matching = [r for r in records if r["command"] not in processes
+                and all(part.strip() in r["command"] for part in command.split("&&"))]
+    passed = (status in {"complete", "verified"} and bool(result.get("result"))
+              and any(r["state"] == "exited" and r["exit_code"] == 0 for r in matching))
+    return passed, f"run {run} {status}, matching receipts {len(matching)}", remaining
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("box")
+    parser.add_argument("--server", default=os.environ.get("SF_BOX_PROOF_SERVER"))
+    parser.add_argument("--project-root", default=os.environ.get("SF_BOX_PROOF_PROJECT_ROOT"),
+                        help="absolute path of an existing parent directory on the server")
+    parser.add_argument("--project", type=UUID, help="existing project ID for the command checks")
+    parser.add_argument("--timeout", type=int, default=1800, help="seconds per sample")
+    args = parser.parse_args()
+    token = os.environ.get("SF_BOX_PROOF_TOKEN")
+    server = urlsplit(args.server or "")
+    if (server.scheme not in {"https", "http"} or not server.hostname
+            or server.username or server.query or server.fragment
+            or (server.scheme == "http" and server.hostname not in {"localhost", "127.0.0.1", "::1"})
+            or (not args.project and not args.project_root)
+            or (args.project_root and not args.project_root.startswith("/")) or not token
+            or args.timeout < 1):
+        parser.error("supply --server (HTTPS or HTTP loopback), --project-root or --project, and SF_BOX_PROOF_TOKEN")
+    api = api_client(args.server, token)
+    remaining = []
+    measured = True
+
+    def report(name, check):
+        nonlocal measured
+        try:
+            passed, detail, found = check()
+            remaining.extend(found)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+            passed = measured = False
+            detail = f"API error {error.code}" if isinstance(error, HTTPError) else (
+                str(error) if type(error) is ValueError else type(error).__name__)
+        print(f"{name} {'passed' if passed else 'failed'} · {detail}", flush=True)
+        return passed
+
+    try:
+        target = str(args.project) if args.project else project(api, args.project_root, "commands")["id"]
+        platform = box_platform(api, target, args.box)
+        if platform is None:
+            raise ValueError("The box is missing from this project's inventory.")
+    except (HTTPError, URLError, TimeoutError, ValueError, KeyError) as error:
+        print(f"Box lookup failed · {error}", flush=True)
+        return 1
+    passed = report("commands", lambda: check_commands(api, target, args.box, platform, args.timeout,
+                                                       sample_project=not args.project))
+    if not passed or not args.project_root:
+        return 0 if passed else 1
+    all_passed = True
+    root = ROOT / "tests" / "projects"
+    for sample in SAMPLES:
+        all_passed &= report(sample, lambda: check_sample(api, root / sample, args.project_root,
+                                                         args.box, platform, args.timeout))
+    cleanup_passed = measured and not remaining
+    count = f"{len(remaining)} processes left" if measured else f"{len(remaining)} found, process snapshots incomplete"
+    print(f"process cleanup {'passed' if cleanup_passed else 'failed'} · {count}" +
+          ("\n" + "\n".join(remaining) if remaining else ""), flush=True)
+    return 0 if all_passed and cleanup_passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,9 +1,8 @@
 //! Who runs a research turn. Automatic tries the default order, DeepSeek
 //! Flash → Sol → Sonnet, and takes the first lead available at dispatch.
-//! "Latest" is resolved then too: Sol through the Codex family list, Sonnet
-//! through the `sonnet` alias (its resolved model recorded), Flash through
-//! the flash matcher over the ids on their OpenCode key. A login may
-//! pick one lead instead; a pick is used alone and never replaced.
+//! A pick follows a Codex family or a Claude Code alias, or names an exact
+//! model. OpenCode uses model IDs from the login’s DeepSeek and Ollama Cloud
+//! keys. A pick is used alone and never replaced.
 //!
 //! Everyone researches on their own accounts: their Codex, their Claude Code
 //! and the keys they added to the vault, never the owner's. Native Claude
@@ -30,14 +29,17 @@ const AI_KEY_CLOSED: &str = "The vault is closed until the server owner opens it
 const AI_KEY_REJECTED: &str = "The provider rejected the DeepSeek or Ollama Cloud key.";
 const NO_FLASH: &str = "No DeepSeek Flash model is listed on that key.";
 const CODEX_OFF: &str = "Sign in to Codex under Connections.";
+const NO_LUNA: &str = "Codex lists no Luna model.";
 const NO_SOL: &str = "Codex lists no Sol model with that effort.";
 const CLAUDE_OFF: &str = "Sign in to Claude Code under Connections.";
+const NO_HAIKU: &str = "Claude Code lists no Haiku model.";
 const NO_SONNET: &str = "Claude Code lists no Sonnet model.";
 const MODEL_GONE: &str = "The chosen model is no longer listed.";
 const EFFORT_GONE: &str = "The chosen model does not offer that effort.";
 const RESERVED: &str = "Usage is at the reserve.";
 const NO_SANDBOX: &str = super::sandbox::UNAVAILABLE;
-const FIELDS: &str = "Choose flash, sol or sonnet, with an optional listed model and effort.";
+const FIELDS: &str = "Choose a research lead with a listed model and thinking level.";
+const OPEN_MODEL: &str = "Choose a listed OpenCode model.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,25 +47,40 @@ pub(crate) enum Pick {
     Flash,
     Sol,
     Sonnet,
+    Luna,
+    Haiku,
+    OpenCode,
 }
 
 impl Pick {
     /// The Automatic order.
     pub(crate) const ORDER: [Pick; 3] = [Pick::Flash, Pick::Sol, Pick::Sonnet];
 
+    const ALL: [Pick; 6] = [
+        Pick::Flash,
+        Pick::Sol,
+        Pick::Sonnet,
+        Pick::Luna,
+        Pick::Haiku,
+        Pick::OpenCode,
+    ];
+
     pub(crate) fn provider(self) -> &'static str {
         match self {
-            Pick::Flash => "opencode",
-            Pick::Sol => "codex",
-            Pick::Sonnet => "claude",
+            Pick::Flash | Pick::OpenCode => "opencode",
+            Pick::Sol | Pick::Luna => "codex",
+            Pick::Sonnet | Pick::Haiku => "claude",
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Pick::Flash => "DeepSeek Flash",
             Pick::Sol => "Sol",
             Pick::Sonnet => "Sonnet",
+            Pick::Luna => "Luna",
+            Pick::Haiku => "Haiku",
+            Pick::OpenCode => "OpenCode",
         }
     }
 }
@@ -120,15 +137,24 @@ pub(crate) struct Harness {
     pub models: Vec<Row>,
 }
 
-/// The person's OpenCode key for the Flash lead, from vault metadata.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) enum FlashKey {
-    #[default]
-    Missing,
-    Rejected,
-    /// Full OpenCode ids (`<provider>/<model>`) listed on the first usable
-    /// DeepSeek, else Ollama Cloud, entry.
-    Present(Vec<String>),
+/// A global research key and its model IDs, from vault metadata.
+#[derive(Clone, Debug)]
+pub(crate) struct Key {
+    pub ids: Vec<String>,
+    pub sealed: bool,
+    pub rejected: bool,
+}
+
+impl Key {
+    fn reason(&self) -> Option<&'static str> {
+        if !self.sealed {
+            Some(NO_AI_KEY)
+        } else if self.rejected {
+            Some(AI_KEY_REJECTED)
+        } else {
+            None
+        }
+    }
 }
 
 /// Where this server's OpenCode stands, as `runner::opencode::locate`
@@ -150,7 +176,8 @@ pub(crate) struct Facts {
     /// The research sandbox works on this host.
     pub sandbox: bool,
     pub opencode: OpenCode,
-    pub flash: FlashKey,
+    pub keys: Vec<Key>,
+    pub levels: crate::runner::opencode::Levels,
     /// The vault with that key waits for its password.
     pub closed: bool,
     pub codex: Harness,
@@ -226,6 +253,14 @@ fn listed<'a>(models: &'a [Row], id: &str) -> Option<&'a Row> {
     models.iter().find(|r| r.id == id)
 }
 
+fn missing_key(keys: &[Key]) -> &'static str {
+    if keys.iter().any(|k| k.reason() == Some(AI_KEY_REJECTED)) {
+        AI_KEY_REJECTED
+    } else {
+        NO_AI_KEY
+    }
+}
+
 /// The lead `pick` would run with, or the fixed reason it cannot. Usage
 /// readings are checked separately.
 pub(crate) fn resolve(
@@ -245,72 +280,112 @@ pub(crate) fn resolve(
         effort,
     };
     match pick {
-        Pick::Flash => {
+        Pick::Flash | Pick::OpenCode => {
             match facts.opencode {
                 OpenCode::Found => {}
                 OpenCode::Off => return Err(OPENCODE_OFF),
                 OpenCode::Missing => return Err(OPENCODE_MISSING),
                 OpenCode::Untrusted => return Err(OPENCODE_UNTRUSTED),
             }
-            let ids = match &facts.flash {
-                FlashKey::Missing => return Err(NO_AI_KEY),
-                FlashKey::Rejected => return Err(AI_KEY_REJECTED),
-                FlashKey::Present(ids) => ids,
+            let mut usable = facts
+                .keys
+                .iter()
+                .filter(|k| k.reason().is_none())
+                .peekable();
+            let (id, requested) = if let Some(id) = model.as_deref() {
+                let key = facts.keys.iter().find(|k| k.ids.iter().any(|m| m == id));
+                let key = key.ok_or_else(|| {
+                    if usable.peek().is_some() {
+                        MODEL_GONE
+                    } else {
+                        missing_key(&facts.keys)
+                    }
+                })?;
+                if let Some(reason) = key.reason() {
+                    return Err(reason);
+                }
+                (id, id)
+            } else if pick == Pick::Flash {
+                if usable.peek().is_none() {
+                    return Err(missing_key(&facts.keys));
+                }
+                // Prefer DeepSeek's Flash over Ollama Cloud's, as Automatic always has.
+                let id = usable.find_map(|k| newest_flash(&k.ids)).ok_or(NO_FLASH)?;
+                (id, "deepseek-flash")
+            } else {
+                return Err(OPEN_MODEL);
             };
-            if effort.is_some() {
+            if effort.as_ref().is_some_and(|e| {
+                facts
+                    .levels
+                    .get(id)
+                    .is_some_and(|levels| !levels.contains(e))
+            }) {
                 return Err(EFFORT_GONE);
             }
-            let found = match model {
-                Some(m) if ids.contains(&m) => lead(&m.clone(), Some(m), None, None),
-                Some(_) => return Err(MODEL_GONE),
-                None => {
-                    let id = newest_flash(ids).ok_or(NO_FLASH)?;
-                    lead("deepseek-flash", Some(id.to_owned()), None, None)
-                }
-            };
             if facts.native && !facts.sandbox {
                 return Err(NO_OPENCODE_SANDBOX);
             }
             if facts.closed {
                 return Err(AI_KEY_CLOSED);
             }
-            Ok(found)
+            Ok(lead(requested, Some(id.to_owned()), None, effort))
         }
-        Pick::Sol => {
+        Pick::Sol | Pick::Luna => {
             if !facts.codex.connected {
                 return Err(CODEX_OFF);
             }
-            let effort = effort.unwrap_or_else(|| "medium".to_owned());
-            match model {
-                Some(m) => {
-                    let row = listed(&facts.codex.models, &m).ok_or(MODEL_GONE)?;
-                    if !row.efforts.contains(&effort) {
-                        return Err(EFFORT_GONE);
-                    }
-                    Ok(lead(&m, Some(m.clone()), None, Some(effort)))
-                }
-                None => {
+            let family = if pick == Pick::Sol { "sol" } else { "luna" };
+            let wanted = match model.as_deref() {
+                Some(id) => id.to_owned(),
+                None if pick == Pick::Sol => {
                     let rows: Vec<Value> = facts
                         .codex
                         .models
                         .iter()
                         .map(|r| json!({"id": r.id, "efforts": r.efforts}))
                         .collect();
-                    let id = models::newest_release(&rows, "sol", &effort).ok_or(NO_SOL)?;
-                    Ok(lead("sol", Some(id), None, Some(effort)))
+                    models::newest_release(&rows, family, effort.as_deref().unwrap_or("medium"))
+                        .ok_or(NO_SOL)?
                 }
+                None => facts
+                    .codex
+                    .models
+                    .iter()
+                    .filter_map(|r| Some((models::release_version(&r.id, family)?, &r.id)))
+                    .max_by_key(|(version, _)| *version)
+                    .map(|(_, id)| id.clone())
+                    .ok_or(NO_LUNA)?,
+            };
+            let row = listed(&facts.codex.models, &wanted).ok_or(MODEL_GONE)?;
+            if effort.as_ref().is_some_and(|e| !row.efforts.contains(e)) {
+                return Err(EFFORT_GONE);
             }
+            let effort = effort.or_else(|| row.efforts.iter().find(|e| *e == "medium").cloned());
+            Ok(lead(
+                model.as_deref().unwrap_or(family),
+                Some(wanted),
+                None,
+                effort,
+            ))
         }
-        Pick::Sonnet => {
+        Pick::Sonnet | Pick::Haiku => {
             if !facts.claude.connected {
                 return Err(CLAUDE_OFF);
             }
-            let wanted = model.clone().unwrap_or_else(|| "sonnet".to_owned());
+            let alias = if pick == Pick::Sonnet {
+                "sonnet"
+            } else {
+                "haiku"
+            };
+            let wanted = model.clone().unwrap_or_else(|| alias.to_owned());
             let Some(row) = listed(&facts.claude.models, &wanted) else {
                 return Err(if model.is_some() {
                     MODEL_GONE
-                } else {
+                } else if pick == Pick::Sonnet {
                     NO_SONNET
+                } else {
+                    NO_HAIKU
                 });
             };
             if effort.as_ref().is_some_and(|e| !row.efforts.contains(e)) {
@@ -338,22 +413,17 @@ pub(crate) struct Status {
     pub reason: Option<&'static str>,
 }
 
-/// Every default in Automatic order, with runnability and usage applied.
-/// `reserved` names the picks whose usage is at the reserve.
-pub(crate) fn statuses(facts: &Facts, choice: Option<&Choice>, reserved: &[Pick]) -> Vec<Status> {
-    Pick::ORDER
-        .into_iter()
+/// The requested picks with runnability applied.
+fn statuses(facts: &Facts, choice: Option<&Choice>, picks: &[Pick]) -> Vec<Status> {
+    picks
+        .iter()
+        .copied()
         .map(|pick| {
             let resolved = resolve(pick, facts, choice);
-            let reason = match &resolved {
-                Err(reason) => Some(*reason),
-                Ok(_) if reserved.contains(&pick) => Some(RESERVED),
-                Ok(_) => None,
-            };
             Status {
                 pick,
+                reason: resolved.as_ref().err().copied(),
                 lead: resolved.ok(),
-                reason,
             }
         })
         .collect()
@@ -398,44 +468,26 @@ fn rows(listing: &models::Listing) -> Vec<Row> {
         .collect()
 }
 
-async fn flash_key(app: &App, login: &str) -> sqlx::Result<FlashKey> {
+async fn keys(app: &App, login: &str) -> sqlx::Result<Vec<Key>> {
     let entries = sqlx::query_as::<_, (String, Vec<String>, bool, bool)>(
         "SELECT kind, models, sealed IS NOT NULL, coalesce(check_status = 'rejected', false)
          FROM vault_entries WHERE project_id IS NULL AND alias IS NULL
-           AND kind IN ('deepseek','ollama-cloud') AND owner_login=$1",
+           AND kind IN ('deepseek','ollama-cloud') AND owner_login=$1 ORDER BY kind",
     )
     .bind(login)
     .fetch_all(&app.db)
     .await?;
-    let mut found = FlashKey::Missing;
-    for kind in ["deepseek", "ollama-cloud"] {
-        let Some((_, names, sealed, rejected)) = entries.iter().find(|e| e.0 == kind) else {
-            continue;
-        };
-        let Some(id) = crate::vault::providers::find(kind)
-            .and_then(|p| p.ai.as_ref())
-            .map(|ai| ai.opencode_id)
-        else {
-            continue;
-        };
-        if !sealed {
-            continue;
-        }
-        if *rejected {
-            if found == FlashKey::Missing {
-                found = FlashKey::Rejected;
-            }
-            continue;
-        }
-        let ids: Vec<String> = names.iter().map(|m| format!("{id}/{m}")).collect();
-        if newest_flash(&ids).is_some() {
-            return Ok(FlashKey::Present(ids));
-        }
-        if !matches!(found, FlashKey::Present(_)) {
-            found = FlashKey::Present(ids);
-        }
-    }
-    Ok(found)
+    Ok(entries
+        .into_iter()
+        .map(|(kind, names, sealed, rejected)| Key {
+            ids: names
+                .into_iter()
+                .map(|name| format!("{kind}/{name}"))
+                .collect(),
+            sealed,
+            rejected,
+        })
+        .collect())
 }
 
 async fn harness(app: &App, login: &str, provider: &'static str) -> Harness {
@@ -453,8 +505,8 @@ async fn harness(app: &App, login: &str, provider: &'static str) -> Harness {
 }
 
 /// Gather what `picks` need, from `login`'s own accounts and keys.
-pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Result<Facts> {
-    let wants = |p| picks.contains(&p);
+async fn facts(app: &App, login: &str, picks: &[Pick], read_levels: bool) -> sqlx::Result<Facts> {
+    let wants = |provider| picks.iter().any(|p| p.provider() == provider);
     // Found on every read: an OpenCode installed after startup counts.
     let opencode = match crate::runner::opencode::locate(&app.cfg) {
         crate::runner::opencode::Executable::Found(_) => OpenCode::Found,
@@ -462,22 +514,29 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
         crate::runner::opencode::Executable::Missing => OpenCode::Missing,
         crate::runner::opencode::Executable::Untrusted => OpenCode::Untrusted,
     };
-    let flash = async {
-        if wants(Pick::Flash) && opencode == OpenCode::Found {
-            flash_key(app, login).await
+    let keys = async {
+        if wants("opencode") {
+            keys(app, login).await
         } else {
-            Ok(FlashKey::Missing)
+            Ok(Vec::new())
+        }
+    };
+    let levels = async {
+        if read_levels && wants("opencode") && opencode == OpenCode::Found {
+            crate::runner::opencode::levels(&app.cfg, login).await
+        } else {
+            Default::default()
         }
     };
     let codex = async {
-        if wants(Pick::Sol) {
+        if wants("codex") {
             harness(app, login, "codex").await
         } else {
             Harness::default()
         }
     };
     let claude = async {
-        if wants(Pick::Sonnet) {
+        if wants("claude") {
             harness(app, login, "claude").await
         } else {
             Harness::default()
@@ -485,39 +544,35 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
     };
     let native = super::settings::current(&app.db).await? == super::settings::Backend::Native;
     let sandbox = async {
-        // Probed only when native Claude or OpenCode research could run.
-        native && (wants(Pick::Sonnet) || wants(Pick::Flash)) && super::sandbox::available().await
+        native && (wants("claude") || wants("opencode")) && super::sandbox::available().await
     };
-    let (flash, codex, claude, sandbox) = tokio::join!(flash, codex, claude, sandbox);
+    let (keys, levels, codex, claude, sandbox) = tokio::join!(keys, levels, codex, claude, sandbox);
     Ok(Facts {
         native,
         sandbox,
         opencode,
-        flash: flash?,
+        keys: keys?,
+        levels,
         closed: crate::vault::closed().await,
         codex,
         claude,
     })
 }
 
-/// Picks whose stored usage reading is at the reserve.
-async fn reserved(app: &App, login: &str, statuses: &[Status]) -> sqlx::Result<Vec<Pick>> {
-    let mut out = Vec::new();
-    for s in statuses {
-        let Some(lead) = &s.lead else { continue };
-        if !matches!(lead.provider.as_str(), "codex" | "claude") {
-            continue;
+/// Apply stored usage to a resolved status.
+async fn capacity(app: &App, login: &str, status: &mut Status) -> sqlx::Result<()> {
+    if let Some(lead) = &status.lead
+        && matches!(lead.provider.as_str(), "codex" | "claude")
+    {
+        let mut probe = lead.run();
+        if let Some(resolved) = &lead.resolved {
+            probe.model = Some(resolved.clone());
         }
-        let probe = models::Lead {
-            provider: lead.provider.clone(),
-            model: lead.resolved.clone().or_else(|| lead.model.clone()),
-            effort: lead.effort.clone(),
-        };
         if models::reserve::reserved(app, login, &probe).await? {
-            out.push(s.pick);
+            status.reason = Some(RESERVED);
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 pub(crate) async fn choice(app: &App, login: &str) -> sqlx::Result<Option<Choice>> {
@@ -536,76 +591,100 @@ fn picks(choice: Option<&Choice>) -> Vec<Pick> {
     choice.map_or(Pick::ORDER.to_vec(), |c| vec![c.lead])
 }
 
-/// Every default with its status for `login`, plus their pick.
+/// Whether dispatch needs the OpenCode effort reading.
+fn checks_effort(choice: Option<&Choice>) -> bool {
+    choice.is_some_and(|c| c.lead.provider() == "opencode" && c.effort.is_some())
+}
+
+/// The login's selected lead or the defaults in Automatic order.
 pub(crate) async fn current(
     app: &App,
     login: &str,
     choice: Option<&Choice>,
 ) -> sqlx::Result<Vec<Status>> {
-    let facts = facts(app, login, &picks(choice)).await?;
-    known(app, login, choice, &facts).await
+    let picks = picks(choice);
+    let facts = facts(app, login, &picks, checks_effort(choice)).await?;
+    known(app, login, statuses(&facts, choice, &picks)).await
 }
 
-/// The statuses from facts already gathered, usage applied.
-async fn known(
-    app: &App,
-    login: &str,
-    choice: Option<&Choice>,
-    facts: &Facts,
-) -> sqlx::Result<Vec<Status>> {
-    let mut statuses = statuses(facts, choice, &[]);
-    let reserved = reserved(app, login, &statuses).await?;
-    if !reserved.is_empty() {
-        statuses = self::statuses(facts, choice, &reserved);
+async fn known(app: &App, login: &str, mut statuses: Vec<Status>) -> sqlx::Result<Vec<Status>> {
+    for s in &mut statuses {
+        capacity(app, login, s).await?;
     }
     Ok(statuses)
 }
 
-/// The models a login may pin for `pick`, each with its effort levels, from
-/// the lists the harnesses report. Empty when the lead cannot run for them.
-pub(crate) fn models(facts: &Facts, pick: Pick) -> Vec<Value> {
-    let row = |r: &Row| json!({"id": r.id, "efforts": r.efforts});
+/// The models a login may pin for `pick`, with the harness's effort levels.
+fn model_rows(facts: &Facts, pick: Pick) -> Vec<Row> {
     match pick {
-        Pick::Flash => match &facts.flash {
-            FlashKey::Present(ids) if facts.opencode == OpenCode::Found => ids
-                .iter()
-                .filter(|id| {
-                    id.split_once('/')
+        Pick::Flash | Pick::OpenCode => facts
+            .keys
+            .iter()
+            .flat_map(|key| &key.ids)
+            .filter(|id| {
+                pick == Pick::OpenCode
+                    || id
+                        .split_once('/')
                         .is_some_and(|(_, m)| flash_rank(m).is_some())
-                })
-                .map(|id| json!({"id": id, "efforts": []}))
-                .collect(),
-            _ => Vec::new(),
-        },
-        Pick::Sol if facts.codex.connected => facts
+            })
+            .map(|id| Row {
+                id: id.clone(),
+                efforts: facts.levels.get(id).cloned().unwrap_or_default(),
+                resolved: None,
+            })
+            .collect(),
+        Pick::Sol | Pick::Luna => facts
             .codex
             .models
             .iter()
-            .filter(|r| models::release_family(&r.id) == Some("sol"))
-            .map(row)
+            .filter(|r| {
+                models::release_family(&r.id)
+                    == Some(if pick == Pick::Sol { "sol" } else { "luna" })
+            })
+            .cloned()
             .collect(),
-        Pick::Sonnet if facts.claude.connected => facts
+        Pick::Sonnet | Pick::Haiku => facts
             .claude
             .models
             .iter()
-            .filter(|r| r.id.contains("sonnet"))
-            .map(row)
+            .filter(|r| {
+                r.id.contains(if pick == Pick::Sonnet {
+                    "sonnet"
+                } else {
+                    "haiku"
+                })
+            })
+            .cloned()
             .collect(),
-        _ => Vec::new(),
     }
 }
 
-/// The lead for a text of a fixed form: only a harness that holds its model
-/// to the schema. OpenCode over ACP passes none on, so it is no lead here.
+fn model_efforts(facts: &Facts, pick: Pick, id: &str) -> Vec<String> {
+    let rows = match pick.provider() {
+        "codex" => &facts.codex.models,
+        "claude" => &facts.claude.models,
+        _ => return facts.levels.get(id).cloned().unwrap_or_default(),
+    };
+    listed(rows, id)
+        .map(|row| row.efforts.clone())
+        .unwrap_or_default()
+}
+
+fn formed_route(choice: Option<&Choice>) -> (Option<&Choice>, Vec<Pick>) {
+    let choice = choice.filter(|c| c.lead.provider() != "opencode");
+    (
+        choice,
+        choice.map_or(vec![Pick::Sol, Pick::Sonnet], |c| vec![c.lead]),
+    )
+}
+
+/// The lead for a text of a fixed form: OpenCode cannot hold a model to a schema.
 pub(crate) async fn formed(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
-    let choice = choice(app, login).await?.filter(|c| c.lead != Pick::Flash);
-    let picks = choice
-        .as_ref()
-        .map_or(vec![Pick::Sol, Pick::Sonnet], |c| vec![c.lead]);
-    let facts = facts(app, login, &picks).await?;
-    let mut statuses = known(app, login, choice.as_ref(), &facts).await?;
-    statuses.retain(|s| s.pick != Pick::Flash);
-    Ok(select(&statuses, choice.as_ref()))
+    let saved = choice(app, login).await?;
+    let (choice, picks) = formed_route(saved.as_ref());
+    let facts = facts(app, login, &picks, false).await?;
+    let statuses = known(app, login, statuses(&facts, choice, &picks)).await?;
+    Ok(select(&statuses, choice))
 }
 
 /// The lead a research run for `login` uses now.
@@ -632,65 +711,88 @@ pub(super) async fn waits(app: &App, login: &str, own: Option<&Choice>) -> sqlx:
 /// in the checkout, so it does not need the sandbox web research runs in.
 pub(crate) async fn reader(app: &App, login: &str) -> sqlx::Result<Result<Lead, &'static str>> {
     let choice = choice(app, login).await?;
-    let mut facts = facts(app, login, &picks(choice.as_ref())).await?;
+    let picks = picks(choice.as_ref());
+    let mut facts = facts(app, login, &picks, checks_effort(choice.as_ref())).await?;
     facts.native = false;
-    let statuses = known(app, login, choice.as_ref(), &facts).await?;
+    let statuses = known(app, login, statuses(&facts, choice.as_ref(), &picks)).await?;
     Ok(select(&statuses, choice.as_ref()))
 }
 
-fn view(statuses: &[Status], choice: Option<&Choice>) -> Value {
-    let leads: Vec<Value> = statuses
-        .iter()
-        .map(|s| {
-            json!({
-                "id": s.pick, "label": s.pick.label(), "provider": s.pick.provider(),
-                "available": s.reason.is_none(), "reason": s.reason,
-                "requested": s.lead.as_ref().map(|l| &l.requested),
-                "model": s.lead.as_ref().and_then(|l| l.model.as_ref()),
-                "resolved": s.lead.as_ref().and_then(|l| l.resolved.as_ref()),
-                "effort": s.lead.as_ref().and_then(|l| l.effort.as_ref()),
-            })
-        })
-        .collect();
-    let selected = select(statuses, choice);
+async fn view(
+    app: &App,
+    login: &str,
+    facts: &Facts,
+    choice: Option<&Choice>,
+) -> sqlx::Result<Value> {
+    let defaults = known(app, login, statuses(facts, None, &Pick::ALL)).await?;
+    let automatic = select(&defaults[..Pick::ORDER.len()], None);
+    let mut chosen = if let Some(choice) = choice {
+        known(app, login, statuses(facts, Some(choice), &[choice.lead])).await?
+    } else {
+        Vec::new()
+    };
+    let picked = if choice.is_some() {
+        select(&chosen, choice)
+    } else {
+        automatic.clone()
+    };
+    let chosen = chosen.pop();
+    let mut leads = Vec::new();
+    for default in defaults {
+        let pick = default.pick;
+        let status = chosen
+            .as_ref()
+            .filter(|s| s.pick == pick)
+            .unwrap_or(&default);
+        let lead = status.lead.as_ref();
+        let reason = status.reason;
+        let mut listed = Vec::new();
+        for row in model_rows(facts, pick) {
+            let exact = Choice {
+                lead: pick,
+                model: Some(row.id.clone()),
+                effort: None,
+            };
+            let mut status = statuses(facts, Some(&exact), &[pick]).remove(0);
+            capacity(app, login, &mut status).await?;
+            let mut model = json!({"id": row.id, "efforts": row.efforts});
+            if let Some(reason) = status.reason {
+                model["reason"] = json!(reason);
+            }
+            listed.push(model);
+        }
+        leads.push(json!({
+            "id": pick, "label": pick.label(), "provider": pick.provider(),
+            "available": reason.is_none(), "reason": reason,
+            "requested": lead.map(|l| &l.requested),
+            "model": lead.and_then(|l| l.model.as_ref()),
+            "resolved": lead.and_then(|l| l.resolved.as_ref()),
+            "effort": lead.and_then(|l| l.effort.as_ref()),
+            "default_reason": default.reason,
+            "efforts": lead.and_then(|l| l.model.as_deref())
+                .map(|id| model_efforts(facts, pick, id)).unwrap_or_default(),
+            "default_efforts": default.lead.as_ref().and_then(|l| l.model.as_deref())
+                .map(|id| model_efforts(facts, pick, id)).unwrap_or_default(),
+            "models": listed,
+        }));
+    }
     let mut out = json!({
-        "choice": choice, "selected": selected.as_ref().ok().map(|l| l.id), "leads": leads,
+        "choice": choice, "selected": picked.as_ref().ok().map(|l| l.id),
+        "automatic": automatic.ok().map(|l| l.id), "leads": leads,
     });
-    if let Err(message) = selected {
+    if let Err(message) = picked {
         out["message"] = json!(message);
     }
-    out
+    Ok(out)
 }
 
-/// `GET /api/research/leads`: the three defaults with availability, the
-/// fixed reason for each one that cannot run, and which one runs now.
 pub(crate) async fn read(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
 ) -> Api {
     let choice = choice(&app, &login).await?;
-    // Show every default even with a pick, so the picker can list them.
-    let facts = facts(&app, &login, &Pick::ORDER).await?;
-    let mut statuses = known(&app, &login, None, &facts).await?;
-    let automatic = statuses.iter().find(|s| s.reason.is_none()).map(|s| s.pick);
-    if let Some(c) = &choice {
-        let mine = known(&app, &login, Some(c), &facts).await?;
-        for s in statuses.iter_mut().filter(|s| s.pick == c.lead) {
-            if let Some(m) = mine.iter().find(|m| m.pick == c.lead) {
-                *s = m.clone();
-            }
-        }
-    }
-    let mut out = view(&statuses, choice.as_ref());
-    // Automatic is what the defaults alone would pick.
-    out["automatic"] = json!(automatic);
-    // What the picker offers for each default, from the live lists.
-    for lead in out["leads"].as_array_mut().into_iter().flatten() {
-        if let Some(pick) = Pick::ORDER.into_iter().find(|p| lead["id"] == json!(p)) {
-            lead["models"] = json!(models(&facts, pick));
-        }
-    }
-    Ok(Json(out))
+    let facts = facts(&app, &login, &Pick::ALL, true).await?;
+    Ok(Json(view(&app, &login, &facts, choice.as_ref()).await?))
 }
 
 #[derive(Deserialize)]
@@ -713,26 +815,28 @@ pub(crate) async fn write(
                 !v.is_empty()
                     && v.len() <= max
                     && v.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.:/~".contains(&b))
             })
         };
-        if !syntax(&c.model, 128) || !syntax(&c.effort, 16) {
+        if !syntax(&c.model, 128) || !syntax(&c.effort, 24) {
             return Err(bad(FIELDS));
         }
-        let statuses = current(&app, &login, Some(c)).await?;
-        let status = statuses.iter().find(|s| s.pick == c.lead);
-        // Usage can recover; anything else would make every run fail.
-        if let Some(reason) = status.and_then(|s| s.reason).filter(|r| *r != RESERVED) {
-            return Err(bad(reason));
-        }
     }
+    let facts = facts(&app, &login, &Pick::ALL, true).await?;
+    if let Some(c) = &put.choice {
+        resolve(c.lead, &facts, Some(c)).map_err(bad)?;
+    }
+    let response = view(&app, &login, &facts, put.choice.as_ref()).await?;
     sqlx::query("UPDATE operators SET research_choice=$2 WHERE login=$1")
         .bind(&login)
         .bind(put.choice.as_ref().map(DbJson))
         .execute(&app.db)
         .await?;
-    app.private_changed(&login);
-    read(State(app), Extension(Operator(login))).await
+    app.private_changed_in(
+        &login,
+        crate::changes::What::about(crate::changes::About::Research),
+    );
+    Ok(Json(response))
 }
 
 /// Every fixed sentence this module can show, for the message tests.
@@ -748,8 +852,11 @@ pub(crate) const MESSAGES: &[&str] = &[
     NO_FLASH,
     CODEX_OFF,
     NO_SOL,
+    NO_LUNA,
     CLAUDE_OFF,
     NO_SONNET,
+    NO_HAIKU,
+    OPEN_MODEL,
     MODEL_GONE,
     EFFORT_GONE,
     RESERVED,

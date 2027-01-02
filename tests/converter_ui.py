@@ -86,8 +86,6 @@ def check(h, project):
     job = wait(request(path + "/runs", {"kind": "build", "prompt": "Check the calculator totals."}), "verified")
     output = next(o["id"] for o in job["outputs"] if o["kind"] == "markdown")
     sql(f"UPDATE outputs SET bytes=convert_to($notes${NOTES + UNTRUSTED}$notes$,'UTF8') WHERE id='{output}'")
-    # Markdown always opens in MD Converter, also with the retired choice stored as off.
-    sql("UPDATE operators SET converter_direct=false")
     # Agent Markdown MD Converter refuses is marked on the turn and still published.
     marked = wait(request(path + "/runs", {"kind": "build", "prompt": "Fix arithmetic BROKEN_MARKDOWN"}),
                   "verified")

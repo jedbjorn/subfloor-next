@@ -222,7 +222,7 @@ export function buildGuide({ standalone = false } = {}) {
       ${contents('Requirement groups', groups)}
       <div>
         <h1>Requirements checklist</h1>
-        <p>Search by ID, feature or path. Follow a walkthrough to see the steps and screenshots. Some features need installed tools, provider access or a paired dev machine.</p>
+        <p>Search by ID, feature or path. Follow a walkthrough to see the steps and screenshots. Some features need installed tools, provider access or a paired dev box.</p>
         <div class="statuses">${totals.map(([status, count]) => `<a id="status-${status}" href="#status-${status}">${badge(status)} ${count}</a>`).join('')}</div>
         <p class="key">Partial covers unfinished work. Open items are outstanding, Later marks future options and Retired records decisions that were replaced.</p>
         <div class="filters" role="search">

@@ -53,7 +53,7 @@ Local CLI assignments use `--workload question|quick|medium|big` and accept `--p
 
 ## Update a shared CLI
 
-Each server uses the same installed harness across projects. An update affects everyone on that server. The server owner can opt into native updates for [Codex](https://developers.openai.com/codex/cli/reference/) and [Claude Code](https://code.claude.com/docs/en/setup). OpenCode, package manager installs and unsupported layouts stay under the operator's usual update procedure.
+Each server uses the same installed harness across projects. An update affects everyone on that server. The server owner can opt into native updates for [Codex](https://developers.openai.com/codex/cli/reference/) and [Claude Code](https://code.claude.com/docs/en/setup). OpenCode, package manager installs and unsupported layouts stay under your usual update procedure.
 
 1. Choose a trusted installation owned by the account that runs the server. Check the launcher and its target independently. The Linux pilot recognizes the native standalone layouts under that account's home. A matching path or version report alone cannot establish who published a binary. Version and capability checks currently cover Codex 0.x from 0.178.0 and Claude Code 2.x from 2.1.353. Other major versions need a compatibility review.
 2. In the server's environment, set `SF_ALLOW_HARNESS_UPDATES` to `codex`, `claude` or `codex,claude`. Name the exact absolute launcher path in `SF_CODEX` or `SF_CLAUDE`. The usual native launchers are under `$HOME/.local/bin`. Expand the home path before passing it. Restart Subfloor when work is idle to apply a configuration change.
@@ -129,7 +129,7 @@ When editing a preset, choose **Add fallback** and pick a model and effort. Add 
 
 The host checks applicable reported quota windows at dispatch, including common provider windows and model-specific windows. It attempts a fresh Codex probe for presets using reserve routing. Readings less than five minutes old can establish available capacity. A window already at or above 90% is reserved until its reported reset, or for five minutes if it has no reset timestamp. Expired windows require fresh observations.
 
-On each review round, the server rechecks the operator's account and captured reserve policy after the dev check and optional Live drive. If neither provider is eligible, the patch and available proof remain accessible and no review verdict is recorded for that round. A later change in usage cannot recall a turn already sent to a provider.
+On each review round, the server rechecks your account and captured reserve policy after the saved check and optional Live drive. If neither provider is eligible, the patch and available proof remain accessible and no review verdict is recorded for that round. A later change in usage cannot recall a turn already sent to a provider.
 
 | Primary usage | Result with reserve enabled |
 | --- | --- |
@@ -160,7 +160,7 @@ Claude Code and Codex keep the same session across Ask, Build and reviewed work.
 
 A failed or cancelled turn stays in the conversation. The next message warns that files may be half edited and includes a stopped request the model had not started. Even after a stopped review, the chat can continue in DEV’s session when it contains all the work. If the harness fails before speaking, Subfloor retries that session once. If it still cannot open, send again or start a new chat. Only an explicit missing-session error makes Subfloor start once from saved text.
 
-Changing membership, provider or model, or leaving independent work with no single DEV thread, starts a new session. OpenCode also needs a new session when the task type or folder changes. The handoff includes saved operator prompts, accepted live updates, [questions](delivery.md#answer-questions) with your answers, final answers and stopped turns marked as such. Native files and tool traces stay in the provider profile on the server.
+Changing membership, provider or model, or leaving independent work with no single DEV thread, starts a new session. OpenCode also needs a new session when the task type or folder changes. The handoff includes your saved prompts, accepted live updates, [questions](delivery.md#answer-questions) with your answers, final answers and stopped turns marked as such. Native files and tool traces stay in the provider profile on the server.
 
 The server owner can read `continuity` in the token analytics API. For each day and harness it shows how many follow-ups continued in their session and why others did not. First turns, model switches and compactions do not affect the share. Compactions are still listed by cause. If only compactions remain, the share is null.
 
@@ -198,7 +198,7 @@ The ledger stores selected structured telemetry and limit fields. It is separate
 
 Tell the agent in chat which subagents to use and what they should do. For example, “Use two subagents on the current model. Have one check the date parser and the other check its tests.” You can name another model on your own connected account or ask the agent to choose. The agent should ask about your model preferences once when agreeing on the work. Naming a model by itself does not start a turn or change the lead.
 
-A planner needs no go for one thing: a question about the code. It asks a read-only subagent on your [research lead](workspace.md#research-runs), which answers with a short conclusion and the file and line. The project's code goes to that model, so choose the lead you want under **Global settings → Research → Lead**. Subfloor looks up every place the answer names and tells the planner which ones do not exist. When no research lead can run, no subagent starts and the planner reads for itself.
+A planner needs no go for one thing: a question about the code. It asks a read-only subagent on your [research lead](workspace.md#research-runs), which answers with a short conclusion and the file and line. The project's code goes to that model, so choose the lead you want under **Global settings → Research → Model**. Subfloor looks up every place the answer names and tells the planner which ones do not exist. When no research lead can run, no subagent starts and the planner reads for itself.
 
 For **read-only advice** on a Build or Ask, open **Subagents** under the message box. Select the saved DEV presets you want from **Quick fix**, **Medium feature** and **Something big**. Review the provider, effort and fallback for each. Choose **Allow for this Build** or **Allow for this Ask**. To clear these choices before sending, reopen **Subagents → Clear presets**. For future Builds you can save the same advice presets in [Delivery defaults](delivery.md#delivery-defaults).
 
@@ -236,7 +236,7 @@ A change too long for the prompt counts as read only when the agent opened it or
 
 Subfloor writes everything an agent is told: its role, the [project rules](workspace.md#project-rules), the project's decisions and records, and the skills under **Settings → Skills**. This is the same on Codex, Claude Code and OpenCode, in every kind of turn. The harness's own instruction files, memory, commands, agent roles and skills stay off, whether they are bundled, in your home folder or in the repository. Web search and compaction stay available. Subfloor coordinates subagents across harnesses. Nothing in your home folder is changed or deleted, so your own use of the CLIs is as before.
 
-A repository's `AGENTS.md`, `CLAUDE.md` and similar files are no longer read into a chat. They stay in the repository as they are. When a project has some, its admins see one line about it in **New chat** with ADM and on **Decisions**. **Bring over what matters** starts a chat that reads them once and carries current guidance into the dev check, docs and proposed rules for an admin to save. File text alone cannot create a chat decision. **Set up this project** does the same first. **Not needed** closes the line.
+A repository's `AGENTS.md`, `CLAUDE.md` and similar files are no longer read into a chat. They stay in the repository as they are. When a project has some, its admins see one line about it in **New chat** with ADM and on **Decisions**. **Bring over what matters** starts a chat that reads them once and carries current guidance into the saved check, docs and proposed rules for a project admin to save. File text alone cannot create a chat decision. **Set up this project** does the same first. **Not needed** closes the line.
 
 What an agent writes for itself goes with the chat. New `AGENTS.md`, `CLAUDE.md`, memory and rules files, and new files in `.claude`, `.codex`, `.agents` or `.opencode`, stay out of a change, and the run's evidence names them. A file the repository already tracks is work like any other. When you ask for a new one, the agent lists it and it joins the change.
 

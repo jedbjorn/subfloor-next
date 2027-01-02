@@ -52,6 +52,10 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await page.getByLabel('Search features', { exact: true }).fill('invoices')
   await page.waitForFunction(() => document.querySelectorAll('.board .card').length === 1)
   assert.deepEqual(await labels(page.locator('.board'), 4), [billing])
+  const criteriaRead = '**/plan?parts=criteria_matches&query=example+criterion'
+  await page.route(criteriaRead, route => route.fulfill({ status: 500, json: { error: 'Example criteria search failed.' } }), { times: 1 })
+  await page.getByLabel('Search features', { exact: true }).fill('example criterion')
+  await page.getByRole('alert').filter({ hasText: 'Example criteria search failed.' }).waitFor()
   await page.getByLabel('Search features', { exact: true }).fill('')
   await page.getByRole('button', { name: /^Retired · 2/ }).click()
   assert.deepEqual(await labels(column('retired'), 4), [billing, search])
@@ -124,6 +128,20 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await shot(page, 'grouped-decisions')
   await page.getByLabel('Search decisions', { exact: true }).fill('CSV')
   await page.waitForFunction(() => document.querySelectorAll('.page-body article').length === 1)
+  await list.getByRole('heading', { name: 'Decision #2 · Exports are CSV first' }).waitFor()
+  const failure = Promise.withResolvers()
+  const searching = Promise.withResolvers()
+  await page.route('**/entries?query=currency&retired=false', async route => {
+    searching.resolve()
+    await failure.promise
+    await route.fulfill({ status: 500, json: { error: 'Example decision search failed.' } })
+  }, { times: 1 })
+  await page.getByLabel('Search decisions', { exact: true }).fill('currency')
+  await searching.promise
+  assert.equal(await list.getByRole('heading', { name: 'Decision #2 · Exports are CSV first' }).count(), 1)
+  failure.resolve()
+  await page.getByRole('alert').filter({ hasText: 'Example decision search failed.' }).waitFor()
+  assert.equal(await list.getByRole('heading', { name: 'Decision #2 · Exports are CSV first' }).count(), 1)
   assert.deepEqual(await labels(list, 2), ['Project rules', 'My decisions'])
   assert.deepEqual(await labels(list, 3), [])
   await page.setViewportSize({ width: 390, height: 780 })
@@ -270,5 +288,32 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   assert.equal(await side.getByRole('group').count(), 0)
   assert.equal(await open(), 'Doc #3 · Home page copy')
   await shot(page, 'plain-docs')
+
+  const decisions = origin + '/api/projects/' + plain + '/decisions'
+  const long = 'Example decision about ' + 'example '.repeat(15) + 'printing'
+  const created = await page.request.post(decisions, { data: { body: long } })
+  assert(created.ok())
+  const { id } = await created.json()
+  const print = await page.context().browser().newPage()
+  try {
+    // Keep entries outside the lazy reading margin, even on a large display.
+    await print.addInitScript(() => {
+      window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} }
+      window.print = () => { document.body.dataset.printed = document.querySelector('main').innerText }
+    })
+    await print.goto(origin + '/?tab=decisions&project=' + plain)
+    const heading = print.locator('#decision-' + id + ' h4')
+    await heading.waitFor()
+    assert.equal(await heading.innerText(), 'Decision #3 · ' + long.slice(0, 95).trimEnd() + '…')
+    await print.getByRole('button', { name: 'Print', exact: true }).click()
+    await print.waitForFunction(text => document.body.dataset.printed?.includes(text), long)
+    const body = print.locator('#decision-' + id).getByText(long, { exact: true })
+    await body.waitFor()
+
+    // Refresh the list with a decision event. The unchanged row keeps its body.
+    assert((await print.request.post(decisions, { data: { body: 'Example decision added after printing.' } })).ok())
+    await print.getByRole('heading', { name: /Example decision added after printing/ }).waitFor()
+    assert.equal(await body.count(), 1)
+  } finally { await print.close() }
   console.log('✓ Roadmap, Flags, Decisions and Docs grouped by stream in number order, a drag lands in its group, and no labels without streams')
 }

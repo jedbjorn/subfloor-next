@@ -1,26 +1,27 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import { Card, Status } from './lib/ui'
   import History from '@lucide/svelte/icons/history'
   import { historyStats } from './api'
   import { workspace as ws } from './workspace.svelte'
 
-  let last = $derived(ws.runs.at(-1))
+  let last = $derived(ws.data?.chat_dispatch)
   let history = $derived(historyStats(last?.context_stats))
   let omitted = $derived(history?.omitted ?? 0)
 </script>
 
 <Card as="section" class="history-settings">
   <h2 class="row"><History size={18} class="accent"/> Chat history</h2>
-  <p class="small dim">A new session or model gets up to 256 KB of this chat. Long chats compact on their own. Your full chat stays saved.</p>
-  {#if ws.thread}
+  <p class="small dim">Long chats compact automatically. Your full chat stays saved. <HelpLink page="models" section="history-and-provider-changes" label="What a new session receives"/></p>
+  {#if last}
     <div class="dispatch small">
       <div class="row wrap">
         <h3 class="grow">Selected chat</h3>
         <button class="link" onclick={() => ws.navigate({ tab: 'Chats' })}>View chat</button>
       </div>
-      <p class="dim truncate" title={ws.thread.title}>{ws.thread.title}</p>
+      <p class="dim truncate" title={last.title}>{last.title}</p>
       {#if history}
-        <strong>{last?.delivery?.units?.length ? 'Initial DEV' : 'Last dispatch'} · {history.resumed ? 'Native session resumed' : 'Fresh session'}</strong>
+        <strong>{last.has_units ? 'Initial DEV' : 'Last dispatch'} · {history.resumed ? 'Native session resumed' : 'Fresh session'}</strong>
         {#if !history.resumed}
           <div class="row">
             <span class="grow">{history.switched ? 'Lead switched' : 'Shared history'}</span>

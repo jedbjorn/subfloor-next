@@ -49,6 +49,7 @@ pub fn routes() -> Router<App> {
         .route("/api/vault/entries/{id}/delete", post(delete))
         .route("/api/vault/entries/{id}/reveal", post(reveal))
         .route("/api/vault/entries/{id}/test", post(test))
+        .route("/api/vault/entries/{id}/test-key", post(test_key))
         .route("/api/vault/open", post(open))
         .route("/api/vault/password", post(password))
         .route("/api/vault/without", post(without))
@@ -438,7 +439,7 @@ async fn create(
         .await
         .map_err(failure)?;
     // Their model lists follow their keys on every open screen.
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     crate::models::defaults::refresh(&app, &login);
     Ok(Json(made))
 }
@@ -509,7 +510,7 @@ async fn edit(
         .edit(id, req.revision, edit, !local)
         .await
         .map_err(failure)?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     crate::models::defaults::refresh(&app, &login);
     Ok(Json(done))
 }
@@ -562,7 +563,7 @@ async fn delete(
     let v = vault()?;
     scoped(&app, v, id, &login).await?;
     v.delete(id, req.version, !local).await.map_err(failure)?;
-    app.private_changed(&login);
+    app.private_changed_in(&login, What::about(About::Settings));
     crate::models::defaults::refresh(&app, &login);
     Ok(Json(json!({})))
 }
@@ -582,6 +583,43 @@ async fn reveal(
 
 /// Check the stored key with the provider. Allowed over Serve; only the
 /// outcome is returned, never provider text.
+#[derive(Deserialize)]
+struct TestKey {
+    revision: i32,
+    test_key: bool,
+}
+
+async fn test_key(
+    State(app): State<App>,
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Api {
+    person(&app, &login).await?;
+    let request: TestKey = parse(&body)?;
+    let v = vault()?;
+    scoped(&app, v, id, &login).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "UPDATE vault_entries SET test_key=$1,revision=revision+1
+                 WHERE id=$2 AND revision=$3 AND owner_login=$4 RETURNING id",
+    )
+    .bind(request.test_key)
+    .bind(id)
+    .bind(request.revision)
+    .bind(&login)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| conflict(STALE))?;
+    super::store::event(&mut tx, Some(id), "edit", !local).await?;
+    tx.commit().await?;
+    app.private_changed_in(
+        &login,
+        crate::changes::What::about(crate::changes::About::Attention),
+    );
+    Ok(Json(json!({"test_key": request.test_key})))
+}
+
 async fn test(
     State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
@@ -622,7 +660,7 @@ async fn open(
 /// The vault has its values again, or for the first time: whoever waits for
 /// them looks again now.
 fn opened(app: &App) {
-    app.changed();
+    app.changed_in(What::about(About::Settings));
     crate::scheduler::wake();
     crate::research::wake();
     crate::github::draft::wake();
@@ -686,7 +724,10 @@ async fn without(State(app): State<App>, (Extension(Operator(login)), _): Caller
     sqlx::query("UPDATE vault_keys SET go_without=true WHERE id=1")
         .execute(&app.db)
         .await?;
-    app.private_changed(&login);
+    app.private_changed_in(
+        &login,
+        crate::changes::What::about(crate::changes::About::Attention),
+    );
     Ok(Json(json!({})))
 }
 

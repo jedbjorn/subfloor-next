@@ -1,7 +1,7 @@
 import { active, api, ApiError, message, allRoles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
 
 import { merge, speak, Touched, type Change, type Live, type Subject } from './changes'
-import { emptyPlan, type Plan, type PlanDoc } from './planning'
+import { emptyPlan, type CardDelivery, type Feature, type FeatureStatus, type Plan, type PlanDoc } from './planning'
 import { featureLabel, specLabel, streamLabel } from './references'
 import type { LeadRequest, Selection } from './models.svelte'
 import type { HelperChoice } from './mixed'
@@ -29,6 +29,8 @@ type Location = {
   ops?: '1'
   /** Global settings. The original '1' address opens General. */
   global?: GlobalPage
+  /** A vault kind whose Add form opens (from Research or Server settings). */
+  add?: string
   /** A vault entry whose Rotate opens (from an exposure finding). */
   rotate?: string
   research?: '1'
@@ -144,6 +146,7 @@ function readLocation(): Location {
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
     global: params.get('ops') === '1' ? undefined : globalPages.find(p => p === params.get('global')),
+    add: params.get('add') || undefined,
     rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
@@ -172,6 +175,41 @@ function transcript(route?: Location) {
       route.research || route.ops || (compact.current && route.inbox)) return
   return route.conversation
 }
+
+function viewParts(route: Location) {
+  const parts = ['settings']
+  if (!route.draft && (route.global === '1' || !route.global && !route.ops && !route.research &&
+      route.tab === 'Settings' && !route.settings)) parts.push('dispatch')
+  if (route.global || route.ops || route.research) return parts.join(',')
+  if (route.tab === 'Chats' || route.output) parts.push('work')
+  if (route.tab === 'Chats') {
+    parts.push('board', 'release', 'entry_activity')
+    if (!route.draft && !(compact.current && route.inbox)) parts.push('turns')
+  }
+  if (route.tab === 'Sprints') parts.push('board')
+  if (route.tab === 'Decisions') parts.push('decisions', 'entry_activity')
+  if (route.tab === 'Roadmap') parts.push('team')
+  return parts.join(',')
+}
+
+type PlanPart = keyof Plan | 'feature_refs' | 'chat_features' | 'doc_refs' | 'flag_refs' | 'delivery'
+function planParts(route: Location): PlanPart[] {
+  if (route.research || route.global === 'research') return ['streams', 'doc_refs', 'feature_refs']
+  if (route.global || route.ops) return []
+  if (route.outputs || route.tab === 'Settings' || route.tab === 'Admin') {
+    return route.output ? ['streams', 'feature_refs', 'doc_refs'] : []
+  }
+  const parts: PlanPart[] = ['streams', route.tab === 'Docs' || route.tab === 'Roadmap' ? 'docs' : 'doc_refs']
+  if (route.tab === 'Chats' || route.tab === 'Roadmap') {
+    parts.push(route.tab === 'Chats' ? 'chat_features' : 'features', 'runs', 'delivery')
+  }
+  else parts.push('feature_refs')
+  if (route.tab === 'Flags') parts.push('flags')
+  if (route.tab === 'Chats' || route.tab === 'Roadmap') parts.push('flag_refs')
+  return parts
+}
+
+type PlanResponse = Partial<Plan> & { delivery?: CardDelivery[]; doc_refs?: PlanDoc[] }
 
 class Workspace {
   data = $state.raw<State>()
@@ -208,8 +246,15 @@ class Workspace {
   drafts = $state<Record<string, Draft>>({})
   project = $derived(this.data?.projects.find(p => p.id === this.data?.project_id))
   thread = $derived(this.route.draft ? undefined : this.data?.conversations.find(t => t.id === this.data?.conversation_id))
-  role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
-  lane = $derived(this.thread ? this.thread.lane ?? undefined : this.role === 'ADM' ? undefined : this.route.lane ?? 1)
+  private lastThreads = new Map<string, Pick<State['conversations'][number], 'id' | 'role' | 'lane'>>()
+  private selectedAgent = $derived.by(() => {
+    if (this.thread) return this.thread
+    if (!this.data || this.route.draft || this.route.project !== this.data.project_id) return
+    const last = this.lastThreads.get(draftScope(this.data))
+    if (last?.id === this.route.conversation) return last
+  })
+  role = $derived(this.selectedAgent?.role ?? this.route.draft ?? 'DEV')
+  lane = $derived(this.selectedAgent ? this.selectedAgent.lane ?? undefined : this.role === 'ADM' ? undefined : this.route.lane ?? 1)
   available = $derived(!this.lane || !!this.project?.seats?.some(s => s.role === this.role && s.lane === this.lane && s.state === 'open'))
 
   /** Quick starts stay on the selected agent for that role. */
@@ -257,7 +302,7 @@ class Workspace {
   // Keep the transcript and its pagination cursor contiguous.
   linkedRuns = $derived.by(() => {
     const linked = this.data?.linked_run
-    return linked && linked.conversation_id === this.thread?.id && !this.runs.some(r => r.id === linked.id)
+    return linked && linked.conversation_id === this.data?.conversation_id && !this.runs.some(r => r.id === linked.id)
       ? [linked, ...this.runs] : this.runs
   })
   outputGroup = $derived(this.linkedRuns.find(r => r.outputs.some(o => o.id === this.route.output))?.outputs)
@@ -269,20 +314,28 @@ class Workspace {
   /** Text that arrived while a read was under way: the answer may be older. */
   private spoken = new Map<string, Live>()
   private last = 0
+  private moving = 0
+  private dirty = false
+  private resuming = false
   private later?: ReturnType<typeof setTimeout>
-  private planKey = ''
+  private planView = ''
   private previousViews = new Map<string, Location>()
+  private firstSubmission?: { origin: string; id: string }
 
   // Agents save in bursts, and every open screen hears each save. The first
   // one shows at once, the rest together a second later.
   private heard(change: Change) {
+    if (document.hidden || this.resuming) {
+      this.dirty = true
+      return
+    }
     this.waiting.push(change)
     this.next()
   }
 
   // What arrives during a read waits for its end.
   private next() {
-    if (this.request || this.later || !this.waiting.length) return
+    if (document.hidden || this.resuming || this.request || this.later || this.moving || !this.waiting.length) return
     const wait = this.last + 1000 - performance.now()
     if (this.last && wait > 0) {
       this.later = setTimeout(() => { this.later = undefined; this.next() }, wait)
@@ -310,15 +363,28 @@ class Workspace {
     const params = new URLSearchParams()
     if (this.route.project) params.set('project', this.route.project)
     if (this.route.conversation) params.set('conversation', this.route.conversation)
-    if (this.route.review) params.set('review', this.route.review)
-    if (this.route.output) params.set('output', this.route.output)
+    if (!this.route.conversation && this.firstSubmission?.origin === href(this.route)) {
+      params.set('request_id', this.firstSubmission.id)
+    }
+    if (!this.route.global && !this.route.ops && !this.route.research) {
+      if (this.route.review) params.set('review', this.route.review)
+      if (this.route.output) params.set('output', this.route.output)
+    }
+    params.set('parts', viewParts(this.route))
+    const plan = planParts(this.route)
+    if (plan.length) params.set('plan', plan.join(','))
     const touched = changes && this.data && !this.loading && !this.stale ? new Touched(changes, this.data) : undefined
     const whole = !touched || touched.everything
     if (!whole) touched.ask(params, this.route.conversation)
     try {
-      const answer = await api<State>('/state?' + params, undefined, signal)
+      const answer = await api<Partial<State>>('/state?' + params, undefined, signal)
       if (request.signal.aborted) return
-      const read = whole ? answer : merge(this.data!, answer, params)
+      const read = whole ? {
+        conversations: [], runs: [], sprints: [], mini_sprints: [], linked_run: null, conversation_id: null,
+        team_work: [], decisions: [], personal_preferences: [], entry_receipts: [], decision_clean_up: null,
+        release: null,
+        ...answer,
+      } as State : merge(this.data!, answer, params)
       if (!read) { void this.refresh(); return }
       let data = read
       const receivedAt = performance.now()
@@ -326,29 +392,30 @@ class Workspace {
         location.replace('/')
         return
       }
-      // Tool progress can change several times per second. Reuse the board
-      // unless project records, feature conversations or run status changed.
       const current = data.projects.find(p => p.id === data.project_id)
-      const boardKey = JSON.stringify([current?.id, current?.plan_revision,
-        data.conversations.map(t => [t.id, t.status, t.updated_at])])
-      if (boardKey !== this.planKey) {
-        const plan = current
-          ? await api<Plan>('/projects/' + current.id + '/plan', undefined, signal)
-          : emptyPlan
+      const view = current && plan.length ? current.id + '/' + plan.join(',') : ''
+      const reset = view !== this.planView || this.stale
+      const changed = reset ? plan : plan.filter(part => {
+        const key = part === 'flag_refs' ? 'flags' : part === 'doc_refs' ? 'docs' : part
+        return data.plan_marks?.[key] !== this.data?.plan_marks?.[key]
+      })
+      if (view && current && changed.length) {
+        const answer = await this.getPlan(current.id, changed, signal)
         if (request.signal.aborted) return
-        this.plan = plan
-        this.planKey = boardKey
-      }
+        this.plan = this.mergePlan(reset ? emptyPlan : this.plan, answer)
+      } else if (reset) this.plan = emptyPlan
+      this.planView = view
       this.error = ''
       this.stale = false
-      if (this.data?.conversation_id !== data.conversation_id) this.older = []
+      if (this.data?.conversation_id !== data.conversation_id || !data.runs.length) this.older = []
       else if (this.older.length && this.data && data.runs[0]?.id !== this.data.runs[0]?.id) {
         const first = this.data.runs.findIndex(r => r.id === data.runs[0]?.id)
         this.older = first < 0 ? [] : [...this.older, ...this.data.runs.slice(0, first)]
       }
       for (const live of this.spoken.values()) {
         const next = speak(data, live)
-        if (next !== 'behind') data = next
+        if (next === 'behind') this.heard({ project: live.project ?? undefined, about: 'work', chats: [live.conversation_id] })
+        else data = next
       }
       // Refresh retained file metadata even if the linked turn is in older history.
       if (data.linked_run && this.older.length) {
@@ -359,6 +426,7 @@ class Workspace {
       // unsent words when the same account stays in the same project.
       if (current && this.data?.project_id === current.id && draftScope(this.data) !== draftScope(data)) {
         const old = draftScope(this.data)
+        this.lastThreads.delete(old)
         for (const [key, draft] of Object.entries(this.drafts)) {
           if (!key.startsWith(old)) continue
           if (draft.prompt.trim()) {
@@ -374,6 +442,13 @@ class Workspace {
         moveAttachments(old, draftScope(data))
       }
       this.receivedAt = receivedAt
+      if (!this.route.draft && !this.route.review && !this.route.output) {
+        const selected = data.conversations.find(t => t.id === data.conversation_id)
+        if (selected) {
+          const { id, role, lane } = selected
+          this.lastThreads.set(draftScope(data), { id, role, lane })
+        }
+      }
       this.data = data
       this.tell(touched)
       if (this.link) {
@@ -411,10 +486,11 @@ class Workspace {
       if (!this.stale) {
         this.data = undefined
         this.previousViews.clear()
+        this.lastThreads.clear()
         this.questionDraft = undefined
         this.older = []
         this.plan = emptyPlan
-        this.planKey = ''
+        this.planView = ''
       }
       if (!this.stale || this.loading || !this.data) this.error = message(e)
     } finally {
@@ -460,7 +536,9 @@ class Workspace {
       this.previousViews.set(this.route.project, { ...this.route, global: undefined, ops: undefined, research: undefined, run: undefined,
         output: undefined })
     }
-    const needsData = this.loading || !!this.error || next.project !== (this.data?.project_id ?? undefined) ||
+    const newView = !!this.project && (viewParts(next) !== viewParts(this.route) ||
+      planParts(next).join(',') !== planParts(this.route).join(','))
+    const needsData = this.loading || !!this.error || next.project !== (this.data?.project_id ?? undefined) || newView ||
       (!next.draft && next.conversation !== (this.data?.conversation_id ?? undefined)) ||
       (next.review && !this.linkedRuns.some(r => r.id === next.review && r.kind !== 'ask')) ||
       (next.output && !this.linkedRuns.some(r => r.outputs.some(o => o.id === next.output)))
@@ -478,7 +556,7 @@ class Workspace {
       this.openLocation({ tab: 'Chats', global: '1', inbox: compact.current ? '1' : undefined })
       return
     }
-    const route = { ...this.route, output: undefined, rotate: undefined,
+    const route = { ...this.route, output: undefined, add: undefined, rotate: undefined,
       ...('global' in next ? {} : { turn: undefined, review: undefined }),
       ...(next.global ? { ops: undefined } : {}),
       ...(next.tab || next.ops ? { global: undefined } : {}),
@@ -590,29 +668,83 @@ class Workspace {
     if (history.state?.viewer) {
       history.back()
     } else {
-      this.route = { ...this.route, output: undefined }
+      this.routeTo({ ...this.route, output: undefined }, false)
       history.replaceState({ closedOutput: true }, '', href(this.route))
     }
   }
 
-  private async readPlan() {
-    const pid = this.project!.id
-    const plan = await api<Plan>('/projects/' + pid + '/plan')
-    if (pid !== this.project?.id) throw new Error('Project changed.')
-    return this.plan = plan
+  private getPlan(pid: string, parts: PlanPart[], signal?: AbortSignal, item?: string, details = false) {
+    const params = new URLSearchParams({ parts: parts.join(',') })
+    if (item) params.set('item', item)
+    if (details) params.set('details', 'true')
+    return api<PlanResponse>('/projects/' + pid + '/plan?' + params, undefined, signal)
+  }
+
+  private mergePlan(previous: Plan, { delivery, doc_refs, ...answer }: PlanResponse): Plan {
+    const next = { ...previous, ...answer }
+    if (doc_refs) next.docs = doc_refs
+    if (delivery || answer.features) {
+      const marks = new Map((delivery ?? previous.features).map(row => [row.id, row]))
+      next.features = next.features.map(feature => ({
+        ...feature, delivered: marks.get(feature.id)?.delivered, release: marks.get(feature.id)?.release,
+      }))
+    }
+    return next
   }
 
   async savePlan(kind: 'streams' | 'features' | 'docs' | 'flags' | 'split', body: unknown) {
-    const saved = await api<{ id: string }>('/projects/' + this.project!.id + '/' + kind, body)
-    await this.readPlan()
+    const project = this.project!.id
+    const saved = await api<{ id: string }>('/projects/' + project + '/' + kind, body)
+    if (project === this.project?.id) {
+      await this.refresh(this.request ? undefined : [...this.waiting, { project, about: 'records' }])
+    }
     return saved.id
   }
 
   /** Change a card or flag over what is saved right now, which an open screen may not have yet. */
   async editPlan<K extends 'features' | 'flags'>(kind: K, id: string, change: (live: Plan[K][number]) => object) {
-    const live = (await this.readPlan())[kind].find(item => item.id === id)
-    if (!live) throw new Error('This item is no longer there.')
+    const project = this.project!.id
+    const live = (await this.getPlan(project, [kind], undefined, id, true))[kind]?.[0]
+    if (!live || project !== this.project?.id) throw new Error('This item is no longer there.')
     return this.savePlan(kind, { id, ...change(live) })
+  }
+
+  async getFeature(id: string, signal?: AbortSignal): Promise<Feature & { criteria: string }> {
+    const project = this.project!.id
+    const result = await this.getPlan(project, ['features'], signal, id, true)
+    const feature = result.features?.[0]
+    if (!feature || project !== this.project?.id) throw new Error('This item is no longer there.')
+    return { ...feature, criteria: feature.criteria ?? '' }
+  }
+
+  async moveCard(id: string, status: FeatureStatus) {
+    const project = this.project!.id
+    const scope = draftScope(this.data!)
+    this.moving++
+    try {
+      const { previous_stamp, ...card } = await api<Feature & { previous_stamp: string }>(
+        '/projects/' + project + '/features', { id, status })
+      if (!this.data || draftScope(this.data) !== scope || this.stale) return
+      const old = this.plan.features.find(feature => feature.id === id)
+      if (!old || old.revision > card.revision) return
+      this.plan = { ...this.plan, features: this.plan.features.map(feature => feature.id === id ? card : feature) }
+      const marks = this.data.plan_marks
+      if (marks?.features && card.stamp && old.stamp === previous_stamp) {
+        const [rows, links] = marks.features.split('/')
+        // Replace only this card's contribution. Concurrent changes on
+        // other cards and their links still invalidate the list.
+        const next = BigInt(rows) ^ BigInt(previous_stamp) ^ BigInt(card.stamp)
+        this.data = { ...this.data, plan_marks: { ...marks, features: next + '/' + links } }
+      }
+    } finally {
+      this.moving--
+      this.next()
+    }
+  }
+
+  async searchCardCriteria(query: string, signal: AbortSignal) {
+    const params = new URLSearchParams({ parts: 'criteria_matches', query })
+    return (await api<{ criteria_matches: string[] }>('/projects/' + this.project!.id + '/plan?' + params, undefined, signal)).criteria_matches
   }
 
   getDoc(id: string) {
@@ -661,6 +793,8 @@ class Workspace {
       { ...assignment, request_id: crypto.randomUUID(), labels: this.submissionLabels(assignment) }
     // Display labels are local to this tab, never part of the idempotent POST.
     const { labels, ...payload } = request
+    const opening = dedicated && !this.route.conversation ? { origin, id: request.request_id } : undefined
+    if (opening) this.firstSubmission = opening
     const post = () => api<{ id: string; conversation_id: string }>(
       '/projects/' + project + '/runs', payload, AbortSignal.timeout(20_000))
     let result: { id: string; conversation_id: string }
@@ -682,6 +816,8 @@ class Workspace {
       }
       this.pending[key] = request
       throw new Error('Couldn’t confirm delivery.')
+    } finally {
+      if (this.firstSubmission === opening) this.firstSubmission = undefined
     }
     delete this.pending[key]
     if (project !== this.project?.id || locationKey() !== origin) return result.conversation_id
@@ -699,52 +835,104 @@ class Workspace {
   start(onAttentionChange: () => void) {
     let socket: WebSocket
     let retry: ReturnType<typeof setTimeout>
+    let probe: ReturnType<typeof setTimeout>
     let delay = 1000
+    let started = false
+    let hidden = document.hidden
     const disconnect = () => {
       clearTimeout(retry)
+      clearTimeout(probe)
       clearTimeout(this.later)
       this.later = undefined
       socket.onopen = socket.onmessage = socket.onclose = null
       socket.close()
       this.listening = false
     }
+    const ready = () => {
+      clearTimeout(probe)
+      this.resuming = false
+      if (document.hidden) return
+      if (this.dirty) {
+        this.dirty = false
+        this.last = 0
+        this.heard({})
+      } else {
+        this.rememberEntry()
+      }
+    }
     const connect = () => {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-      socket = new WebSocket(protocol + '//' + location.host + '/api/events')
+      socket = new WebSocket(protocol + '//' + location.host + '/api/events?details=true')
       socket.onopen = () => {
-        socket.send('details')
         this.listening = true
         delay = 1000
-        this.heard({})
+        // The server is subscribed before the upgrade. Changes during the
+        // first read queue behind it, and a reconnect covers the gap.
+        if (started) {
+          this.dirty = true
+          ready()
+        } else {
+          this.resuming = this.dirty = false
+          void this.refresh()
+        }
+        started = true
       }
       socket.onmessage = ({ data }) => {
         if (data.startsWith('{')) {
-          const change = JSON.parse(data) as Change & { live?: Live }
-          if (change.live) this.speak({ ...change.live, project: change.project ?? null })
-          else {
+          let change: Change & { live?: Live }
+          try { change = JSON.parse(data) }
+          catch { this.heard({}); return }
+          if (change.live) {
+            if (document.hidden || this.resuming) this.dirty = true
+            else this.speak({ ...change.live, project: change.project ?? null })
+          } else {
             if (change.about === 'attention') onAttentionChange()
             this.heard(change)
           }
-        } else if (data === 'refresh') this.heard({}) // Sent before the server read `details`.
-        // A read already in flight can predate a membership change.
-        if (data === 'revalidate' || data === 'access-changed') {
+        } else if (data === 'pong') {
+          if (this.resuming) ready()
+        } else if (data === 'revalidate' || data === 'access-changed') {
+          // A read already in flight can predate a membership change.
           this.stale = true
+          this.dirty = false
           if (data === 'revalidate') void this.refresh()
           else location.replace('/')
-        }
+        } else this.heard({})
       }
       socket.onclose = () => {
+        clearTimeout(probe)
         this.listening = false
+        if (!started) {
+          started = true
+          void this.refresh()
+        }
         retry = setTimeout(connect, delay)
         delay = Math.min(delay * 2, 15000)
       }
     }
     const resume = () => {
-      if (document.hidden) return
-      // A suspended phone may still report OPEN on a dead socket.
-      this.stale = true
+      if (document.hidden) {
+        hidden = true
+        this.dirty ||= this.waiting.length > 0
+        this.waiting = []
+        clearTimeout(this.later)
+        this.later = undefined
+        return
+      }
+      if (!hidden) return
+      hidden = false
+      this.resuming = true
+      if (socket.readyState === WebSocket.OPEN) {
+        // A suspended phone can still report OPEN on a dead socket.
+        socket.send('ping')
+        clearTimeout(probe)
+        probe = setTimeout(online, 1500)
+      } else if (socket.readyState !== WebSocket.CONNECTING) {
+        online()
+      }
+    }
+    const online = () => {
       disconnect()
-      void this.refresh()
       connect()
     }
     const offline = () => {
@@ -754,19 +942,24 @@ class Workspace {
       this.stale = true
     }
     const check = setInterval(() => {
-      if (!document.hidden && !this.connected && !this.request) void this.refresh()
+      if (!document.hidden && !this.listening && !this.request) {
+        started = true
+        this.dirty = false
+        void this.refresh()
+      } else if (!document.hidden && this.stale && !this.request) {
+        void this.refresh()
+      }
     }, 5000)
     const back = () => this.routeTo(readLocation())
     document.addEventListener('visibilitychange', resume)
-    window.addEventListener('online', resume)
+    window.addEventListener('online', online)
     window.addEventListener('offline', offline)
     window.addEventListener('popstate', back)
-    void this.refresh()
     connect()
     return () => {
       window.removeEventListener('popstate', back)
       window.removeEventListener('offline', offline)
-      window.removeEventListener('online', resume)
+      window.removeEventListener('online', online)
       document.removeEventListener('visibilitychange', resume)
       this.request?.abort()
       clearInterval(check)

@@ -1,6 +1,6 @@
 // Driven by integration.py --checks against its disposable private host.
 import { strict as assert } from 'node:assert'
-import { collaborator } from './sharing.mjs'
+import { collaborator, collaboratorStatus } from './sharing.mjs'
 import { moreOptions } from './launch_options.mjs'
 import { launch } from './page.mjs'
 
@@ -46,7 +46,7 @@ async function configureChecks() {
   await member.goto('https://subfloor.example.ts.net/?project=' + project + admin)
   await button('Configure', member).click()
   const memberDialog = member.getByRole('dialog')
-  await memberDialog.getByLabel(/Verification command/).fill('exit 1')
+  await memberDialog.getByLabel(/Saved check/).fill('exit 1')
   await page.goto(projectURL + admin)
   await configure.click()
   const add = button('Add check')
@@ -80,7 +80,7 @@ async function configureChecks() {
   await shot()
   await button('Remove check 4').click()
   await expand.getByText(sequence).waitFor()
-  const primary = dialog.getByLabel(/Verification command/)
+  const primary = dialog.getByLabel(/Saved check/)
   await primary.fill('')
   assert(await save.isDisabled())
   await primary.fill(verify)
@@ -97,7 +97,7 @@ async function configureChecks() {
   await page.getByText(sequence).waitFor()
   // A form that was opened before the other one saves the command it changed. The checks, the
   // order and the live drive saved meanwhile stay.
-  assert.equal(await memberDialog.getByLabel(/Verification command/).inputValue(), 'exit 1')
+  assert.equal(await memberDialog.getByLabel(/Saved check/).inputValue(), 'exit 1')
   await button('Save changes', memberDialog).click()
   await memberDialog.waitFor({ state: 'hidden' })
   const both = (await (await page.request.get(origin + '/api/projects/' + project + '/environments')).json())
@@ -112,9 +112,9 @@ async function configureChecks() {
   const demote = await page.request.post(origin + '/api/projects/' + project + '/members', { data: { login: guest, role: 'user' } })
   assert(demote.ok())
   // Already the reading before the save is refused.
-  const [refused] = await Promise.all([member.waitForResponse('**/projects/' + project + '/environments'),
-    button('Save changes', memberDialog).click()])
-  assert.equal(refused.status(), 403)
+  assert.equal(await collaboratorStatus(member, 'projects/' + project + '/environments'), 403)
+  await member.evaluate(() => window.dispatchEvent(new Event('online')))
+  await button('Save changes', memberDialog).waitFor({ state: 'hidden' })
   await memberDialog.waitFor({ state: 'hidden' })
   await member.close()
   console.log('✓ Four-check limit, validation, order, concurrent edit and revoked project admin.')
@@ -127,7 +127,7 @@ async function configureChecks() {
   }
   await page.goto(projectURL + '&tab=settings')
   await page.getByText(sequence).waitFor()
-  const command = page.getByLabel('Verification command', { exact: true })
+  const command = page.getByLabel('Saved check', { exact: true })
   await command.fill('')
   const formSave = button('Save changes', page.locator('form').filter({ has: command }))
   assert(await formSave.isDisabled())
@@ -221,7 +221,7 @@ async function reviewChecks() {
   await shot('checks-review')
   await button('Git handoff').click()
   const after = dialog.getByRole('region', { name: 'Check after the merge' })
-  await after.getByText('Dev check passed').waitFor()
+  await after.getByText('Saved check passed').waitFor()
   await verifyResults(after, true)
   await after.getByText('Live drive log · Passed').waitFor()
   await shot('checks-integration')

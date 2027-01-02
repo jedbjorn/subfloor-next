@@ -6,6 +6,7 @@
   import { recordedExecution } from './timing'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
+  import Hold from './Hold.svelte'
   import { Tag } from './lib/ui'
 
   let { item, state }: { item: Run; state: { status: Status; label?: string } } = $props()
@@ -39,6 +40,9 @@
       {/if}
     </span>
   </button>
+  {#if item.delivery && !item.delivery.bot_pr && pullRequests.canResume(item)}
+    <div class="row wrap"><Hold run={item}/></div>
+  {/if}
 </article>
 
 <style>

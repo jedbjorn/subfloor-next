@@ -25,11 +25,12 @@ pub(super) async fn run(work: Work) {
         ("worktrees", worktrees::trim(app, Some(project), 0).await),
         ("checks and jobs", kept::trim(Some(project), 0).await),
         ("the project's checkout", checkout(&work.row.path).await),
-        ("test machines", boxes.map(|b| b.0).map_err(Into::into)),
+        ("test boxes", boxes.map(|b| b.0).map_err(Into::into)),
         ("old update copies", updates(app).await),
         ("session files", sessions(app, project).await),
     ];
     work.log(&line(&parts, &silent));
+    app.changed_in(crate::changes::What::project(project).on(crate::changes::About::Releases));
 }
 
 fn line(parts: &[(&str, Result<u64>)], silent: &[String]) -> String {

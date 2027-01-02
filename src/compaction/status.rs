@@ -14,6 +14,7 @@ pub(crate) struct Admission {
     pub project_id: Option<Uuid>,
     pub mode: String,
     pub conversation_id: Uuid,
+    pub login: String,
     pub role: String,
     pub provider: String,
     pub cause: String,
@@ -22,7 +23,7 @@ pub(crate) struct Admission {
 pub(crate) async fn admissions(app: &App) -> sqlx::Result<Vec<Admission>> {
     sqlx::query_as(
         "SELECT k.id,k.status,run_ms(k.created_at) AS created,c.project_id,coalesce(p.mode,'') AS mode,
-            c.id AS conversation_id,c.role,k.provider,k.cause
+            c.id AS conversation_id,c.owner_login AS login,c.role,k.provider,k.cause
          FROM chat_compactions k JOIN conversations c ON c.id=k.conversation_id
          LEFT JOIN projects p ON p.id=c.project_id
          WHERE k.status IN ('queued','running') ORDER BY k.created_at,k.id",

@@ -40,14 +40,14 @@ export async function permissions(page, url, { project, conversation, waiting, s
   const before = (await mine()).name
   await name.fill(before + ' draft')
   // Saved elsewhere meanwhile: the field nobody typed in follows, the name stays as typed.
-  const check = page.getByLabel('Verification command', { exact: true })
+  const check = page.getByLabel('Saved check', { exact: true })
   const verify = await check.inputValue()
   const elsewhere = async value => {
     const saved = await mine()
     const response = await page.request.post(new URL(page.url()).origin + '/api/projects/' + saved.id, { data: {
       name: saved.name, verify: value, mode: saved.mode, environment_revision: saved.environment_revision, target_id: saved.machine_id } })
     assert(response.ok(), await response.text())
-    await page.waitForFunction(text => document.querySelector('textarea[aria-label="Verification command"]').value === text, value)
+    await page.waitForFunction(text => document.querySelector('textarea[aria-label="Saved check"]').value === text, value)
   }
   await elsewhere('true # elsewhere')
   assert.equal(await name.inputValue(), before + ' draft')

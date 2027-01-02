@@ -6,7 +6,7 @@ Product decision agreed on 20 December 2026. This is the standard for building a
 
 Aim for 95% of everyday chats to start with a request and Send, or one choice of workload followed by the request. That is a design target. We have no measured adoption rate yet.
 
-For someone who has chosen **Quality** for quick features, “Keep the last filter when I reopen the board” is a complete assignment. DEV already knows the project, the current decisions, how to check the work, when to involve REV and how to finish. The work appears on the board. The operator can steer it in chat, walk away or inspect the evidence later.
+For someone who has chosen **Quality** for quick features, “Keep the last filter when I reopen the board” is a complete assignment. DEV already knows the project, the current decisions, how to check the work, when to involve REV and how to finish. The work appears on the board. You can steer it in chat, walk away or inspect the evidence later.
 
 The routine path should require zero repeated setup fields, zero mandatory visits to Settings, zero duplicate confirmations and zero paid turns to interpret a direct shortcut. There is no need to write a feature card or a formal spec for a small fix.
 
@@ -14,14 +14,14 @@ Something new gets a spec with PLN before anyone builds it. The system nudges to
 
 ## Keep four decisions separate
 
-| Question | Where the answer lives | What the operator can change now |
+| Question | Where the answer lives | What you can change now |
 |---|---|---|
 | What does the project require? | Project rules, the person's decisions, linked scope, current dev target, checks, packs and available resources | An authorized project or server change |
 | What work am I asking for? | The current request, role, conversation and any selected feature | Ask, implement, plan, run a sprint or manage a dev environment |
 | How do I usually want it delivered? | Personal defaults for this project and size of work | Review, Live drive with automatic repairs, delegation and sprint size for this assignment |
 | Who should do it? | My role and workload choices, including provider, model, effort and fallback | A compatible model or provider for this chat or assignment, even if it has no preset |
 
-Use the latest explicit instruction within the operator's authority. Apply the saved choices to everything left open. Fill routine gaps from established project practice and sensible product defaults. Keep the resolved choices close to Send and in the receipt. An exception changes only the scope we label. Saving a new default is deliberate.
+Use the latest explicit instruction within your authority. Apply the saved choices to everything left open. Fill routine gaps from established project practice and sensible product defaults. Keep the resolved choices close to Send and in the receipt. An exception changes only the scope we label. Saving a new default is deliberate.
 
 An existing chat keeps its working context and model across turns. A change to its model takes effect on the next send. Explain any history handoff and fallback change. A switch back to the preset should be as easy as the override. Changes to a preset on another client cannot silently rewrite a queued assignment or a visible draft.
 
@@ -35,13 +35,13 @@ Some steps really do need a person. Explain the next one and how to tell it work
 
 ## Let each role finish its work
 
-- **ADM** sets up and proves project checks. A request for a separate dev target goes into the server inventory only when the operator asks for one.
-- **DevOps** administers tagged guests through the host. A live test tag authorizes access inside the guest. The host handles borrowing, waiting, preparation, repair and return without a role message or backup prompt. Host key approval applies only to a separate private connection.
+- **ADM** sets up and proves saved checks. A request for a separate dev target goes into the server inventory only when you ask for one.
+- **DevOps** administers tagged boxes through the host. A live test tag authorizes access inside the box. The host handles checkout, waiting, preparation, repair and return without a role message or backup prompt. Host key approval applies only to a separate private connection.
 - **PLN** turns an objective into a feasible plan, checks that the proposed test is possible and owns the final documentation and report after approval.
 - **DEV** implements the request, delegates within its allowance and returns a candidate for the configured checks. A small change stays small.
 - **REV** judges by reading the change against the request, spec and evidence, without repeating tests. It can pass, fail or call a stall. It looks for services with overlapping responsibilities and explains where reuse or consolidation would help. Optional improvements stay low. A reproducible material defect warrants a bounded repair. A speculative concern can be recorded without starting a loop.
 
-For problems outside routine guest work, PLN, DEV and REV can escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops. When it cannot wake a receiver after a few tries, each after a longer wait, the message waits for the receiver's next turn, Check in says so and the sender's next turn is told.
+For problems outside routine box work, PLN, DEV and REV can escalate to ADM, ADM to DevOps, and a box blocker goes straight from any project role to DevOps; DevOps can write back to the ADM of any project. ADM writes to DEV only on your word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops. When it cannot wake a receiver after a few tries, each after a longer wait, the message waits for the receiver's next turn, Check in says so and the sender's next turn is told.
 
 Each role has one target. Before anything goes into a prompt, a skill list or a tool, ask whether that role needs it to hit its own. If not, it goes to the role that does, or stays out. The system does the lifting, so an agent can keep its eye on the work.
 
@@ -51,11 +51,11 @@ Use judgment to decide what matters. Let the host do the repeatable work of rout
 
 **Live drive includes fixing.** When a drive exposes a defect in the requested behavior, REV sends the actionable findings to DEV together. Run the checks and the scenario again on the repaired candidate. There is no separate repair switch or second permission prompt. REV can stall when a runner is down or another attempt has no credible path forward. A silent exit 0 passes without a claim about what anyone saw. A failed drive can never pass as a verified result.
 
-**Put the next step beside the blocker.** If the project needs a verification command or a scenario, explain what is missing where the operator requested Live drive. Show “Set up dev environment for Live drive” and an **Open Admin** action for an authorized person. Keep their work in place so they can come back to it. When an operator lacks access, point to the role that can help. Apply the same rule to a missing model, device, account or project setting.
+**Put the next step beside the blocker.** If the project needs a saved check or a scenario, explain what is missing where you requested Live drive. Show “Set up dev environment for Live drive” and an **Open Admin** action for an authorized person. Keep their work in place so they can come back to it. When someone lacks access, point to the role that can help. Apply the same rule to a missing model, device, account or project setting.
 
 ## Ask only when the answer changes the work
 
-If two features match, ask which one. If the chosen VM is unavailable, say what is missing and which work can continue. If a capability needs human authorization, explain the one action, keep credentials outside chat and resume from the recorded state. A missing required check, unsupported model or changed target needs a visible remedy. Silently dropping review, switching machines, expanding a budget or claiming an unverified pass would defeat the operator's choice.
+If two features match, ask which one. If the chosen VM is unavailable, say what is missing and which work can continue. If a capability needs human authorization, explain the one action, keep credentials outside chat and resume from the recorded state. A missing required check, unsupported model or changed target needs a visible remedy. Silently dropping review, switching machines, expanding a budget or claiming an unverified pass would defeat your choice.
 
 A question gets an answer: the agent may run commands to find it, and changes nothing. Work starts on an explicit request to act. A suggestion in a document, an agent reply or a live correction cannot start another assignment. Server access, project membership, machine trust, isolation, verification and the human production boundary always apply. An agent may run a release when the work calls for it or the person asks. It never deploys to a server or touches production.
 
@@ -70,7 +70,7 @@ A chat, a planner, a reviewer and YOLO work never wait for an answer. DEV in a s
 
 ## Speak to the person doing the work
 
-Keep the reporting habits that made original Subfloor useful. Start with the answer, outcome or blocker. Match the depth to the request. A quick question can have a one-sentence answer. A release decision needs enough evidence for the operator to act.
+Keep the reporting habits that made original Subfloor useful. Start with the answer, outcome or blocker. Match the depth to the request. A quick question can have a one-sentence answer. A release decision needs enough evidence for you to act.
 
 - **Identify the work.** Put the item’s number and display name together everywhere it is referenced. A spec should include its document number, exact title and revision alongside the linked feature’s number and title. Link to the exact record or result. Preserve the submitted label on historical evidence. When an identifier is missing, never guess it.
 - **Report what happened.** Distinguish a proposed action, an attempted action, an observed result and a judgment. Say which revision and dev environment the check covered when they matter. Link to evidence and describe the key observation in words so it survives expiry.
@@ -91,6 +91,6 @@ Open the feature's own section of the public manual in the browser. Keep the cur
 2. Repeat a real task on another client. Count required choices, repeated fields, confirmations, settings visits and model calls. Count from the user's starting screen through submission. Report the first run separately.
 3. Make a one-off exception, including a model absent from this role's presets. Open a new chat. The saved defaults should still be there.
 4. Change one fact that matters, such as a removed permission or a new dev target. Check for an actionable stop, preservation of the draft and no duplicate work after retry.
-5. Follow the actual run to its outcome. Confirm that work, checks, review, evidence, cleanup and remaining human tasks match what the operator saw at Send.
+5. Follow the actual run to its outcome. Confirm that work, checks, review, evidence, cleanup and remaining human tasks match what you saw at Send.
 
 Apply this test to chat, terminal and phone check-ins. A phone needs a quick way to steer, answer, inspect evidence and read a doc. Detailed administration can stay on a larger screen.

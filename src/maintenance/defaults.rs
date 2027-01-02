@@ -121,7 +121,7 @@ pub(super) async fn change(
             }
             if row.managed {
                 return Err(conflict(
-                    "Another admin runs maintenance here. Review the project in Maintenance before taking over.",
+                    "Another project admin runs maintenance here. Review the project in Maintenance before taking over.",
                 ));
             }
             if row.repository.is_empty() {
@@ -142,7 +142,7 @@ pub(super) async fn change(
                 let setup = if p.lead.is_none() {
                     "Select your maintenance lead".to_owned()
                 } else if p.verify.trim().is_empty() {
-                    format!("Save a dev check on {}", row.dev)
+                    format!("Set up a saved check on {}", row.dev)
                 } else {
                     format!("Save a Live drive scenario on {}", row.dev)
                 };

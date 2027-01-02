@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HelpLink from './HelpLink.svelte'
   import X from '@lucide/svelte/icons/x'
   import { api, message } from './api'
   import { Button, Field } from './lib/ui'
@@ -45,7 +46,7 @@
 
 <section class="fields" aria-label="Never post">
   <h3>Never post</h3>
-  <p>Words that must not reach a public repository. Email addresses, home folders and machine names are always replaced.</p>
+  <p>Add words to replace before they reach a public repository. <HelpLink page="delivery" section="private-details" label="What Subfloor replaces"/></p>
   {#if words}
     {#if words.length}
       <ul>

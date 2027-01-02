@@ -87,7 +87,7 @@ pub(crate) struct Due {
 pub(crate) async fn due(db: &PgPool, login: &str) -> sqlx::Result<Vec<Due>> {
     sqlx::query_as(
         "SELECT c.project_id AS project,f.id AS feature,n.number,f.title,
-            floor(extract(epoch FROM min(o.expires_at)))::bigint AS until,
+            ceil(extract(epoch FROM min(o.expires_at)))::bigint AS until,
             count(*) AS files,sum(octet_length(o.bytes))::bigint AS bytes
          FROM outputs o JOIN runs r ON r.id=o.run_id
          JOIN conversations c ON c.id=r.conversation_id
@@ -101,6 +101,22 @@ pub(crate) async fn due(db: &PgPool, login: &str) -> sqlx::Result<Vec<Due>> {
     )
     .bind(login)
     .fetch_all(db)
+    .await
+}
+
+/// The next time a file outside the warning window can enter it.
+pub(crate) async fn next_warning(db: &PgPool, login: &str) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT ceil(extract(epoch FROM min(o.expires_at)-interval '3 days'))::bigint
+         FROM outputs o JOIN runs r ON r.id=o.run_id
+         JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE o.kept_at IS NULL AND o.bytes IS NOT NULL AND o.evidence AND c.owner_login=$1
+            AND r.feature_id IS NOT NULL AND o.expires_at>now()+interval '3 days'
+            AND o.expires_at<'infinity'",
+    )
+    .bind(login)
+    .fetch_one(db)
     .await
 }
 
@@ -299,7 +315,10 @@ async fn move_all(
         tx.commit().await?;
         moved.push(json!({"id":id,"name":name,"path":shown(&path)}));
     }
-    app.private_changed(&login);
+    app.private_changed_in(
+        &login,
+        crate::changes::What::about(crate::changes::About::Attention),
+    );
     Ok(Json(
         json!({"moved":moved,"failed":failed,"folder":shown(&folder)}),
     ))

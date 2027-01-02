@@ -223,9 +223,10 @@ pub(crate) async fn reopen(app: &App, id: Uuid) -> Result<()> {
         return Ok(());
     };
     let line = "Checks failed on GitHub. Queued to repair them.";
+    let moved = super::sync::Moved::before_repair(round.base.clone(), round.tree.clone());
     let change = |plan: &mut Plan| {
         plan.turn_back(failing);
-        plan.stage = "resuming".into();
+        plan.follow_on(moved);
     };
     sync::take_up(app, id, &round.tree, line, change)
         .await

@@ -249,7 +249,7 @@ def exercise(h, project, fresh):
     let("p1")
     until(lambda: started("p4"), "unit 4 before unit 3")
     assert not started("p3")
-    paused = "is paused. A step that runs now finishes first. Merges you allowed still go through."
+    paused = "is paused. A step that runs now finishes first. Merges you allowed wait until you resume."
     assert pln({"do": "pause", "sprint": no, "unit": 3}, {"do": "pause", "sprint": no}) == \
         f"Unit 3 of Sprint #{no} {paused}\nSprint #{no} {paused}"
     until(lambda: (current(run)["progress"] or "").startswith("Paused · "), "the sprint's line")
